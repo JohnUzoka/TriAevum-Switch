@@ -1696,12 +1696,24 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   would, and the closed one is killed; an En_Item00 with that collectible flag (+0x1A8; a heart
   piece or small key) is killed. The item is not there to take a second time. No new hook site.
 - **PC:** the fork's PC build (Windows/Linux, `oot3d_native_game`) compiles the same LAN sources
-  unconditionally; the panel is F1 > Game > Multiplayer there. Windows hosting needs inbound UDP
-  47131 allowed for the game (Windows Firewall asks the first time; answer Allow on Private
-  networks); searching and joining need no rule (answers to its own probes come back).
+  unconditionally; the panel is F1 > Game > Multiplayer there. Not run as a game here (no PC game
+  build or GPU in this setup); the LAN layer was run natively on Windows instead:
+  `oot3d_lan_session_tests` (mingw exe) passes on Windows 11, and the Windows test peer hosted,
+  searched and joined against the console. If Windows Firewall asks when a PC hosts, the player
+  must allow it on Private networks (inbound UDP 47131); here no rule was added and the console
+  reached the PC's game on 47131 (a prompt on the PC's desktop could not be seen from here).
 - **Test peer:** `oot3d_lan_peer_tool find` (search, list, join the first game, nothing typed;
   `--known A.B.C.D`, `--list-only 1`), `host` (host a game for the console to find), `--clear`;
-  prints each player's scene and room. Built for Windows with mingw (`win/`, notes below).
+  prints each player's scene and room. Windows build: mingw (`x86_64-w64-mingw32-g++-posix
+  -std=c++20 -static ... -lws2_32 -liphlpapi`), run from `C:\Users\John Uzoka\lan-find`.
+- **Console (11/28, 0.2.8-lan.1, sys-autopilot):** with the PC peer hosting (`host --mirror 60`),
+  opening Multiplayer listed "Join PCPeer (1/4 players) 192.168.1.172:47131" by itself within
+  seconds; one A press joined, the mirrored ghost stood beside Link in his house (sheathed sword
+  and shield drawn from the mesh groups). Then Play together on the Switch with nobody hosting:
+  "no game found nearby, so you are hosting"; the PC peer's `find` listed and joined it 0.19 s
+  after starting, nothing typed (snapshot 5,344 bytes, poses both ways). Log: spawns=2 frees=2
+  missed_frees=0. Not tested on the console: the chest refresh (no chest near the save's spot),
+  a sword drawn in hand (indoors), Switch to Switch (one console).
 
 ## How to build (Linux)
 
