@@ -1610,7 +1610,9 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   console's address; the peer joined, got the 5,344-byte snapshot, and its Megaton Hammer
   (`--give 15:11`) appeared in the Switch's item menu. First build: the ghost passed the address
   of its model context to `SkelAnime_InitLink` and crashed in the title demo; fixed with the
-  gameplay gate and pre-draw checks.
+  gameplay gate and pre-draw checks. With `--mirror 60` from a PC (through WSL's NAT) a ghost
+  walked beside Link in step for 70 s at 60 poses/s each way; log `spawns=1 inits=1 draws=2007
+  frees=1 kills=1 missed_frees=0` after the peer left.
 - **Tests:** `oot3d_lan_session_tests`, `oot3d_lan_progress_tests`, `oot3d_link_ghost_tests`.
 - **Not yet:** play with SariaUI in Azahar (it only shares randomizer files); Ryujinx cannot run
   the deko3d build (MME upload) and is too slow with GL to be a test peer.
