@@ -508,6 +508,30 @@ void TestStyle() {
       if (p[3] > 100U && p[0] < 40U) ++rim;
     }
   Require(ink > 100U && rim > 100U, "HD '1': white ink, black outline and shadow");
+  // The game's own number draws: the same layout at four times the size,
+  // published by its exact base level.
+  oot3d::ui::UiTexturePixels native;
+  Require(BuildNativeLayoutNumberAtlas(base, LookOf(NumberVariant::Timer, style), style, native) &&
+              native.width == 1024U && native.height == 512U &&
+              native.rgba8[((6U * 4U) * 1024U + 18U * 4U) * 4U + 3U] > 200U &&
+              native.rgba8[((60U * 4U) * 1024U + 18U * 4U) * 4U + 3U] == 0U,
+          "native-layout HD numbers: '1' in its own cell, an empty row stays empty");
+  std::vector<std::uint8_t> encoded(256U * 128U * 2U, 0U);
+  encoded[2] = 0x0F; // texel (1,0) of the first tile: alpha only
+  oot3d::ui::UiTexturePixels decoded;
+  Require(DecodeNumberAtlas(encoded, decoded) && decoded.rgba8[4U + 3U] == 255U && decoded.rgba8[3] == 0U,
+          "num_all00 RGBA4 Morton decode");
+  auto published = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+  published->NativeFormat = 4U, published->Width = 256U, published->Height = 128U;
+  published->NativeBytes = encoded;
+  Oot3d::Renderer::PublishTextureSubstitution(published);
+  auto other = encoded;
+  other[100] = 1U;
+  Require(Oot3d::Renderer::FindTextureSubstitution(4U, 256U, 128U, encoded) != nullptr &&
+              Oot3d::Renderer::FindTextureSubstitution(4U, 256U, 128U, other) == nullptr &&
+              Oot3d::Renderer::FindTextureSubstitution(0U, 256U, 128U, encoded) == nullptr,
+          "texture substitution: only the exact native bytes");
+  Oot3d::Renderer::PublishTextureSubstitution(nullptr);
   // The rounded magic meter.
   oot3d::ui::UiTexturePixels mask;
   BuildMeterShape({MeterShape::Mask, 10.0F, 3.0F, 2.0F, 1.0F, 0.0F, 10.0F, 3.0F}, mask);

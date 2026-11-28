@@ -99,7 +99,15 @@ bool BuildNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &
                       oot3d::ui::UiTexturePixels &out);
 void BuildMeterShape(const MeterShapeParameters &shape, oot3d::ui::UiTexturePixels &out);
 void BuildOval(float softness, oot3d::ui::UiTexturePixels &out);
-
+// num_all00's base level as the game has it (RGBA4 in 8x8 Morton tiles) to
+// RGBA8 rows.
+bool DecodeNumberAtlas(std::span<const std::uint8_t> encoded, oot3d::ui::UiTexturePixels &out);
+// SariaUI's HD numbers in num_all00's own layout, kNumberScale times its size
+// (hd_rupee_font.cpp MakeRupeeAtlas): for the game's own number draws, which
+// keep their UVs (oot3d/renderer/texture_substitution.h). An outline stays
+// inside each digit's cell; cells without digits keep the native art.
+bool BuildNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look,
+                                  const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
 // In front of the regular provider: "saria/..." textures are built here (their
 // base resolved through `base`); everything else passes through.
 class SariaHudTextureProvider final : public oot3d::ui::UiTextureProvider {

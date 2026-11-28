@@ -632,6 +632,8 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)
                     .value_or(oot3d::ui::UiTextureIdentity{})};
   (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output, nowUs);
+  // The game's own number draws (timer, scores) take its HD digits too.
+  mSariaHud->PublishHdNumbers(mMemory, textures.NumberGlyphs.guest_surface_address);
 }
 
 void Oot3dNativeUiLifecycleBridge::SetTopScreenPauseEdgePresentation(

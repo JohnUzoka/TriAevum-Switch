@@ -48,6 +48,7 @@
 #include "oot3d_saria_hud_style.h"
 #include "oot3d_ui/ui_contract_types.h"
 #include "oot3d_ui/ui_primitives.h"
+#include "oot3d/renderer/texture_substitution.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -852,6 +853,46 @@ public:
     return output.size() - start;
   }
 
+  // SariaUI's HD numbers in the game's own number draws (the timer, scores,
+  // Skulltula tokens): num_all00's resident base level at `surface` (a guest
+  // address) and its HD image in the same layout, published to the renderer
+  // (oot3d/renderer/texture_substitution.h). Built again when the atlas
+  // moves or its sampled words change. SariaUI styles them per counter; one
+  // atlas serves all of them here, with the timer's look (thin, outlined).
+  template <typename M> void PublishHdNumbers(M &m, std::uint32_t surface) {
+    using namespace SariaHudDetail;
+    const auto &style = mLayout.Hud.Style;
+    if (!CodeMatches(m) || !style.HdNumbers || !style.Timer.Enabled || !Pointer(surface, 0x10000U)) return;
+    std::array<U32, 16> sample{};
+    for (U32 i = 0; i < sample.size(); ++i) sample[i] = Read(m, surface + i * 0x1000U).value_or(0U);
+    if (surface == mNumberSurface && sample == mNumberSample) return;
+    std::vector<std::uint8_t> bytes(0x10000U);
+    for (U32 i = 0; i < 0x4000U; ++i) {
+      const auto word = Read(m, surface + i * 4U);
+      if (!word) return;
+      std::memcpy(bytes.data() + i * 4U, &*word, 4U);
+    }
+    mNumberSurface = surface;
+    mNumberSample = sample;
+    oot3d::ui::UiTexturePixels native, hd;
+    if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
+        !SariaHudTextures::BuildNativeLayoutNumberAtlas(
+            native, SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style), style, hd))
+      return;
+    auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+    substitution->NativeFormat = 4U; // RGBA4
+    substitution->Width = SariaHudTextures::kNumberAtlasWidth;
+    substitution->Height = SariaHudTextures::kNumberAtlasHeight;
+    substitution->NativeBytes = std::move(bytes);
+    auto &r = substitution->Replacement;
+    r.Width = r.SourceWidth = hd.width;
+    r.Height = r.SourceHeight = hd.height;
+    r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+    substitution->Revision = ++mNumberRevision;
+    Oot3d::Renderer::PublishTextureSubstitution(std::move(substitution));
+  }
+  std::uint64_t HdNumberRevision() const noexcept { return mNumberRevision; }
+
   // The bubbles' guest meshes (a state load or a new session: forgotten).
   const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
   void Reset() {
@@ -1430,6 +1471,9 @@ private:
   SariaHudButtons::Runtime mButtons;
   SariaHudStyle::CarrotAnimation mCarrots;
   SariaHudStyle::LensPulse mLens;
+  std::uint32_t mNumberSurface = 0U;
+  std::array<std::uint32_t, 16> mNumberSample{};
+  std::uint64_t mNumberRevision = 0U;
 };
 
 } // namespace Oot3dNativeGame

@@ -4,6 +4,7 @@
 #include "oot3d_saria_number_glyphs_data.h"
 
 #include <algorithm>
+#include <cstring>
 #include <charconv>
 #include <cmath>
 #include <span>
@@ -497,6 +498,57 @@ void BuildMeterShape(const MeterShapeParameters &s, UiTexturePixels &out) {
       }
       out.rgba8[(std::size_t(oy) * w + ox) * 4U + 3U] = Byte(alpha);
     }
+}
+
+bool DecodeNumberAtlas(std::span<const std::uint8_t> encoded, UiTexturePixels &out) {
+  constexpr unsigned W = kNumberAtlasWidth, H = kNumberAtlasHeight;
+  if (encoded.size() < W * H * 2U) return false;
+  out = {};
+  out.width = W, out.height = H;
+  out.rgba8.assign(std::size_t(W) * H * 4U, 0U);
+  for (unsigned y = 0; y < H; ++y)
+    for (unsigned x = 0; x < W; ++x) {
+      unsigned morton = 0U;
+      for (unsigned bit = 0; bit < 3U; ++bit) morton |= ((x >> bit) & 1U) << (bit * 2U) | ((y >> bit) & 1U) << (bit * 2U + 1U);
+      const std::size_t at = 2U * ((y / 8U * (W / 8U) + x / 8U) * 64U + morton);
+      const unsigned v = encoded[at] | (unsigned(encoded[at + 1U]) << 8);
+      for (unsigned c = 0; c < 4U; ++c) out.rgba8[(std::size_t(y) * W + x) * 4U + c] = std::uint8_t(((v >> (12U - c * 4U)) & 15U) * 17U);
+    }
+  return true;
+}
+
+bool BuildNativeLayoutNumberAtlas(const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                                  UiTexturePixels &out) {
+  UiTexturePixels padded;
+  if (!BuildNumberAtlas(base, look, style, padded)) return false;
+  constexpr unsigned S = kNumberScale;
+  const unsigned k = base.width / kNumberAtlasWidth;
+  const unsigned W = kNumberAtlasWidth * S, H = kNumberAtlasHeight * S;
+  const auto source = base.Data();
+  out = {};
+  out.width = static_cast<std::uint16_t>(W);
+  out.height = static_cast<std::uint16_t>(H);
+  out.rgba8.resize(std::size_t(W) * H * 4U);
+  // The native art, enlarged.
+  for (unsigned y = 0; y < H; ++y)
+    for (unsigned x = 0; x < W; ++x)
+      std::memcpy(out.rgba8.data() + (std::size_t(y) * W + x) * 4U,
+                  source.data() + ((std::size_t(y * k / S)) * base.width + x * k / S) * 4U, 4U);
+  for (unsigned row = 0; row < kNumberRowY.size(); ++row)
+    for (unsigned cell = 0; cell < kNumberCells; ++cell) {
+      const unsigned width = (cell % 11U == 10U ? 8U : 12U) * S, height = kNumberRowHeight[row] * S;
+      const unsigned sx = (cell * kNumberCellWidth + kNumberPad) * S, sy = (NumberRowTop(row) + kNumberPad) * S;
+      bool ink = false;
+      for (unsigned y = 0; y < height && !ink; ++y)
+        for (unsigned x = 0; x < width && !ink; ++x)
+          ink = padded.rgba8[((std::size_t(sy + y)) * padded.width + sx + x) * 4U + 3U] != 0U;
+      if (!ink) continue;
+      const unsigned dx = (cell < 11U ? cell * 12U : 128U + (cell - 11U) * 12U) * S, dy = kNumberRowY[row] * S;
+      for (unsigned y = 0; y < height; ++y)
+        std::memcpy(out.rgba8.data() + (std::size_t(dy + y) * W + dx) * 4U,
+                    padded.rgba8.data() + (std::size_t(sy + y) * padded.width + sx) * 4U, std::size_t(width) * 4U);
+    }
+  return true;
 }
 
 void BuildOval(float softness, UiTexturePixels &out) {

@@ -9,6 +9,7 @@
 #include "fast/oot3d/pica_texture_predecode.h"
 #include "fast/oot3d/pica_uniform_layout.h"
 #include "gfx_opengl_pica_residency.h"
+#include "oot3d/renderer/texture_substitution.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@ constexpr const char* kConfigDirectory = "sdmc:/switch/oot3dre/config";
 constexpr uint64_t kReplacementBytesPerFrame = 16ULL << 20;
 // The replacement lives under the native key with this mixed into the content hash.
 constexpr uint64_t kReplacementKeySalt = 0x5245504C41434531ULL; // "REPLACE1"
+constexpr uint64_t kSubstitutionKeySalt = 0x5355425354495431ULL; // "SUBSTIT1"
 
 // Bytes of the base level in the native PICA encoding (the pack hashes only these).
 size_t PicaBaseLevelBytes(uint8_t format, uint32_t width, uint32_t height) {
@@ -781,6 +783,19 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     const PicaTextureKey key = MakePicaTextureKey(view, contentHash ^ glyphSalt);
     PicaTextureKey replacementKey = key;
     replacementKey.ContentHash ^= kReplacementKeySalt;
+    // A published substitution (texture_substitution.h: SariaUI's HD numbers)
+    // replaces the native texture whatever the texture pack does.
+    if (const auto substitution = ::Oot3d::Renderer::FindTextureSubstitution(view.NativeFormat, view.Width,
+                                                                            view.Height, view.NativeBytes)) {
+        PicaTextureKey substitutedKey = key;
+        substitutedKey.ContentHash ^= kSubstitutionKeySalt ^ substitution->Revision;
+        if (const auto found = mTextures.find(substitutedKey); found != mTextures.end()) {
+            found->second.LastUsedFrame = mFrame;
+            return dkMakeTextureHandle(found->second.ImageSlot, found->second.SamplerSlot);
+        }
+        if (const DkResHandle handle = UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U))
+            return handle;
+    }
     if (mTexturePack) {
         if (const auto found = mTextures.find(replacementKey); found != mTextures.end()) {
             if (found->second.PackEpoch == mPackEpoch) {
