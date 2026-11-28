@@ -594,6 +594,60 @@ void TestStyle() {
           "bubbles: nine quads (none for a native B), four letters, the fade in their alpha");
 }
 
+// Rumble (oot3d_saria_rumble.h): cues computed at each event's block start.
+void TestRumble() {
+  using namespace SariaRumble;
+  FakeMemory m;
+  for (const auto &site : kSites) m.Words[site.Pc] = site.Word, m.Words[site.Pc + 4U] = site.Following;
+  m.Words[0x0036F5D0U] = 0x0054AC24U;
+  m.Words[kBombLiteral] = kBombExplodeAction;
+  m.Words[kFishHookLiteral] = 0x42F00000U;
+  constexpr std::uint32_t link = 0x08100000U;
+  m.Words[link] = 0x00020000U; // category byte (+2) = 2: the player
+  Runtime rumble;
+  oot3d::recomp::a32::GuestState s{};
+  s.r[4] = link;
+  SariaRumbleEnabled().store(false);
+  (void)rumble.Execute(kSites[Bonk].Pc, s, m, true);
+  Require(rumble.Requests() == 0U, "rumble off: no request");
+  SariaRumbleEnabled().store(true);
+  Require(rumble.CodeMatches(m), "rumble: its EUR words");
+  (void)rumble.Execute(kSites[Bonk].Pc, s, m, true);
+  Require(rumble.Requests() == 1U && rumble.Sample() == 255, "bonk: full strength at once");
+  s.r[6] = 150U;
+  (void)rumble.Execute(kSites[Land].Pc, s, m, true);
+  Require(rumble.Requests() == 1U, "a short fall: no landing cue");
+  // The bomb's block stores r7 to +0x1C before the site.
+  constexpr std::uint32_t bomb = 0x08200000U;
+  m.Words[bomb] = 0x00030010U;
+  m.PutFloat(bomb + 0x98U, 500.0F);
+  s.r[4] = bomb, s.r[7] = 1U;
+  Require(EventCue(m, s, BombExplode) && EventCue(m, s, BombExplode)->Value.Amplitude == 255 - 500 * 255 / 1000,
+          "bomb: strength by distance");
+  s.r[7] = 2U;
+  Require(!EventCue(m, s, BombExplode), "bomb: not the exploding action");
+  // The fish hook's s0 from the block start's s20/s28 and the fish length.
+  constexpr std::uint32_t play = 0x08300000U, fish = 0x08400000U;
+  m.Words[kPlayPointer] = play;
+  m.Words[play + 0x104U] = 73U;
+  m.Words[fish] = 0xFEU;
+  m.PutFloat(fish + 0x204U, 50.0F);
+  m.Words[fish + 0x1A8U] = 1U;
+  m.Words[kFishingGlobals + 0x14U] = 0U;
+  s.r[4] = fish;
+  s.vfp[20] = std::bit_cast<std::uint32_t>(1.5F);
+  s.vfp[28] = std::bit_cast<std::uint32_t>(0.5F);
+  const auto hooked = EventCue(m, s, FishHook);
+  Require(hooked && hooked->Override && hooked->Value.Amplitude == 195 && hooked->Value.Hold == 120,
+          "fish hooked: 120 + 50 x 1.5");
+  // The Shard's sound and icon: skipped (compiled only).
+  Require(rumble.Execute(kSites[ShardSound].Pc, s, m, true) == kShardSoundSkipPc &&
+              !rumble.Execute(kSites[ShardSound].Pc, s, m, false),
+          "shard sound skipped while rumble is on");
+  SariaRumbleEnabled().store(false);
+  Require(rumble.Sample() == 0, "off: silent");
+}
+
 } // namespace
 
 int main() {
@@ -608,6 +662,7 @@ int main() {
   TestCodeDiffers();
   TestFade();
   TestStyle();
+  TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;
 }

@@ -181,6 +181,8 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
                            Oot3dNativeGame::kSariaTitleHookPcs.end());
     blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
                            Oot3dNativeGame::kSariaHudHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
+                           Oot3dNativeGame::SariaRumble::kHookPcs.end());
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),

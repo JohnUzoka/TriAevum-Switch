@@ -46,6 +46,7 @@
 #include "oot3d_saria_hud_buttons.h"
 #include "oot3d_saria_hud_layout.h"
 #include "oot3d_saria_hud_style.h"
+#include "oot3d_saria_rumble.h"
 #include "oot3d_ui/ui_contract_types.h"
 #include "oot3d_ui/ui_primitives.h"
 #include "oot3d/renderer/texture_substitution.h"
@@ -1029,6 +1030,10 @@ private:
                                                                : mMap.Opacity * mLayout.Hud.MinimapOpacity * overall;
       const float mapAlpha = Is(m, kMinimap + 8U, model) ? 1.0F : DungeonMarkerOpacity(m);
       if (opacity != 1.0F || mapAlpha != 1.0F) alpha = std::min(native, mapAlpha) * opacity;
+    } else if (SariaRumbleEnabled().load(std::memory_order_relaxed) &&
+               AuxiliaryModel(m, model) == SariaHud::ShardAgony) {
+      // hud_hooks.h: the Shard of Agony's icon stays off while it rumbles.
+      alpha = 0.0F;
     } else if (overall != 1.0F && ExtraHudModel(m, model)) {
       alpha = native * overall;
     }

@@ -4,6 +4,7 @@
   "pcs": [
     "0x00111CB0",
     "0x0012966C",
+    "0x00132FA0",
     "0x001344F0",
     "0x00144EE8",
     "0x00150CFC",
@@ -16,10 +17,18 @@
     "0x001B6074",
     "0x001B60E8",
     "0x001C2538",
+    "0x001D58F4",
     "0x001DA4F4",
     "0x001DA9F8",
     "0x001E0474",
     "0x001E1B54",
+    "0x001FB8DC",
+    "0x001FBB50",
+    "0x001FBCC4",
+    "0x001FBDD8",
+    "0x001FBF64",
+    "0x001FC740",
+    "0x001FC838",
     "0x002029C4",
     "0x002033E4",
     "0x00213DFC",
@@ -59,6 +68,8 @@
     "0x00251DDC",
     "0x00252038",
     "0x0025205C",
+    "0x00252574",
+    "0x00252584",
     "0x0025344C",
     "0x00253460",
     "0x00253A74",
@@ -67,6 +78,10 @@
     "0x00275F28",
     "0x00297508",
     "0x00297E04",
+    "0x002B9930",
+    "0x002BA158",
+    "0x002BC550",
+    "0x002BC5DC",
     "0x002BE8B0",
     "0x002C05A4",
     "0x002C3950",
@@ -184,6 +199,7 @@
     "0x0032EEB4",
     "0x0032F75C",
     "0x0033187C",
+    "0x0033632C",
     "0x0033C1B8",
     "0x0033C20C",
     "0x0033C25C",
@@ -209,11 +225,15 @@
     "0x0035BF50",
     "0x0035BFB4",
     "0x0035D190",
+    "0x0035D4C0",
+    "0x0036F59C",
     "0x00372170",
     "0x00377A04",
     "0x00381278",
     "0x003AEF48",
     "0x003B30AC",
+    "0x003B6400",
+    "0x003B678C",
     "0x003BC5DC",
     "0x003C49CC",
     "0x003CC298",
@@ -385,7 +405,9 @@
     "0x004848F0",
     "0x00484944",
     "0x004849B0",
+    "0x00488B2C",
     "0x00490D60",
+    "0x00492CB8",
     "0x004BA8CC",
     "0x004BC080",
     "0x004BF6D8",
@@ -397,6 +419,9 @@
     ],
     "0x0012966C": [
       "roll_dash"
+    ],
+    "0x00132FA0": [
+      "saria_rumble"
     ],
     "0x001344F0": [
       "typed_gameplay_exits"
@@ -434,6 +459,9 @@
     "0x001C2538": [
       "master_quest_mirror"
     ],
+    "0x001D58F4": [
+      "saria_rumble"
+    ],
     "0x001DA4F4": [
       "extended_diagnostics"
     ],
@@ -446,6 +474,27 @@
     "0x001E1B54": [
       "base",
       "roll_dash"
+    ],
+    "0x001FB8DC": [
+      "saria_rumble"
+    ],
+    "0x001FBB50": [
+      "saria_rumble"
+    ],
+    "0x001FBCC4": [
+      "saria_rumble"
+    ],
+    "0x001FBDD8": [
+      "saria_rumble"
+    ],
+    "0x001FBF64": [
+      "saria_rumble"
+    ],
+    "0x001FC740": [
+      "saria_rumble"
+    ],
+    "0x001FC838": [
+      "saria_rumble"
     ],
     "0x002029C4": [
       "typed_gameplay_exits"
@@ -564,6 +613,12 @@
     "0x0025205C": [
       "typed_gameplay_exits"
     ],
+    "0x00252574": [
+      "saria_rumble"
+    ],
+    "0x00252584": [
+      "saria_rumble"
+    ],
     "0x0025344C": [
       "typed_gameplay_exits"
     ],
@@ -587,6 +642,18 @@
     ],
     "0x00297E04": [
       "gameplay_options"
+    ],
+    "0x002B9930": [
+      "saria_rumble"
+    ],
+    "0x002BA158": [
+      "saria_rumble"
+    ],
+    "0x002BC550": [
+      "saria_rumble"
+    ],
+    "0x002BC5DC": [
+      "saria_rumble"
     ],
     "0x002BE8B0": [
       "roll_dash"
@@ -945,6 +1012,9 @@
     "0x0033187C": [
       "ui_lifecycle"
     ],
+    "0x0033632C": [
+      "saria_rumble"
+    ],
     "0x0033C1B8": [
       "ui_lifecycle"
     ],
@@ -1021,6 +1091,12 @@
     "0x0035D190": [
       "ui_lifecycle"
     ],
+    "0x0035D4C0": [
+      "saria_rumble"
+    ],
+    "0x0036F59C": [
+      "saria_rumble"
+    ],
     "0x00372170": [
       "pica_composition"
     ],
@@ -1035,6 +1111,12 @@
     ],
     "0x003B30AC": [
       "actor_visibility"
+    ],
+    "0x003B6400": [
+      "saria_rumble"
+    ],
+    "0x003B678C": [
+      "saria_rumble"
     ],
     "0x003BC5DC": [
       "actor_visibility"
@@ -1567,8 +1649,14 @@
     "0x004849B0": [
       "top_screen_control_flow_contracts"
     ],
+    "0x00488B2C": [
+      "saria_rumble"
+    ],
     "0x00490D60": [
       "extended_diagnostics"
+    ],
+    "0x00492CB8": [
+      "saria_rumble"
     ],
     "0x004BA8CC": [
       "gameplay_options"

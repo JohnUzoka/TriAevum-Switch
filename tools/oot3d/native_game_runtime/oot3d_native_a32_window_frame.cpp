@@ -1350,6 +1350,18 @@ bool NativeA32WindowSession::RunFrame() {
     inputConsumerDiagnostics.Observe(process.Memory(), frameCount);
   }
 
+  // SariaUI's rumble (oot3d_saria_rumble.h): this frame's amplitude to the
+  // motors, and its first events in the game log.
+  if (sariaInterface) {
+    const auto line = sariaRumbleOutput.Present(sariaRumble.Sample());
+    if (!line.empty()) Oot3dNativeGame::WriteGameLog(line);
+    if (const auto last = sariaRumble.TakeLast(); last && sariaRumble.Requests() <= 64U)
+      Oot3dNativeGame::WriteGameLog(std::string("rumble: ") + Oot3dNativeGame::SariaRumble::EventName(last->Kind) +
+                                    " amplitude " + std::to_string(last->Value.Amplitude) + " hold " +
+                                    std::to_string(last->Value.Hold) + " decay " +
+                                    std::to_string(last->Value.Decay) + (last->Override ? " (override)" : ""));
+  }
+
   // config/second_core: the UI submission and the presentation hand-off
   // read guest memory only (through paths that take the kernel lock) and
   // talk to the render thread: released as the frame start. With

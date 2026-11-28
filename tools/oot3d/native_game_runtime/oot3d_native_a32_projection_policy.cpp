@@ -695,6 +695,17 @@ void ApplyNativeWidescreenProjectionPolicy(
 #endif
     }
   }
+  // Its rumble (oot3d_saria_rumble.h): the cue of each event's block; the
+  // Shard of Agony's sound and icon skipped while rumble is on.
+  if (runtime.SariaRumble != nullptr && Oot3dNativeGame::SariaRumble::IsHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaRumble->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   if (runtime.CollectExtendedDiagnostics &&
       (pc == kGameStateUpdate || pc == kFileChooseInit ||
        pc == kPlayTransitionUpdate || pc == kFileSelectActivate)) {

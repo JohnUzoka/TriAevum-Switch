@@ -243,8 +243,12 @@ void NativeA32WindowSession::Setup() {
     if (sariaInterface)
       sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(
           Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory)));
+    // Its rumble (oot3d_saria_rumble.h): L3+R3 > HUD > Interface > Rumble.
+    Oot3dNativeGame::SariaRumbleEnabled().store(sariaInterface &&
+                                                Oot3dNativeGame::ReadSariaRumble(configDirectory));
     Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
-                                  " (L3+R3 > HUD > Interface, config/interface_saria)");
+                                  " (L3+R3 > HUD > Interface, config/interface_saria)" +
+                                  (Oot3dNativeGame::SariaRumbleEnabled().load() ? ", rumble on" : ""));
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -497,6 +501,7 @@ void NativeA32WindowSession::Setup() {
   if (sariaInterface) {
     widescreenProjection.SariaTitle = &sariaTitle;
     widescreenProjection.SariaHud = &sariaHud;
+    widescreenProjection.SariaRumble = &sariaRumble;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -794,6 +799,8 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaTitleHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
                       Oot3dNativeGame::kSariaHudHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
+                      Oot3dNativeGame::SariaRumble::kHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {

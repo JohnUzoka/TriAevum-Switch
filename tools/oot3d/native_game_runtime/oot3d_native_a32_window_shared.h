@@ -78,6 +78,7 @@
 #include "oot3d_lan_panel.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
+#include "oot3d_saria_rumble.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
@@ -423,6 +424,8 @@ struct NativeWidescreenProjectionState {
   // its HUD's model-view and loading-icon hooks (oot3d_saria_hud.h).
   Oot3dNativeGame::SariaTitleRuntime *SariaTitle = nullptr;
   Oot3dNativeGame::SariaHudRuntime *SariaHud = nullptr;
+  // Its rumble (oot3d_saria_rumble.h).
+  Oot3dNativeGame::SariaRumble::Runtime *SariaRumble = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).

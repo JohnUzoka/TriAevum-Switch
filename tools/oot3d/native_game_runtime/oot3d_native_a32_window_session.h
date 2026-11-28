@@ -537,6 +537,8 @@ private:
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
+  Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
   std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
   std::optional<oot3d::ui::Fast3dUiRenderBackend> uiRenderBackendStorage;
   std::optional<oot3d::ui::N64UiFast3dRenderer> n64UiRendererStorage;
