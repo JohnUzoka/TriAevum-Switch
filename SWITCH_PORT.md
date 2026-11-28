@@ -1576,6 +1576,45 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **Console (11/28, sys-autopilot):** PRESS START shows under the logo and pulses with the
   copyright; Start reaches file select as before.
 
+### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
+- **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
+  shared progress and seeing the other players as Link.
+- **Session** (`oot3d_lan_session.h`, `oot3d_lan_socket.h`): UDP, up to 4 players, star through
+  the host. Hosts beacon on UDP 47130 every second (searchers list them, 4 s expiry); the game
+  port is 47131. Join by a found game or an address (four sliders; no on-screen keyboard). Reliable
+  ordered channel (acks, resends, fragments up to 256 KiB) for progress; latest-wins channel for
+  poses. Version check and refusals (full, other version). Unreliable payloads do not postpone
+  the 1 s keepalive, so a network that drops large datagrams keeps the link (found with WSL's
+  1280-byte MTU). The socket driver is refcounted with the updater's `NetworkSession`.
+- **Shared progress** (`oot3d_lan_progress.h`): a per-frame diff of the SaveContext (0x00587958,
+  0x14DC bytes) with the current scene's live flags (PlayState +0x2228..) in place of its save
+  copy. Grow-only bits (equipment, quest items 0-23, dungeon items, gold skulltula flags with a
+  token each, world map, rooms/floors) and toggling bits (chest, switch, clear, collectible per
+  scene; eventChkInf, itemGetInf, infTable, with the randomizer's ignore list); item slots 0-17
+  (gained, or Fairy Ocarina -> Ocarina of Time, Hookshot -> Longshot) through `Item_Give`
+  (0x00376A78), which also fills the item menu; upgrades by the higher level. Never shared:
+  health, magic, rupees, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
+  trade items. Scene flags apply in any gameplay frame (save and live copies); the rest only with
+  the pause closed and `Gameplay_InCsMode` 0. A join (or a file load, or a savestate) sends a
+  snapshot; each receiver merges the union.
+- **Ghosts** (`oot3d_link_ghost.h`): an EnSda actor (0x013A, empty functions; its init data made
+  NPC, 0x73C bytes) driven from existing hooks: spawn and `SkelAnime_InitLink` from Player_Update
+  (0x001E1B54), `SkelAnime_DrawOpa` at the actor draw return (0x002D6314), `SkelAnime_Free2` at
+  Actor_Destroy (0x002D644C); no new gates. Same scene and age only, 3 at most, none in the title
+  demo or cutscenes. Pose wire v2 is 988 bytes (joint rotations as s16 under a per-joint scale).
+  L3+R3 > Game > Gameplay > "Echo ghost (test)" (`config/echo_ghost`) replays your own Link 60
+  frames late beside you.
+- **Test peer:** `oot3d_lan_peer_tool <host>` joins without the game, mirrors the host's poses
+  (`--mirror DX`) and sends progress events (`--give SLOT:ITEM@T`, `--set OFFSET:BIT@T`).
+- **Console (11/28, sys-autopilot):** echo ghost follows Link in his house; hosting shows the
+  console's address; the peer joined, got the 5,344-byte snapshot, and its Megaton Hammer
+  (`--give 15:11`) appeared in the Switch's item menu. First build: the ghost passed the address
+  of its model context to `SkelAnime_InitLink` and crashed in the title demo; fixed with the
+  gameplay gate and pre-draw checks.
+- **Tests:** `oot3d_lan_session_tests`, `oot3d_lan_progress_tests`, `oot3d_link_ghost_tests`.
+- **Not yet:** play with SariaUI in Azahar (it only shares randomizer files); Ryujinx cannot run
+  the deko3d build (MME upload) and is too slow with GL to be a test peer.
+
 ## How to build (Linux)
 
 1. devkitPro (`switch-dev switch-sdl2 switch-mesa switch-glad switch-zlib`), `cmake`, Python 3 with `capstone`.

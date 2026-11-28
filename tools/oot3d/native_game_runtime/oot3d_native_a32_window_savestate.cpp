@@ -313,6 +313,8 @@ NativeA32WindowSession::SaveState(const std::filesystem::path &path, bool withSe
     return SaveStateOutcome::Deferred;
   // Roll dash: a native call's caller is host-held until it returns.
   if (rollDashStorage->Pending()) return SaveStateOutcome::Deferred;
+  // Link ghosts: the same for a spawn, skeleton, draw or free call.
+  if (linkGhostStorage->Pending()) return SaveStateOutcome::Deferred;
   // Simple shadow: the foot shadows run at alpha 0 until they return.
   if (simpleShadow.Pending()) return SaveStateOutcome::Deferred;
   const auto started = std::chrono::steady_clock::now();
@@ -527,6 +529,11 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   wideItemsStorage->Reset();
   // Simple shadow: the loaded memory holds the actor's own shadow alpha.
   simpleShadow.Reset();
+  // Link ghosts: host state goes; the next Player_Update adopts or kills the
+  // loaded ghost actors (UpdateRollDash below takes its log line).
+  linkGhostStorage->Reset();
+  // LAN multiplayer: the loaded save is the new progress baseline.
+  if (lanMultiplayer) lanMultiplayer->OnSavestateLoaded();
   // Roll dash: host state goes; the loaded memory may lack (or hold other
   // bytes in) its regions, mapped or refreshed again before guest code runs.
   rollDashStorage->Reset();

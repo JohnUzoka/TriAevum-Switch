@@ -338,6 +338,9 @@ private:
   // frame and after a state load: the option of the frame, its guest
   // regions, and the game log lines of the Gameplay settings on a change.
   void UpdateRollDash();
+  // Link ghosts (oot3d_link_ghost.h), with UpdateRollDash: the echo option
+  // of the frame and the "link_ghost:" game log line on a change.
+  void UpdateLinkGhost();
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -520,6 +523,10 @@ private:
   std::optional<Oot3dNativeGame::TopScreenItemDescriptionRuntime> itemDescriptionStorage;
   std::optional<Oot3dNativeGame::TopScreenWideItemsRuntime> wideItemsStorage;
   std::optional<Oot3dNativeGame::RollDashRuntime> rollDashStorage;
+  std::optional<Oot3dNativeGame::LinkGhostRuntime> linkGhostStorage;
+  // LAN multiplayer (L3+R3 > Game > Multiplayer, oot3d_lan_multiplayer.h):
+  // shared with its panel; ticked once per guest refresh.
+  std::shared_ptr<Oot3dNativeGame::LanMultiplayer> lanMultiplayer;
   Oot3dNativeGame::GameplayOptionsLog gameplayOptionsLog;
   // Simple shadow (oot3d_simple_shadow.h): its hook, and the shadow of each
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).

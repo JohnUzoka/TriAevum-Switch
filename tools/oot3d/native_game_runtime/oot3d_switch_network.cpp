@@ -1,6 +1,7 @@
 #include "oot3d_switch_network.h"
 
 #include "oot3d_build_version.h"
+#include "oot3d_lan_socket.h"
 
 #include <curl/curl.h>
 #include <switch.h>
@@ -36,14 +37,16 @@ int ProgressCallback(void *user, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 
 } // namespace
 
+// The socket driver is shared with LAN multiplayer (oot3d_lan_socket.h):
+// whichever starts it first, it stays up until both are done.
 NetworkSession::NetworkSession() {
-  mSockets = R_SUCCEEDED(socketInitializeDefault());
+  mSockets = Lan::AcquireSocketDriver();
   mCurl = mSockets && curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 }
 
 NetworkSession::~NetworkSession() {
   if (mCurl) curl_global_cleanup();
-  if (mSockets) socketExit();
+  if (mSockets) Lan::ReleaseSocketDriver();
 }
 
 GetResult HttpGet(const std::string &url, const std::vector<std::string> &headers, Transfer &transfer,

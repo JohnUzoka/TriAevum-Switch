@@ -73,6 +73,9 @@
 #include "oot3d_top_screen_item_description_runtime.h"
 #include "oot3d_top_screen_wide_items_runtime.h"
 #include "oot3d_roll_dash_runtime.h"
+#include "oot3d_link_ghost.h"
+#include "oot3d_lan_multiplayer.h"
+#include "oot3d_lan_panel.h"
 #include "oot3d_saria_interface.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
@@ -409,6 +412,10 @@ struct NativeWidescreenProjectionState {
   // Roll dash (oot3d_roll_dash_runtime.h): run at its hook PCs, which leave
   // the compiled graph only while it is on (RollDashRuntime::ShouldObserve).
   Oot3dNativeGame::RollDashRuntime *RollDash = nullptr;
+  // Link ghosts (oot3d_link_ghost.h): Player_Update, Actor_Draw's callback
+  // return and Actor_Destroy, run before the other observers (a call's
+  // return is the block entry they see); inert with no ghost or pose.
+  Oot3dNativeGame::LinkGhostRuntime *LinkGhost = nullptr;
   // Simple shadow (oot3d_simple_shadow.h): Player_DrawFeetShadow's entry.
   Oot3dNativeGame::SimpleShadowRuntime *SimpleShadow = nullptr;
   // SariaUI interface (oot3d_saria_interface.h): its title prompt hooks.

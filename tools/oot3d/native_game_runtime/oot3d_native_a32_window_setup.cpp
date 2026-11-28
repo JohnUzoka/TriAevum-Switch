@@ -1084,12 +1084,14 @@ void NativeA32WindowSession::Setup() {
       Oot3dNativeGame::CreateSavestatePanel(savestateLibrary));
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameLanguagePanel(languageSettings));
 #if defined(__SWITCH__)
-  applicationSettingsTabs.push_back(
-      Oot3dNativeGame::CreateGameplaySettingsPanel("sdmc:/switch/oot3dre/config"));
+  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
 #else
-  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameplaySettingsPanel(
-      std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config"));
+  const std::filesystem::path gameConfig =
+      std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
 #endif
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameplaySettingsPanel(gameConfig));
+  lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
 #if defined(__SWITCH__)
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/oot3dre/config"));
@@ -1384,6 +1386,10 @@ void NativeA32WindowSession::Setup() {
   auto &rollDash = rollDashStorage.emplace(
       process.Memory(), rollDashConfig / Oot3dNativeGame::kRollDashAnimationsName);
   widescreenProjection.RollDash = &rollDash;
+  // Link ghosts (oot3d_link_ghost.h): hooks already in the list (base,
+  // pica_composition); inert with the echo off and no remote poses.
+  widescreenProjection.LinkGhost = &linkGhostStorage.emplace(process.Memory());
+  lanMultiplayer->AttachGhosts(&*linkGhostStorage);
   widescreenProjection.SimpleShadow = &simpleShadow;
   auto &uiRenderBackend = uiRenderBackendStorage.emplace(api);
   auto &n64UiRenderer = n64UiRendererStorage.emplace(uiRenderBackend,
@@ -2207,6 +2213,7 @@ void NativeA32WindowSession::UpdateScenePresentation() {
 }
 
 void NativeA32WindowSession::UpdateRollDash() {
+  UpdateLinkGhost();
   if (!rollDashStorage.has_value()) return;
   auto &rollDash = *rollDashStorage;
   rollDash.Prepare(Oot3dNativeGame::RollDashEnabled().load(std::memory_order_relaxed));
@@ -2215,6 +2222,16 @@ void NativeA32WindowSession::UpdateRollDash() {
           Oot3dNativeGame::LandingRollEnabled().load(std::memory_order_relaxed)))
     Oot3dNativeGame::WriteGameLog(std::move(*line));
   if (auto line = gameplayOptionsLog.Take())
+    Oot3dNativeGame::WriteGameLog(std::move(*line));
+}
+
+void NativeA32WindowSession::UpdateLinkGhost() {
+  if (!linkGhostStorage.has_value()) return;
+  auto &ghosts = *linkGhostStorage;
+  ghosts.SetEchoEnabled(Oot3dNativeGame::EchoGhostEnabled().load(std::memory_order_relaxed));
+  // Game log: the ghost counts and the arenas at start and on each spawn,
+  // init, free or kill.
+  if (auto line = ghosts.TakeLogLine())
     Oot3dNativeGame::WriteGameLog(std::move(*line));
 }
 

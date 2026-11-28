@@ -3272,6 +3272,9 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
     }
   }
   nativeCandidateDispatch.TopScreenStartRouting.OpenRequested = false;
+  // LAN multiplayer: this frame's session traffic, shared progress and ghost
+  // poses, between guest refreshes (oot3d_lan_multiplayer.h).
+  if (lanMultiplayer) lanMultiplayer->Tick(process);
   if (scenarioBootstrap.has_value() && !scenarioBootstrap->Finished()) {
     std::string scenarioError;
     if (!scenarioBootstrap->Advance(

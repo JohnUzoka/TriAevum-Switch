@@ -12,6 +12,30 @@ void ApplyNativeWidescreenProjectionPolicy(
     uint32_t pc, oot3d::recomp::a32::GuestState &state,
     oot3d::recomp::a32::MemoryBus &memory, void *user) {
   auto &runtime = *static_cast<NativeWidescreenProjectionState *>(user);
+  // Link ghosts (oot3d_link_ghost.h), before every other observer: a native
+  // call issued here leaves the graph at once and returns to this pc, where
+  // the caller's registers come back and the policy goes on as for a plain
+  // entry, so the observers below see each of these entries once, with the
+  // title's registers (the composition tracker's actor identity is still the
+  // ghost's at Actor_Draw's callback return, so its draw is attributed to
+  // it). Player_Update's return from Roll dash's query (DashQueryPending) is
+  // not a new update.
+  if (runtime.LinkGhost != nullptr && runtime.LinkGhost->ShouldObserve(pc) &&
+      (pc != Oot3dNativeGame::kLinkGhostPlayerUpdate || runtime.RollDash == nullptr ||
+       !runtime.RollDash->DashQueryPending())) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+    const bool compiled = Oot3dNativeGame::Oot3dWholeAotPluginExecutionActive();
+#else
+    const bool compiled = Oot3dNativeGame::Oot3dWholeAotExecutionActive();
+#endif
+    if (const auto exitPc = runtime.LinkGhost->Execute(pc, state, compiled)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   // First, so the timed intervals carry as little of this policy as possible.
   if (runtime.ActorProfile != nullptr) [[unlikely]] {
     const uint64_t begin = Oot3dNativeGame::NativeProfileTicks();

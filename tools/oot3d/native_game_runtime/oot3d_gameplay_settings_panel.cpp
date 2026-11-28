@@ -2,6 +2,7 @@
 #include "oot3d_damage_multiplier.h"
 #include "oot3d_landing_roll.h"
 #include "oot3d_master_quest_mirror.h"
+#include "oot3d_link_ghost.h"
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
@@ -19,6 +20,7 @@ public:
     QuickPutAwayEnabled().store(ReadQuickPutAwayEnabled(mConfig), std::memory_order_relaxed);
     DamageMultiplier().store(ReadDamageMultiplier(mConfig), std::memory_order_relaxed);
     MasterQuestUnmirrored().store(ReadMasterQuestUnmirrored(mConfig), std::memory_order_relaxed);
+    EchoGhostEnabled().store(ReadEchoGhostEnabled(mConfig), std::memory_order_relaxed);
     ApplyMasterQuestUnmirrored();
   }
   const char *Label() const noexcept override { return "Gameplay"; }
@@ -103,6 +105,16 @@ public:
                        "or the pause menu closes.");
     if (mUnmirroredError)
       ImGui::TextWrapped("Could not write config/%s.", kMasterQuestUnmirroredConfigName);
+    ImGui::Separator();
+    bool echo = EchoGhostEnabled().load(std::memory_order_relaxed);
+    if (ImGui::Checkbox("Echo ghost (test)", &echo)) {
+      EchoGhostEnabled().store(echo, std::memory_order_relaxed);
+      mEchoError = !SaveEchoGhostEnabled(mConfig, echo);
+    }
+    ImGui::TextWrapped("A second Link replays yours 60 game frames late, to his side: the LAN "
+                       "multiplayer ghost without a network. Same age and area only.");
+    if (mEchoError)
+      ImGui::TextWrapped("Could not write config/%s.", kEchoGhostConfigName);
 #if defined(__SWITCH__)
     // RomFS mods (oot3d_romfs_mods.h): read once at start-up, so the change
     // applies at the next start.
@@ -128,6 +140,7 @@ private:
   bool mPutAwayError = false;
   bool mDamageError = false;
   bool mUnmirroredError = false;
+  bool mEchoError = false;
 #if defined(__SWITCH__)
   bool mRomFsMods = ReadRomFsModsEnabled(mConfig);
   bool mRomFsModsError = false;
