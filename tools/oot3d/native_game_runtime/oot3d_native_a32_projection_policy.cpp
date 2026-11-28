@@ -627,6 +627,10 @@ void ApplyNativeWidescreenProjectionPolicy(
 #endif
     }
   }
+  // SariaUI interface (oot3d_saria_title.h): the title prompt on the upper
+  // screen; register and memory edits only, the block then runs natively.
+  if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
+    runtime.SariaTitle->Execute(pc, state, memory);
   if (runtime.CollectExtendedDiagnostics &&
       (pc == kGameStateUpdate || pc == kFileChooseInit ||
        pc == kPlayTransitionUpdate || pc == kFileSelectActivate)) {

@@ -119,6 +119,7 @@
     "0x002E4028",
     "0x002E4058",
     "0x002E6CD4",
+    "0x002E7AAC",
     "0x002E7AE0",
     "0x002E9B4C",
     "0x002EAFBC",
@@ -299,6 +300,9 @@
     "0x00438740",
     "0x0043920C",
     "0x004392C8",
+    "0x0043FE18",
+    "0x0044016C",
+    "0x00440194",
     "0x004419C0",
     "0x00441E38",
     "0x004426B4",
@@ -736,6 +740,9 @@
     ],
     "0x002E6CD4": [
       "top_screen"
+    ],
+    "0x002E7AAC": [
+      "saria_title"
     ],
     "0x002E7AE0": [
       "extended_diagnostics"
@@ -1290,6 +1297,15 @@
     ],
     "0x004392C8": [
       "ui_lifecycle"
+    ],
+    "0x0043FE18": [
+      "saria_title"
+    ],
+    "0x0044016C": [
+      "saria_title"
+    ],
+    "0x00440194": [
+      "saria_title"
     ],
     "0x004419C0": [
       "master_quest_mirror"

@@ -234,6 +234,12 @@ void NativeA32WindowSession::Setup() {
     // without one (A/B, SWITCH_PORT.md "Per-pixel blink in test.10").
     picaFrontend.SetPassSpanFallback(
         !std::filesystem::exists(configDirectory / "no_pass_span_fallback", ignored));
+    // L3+R3 > HUD > Interface (oot3d_saria_interface.h): SariaUI over the
+    // TopScreen profile, fixed for this start.
+    sariaInterface = launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
+                     Oot3dNativeGame::ReadSariaInterface(configDirectory);
+    Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
+                                  " (L3+R3 > HUD > Interface, config/interface_saria)");
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -482,6 +488,8 @@ void NativeA32WindowSession::Setup() {
       launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen;
   blockEntryHookOptions.ExtendedDiagnostics = launch.ExtendedDiagnostics;
   blockEntryHookOptions.HdFonts = hdFontsLoaded;
+  blockEntryHookOptions.SariaInterface = sariaInterface;
+  if (sariaInterface) widescreenProjection.SariaTitle = &sariaTitle;
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
   // exist only while it is on (oot3d_native_actor_profile.h).
@@ -771,7 +779,11 @@ void NativeA32WindowSession::Setup() {
     std::vector<uint32_t> sortedEntries(entries.begin(), entries.end());
     std::sort(sortedEntries.begin(), sortedEntries.end());
     std::string missing;
-    for (const uint32_t pc : Oot3dNativeGame::Oot3dGameplayOptionBlockPcs()) {
+    std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs();
+    if (sariaInterface)
+      required.insert(required.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
+                      Oot3dNativeGame::kSariaTitleHookPcs.end());
+    for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
         char text[16];
         std::snprintf(text, sizeof(text), " 0x%08X", pc);
@@ -780,7 +792,7 @@ void NativeA32WindowSession::Setup() {
     }
     if (!missing.empty())
       throw std::runtime_error(
-          "the title module does not start a block at the gameplay option sites" + missing +
+          "the title module does not start a block at the gameplay option or SariaUI sites" + missing +
           "; rebuild it with whole_aot_observed_sites.json");
 #endif
   }
@@ -1058,9 +1070,15 @@ void NativeA32WindowSession::Setup() {
               : nullptr));
   if (launch.UiProfile ==
       Oot3dNativeGame::Oot3dUiProfile::TopScreen) {
+#if defined(__SWITCH__)
+    const std::filesystem::path interfaceConfig = "sdmc:/switch/oot3dre/config";
+#else
+    const std::filesystem::path interfaceConfig =
+        std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
+#endif
     applicationSettingsTabs.push_back(
         Oot3dNativeGame::CreateTopScreenSettingsPanel(
-            topScreenConfigRuntime));
+            topScreenConfigRuntime, interfaceConfig, sariaInterface));
   }
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateSavestatePanel(savestateLibrary));

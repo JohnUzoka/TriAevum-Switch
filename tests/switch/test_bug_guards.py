@@ -2622,12 +2622,14 @@ GUARDS = [
           r'Oot3d::GrassDrawPoint::Overlay\) \{\s+DrawPlayerShadow\(\*target\);.*?'
           r'DrawPlayerShadow\(\*source\);.*?DrawPlayerShadow\(\*source\);',
           ""),
-    Guard("Gameplay options: a product title module without a block at their PCs would never run them",
+    Guard("Gameplay options and SariaUI: a product title module without a block at their PCs would never run them",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
           r'#if defined\(OOT3D_WHOLE_AOT_PRODUCT_MODE\)\s+'
           r'// A gate runs only where the title module starts a block\.\s+'
           r'const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints\(\);.*?'
-          r'for \(const uint32_t pc : Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\)\).*?'
+          r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);\s+'
+          r'if \(sariaInterface\)\s+required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaTitleHookPcs\.begin\(\),.*?'
+          r'for \(const uint32_t pc : required\).*?'
           r'throw std::runtime_error\(',
           "oot3d_native_block_entry_hooks_tests"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---

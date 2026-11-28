@@ -1550,6 +1550,32 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   from the bindings being edited: "Item R" / "Item L", or "Item ZR" / "Item ZL" once "Swap shoulders /
   triggers" has moved the items to ZR / ZL. The config words (`item_zr`, `item_zl`) are unchanged.
 
+### SariaUI interface: L3+R3 > HUD > Interface (`config/interface_saria`, user, 11/28)
+- **Asked:** SariaUI (tgacquin/oot3d-sariaui, an Azahar fork for the USA game) as a second look
+  that players can switch to, keeping Single Screen.
+- **Shape:** a skin over the TopScreen profile, not a third `--ui-profile`: its controls, camera,
+  gyro and settings stay, and each screen ported from SariaUI is drawn its way instead. The choice is
+  a file read once at window setup (`oot3d_saria_interface.h`; the hooks are fixed then), so the
+  panel says "Restart required". Game log line `interface: saria|single_screen`.
+- **Ported so far, the title prompt** (`oot3d_saria_title.h`, from SariaUI's `title_hooks.h`):
+  OmoteUraSelector queues PRESS START on render target 6, the lower screen, which this port never
+  shows. After its `mov r1, #6` (0x002E7AA8) the hook sends only that sprite (the owner's +0x10C
+  record, 208x32) to target 5, 70 units lower and 40 to the right (the 320-wide layout centred on
+  400). The draw at 0x0043FE14 (reached by fall-through, so hooked at 0x0043FE18) scales its alpha
+  by the copyright's, and both returns (0x0044016C, 0x00440194) restore the native word. SariaUI's
+  layout-editor offsets for the logo (its sites 0-2) and its HD-font prompt text are not ported.
+- **Hooks:** 4 gates (`saria_title`), only with the interface on; 0x002E7AAC and 0x0043FE18 are
+  observed sites (mid-block). The product refuses a title module without those block starts while
+  the interface is on. The hooks check 12 EUR words (`kSariaTitleCode`) once and stay off if any
+  differs.
+- **Addresses:** SariaUI's USA Rev 1 literals were translated with
+  `tools/oot3d/sariaui/usa_to_eur_map.py` (1,020 of 1,021 data addresses, no mismatched hook site);
+  the porting inventory is `~/workshop-OOT/sariaui/porting_inventory.md`.
+- **Test:** `oot3d_saria_title_tests` (prompt moved, other sprites and other code untouched, fade and
+  restore), `oot3d_native_block_entry_hooks_tests`, census.
+- **Console (11/28, sys-autopilot):** PRESS START shows under the logo and pulses with the
+  copyright; Start reaches file select as before.
+
 ## How to build (Linux)
 
 1. devkitPro (`switch-dev switch-sdl2 switch-mesa switch-glad switch-zlib`), `cmake`, Python 3 with `capstone`.

@@ -43,6 +43,7 @@ UNIT_TESTS=(
     oot3d_gameplay_options_log_tests
     oot3d_simple_shadow_tests
     oot3d_player_shadow_tests
+    oot3d_saria_title_tests
     oot3d_native_a32_ctr_fs_tests
     oot3d_native_a32_ctr_host_tests
     oot3d_native_a32_romfs_overlay_tests

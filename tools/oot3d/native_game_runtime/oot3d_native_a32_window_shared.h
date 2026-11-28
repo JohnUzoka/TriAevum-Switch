@@ -73,6 +73,8 @@
 #include "oot3d_top_screen_item_description_runtime.h"
 #include "oot3d_top_screen_wide_items_runtime.h"
 #include "oot3d_roll_dash_runtime.h"
+#include "oot3d_saria_interface.h"
+#include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
 #include "oot3d_native_whole_aot_runtime.h"
@@ -409,6 +411,8 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::RollDashRuntime *RollDash = nullptr;
   // Simple shadow (oot3d_simple_shadow.h): Player_DrawFeetShadow's entry.
   Oot3dNativeGame::SimpleShadowRuntime *SimpleShadow = nullptr;
+  // SariaUI interface (oot3d_saria_interface.h): its title prompt hooks.
+  Oot3dNativeGame::SariaTitleRuntime *SariaTitle = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).

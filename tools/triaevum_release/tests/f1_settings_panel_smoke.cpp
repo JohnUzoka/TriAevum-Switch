@@ -1297,7 +1297,7 @@ int main(int argc, char** argv) try {
         std::filesystem::path{}, Oot3dNativeGame::TopScreenUiConfig{});
     InstallGraphicsSettingsPanelTabs({
         Oot3dNativeGame::CreateNativeControlsSettingsPanel(controls, topScreen),
-        Oot3dNativeGame::CreateTopScreenSettingsPanel(topScreen)});
+        Oot3dNativeGame::CreateTopScreenSettingsPanel(topScreen, std::filesystem::path{}, false)});
     ImGui::CreateContext();
     GImGui->TestEngineHookItems = true;
     ImGui::GetIO().IniFilename = nullptr;

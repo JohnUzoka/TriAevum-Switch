@@ -1,6 +1,6 @@
 {
  "format": "oot3d_whole_aot_observed_sites_v1",
- "purpose": "Guest pcs where the runtime observes or redirects execution (the TopScreen source port; the unmirrored Master Quest reads, oot3d_master_quest_mirror.h). Product builds reach a hook only at a whole-AOT block start, so the structural program starts a block at each of these pcs. Applied only to the code image below.",
+ "purpose": "Guest pcs where the runtime observes or redirects execution (the TopScreen source port; the unmirrored Master Quest reads, oot3d_master_quest_mirror.h; the SariaUI interface, oot3d_saria_*.h). Product builds reach a hook only at a whole-AOT block start, so the structural program starts a block at each of these pcs. Applied only to the code image below.",
  "code_sha256": "16a6b0aa4c4784680220a6f780f7f8a73cfb205557aa9f9f0e705179e0613220",
  "sites": [
   {
@@ -30,6 +30,10 @@
   {
    "pc": "0x002E27C0",
    "use": "cf skip lower composition"
+  },
+  {
+   "pc": "0x002E7AAC",
+   "use": "SariaUI title: after the prompt's mov r1, #6 at 0x002E7AA8 (oot3d_saria_title.h)"
   },
   {
    "pc": "0x002EF028",
@@ -230,6 +234,10 @@
   {
    "pc": "0x0043920C",
    "use": "unmirrored Master Quest: after the mirror read of r0 at 0x00439208 (PauseTouchButtons_UpdateMessageGeometry)"
+  },
+  {
+   "pc": "0x0043FE18",
+   "use": "SariaUI title: the title UI draw's mov r4, r0 (its entry 0x0043FE14 is reached by fall-through)"
   },
   {
    "pc": "0x004419C0",

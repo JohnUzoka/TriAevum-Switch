@@ -33,6 +33,8 @@ struct Oot3dBlockEntryHookOptions final {
   bool ActorProfile = false;
   // HD fonts loaded (the native QBF A4 blit).
   bool HdFonts = false;
+  // SariaUI interface over TopScreen (config/interface_saria).
+  bool SariaInterface = false;
 };
 
 struct Oot3dBlockEntryHookSource final {

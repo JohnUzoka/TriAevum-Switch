@@ -1,4 +1,5 @@
 #include "oot3d_top_screen_settings_panel.h"
+#include "oot3d_saria_interface.h"
 
 #include <imgui.h>
 
@@ -26,9 +27,10 @@ int HudScaleIndex(float scale) {
 class TopScreenSettingsPanel final
     : public Fast::Oot3d::GraphicsSettingsPanelTab {
 public:
-  explicit TopScreenSettingsPanel(
-      std::shared_ptr<TopScreenUiConfigRuntime> runtime)
-      : mRuntime(std::move(runtime)) {}
+  TopScreenSettingsPanel(std::shared_ptr<TopScreenUiConfigRuntime> runtime,
+                         std::filesystem::path config, bool bootSaria)
+      : mRuntime(std::move(runtime)), mConfig(std::move(config)),
+        mBootSaria(bootSaria), mSaria(ReadSariaInterface(mConfig)) {}
 
   // The TopScreen 2.1.1 HUD and layout.
   [[nodiscard]] const char *Label() const noexcept override {
@@ -48,11 +50,14 @@ public:
     ImGui::BeginChild("##HudContent", ImVec2(0.0F, std::max(
         80.0F, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 4.0F)));
     ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * 0.45F);
+    DrawInterface();
     DrawHud();
     ImGui::PopItemWidth();
     ImGui::SeparatorText("Credits");
     ImGui::TextWrapped("HUD and layout from the TopScreen mod by M-1 (gamebanana.com/mods/695893). "
                        "Thanks to the author.");
+    ImGui::TextWrapped("SariaUI interface ported from tgacquin's SariaUI "
+                       "(github.com/tgacquin/oot3d-sariaui, GPL-2.0-or-later). Thanks to the author.");
     ImGui::EndChild();
     if (mDraft != frameStartDraft) {
       mRuntime->Preview(mDraft);
@@ -106,6 +111,23 @@ public:
   }
 
 private:
+  // A file, read when the window starts (oot3d_saria_interface.h).
+  void DrawInterface() {
+    static constexpr const char *kInterfaceLabels[] = {"Single Screen", "SariaUI"};
+    ImGui::SeparatorText("Interface");
+    int choice = mSaria ? 1 : 0;
+    if (ImGui::Combo("Interface", &choice, kInterfaceLabels, IM_ARRAYSIZE(kInterfaceLabels)) &&
+        (choice == 1) != mSaria) {
+      mSaria = choice == 1;
+      mInterfaceError = !SaveSariaInterface(mConfig, mSaria);
+    }
+    ImGui::TextWrapped("SariaUI is being ported one screen at a time; so far, the title's PRESS START. "
+                       "Its other screens and the settings below stay as in Single Screen. "
+                       "Applies at the next start.");
+    if (mSaria != mBootSaria) ImGui::TextUnformatted("Restart required.");
+    if (mInterfaceError)
+      ImGui::TextWrapped("Could not write config/%s.", kSariaInterfaceConfigName);
+  }
   void DrawHud() {
     ImGui::SeparatorText("HUD");
     mDirty |= ImGui::Checkbox("Render HUD", &mDraft.RenderHud);
@@ -147,6 +169,10 @@ private:
 
   }
   std::shared_ptr<TopScreenUiConfigRuntime> mRuntime;
+  std::filesystem::path mConfig;
+  bool mBootSaria = false;
+  bool mSaria = false;
+  bool mInterfaceError = false;
   TopScreenUiConfig mDraft;
   std::uint64_t mObservedRevision = 0U;
   bool mInitialized = false;
@@ -158,8 +184,10 @@ private:
 
 std::shared_ptr<Fast::Oot3d::GraphicsSettingsPanelTab>
 CreateTopScreenSettingsPanel(
-    std::shared_ptr<TopScreenUiConfigRuntime> runtime) {
-  return std::make_shared<TopScreenSettingsPanel>(std::move(runtime));
+    std::shared_ptr<TopScreenUiConfigRuntime> runtime,
+    std::filesystem::path config, bool bootSaria) {
+  return std::make_shared<TopScreenSettingsPanel>(std::move(runtime), std::move(config),
+                                                  bootSaria);
 }
 
 } // namespace Oot3dNativeGame

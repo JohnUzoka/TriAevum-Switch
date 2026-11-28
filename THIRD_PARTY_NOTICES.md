@@ -92,6 +92,17 @@ or was adapted against [Azahar Emulator](https://github.com/azahar-emu/azahar).
 Azahar's license text and source availability requirements apply to combined
 distributions that consume these files.
 
+## SariaUI
+
+The Nintendo Switch port's SariaUI interface (L3+R3 > HUD > Interface) ports
+code from [SariaUI](https://github.com/tgacquin/oot3d-sariaui) by tgacquin, an
+Azahar fork for Ocarina of Time 3D, at commit `40703bf5`, under
+GPL-2.0-or-later. `tools/oot3d/native_game_runtime/oot3d_saria_title.h` adapts
+its `src/oot3d/title_hooks.h` to the EUR code and this runtime's block-entry
+hooks and keeps the SPDX notice. Addresses were translated from the USA Rev 1
+code with `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
+SariaUI's Project Restoration D-pad graphic is not used.
+
 The read-only transferable shader-cache importer follows Citra's legacy
 `gl_shader_disk_cache` format and Azahar's successor (GPL-2.0-or-later,
 including yuzu donor notices). It preserves the two explicit stage-enum

@@ -175,6 +175,15 @@ foreach(target oot3d_simple_shadow_tests oot3d_player_shadow_tests)
     oot3d_target_defaults(${target} NO_WARNING_OVERRIDE FOLDER Tests)
 endforeach()
 
+# SariaUI interface: the title prompt hooks (oot3d_saria_title.h; header-only).
+add_executable(oot3d_saria_title_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_title_tests.cpp
+)
+target_include_directories(oot3d_saria_title_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream)
+target_compile_features(oot3d_saria_title_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_title_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # The game log line of those four options (oot3d_gameplay_options_log.h; header-only).
 add_executable(oot3d_gameplay_options_log_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_gameplay_options_log_tests.cpp

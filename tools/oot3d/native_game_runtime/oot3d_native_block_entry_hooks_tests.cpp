@@ -9,6 +9,7 @@
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
+#include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_actor_visibility.h"
 #include "oot3d_native_a32_timing_probe.h"
@@ -174,6 +175,9 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   if (options.HdFonts) blockEntryHooks.push_back(Oot3dNativeGame::kNativeQbfA4Blit);
+  if (options.SariaInterface)
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
+                           Oot3dNativeGame::kSariaTitleHookPcs.end());
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),
                         blockEntryHooks.end());
@@ -188,9 +192,10 @@ Oot3dBlockEntryHookOptions OptionsFromBits(unsigned bits) {
   options.ExtendedDiagnostics = (bits & 8U) != 0U;
   options.ActorProfile = (bits & 16U) != 0U;
   options.HdFonts = (bits & 32U) != 0U;
+  options.SariaInterface = (bits & 64U) != 0U;
   return options;
 }
-constexpr unsigned kOptionCombinations = 64U;
+constexpr unsigned kOptionCombinations = 128U;
 
 void TestEveryConfigurationMatchesThePreviousInlineAssembly() {
   for (unsigned bits = 0U; bits < kOptionCombinations; ++bits) {
@@ -239,6 +244,9 @@ void TestEveryConfigurationMatchesThePreviousInlineAssembly() {
   Expect(!std::binary_search(productList.begin(), productList.end(),
                              Oot3dA32Window::kEnMagInit),
          "extended diagnostics stay out of the product list");
+  Expect(!std::binary_search(productList.begin(), productList.end(),
+                             Oot3dNativeGame::kSariaTitlePromptTargetPc),
+         "the SariaUI hooks exist only with the SariaUI interface");
   Expect(!std::binary_search(productList.begin(), productList.end(), 0x00442F38U),
          "0x00442F38 (dungeon map cursor) is never a hook");
 }
