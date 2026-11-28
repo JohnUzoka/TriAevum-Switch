@@ -6,6 +6,8 @@
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 
+#include <chrono>
+
 namespace Oot3dA32Window {
 
 void ApplyNativeWidescreenProjectionPolicy(
@@ -29,6 +31,27 @@ void ApplyNativeWidescreenProjectionPolicy(
     const bool compiled = Oot3dNativeGame::Oot3dWholeAotExecutionActive();
 #endif
     if (const auto exitPc = runtime.LinkGhost->Execute(pc, state, compiled)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
+  // SariaUI's HUD (oot3d_saria_hud.h) bubbles, like the ghosts: their guest
+  // meshes' native calls at the queue's pass draw each return to its pc; at
+  // the last return the caller's registers are back and the observers below
+  // see the entry once.
+  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudCallHookPc(pc)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+    const bool compiled = Oot3dNativeGame::Oot3dWholeAotPluginExecutionActive();
+#else
+    const bool compiled = Oot3dNativeGame::Oot3dWholeAotExecutionActive();
+#endif
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    if (const auto exitPc = runtime.SariaHud->Execute(pc, state, memory, compiled, now)) {
 #if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
       Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
 #else
@@ -657,9 +680,21 @@ void ApplyNativeWidescreenProjectionPolicy(
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
   // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
-  // fresh view, and the loading icon's rectangle.
-  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc))
-    runtime.SariaHud->Execute(pc, state, memory);
+  // fresh view, the loading icon's rectangle and model material alphas (the
+  // native-call hooks are at the top).
+  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc) &&
+      !Oot3dNativeGame::IsSariaHudCallHookPc(pc)) {
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    if (const auto exitPc = runtime.SariaHud->Execute(pc, state, memory, wholeAotExecutionActive, now)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   if (runtime.CollectExtendedDiagnostics &&
       (pc == kGameStateUpdate || pc == kFileChooseInit ||
        pc == kPlayTransitionUpdate || pc == kFileSelectActivate)) {

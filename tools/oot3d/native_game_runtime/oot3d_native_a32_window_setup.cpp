@@ -1404,8 +1404,15 @@ void NativeA32WindowSession::Setup() {
   lanMultiplayer->AttachGhosts(&*linkGhostStorage);
   widescreenProjection.SimpleShadow = &simpleShadow;
   auto &uiRenderBackend = uiRenderBackendStorage.emplace(api);
-  auto &n64UiRenderer = n64UiRendererStorage.emplace(uiRenderBackend,
-                                               &ocarinaText);
+  // SariaUI's HUD styling (oot3d_saria_hud_textures.h): its textures, built
+  // from the game's own (through `ocarinaText`), in front.
+  const oot3d::ui::UiTextureProvider *uiTextures = &ocarinaText;
+  if (sariaInterface) {
+    auto &styled = sariaHudTextures.emplace(ocarinaText);
+    styled.SetStyle(sariaHud.Layout().Hud.Style);
+    uiTextures = &styled;
+  }
+  auto &n64UiRenderer = n64UiRendererStorage.emplace(uiRenderBackend, uiTextures);
   window.SetTextureFilter(Fast::FILTER_LINEAR);
   inputTimeline = Oot3dNativeGame::NativeA32InputTimeline::LoadFile(
       launch.Host.InputTimelinePath);

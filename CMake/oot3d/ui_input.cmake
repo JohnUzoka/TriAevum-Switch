@@ -163,6 +163,7 @@ oot3d_target_defaults(oot3d_top_screen_runtime_consumer NO_WARNING_OVERRIDE FOLD
 
 add_library(oot3d_native_ui_lifecycle_bridge STATIC EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp
 )
 target_include_directories(oot3d_native_ui_lifecycle_bridge PUBLIC
     tools/oot3d/native_game_runtime
@@ -170,6 +171,7 @@ target_include_directories(oot3d_native_ui_lifecycle_bridge PUBLIC
 target_link_libraries(oot3d_native_ui_lifecycle_bridge PUBLIC
     oot3d_native_a32_process
     oot3d_ui_n64
+    oot3d_ui_n64_renderer
     oot3d_ui_topscreen
     oot3d_top_screen_runtime_consumer)
 oot3d_target_defaults(oot3d_native_ui_lifecycle_bridge FOLDER Tools)

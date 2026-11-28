@@ -623,11 +623,15 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       primitive.color.alpha *= naviPulse;
     primitive.color.alpha *= opacity;
   }
-  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory));
-  const SariaHudTextures textures{
+  // The game draws SariaUI's own bubbles, letters and sword when its pass
+  // draw did last frame (oot3d_saria_hud_buttons.h): ours then keep only
+  // the item icons and counts, in its HD numbers.
+  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory), mSariaHud->Buttons().Drawn());
+  (void)SariaHudStyle::StyleAmmoCounts(output, 0U, mSariaHud->Layout().Hud.Style);
+  const SariaHudAtlases textures{
       hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)
                     .value_or(oot3d::ui::UiTextureIdentity{})};
-  (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output);
+  (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output, nowUs);
 }
 
 void Oot3dNativeUiLifecycleBridge::SetTopScreenPauseEdgePresentation(

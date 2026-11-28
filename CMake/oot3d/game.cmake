@@ -184,14 +184,18 @@ target_include_directories(oot3d_saria_title_tests PRIVATE
 target_compile_features(oot3d_saria_title_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_title_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
-# SariaUI interface: the HUD layout, hooks and placement (oot3d_saria_hud.h;
-# header-only).
+# SariaUI interface: the HUD layout, hooks, placement and styling
+# (oot3d_saria_hud.h; the styling's textures in oot3d_saria_hud_textures.cpp).
 add_executable(oot3d_saria_hud_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_saria_hud_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp
 )
 target_include_directories(oot3d_saria_hud_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
-    tools/oot3d/ui_contract)
+    tools/oot3d/native_game_runtime
+    tools/oot3d/ui_contract
+    tools/oot3d/ui_n64
+    runtime/three_ds_recomp/include)
 target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 

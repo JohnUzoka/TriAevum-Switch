@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+// SariaUI interface (oot3d_saria_hud.h): the HUD styling's textures. SariaUI
+// styles its HUD in its Vulkan rasterizer and HUD fragment shader
+// (vk_rasterizer.cpp, glsl_fs_shader_gen.cpp: heart tint and contours, the
+// rupee contour, the rounded magic meter, ammo backdrops) and replaces the
+// number atlas with HD digits (hd_rupee_font.cpp, hd_number_glyphs.h), all
+// from tgacquin/oot3d-sariaui 40703bf5 (GPL-2.0-or-later). This port draws
+// the HUD as host primitives (oot3d_n64_ui_renderer), whose backends only
+// sample a texture and multiply a colour, so the same per-texel results are
+// computed into textures here instead of a shader: the renderer asks for them
+// by a "saria/..." semantic name (SariaHudTextureProvider, in front of the
+// regular provider), the styled sprites derived from the game's own atlas
+// (or a texture pack's image of it).
+
+#include "oot3d_n64_ui_renderer.h"
+#include "oot3d_saria_hud_layout.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace Oot3dNativeGame::SariaHudTextures {
+
+inline constexpr std::string_view kPrefix = "saria/";
+
+// --- HD numbers (hd_rupee_font.cpp MakeRupeeAtlas) --------------------------
+// num_all00 (256x128): seven rows of 12-pixel digits (row heights below),
+// ':' in the eleventh cell (8 wide), and a red bank from x=128 in row 4.
+inline constexpr unsigned kNumberAtlasWidth = 256U, kNumberAtlasHeight = 128U;
+inline constexpr std::array<unsigned, 7> kNumberRowY{0U, 12U, 24U, 42U, 60U, 84U, 108U};
+inline constexpr std::array<unsigned, 7> kNumberRowHeight{12U, 12U, 14U, 14U, 21U, 21U, 20U};
+// The HD atlas keeps each glyph in its own padded cell (the outline reaches
+// past the 12-pixel native cell): 22 cells a row (0-9, ':', then the red
+// bank's), kNumberPad native pixels around each, kNumberScale texels a pixel.
+inline constexpr unsigned kNumberCells = 22U, kNumberPad = 3U, kNumberScale = 4U;
+inline constexpr unsigned kNumberCellWidth = 12U + 2U * kNumberPad;
+inline constexpr unsigned NumberRowTop(unsigned row) {
+  unsigned y = 0U;
+  for (unsigned r = 0; r < row; ++r) y += kNumberRowHeight[r] + 2U * kNumberPad;
+  return y;
+}
+inline constexpr unsigned kNumberHdWidth = kNumberCells * kNumberCellWidth;  // native pixels
+inline constexpr unsigned kNumberHdHeight = NumberRowTop(7U);
+
+enum class NumberVariant : std::uint8_t { Rupees, Timer, Ammo, Skulltula, Score };
+// SariaUI's choice per counter (vk_rasterizer.cpp): rupees and keys thin with
+// the drop shadow and outline; the timer thin, outlined, no shadow; ammo
+// bold with the shadow; Skulltula tokens bold, shadowed and outlined.
+struct NumberLook {
+  bool Bold = false, Shadow = false, Outline = false;
+};
+NumberLook LookOf(NumberVariant variant, const SariaHud::Style &style);
+
+// A native digit cell, from a quad's texel rectangle in num_all00 (top-down).
+struct NumberCell {
+  unsigned Row = 0U, Cell = 0U; // Cell 0..21 as in the HD atlas.
+};
+std::optional<NumberCell> FindNumberCell(float x, float y, float width, float height);
+// The HD cell's rectangle (normalized UV) including its padding.
+oot3d::ui::UiRect HdNumberCellUv(const NumberCell &cell);
+
+// --- Semantic names ----------------------------------------------------------
+enum class SpriteKind : std::uint8_t { Heart, DefenseHeart, RupeeGem };
+// A styled copy of one atlas cell (`cell`, normalized top-down UV) drawn
+// with `uvPerUnit` UV per canvas unit on each axis (QuantizeUvPerUnit: a
+// pulsing heart reuses a few sizes), grown by SpriteGeometry.
+std::string SpriteSemantic(SpriteKind kind, const oot3d::ui::UiRect &cell, float uvPerUnitX, float uvPerUnitY,
+                           std::string_view base);
+std::string NumberSemantic(NumberVariant variant, std::string_view base);
+// The magic meter's shapes, in canvas units about the bar's centre.
+enum class MeterShape : std::uint8_t { Mask, Ring, Shadow };
+struct MeterShapeParameters {
+  MeterShape Shape = MeterShape::Mask;
+  float HalfWidth = 0.0F, HalfHeight = 0.0F, Radius = 0.0F;
+  float Unit = 1.0F;      // contour thickness (canvas units)
+  float Softness = 0.0F;  // ring: contour softness; shadow: feather (units)
+  float ExtentX = 0.0F, ExtentY = 0.0F; // texture half extents (canvas units)
+};
+std::string MeterSemantic(const MeterShapeParameters &shape);
+std::string OvalSemantic(float softness);
+
+// Steps of 1/24 octave.
+float QuantizeUvPerUnit(float uvPerUnit);
+// The canvas units a sprite texture adds around its cell.
+struct SpritePadding {
+  float Left = 0.0F, Top = 0.0F; // canvas units added left of and above the cell
+  float Width = 0.0F, Height = 0.0F;
+};
+SpritePadding SpriteGeometry(SpriteKind kind, const SariaHud::Style &style, float uvPerUnitX, float uvPerUnitY);
+
+// --- Generators (exposed for tests) -----------------------------------------
+bool BuildSprite(const oot3d::ui::UiTexturePixels &base, SpriteKind kind, const oot3d::ui::UiRect &cell,
+                 float uvPerUnitX, float uvPerUnitY, const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
+bool BuildNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                      oot3d::ui::UiTexturePixels &out);
+void BuildMeterShape(const MeterShapeParameters &shape, oot3d::ui::UiTexturePixels &out);
+void BuildOval(float softness, oot3d::ui::UiTexturePixels &out);
+
+// In front of the regular provider: "saria/..." textures are built here (their
+// base resolved through `base`); everything else passes through.
+class SariaHudTextureProvider final : public oot3d::ui::UiTextureProvider {
+public:
+  explicit SariaHudTextureProvider(const oot3d::ui::UiTextureProvider &base) noexcept : mBase(base) {}
+  void SetStyle(const SariaHud::Style &style) { mStyle = style; }
+  bool Resolve(const oot3d::ui::UiTextureIdentity &identity, oot3d::ui::UiTexturePixels &pixels,
+               std::string *error = nullptr) const override;
+  std::uint64_t Revision() const noexcept override { return mBase.Revision(); }
+  void RequestAhead(const oot3d::ui::UiTextureIdentity &identity) const override;
+  // Styled textures that could not be built (drawn as nothing).
+  std::uint64_t Failures() const noexcept { return mFailures; }
+
+private:
+  const oot3d::ui::UiTextureProvider &mBase;
+  SariaHud::Style mStyle{};
+  mutable std::uint64_t mFailures = 0U;
+};
+
+} // namespace Oot3dNativeGame::SariaHudTextures

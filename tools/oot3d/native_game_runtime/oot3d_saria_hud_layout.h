@@ -9,9 +9,9 @@
 // player's own offsets are its UserHUD/ keys, read from config/saria_hud.ini
 // instead of Qt's QSettings. There is no layout editor.
 //
-// Only placement is ported: the renderer styling (magic meter shape, heart
-// contours, HD numbers, shadows) is not, so the HD-number text offsets are
-// left out and the native digits keep their own cells.
+// The styling values (Style: magic meter, heart and rupee contours, HD
+// numbers, backdrops, carrots) are its shipped [HUD] and [HDNumbers] ones;
+// oot3d_saria_hud_style.h applies them.
 
 #include <algorithm>
 #include <array>
@@ -72,6 +72,9 @@ struct ButtonLayout {
   std::array<Adjustment, 4> UserItems{}; // Effective layout only.
   float MinigameBX = 0.0F;
   float ItemX = 0.0F, ItemY = 0.0F, ItemScale = 1.0F;
+  // hud_buttons.h: the X/Y/I/II letters about each bubble and the sword in
+  // B, relative to the button pose.
+  Pose ItemLabels{}, ItemIcons{};
   std::array<ButtonEntry, ButtonCount> Buttons{{{true, {336.0F, 215.5F, 1.0F}},
                                                 {true, {304.0F, 124.0F, 1.0F}},
                                                 {true, {270.0F, 158.0F, 1.0F}},
@@ -91,6 +94,64 @@ struct DpadLayout {
 };
 inline constexpr float kDpadCenterX = 36.0F, kDpadCenterY = 88.0F;
 
+// The renderer styling (SariaUI's magic_meter.h, heart_contour.h,
+// ammo_backdrop.h, carrot_animation.h, hd_rupee_font and the [HDNumbers]
+// settings). Units are 400x240 canvas units unless noted.
+struct Contour {
+  bool Enabled = false;
+  float Width = 1.0F, Height = 1.0F, Opacity = 0.65F, X = 0.0F, Y = 0.0F, Softness = 0.0F;
+  std::array<float, 3> Color{};
+};
+struct DropShadow {
+  bool Enabled = false;
+  float X = 1.5F, Y = 2.0F, Blur = 1.0F, Strength = 0.6F;
+};
+// hd_rupee_font.h RupeeShadow, in native digit pixels.
+struct DigitShadow {
+  bool Enabled = true;
+  float X = 0.75F, Y = 0.75F, Blur = 0.0F, Strength = 0.8F;
+};
+struct DigitOutline {
+  bool Enabled = false;
+  float Thickness = 1.0F; // Native digit pixels, 0.25..3.
+  std::array<float, 3> Color{0.08F, 0.08F, 0.08F};
+};
+// One HD counter kind: on/off, its local text pose and extra digit advance.
+struct NumberText {
+  bool Enabled = true;
+  Pose Text{};
+  float Spacing = 0.0F;
+};
+struct Backdrop {
+  bool Enabled = false;
+  float X = 0.0F, Y = 1.0F, Width = 1.25F, Height = 1.25F, Softness = 0.75F, Opacity = 0.3F;
+};
+inline constexpr std::array<float, 3> kNativeHeartColor{1.0F, 0.0F, 0.0F};
+inline constexpr std::array<float, 3> kNativeMagicFill{2.0F / 15.0F, 1.0F, 2.0F / 15.0F};
+struct Style {
+  bool HdNumbers = true, HdBold = false;
+  NumberText Rupees, Timer, Ammo, Score, Skulltula;
+  DigitShadow Shadow{};
+  DigitOutline Outline{};
+  Backdrop AmmoBackdrop{}, RupeeBackdrop{};
+  Contour HeartShadow{}, HeartOutline{.Color = {1.0F, 1.0F, 1.0F}}, HeartDefense{.Color = {1.0F, 1.0F, 1.0F}};
+  std::array<float, 3> HeartColor = kNativeHeartColor;
+  float HeartBrightness = 1.0F;
+  Contour RupeeContour{}, MagicContour{};
+  float MagicRoundness = 0.0F;
+  DropShadow MagicShadow{};
+  float MagicWidth = 1.0F, MagicHeight = 1.0F, MagicBorder = 1.0F, MagicPaddingRatio = 1.0F;
+  std::array<float, 3> MagicFill = kNativeMagicFill;
+  float MagicBackgroundOpacity = 1.0F;
+  bool CarrotShadow = false;
+  float CarrotShadowX = 1.5F, CarrotShadowOpacity = 0.8F, CarrotOpacity = 1.0F, CarrotDelay = 0.0F;
+  bool CustomHeartColor() const { return HeartBrightness != 1.0F || HeartColor != kNativeHeartColor; }
+  bool HeartContours() const { return HeartShadow.Enabled || HeartOutline.Enabled || HeartDefense.Enabled; }
+  bool OutlineHdRupees() const { return HdNumbers && Rupees.Enabled && Outline.Enabled; }
+  bool OutlineHdTimer() const { return HdNumbers && Timer.Enabled && Outline.Enabled; }
+  bool OutlineHdSkulltula() const { return HdNumbers && Skulltula.Enabled && Outline.Enabled; }
+};
+
 struct Layout {
   std::array<Pose, ElementCount> Poses{};
   Padding Pad{};
@@ -103,6 +164,7 @@ struct Layout {
   float CarrotSpacing = 0.0F, CarrotShadowY = 0.0F;
   float HeartSpacing = 0.0F;
   float MagicOneRowY = 2.0F, MagicTwoRowY = 13.0F;
+  struct Style Style{};
   Pose &operator[](unsigned element) { return Poses[element]; }
   const Pose &operator[](unsigned element) const { return Poses[element]; }
 };
@@ -129,10 +191,40 @@ inline Layout AuthoredLayout() {
   l.OverallScale = 0.944643497467041F;
   l.CounterDistance = 20.879119873046875F;
   l.RupeeNumberGap = 2.6F;
-  l.CarrotShadowY = 1.4F; // Its shadow is not drawn; it still reserves room.
+  l.CarrotShadowY = 1.4F;
   l.HeartSpacing = -3.0F;
   l.MagicOneRowY = 3.4F;
   l.MagicTwoRowY = 13.0F;
+  // presentation.ini [HUD] hearts/rupees/magic/carrots and [HDNumbers]
+  // (which LoadHDNumbers reads over the older [HUD] rupee and timer keys).
+  auto &s = l.Style;
+  s.HeartColor = {1.0F, 0.08957654237747192F, 0.08957654237747192F};
+  s.HeartBrightness = 1.0299999713897705F;
+  s.HeartShadow = {false, 2.18F, 2.17F, 0.12F, 0.0F, 0.0F, 1.0F, {0.0F, 0.0F, 0.0F}};
+  s.HeartOutline = {true, 0.47F, 0.47F, 1.0F, 0.0F, 0.0F, 0.0F,
+                    {0.2235294133424759F, 0.18039216101169586F, 0.2823529541492462F}};
+  s.HeartDefense = {true, 0.77F, 0.77F, 1.0F, 0.0F, 0.0F, 0.0F, {1.0F, 1.0F, 1.0F}};
+  s.RupeeContour = {true, 0.25F, 0.25F, 0.05F, 1.2F, 1.2F, 1.0F, {0.0F, 0.0F, 0.0F}};
+  s.Outline = {true, 1.09F, {0.0F, 0.0F, 0.0F}};
+  s.MagicBackgroundOpacity = 0.75F;
+  s.MagicBorder = 0.36F;
+  s.MagicContour = {true, 1.18F, 1.18F, 1.0F, 0.0F, 0.0F, 0.0F, {1.0F, 1.0F, 1.0F}};
+  s.MagicRoundness = 0.53F;
+  s.MagicFill = {0.014925360679626465F, 1.0F, 0.0F};
+  s.MagicHeight = 2.14F;
+  s.MagicShadow = {true, 1.5F, 1.8F, 0.6F, 0.32F};
+  s.CarrotShadow = true;
+  s.CarrotShadowX = 1.5F;
+  s.CarrotShadowOpacity = 0.4F;
+  s.CarrotDelay = 0.22F;
+  s.Shadow = {true, 1.4F, -0.4F, 0.1F, 1.0F};
+  s.Rupees = {true, {-1.2F, -3.2F, 1.28F}, -2.6F};
+  s.Timer = {true, {-0.6F, -1.4F, 1.22F}, -2.6F};
+  s.Ammo = {true, {-0.2F, 0.8F, 1.38F}, -3.6F};
+  s.Score = {true, {-0.2F, 0.0F, 1.0F}, -1.8F};
+  s.Skulltula = {true, {0.2F, 1.0F, 1.12F}, -1.4F};
+  s.AmmoBackdrop = {true, 0.0F, 1.0F, 1.25F, 1.25F, 0.51F, 0.45F};
+  s.RupeeBackdrop = {false, 0.8F, 1.0F, 1.57F, 1.25F, 0.71F, 0.3F};
   return l;
 }
 
@@ -141,6 +233,8 @@ inline ButtonLayout AuthoredButtons() {
   l.ItemX = 57.8F;
   l.ItemY = -109.6F;
   l.ItemScale = 0.74F;
+  l.ItemLabels = {0.0F, -3.8F, 0.74F};
+  l.ItemIcons = {1.4F, -1.8F, 1.34F};
   l.Buttons[B].Placement = {245.4F, 28.5F, 0.64F};
   l.Buttons[X].Placement = {304.0F, 125.1F, 1.0F};
   l.Buttons[Y].Placement = {271.1F, 158.0F, 1.0F};
@@ -385,6 +479,8 @@ inline Resolved Resolve(const Layout &authored, const ButtonLayout &buttons, con
     ScaleAboutHearts(result[Magic].X, result[Magic].Y, 12.0F, 36.0F, result[Hearts], offsets.OverallScale);
   PlaceCounters(result, personal, offsets.OverallScale);
   const float authoredTimerScale = result[Timer].Scale;
+  const float authoredMagicScale = result[Magic].Scale;
+  const float authoredHeartScale = result[Hearts].Scale;
   if (offsets.ButtonScale != 0.0F || offsets.OverallScale != 1.0F)
     result[AButton] = EffectiveButtons(result[AButton], buttons, personal, offsets).Action;
   else
@@ -392,6 +488,19 @@ inline Resolved Resolve(const Layout &authored, const ButtonLayout &buttons, con
   for (unsigned i = 0; i < ElementCount; ++i)
     if (i != AButton && i != Keys && i != Rupees) result[i] = Apply(result[i], offsets.Items[i]);
   PlaceTimerAndCarrots(result, authoredTimerScale, offsets.OverallScale);
+  // magic_meter.h keeps the authored frame padding at any scale; heart
+  // contours scale with the hearts.
+  auto &style = result.Style;
+  if (result[Magic].Scale > 0.0F) style.MagicPaddingRatio = authoredMagicScale / result[Magic].Scale;
+  if (result[Hearts].Scale != authoredHeartScale && authoredHeartScale > 0.0F) {
+    const float ratio = result[Hearts].Scale / authoredHeartScale;
+    for (auto *layer : {&style.HeartOutline, &style.HeartDefense, &style.HeartShadow}) {
+      layer->Width *= ratio;
+      layer->Height *= ratio;
+      layer->X *= ratio;
+      layer->Y *= ratio;
+    }
+  }
   if (offsets.HeartSpacing != 0.0F)
     result.HeartSpacing = std::clamp(result.HeartSpacing + offsets.HeartSpacing, -8.0F, 20.0F);
   result.OutsideMinimap = Apply(result.OutsideMinimap, offsets.Items[UserOutsideMinimap]);

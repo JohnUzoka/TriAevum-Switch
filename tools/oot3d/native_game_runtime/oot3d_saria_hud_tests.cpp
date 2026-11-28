@@ -164,9 +164,13 @@ const UiPrimitive *Find(const std::vector<UiPrimitive> &output, UiPrimitiveRole 
 
 void TestNativeHud() {
   auto m = HudMemory();
-  SariaHudRuntime hud;
+  // Placement only: the styling (TestStyle) off.
+  auto unstyled = SariaHud::Resolve();
+  unstyled.Hud.Style = SariaHud::Style{};
+  unstyled.Hud.Style.HdNumbers = false;
+  SariaHudRuntime hud(unstyled);
   const auto &l = hud.Layout().Hud;
-  SariaHudTextures textures;
+  SariaHudAtlases textures;
   textures.HudAtlas.semantic_name = "hud";
   textures.NumberGlyphs.semantic_name = "digits";
   std::vector<UiPrimitive> output;
@@ -440,7 +444,7 @@ void TestCodeDiffers() {
   hud.Execute(kSariaHudModelViewPc, state, m);
   hud.Execute(kSariaHudLoadingIconPc, state, m);
   std::vector<UiPrimitive> output;
-  SariaHudTextures textures;
+  SariaHudAtlases textures;
   textures.HudAtlas.semantic_name = "hud";
   Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U && output.empty(), "no native HUD copies");
   Require(m.Words == before, "no guest memory written");
@@ -471,6 +475,101 @@ void TestFade() {
   Require(hud.AdvanceFade(m, true, 1160000) == 0.0F, "hidden at once while paused");
 }
 
+// The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).
+void TestStyle() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  // HD number cells of num_all00.
+  const auto two = FindNumberCell(24.0F, 0.0F, 12.0F, 12.0F);
+  const auto red = FindNumberCell(128.0F + 36.0F, 60.0F, 12.0F, 21.0F);
+  const auto colon = FindNumberCell(120.0F, 0.0F, 8.0F, 12.0F);
+  Require(two && two->Row == 0U && two->Cell == 2U && red && red->Row == 4U && red->Cell == 14U && colon &&
+              colon->Cell == 10U && !FindNumberCell(5.0F, 0.0F, 12.0F, 12.0F),
+          "digit cells: rows, the colon and the red bank");
+  oot3d::ui::UiTexturePixels base;
+  base.width = 256U, base.height = 128U;
+  base.rgba8.assign(256U * 128U * 4U, 0U);
+  for (unsigned d = 0; d < 10U; ++d)
+    for (unsigned y = 1; y < 11U; ++y)
+      for (unsigned x = 3; x < 9U; ++x) {
+        auto *p = base.rgba8.data() + ((y * 256U) + d * 12U + x) * 4U;
+        p[0] = p[1] = p[2] = p[3] = 255U;
+      }
+  oot3d::ui::UiTexturePixels hd;
+  Require(BuildNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, hd) &&
+              hd.width == kNumberHdWidth * kNumberScale && hd.height == kNumberHdHeight * kNumberScale,
+          "HD numbers: the padded 4x atlas");
+  const auto pixel = [&](unsigned x, unsigned y) { return hd.rgba8.data() + (std::size_t(y) * hd.width + x) * 4U; };
+  unsigned ink = 0U, rim = 0U;
+  for (unsigned y = 0; y < (12U + 2U * kNumberPad) * kNumberScale; ++y)
+    for (unsigned x = kNumberCellWidth * kNumberScale; x < 2U * kNumberCellWidth * kNumberScale; ++x) {
+      const auto *p = pixel(x, y);
+      if (p[3] > 200U && p[0] > 200U) ++ink;
+      if (p[3] > 100U && p[0] < 40U) ++rim;
+    }
+  Require(ink > 100U && rim > 100U, "HD '1': white ink, black outline and shadow");
+  // The rounded magic meter.
+  oot3d::ui::UiTexturePixels mask;
+  BuildMeterShape({MeterShape::Mask, 10.0F, 3.0F, 2.0F, 1.0F, 0.0F, 10.0F, 3.0F}, mask);
+  Require(mask.width == 160U && mask.height == 48U && mask.rgba8[(24U * 160U + 80U) * 4U + 3U] == 255U &&
+              mask.rgba8[3] == 0U,
+          "meter mask: solid inside, the rounded corner clear");
+  std::vector<UiPrimitive> meter(4);
+  const float f = 0.5F;
+  const std::array<oot3d::ui::UiRect, 4> rects{{{10.0F, 20.0F, 8.0F * f, 8.0F * f},
+                                                 {10.0F + 8.0F * f, 20.0F, 66.0F * f, 8.0F * f},
+                                                 {10.0F + 74.0F * f, 20.0F, 8.0F * f, 8.0F * f},
+                                                 {10.0F + 2.0F * f, 20.0F + 2.0F * f, 39.0F * f, 4.0F * f}}};
+  for (unsigned q = 0; q < 4U; ++q) {
+    meter[q].role = q == 3U ? UiPrimitiveRole::MagicFill : UiPrimitiveRole::MagicFrame;
+    meter[q].source_quad = 59U + q;
+    meter[q].destination = rects[q];
+    meter[q].color.alpha = 1.0F;
+    meter[q].texture.semantic_name = "top";
+  }
+  Require(SariaHudStyle::StyleMagicMeter(meter, 0U, style, 1.0F) && meter.size() == 4U, "meter: four layers");
+  bool shapes = true;
+  for (const auto &p : meter) shapes &= p.texture.semantic_name.starts_with("saria/meter/");
+  const float padding = 2.0F * style.MagicBorder * style.MagicPaddingRatio;
+  Require(shapes && Near(meter[3].destination.width, (82.0F - 2.0F * padding) * f * 0.5F, 1e-2F) &&
+              Near(meter[3].color.green, 1.0F) && Near(meter[2].color.alpha, style.MagicBackgroundOpacity),
+          "meter: half the fill, its colour, the backdrop's opacity");
+  // Heart contours: a styled, larger copy of the cell.
+  std::vector<UiPrimitive> hearts(1);
+  hearts[0].role = UiPrimitiveRole::Heart;
+  hearts[0].texture.semantic_name = "top";
+  hearts[0].uv = {240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F};
+  hearts[0].destination = {0.0F, 0.0F, 10.0F, 10.0F};
+  Require(SariaHudStyle::StyleHearts(hearts, style) == 1U &&
+              hearts[0].texture.semantic_name.starts_with("saria/sprite/") && hearts[0].destination.x < 0.0F &&
+              hearts[0].destination.width > 10.0F,
+          "hearts: the outlined copy, grown by its rim");
+  oot3d::ui::UiTexturePixels atlas, sprite;
+  atlas.width = 512U, atlas.height = 256U;
+  atlas.rgba8.assign(512U * 256U * 4U, 0U);
+  for (unsigned y = 104; y < 112U; ++y)
+    for (unsigned x = 244; x < 252U; ++x) {
+      auto *p = atlas.rgba8.data() + (y * 512U + x) * 4U;
+      p[0] = 255U, p[3] = 255U;
+    }
+  Require(BuildSprite(atlas, SpriteKind::Heart, {240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F},
+                      QuantizeUvPerUnit(1.6F / 512.0F), QuantizeUvPerUnit(1.6F / 256.0F), style, sprite),
+          "heart sprite built");
+  unsigned outline = 0U, face = 0U;
+  for (std::size_t i = 0; i < sprite.rgba8.size(); i += 4U) {
+    if (sprite.rgba8[i + 3U] > 128U && sprite.rgba8[i] > 200U) ++face;
+    if (sprite.rgba8[i + 3U] > 128U && sprite.rgba8[i] < 100U) ++outline;
+  }
+  Require(face > 0U && outline > 0U, "heart sprite: the tinted face and its dark outline");
+  // The bubbles: B, two halves for each of X/Y/I/II, and their letters.
+  const auto buttons = SariaHud::Resolve().Buttons;
+  const auto bubbles = SariaHudButtons::MakeGeometry(buttons, 0.5F, false);
+  const auto horseback = SariaHudButtons::MakeGeometry(buttons, 0.5F, true);
+  Require(bubbles.Circles.Count == 9U && bubbles.Letters.Count == 4U && horseback.Circles.Count == 8U &&
+              Near(bubbles.Circles.Colors[3], 0.5F),
+          "bubbles: nine quads (none for a native B), four letters, the fade in their alpha");
+}
+
 } // namespace
 
 int main() {
@@ -484,6 +583,7 @@ int main() {
   TestWideCanvas();
   TestCodeDiffers();
   TestFade();
+  TestStyle();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;
 }

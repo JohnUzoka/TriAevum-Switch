@@ -532,10 +532,12 @@ private:
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).
   Oot3dNativeGame::SimpleShadowRuntime simpleShadow;
   // SariaUI interface (oot3d_saria_interface.h), read once at setup, its
-  // title prompt hooks (oot3d_saria_title.h) and its HUD (oot3d_saria_hud.h).
+  // title prompt hooks (oot3d_saria_title.h), its HUD (oot3d_saria_hud.h)
+  // and the HUD styling's textures in front of the UI renderer's provider.
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
   std::optional<oot3d::ui::Fast3dUiRenderBackend> uiRenderBackendStorage;
   std::optional<oot3d::ui::N64UiFast3dRenderer> n64UiRendererStorage;
   // The UI texture revision at which every HUD texture was asked for ahead

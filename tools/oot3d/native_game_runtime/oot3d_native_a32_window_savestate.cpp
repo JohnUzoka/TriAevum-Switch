@@ -529,6 +529,8 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   wideItemsStorage->Reset();
   // Simple shadow: the loaded memory holds the actor's own shadow alpha.
   simpleShadow.Reset();
+  // SariaUI's guest meshes and pending native calls belong to the old memory.
+  sariaHud.Reset();
   // Link ghosts: host state goes; the next Player_Update adopts or kills the
   // loaded ghost actors (UpdateRollDash below takes its log line).
   linkGhostStorage->Reset();

@@ -144,6 +144,7 @@
     "0x002FBC50",
     "0x002FC37C",
     "0x002FDE9C",
+    "0x002FEA30",
     "0x002FEA68",
     "0x002FEA74",
     "0x002FEABC",
@@ -220,6 +221,8 @@
     "0x003FB910",
     "0x003FB984",
     "0x003FB998",
+    "0x003FB9AC",
+    "0x003FBA10",
     "0x003FBC5C",
     "0x003FD27C",
     "0x003FD3A8",
@@ -277,6 +280,7 @@
     "0x0042B86C",
     "0x0042B884",
     "0x0042B9F4",
+    "0x0042BB28",
     "0x0042BF6C",
     "0x0042CB54",
     "0x0042CBCC",
@@ -307,6 +311,7 @@
     "0x00440194",
     "0x004419C0",
     "0x00441E38",
+    "0x00441F28",
     "0x004426B4",
     "0x004426D4",
     "0x00442704",
@@ -819,6 +824,9 @@
     "0x002FDE9C": [
       "base"
     ],
+    "0x002FEA30": [
+      "saria_hud"
+    ],
     "0x002FEA68": [
       "pica_composition"
     ],
@@ -1049,6 +1057,12 @@
     "0x003FB998": [
       "pica_composition"
     ],
+    "0x003FB9AC": [
+      "saria_hud"
+    ],
+    "0x003FBA10": [
+      "saria_hud"
+    ],
     "0x003FBC5C": [
       "pica_composition"
     ],
@@ -1228,7 +1242,11 @@
     "0x0042B9F4": [
       "pica_composition",
       "ui_lifecycle",
-      "top_screen"
+      "top_screen",
+      "saria_hud"
+    ],
+    "0x0042BB28": [
+      "saria_hud"
     ],
     "0x0042BF6C": [
       "top_screen_control_flow_contracts"
@@ -1320,6 +1338,9 @@
     ],
     "0x00441E38": [
       "master_quest_mirror"
+    ],
+    "0x00441F28": [
+      "saria_hud"
     ],
     "0x004426B4": [
       "top_screen_map_icons"
