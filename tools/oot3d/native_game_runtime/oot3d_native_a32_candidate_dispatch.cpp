@@ -803,7 +803,9 @@ bool ExecuteTopScreenUiSourcePortBlock(
     if (dispatch.TopScreenPauseProjection == nullptr ||
         !Oot3dNativeGame::ApplyTopScreenPauseProjection(
             memory, *dispatch.TopScreenPauseProjection, nullptr,
-            dispatch.TopScreenConfig)) {
+            dispatch.TopScreenConfig,
+            dispatch.UiLifecycleBridge == nullptr ||
+                !dispatch.UiLifecycleBridge->SariaHudActive())) {
       return false;
     }
     state.r[14] = pc + 4U;

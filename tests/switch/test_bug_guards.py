@@ -2628,10 +2628,33 @@ GUARDS = [
           r'// A gate runs only where the title module starts a block\.\s+'
           r'const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints\(\);.*?'
           r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);\s+'
-          r'if \(sariaInterface\)\s+required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaTitleHookPcs\.begin\(\),.*?'
+          r'if \(sariaInterface\) \{\s+required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaTitleHookPcs\.begin\(\),.*?'
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaHudHookPcs\.begin\(\),.*?'
           r'for \(const uint32_t pc : required\).*?'
           r'throw std::runtime_error\(',
           "oot3d_native_block_entry_hooks_tests"),
+    # --- 11/28: SariaUI HUD (oot3d_saria_hud.h) over the Single Screen compositor ---
+    Guard("SariaUI HUD: Single Screen's minimap relocation would move the map a second time under SariaUI's view "
+          "transform; both pause-projection calls pass relocateMinimap = !SariaHudActive()",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'ApplyTopScreenPauseProjection\(\s+\*runtime\.TraceMemory,\s+'
+          r'runtime\.UiLifecycleBridge->TopScreenPauseProjection\(\),\s+'
+          r'&projectionError, &runtime\.TopScreenConfig,\s+'
+          r'!runtime\.UiLifecycleBridge->SariaHudActive\(\)\);',
+          "oot3d_top_screen_mod_profile_tests"),
+    Guard("SariaUI HUD: the candidate-dispatch pause projection must not relocate the minimap under SariaUI either",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_candidate_dispatch.cpp",
+          r'ApplyTopScreenPauseProjection\(\s+memory, \*dispatch\.TopScreenPauseProjection, nullptr,\s+'
+          r'dispatch\.TopScreenConfig,\s+dispatch\.UiLifecycleBridge == nullptr \|\|\s+'
+          r'!dispatch\.UiLifecycleBridge->SariaHudActive\(\)\)',
+          "oot3d_top_screen_mod_profile_tests"),
+    Guard("SariaUI HUD: its placement replaces the Single Screen HUD scale and A-atlas transform, never both",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'if \(saria\) \{\s+if \(mSariaHud->TransformActionGroup\(.*?return true;\s+\}\s+'
+          r'context\.HudScale = mTopScreenConfig\.HudScale;.*?'
+          r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
+          r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
+          "oot3d_saria_hud_tests"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

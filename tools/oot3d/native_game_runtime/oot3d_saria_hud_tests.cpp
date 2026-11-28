@@ -1,0 +1,489 @@
+// SariaUI HUD (oot3d_saria_hud.h, oot3d_saria_hud_layout.h): SariaUI's
+// shipped layout and the player's offsets, the native HUD quads placed as it
+// places them, the A atlas, model views and loading icon, the Single Screen
+// controls moved onto its buttons and D-pad, its 16:9 canvas, and nothing at
+// all when the EUR code words differ.
+#include "oot3d_saria_hud.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+
+namespace {
+
+using namespace Oot3dNativeGame;
+using oot3d::ui::UiPrimitive;
+using oot3d::ui::UiPrimitiveRole;
+
+void Require(bool condition, const char *message) {
+  if (!condition) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+  }
+}
+
+bool Near(float value, float expected, float tolerance = 1e-3F) { return std::abs(value - expected) < tolerance; }
+
+struct FakeMemory {
+  std::map<std::uint32_t, std::uint32_t> Words;
+  std::size_t Writes = 0;
+  bool Read32(std::uint32_t address, std::uint32_t *value) {
+    const auto it = Words.find(address);
+    if (it == Words.end()) return false;
+    *value = it->second;
+    return true;
+  }
+  bool Write32(std::uint32_t address, std::uint32_t value) {
+    ++Writes;
+    Words[address] = value;
+    return true;
+  }
+  void PutFloat(std::uint32_t address, float value) { Words[address] = std::bit_cast<std::uint32_t>(value); }
+  float Float(std::uint32_t address) const { return std::bit_cast<float>(Words.at(address)); }
+  // A quad: top-left, top-right, bottom-left, bottom-right.
+  void PutQuad(std::uint32_t address, float left, float top, float right, float bottom) {
+    const std::array<float, 12> v{left, top, 0, right, top, 0, left, bottom, 0, right, bottom, 0};
+    for (std::uint32_t i = 0; i < v.size(); ++i) PutFloat(address + i * 4U, v[i]);
+  }
+  void PutFloats(std::uint32_t address, std::initializer_list<float> values) {
+    for (const float value : values) PutFloat(address, value), address += 4U;
+  }
+};
+
+constexpr std::uint32_t kMain = SariaHudGuest::kMain;
+constexpr std::uint32_t kAction = SariaHudGuest::kAction;
+constexpr std::uint32_t kSave = SariaHudGuest::kSave;
+constexpr std::uint32_t kVtable = SariaHudGuest::kModelVtable;
+
+FakeMemory CodeMemory() {
+  FakeMemory memory;
+  for (const auto &word : kSariaHudCode) memory.Words[word.Address] = word.Word;
+  return memory;
+}
+
+// A renderer of `count` quads: +0 count, +0x0C sources, +0x10 upload,
+// +0x14 UVs, +0x18 colours (opaque white), +0x1C offsets (zero).
+void PutRenderer(FakeMemory &m, std::uint32_t renderer, std::uint32_t count, std::uint32_t base) {
+  m.Words[renderer] = count;
+  m.Words[renderer + 0x0CU] = base;
+  m.Words[renderer + 0x10U] = base + 0x4000U;
+  m.Words[renderer + 0x14U] = base + 0x8000U;
+  m.Words[renderer + 0x18U] = base + 0xA000U;
+  m.Words[renderer + 0x1CU] = base + 0xE000U;
+  for (std::uint32_t q = 0; q < count; ++q) {
+    m.PutQuad(base + q * 48U, 0, 0, 0, 0);
+    m.PutQuad(base + 0x4000U + q * 48U, 0, 0, 0, 0);
+    m.PutFloats(base + 0x8000U + q * 32U, {0.25F, 0.5F, 0.5F, 0.5F, 0.25F, 0.25F, 0.5F, 0.25F});
+    for (std::uint32_t c = 0; c < 16U; ++c) m.PutFloat(base + 0xA000U + q * 64U + c * 4U, 1.0F);
+    m.PutFloats(base + 0xE000U + q * 8U, {0.0F, 0.0F});
+  }
+}
+
+void TestLayout() {
+  // SariaUI's shipped layout (presentation.ini [HUD]) with no player offsets,
+  // resolved as its GetEffectiveLayout: padding (-2, -3, -3, -4) and the
+  // overall scale 0.9446 applied per group.
+  const auto r = SariaHud::Resolve();
+  const auto pose = [&](SariaHud::Element e, float x, float y, float s, const char *message) {
+    const auto p = r.Hud[e];
+    Require(Near(p.X, x) && Near(p.Y, y) && Near(p.Scale, s), message);
+  };
+  pose(SariaHud::Hearts, -11.6F, 0.9F, 0.82184F, "hearts: left and top padding, overall scale");
+  pose(SariaHud::Magic, -10.84429F, -12.06392F, 0.63291F, "magic: scaled about the hearts' origin");
+  pose(SariaHud::Rupees, -13.3F, 3.83699F, 0.7935F, "rupees: the counter group, its bottom-left pivot");
+  pose(SariaHud::Keys, -13.3F, 7.2694F, 0.7935F, "keys: the authored distance above the rupees");
+  pose(SariaHud::AButton, -77.58825F, -171.82813F, 0.75571F, "A: the button cluster keeps its top-right edge");
+  pose(SariaHud::Timer, 13.46144F, -1.84787F, 0.81239F, "timer: grows about its clock's bottom");
+  pose(SariaHud::Minimap, 275.0F, 1.4F, 0.94464F, "minimap: right and bottom padding");
+  pose(SariaHud::TargetIndicator, 400.0F, -2.0F, 0.1F, "targeting: parked at the right edge");
+  const auto &b = r.Buttons.Buttons[SariaHud::B].Placement;
+  Require(Near(b.X, 258.01048F) && Near(b.Y, 25.45168F) && Near(b.Scale, 0.60457F), "B: moved with the cluster");
+  const auto pivot = SariaHud::ItemPivot(r.Buttons);
+  const auto x = SariaHud::ItemPose(r.Buttons, SariaHud::X, pivot);
+  const auto ii = SariaHud::ItemPose(r.Buttons, SariaHud::II, pivot);
+  Require(Near(x.X, 367.96699F) && Near(x.Y, 21.25179F) && Near(x.Scale, 0.69904F) && Near(ii.X, 390.96528F) &&
+              Near(ii.Y, 44.25008F),
+          "item buttons: the diamond in the top-right corner");
+  const auto &g = r.Dpad.Group;
+  Require(Near(g.X, -27.28714F) && Near(g.Y, -19.47675F) && Near(g.ScaleX, 0.56679F), "D-pad: group pose");
+
+  // config/saria_hud.ini: its UserHUD/ keys, flat or in a [UserHUD] section.
+  const auto user = SariaHud::ParseUserLayout("UserHUD/hearts/x=4\r\n"
+                                              "[UserHUD]\n"
+                                              "padding\\left=2\n"
+                                              "minimap\\scale=-50\n"
+                                              "overall_scale=1\n"
+                                              "bogus=5\n"
+                                              "hearts\\y=not-a-number\n");
+  Require(user.Items[SariaHud::Hearts].X == 4.0F && user.Pad.Left == 2 &&
+              user.Items[SariaHud::Minimap].Scale == -50.0F &&
+              user.Items[SariaHud::UserOutsideMinimap].Scale == -50.0F && user.Items[SariaHud::Hearts].Y == 0.0F,
+          "the player's offsets are read from both key forms");
+  const auto moved = SariaHud::Resolve(user);
+  Require(Near(moved.Hud[SariaHud::Hearts].X, r.Hud[SariaHud::Hearts].X + 6.0F) &&
+              Near(moved.Hud[SariaHud::Minimap].Scale, r.Hud[SariaHud::Minimap].Scale * 0.5F),
+          "the player's offsets move the authored layout");
+  Require(SariaHud::ParseUserLayout("UserHUD/hearts/x=9999\n").Items[SariaHud::Hearts].X == 400.0F,
+          "the player's offsets are clamped");
+}
+
+// The lower-screen HUD renderer: hearts at 82 + 10 per column, magic at
+// (78,28), the rupee icon at (2,111), three hearts of capacity.
+FakeMemory HudMemory() {
+  auto m = CodeMemory();
+  constexpr std::uint32_t renderer = 0x08100000U, base = 0x08110000U;
+  m.Words[kMain + 4U] = renderer;
+  m.Words[kMain + 0x34U] = 2U;
+  m.Words[kAction + 0x48U] = 0U;
+  m.Words[kSave + 0x40U] = 48U << 16;
+  PutRenderer(m, renderer, 92U, base);
+  m.PutQuad(base + 63U * 48U, 82, 2, 94, 14);
+  m.PutQuad(base + 64U * 48U, 92, 2, 104, 14);
+  m.PutQuad(base + 65U * 48U, 100, 0, 116, 16); // pulsing: 12 + 2*2
+  m.PutQuad(base + 66U * 48U, 400, 400, 412, 412); // parked
+  m.PutQuad(base + 59U * 48U, 78, 28, 84, 36);
+  m.PutQuad(base + 26U * 48U, 2, 111, 18, 127);
+  m.PutFloats(base + 0xE000U + 26U * 8U, {1.0F, 2.0F}); // its animation offset
+  // The rupee counter: three digits, the first collapsed (unused).
+  constexpr std::uint32_t counter = 0x08200000U, helper = 0x08210000U, digits = 0x08220000U;
+  m.Words[kMain + 0x1CU] = counter;
+  m.Words[counter + 8U] = helper;
+  PutRenderer(m, helper, 3U, digits);
+  m.PutQuad(digits + 0U * 48U, 40, 110, 51, 131);
+  m.PutQuad(digits + 1U * 48U, 30, 110, 41, 131);
+  m.PutQuad(digits + 2U * 48U, 20, 110, 31, 131);
+  m.PutFloats(digits + 0x8000U + 2U * 32U, {0.1F, 0.5F, 0.1F, 0.5F, 0.1F, 0.25F, 0.1F, 0.25F});
+  return m;
+}
+
+const UiPrimitive *Find(const std::vector<UiPrimitive> &output, UiPrimitiveRole role, std::uint32_t quad) {
+  for (const auto &p : output)
+    if (p.role == role && p.source_quad == quad) return &p;
+  return nullptr;
+}
+
+void TestNativeHud() {
+  auto m = HudMemory();
+  SariaHudRuntime hud;
+  const auto &l = hud.Layout().Hud;
+  SariaHudTextures textures;
+  textures.HudAtlas.semantic_name = "hud";
+  textures.NumberGlyphs.semantic_name = "digits";
+  std::vector<UiPrimitive> output;
+  Require(hud.AppendNativeHud(m, textures, false, 0.5F, output) == 7U,
+          "three hearts, the magic cap, the rupee icon and two digits; no key, no parked heart");
+
+  const auto hearts = SariaHud::TopPose(l[SariaHud::Hearts], SariaHud::Hearts);
+  const float s = hearts.Scale, spacing = l.HeartSpacing;
+  const auto *first = Find(output, UiPrimitiveRole::Heart, 63U);
+  const auto *second = Find(output, UiPrimitiveRole::Heart, 64U);
+  const auto *pulsing = Find(output, UiPrimitiveRole::Heart, 65U);
+  Require(first && Near(first->destination.x, 82.0F + hearts.X) && Near(first->destination.y, 2.0F + hearts.Y) &&
+              Near(first->destination.width, 12.0F * s) && first->texture.semantic_name == "hud",
+          "hearts: about SariaUI's anchor (82,2) with its routing offset (-70,+8)");
+  Require(second && Near(second->destination.x, 82.0F + (10.0F + spacing) * s + hearts.X),
+          "hearts: the authored spacing per column");
+  Require(pulsing && Near(pulsing->destination.width, 14.0F * s) &&
+              Near(pulsing->destination.x, 82.0F + (101.0F - 82.0F + 2.0F * spacing) * s + hearts.X),
+          "hearts: half the native heartbeat (heart_pulse.h)");
+  Require(Near(first->color.alpha, 0.5F) && Near(first->uv.x, 0.25F) && Near(first->uv.y, 0.5F) &&
+              Near(first->uv.height, 0.25F),
+          "copies keep the native UVs (top-down) and fade with the A button");
+  Require(!Find(output, UiPrimitiveRole::Heart, 66U), "a parked heart stays hidden");
+
+  const auto magic = SariaHud::TopPose(l[SariaHud::Magic], SariaHud::Magic);
+  const auto *cap = Find(output, UiPrimitiveRole::MagicFrame, 59U);
+  Require(cap && Near(cap->destination.x, 78.0F + magic.X) &&
+              Near(cap->destination.y, 28.0F + magic.Y + l.MagicOneRowY * l[SariaHud::Hearts].Scale),
+          "magic: under one row of hearts");
+
+  const auto rupees = SariaHud::TopPose(l[SariaHud::Rupees], SariaHud::Rupees);
+  const auto *icon = Find(output, UiPrimitiveRole::RupeeIcon, 26U);
+  Require(icon && Near(icon->destination.x, 2.0F + 1.0F * rupees.Scale + rupees.X) &&
+              Near(icon->destination.y, 111.0F + 2.0F * rupees.Scale + rupees.Y) &&
+              Near(icon->destination.width, 16.0F * rupees.Scale),
+          "rupee icon: its animation offset, then the group transform");
+  const auto *ones = Find(output, UiPrimitiveRole::CounterDigit, 0U);
+  Require(ones && ones->texture.semantic_name == "digits" &&
+              Near(ones->destination.x,
+                   2.0F + 38.0F * rupees.Scale + rupees.X + l[SariaHud::Rupees].Scale * l.RupeeNumberGap) &&
+              Near(ones->destination.y, 111.0F + -1.0F * rupees.Scale + rupees.Y),
+          "rupee digits: the group transform and the icon-to-digit gap");
+  Require(!Find(output, UiPrimitiveRole::CounterDigit, 2U), "an unused leading digit stays hidden");
+
+  // Keys only with Single Screen's dungeon gate; nothing while paused (0x17)
+  // or in a minigame.
+  m.Words[kMain + 0x34U] = 0x17U;
+  output.clear();
+  Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U, "no native HUD in state 0x17");
+  m.Words[kMain + 0x34U] = 2U;
+  m.Words[kAction + 0x48U] = 4U;
+  Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U, "no native HUD in a minigame");
+}
+
+void TestKeysGate() {
+  auto m = CodeMemory();
+  constexpr std::uint32_t play = 0x08300000U;
+  m.Words[SariaHudGuest::kUi + 0xCU] = play;
+  m.Words[play + 0x100U] = 0x0203U;
+  m.Words[play + 0x104U] = 5U;
+  m.Words[kSave + 0x1590U] = 2U << 16;
+  m.Words[kSave + 0xD4U] = 0x00030000U; // map 2: three keys
+  Require(SariaHudKeysShown(m), "keys in a dungeon scene with a key count");
+  m.Words[kSave + 0xD4U] = 0x00FF0000U;
+  Require(!SariaHudKeysShown(m), "no keys with no key count");
+  m.Words[kSave + 0xD4U] = 0x00030000U;
+  m.Words[play + 0x104U] = 0x51U;
+  Require(!SariaHudKeysShown(m), "no keys outside dungeon scenes 3..16");
+}
+
+FakeMemory ActionMemory(std::uint32_t helper, std::uint32_t base) {
+  auto m = CodeMemory();
+  m.Words[kAction + 0x18U] = helper;
+  m.Words[kAction + 0x48U] = 0U;
+  PutRenderer(m, helper, 8U, base);
+  m.PutQuad(base + 0x4000U + 0U * 48U, 349, 195, 387, 233); // A circle
+  m.PutQuad(base + 0x4000U + 2U * 48U, 30, 180, 40, 190);   // player arrow
+  m.PutQuad(base + 0x4000U + 5U * 48U, 159, 216, 179, 236); // clock
+  m.PutFloat(base + 0xA000U + 5U * 64U + 12U, 0.5F);
+  m.PutFloat(base + 0xA000U + 5U * 64U + 28U, 0.5F);
+  m.PutFloat(base + 0xA000U + 5U * 64U + 44U, 0.5F);
+  m.PutFloat(base + 0xA000U + 5U * 64U + 60U, 0.5F);
+  for (std::uint32_t v = 0; v < 4U; ++v) m.PutFloat(base + 0xA000U + v * 16U + 12U, 0.8F);
+  return m;
+}
+
+void TestActionGroup() {
+  constexpr std::uint32_t helper = 0x08400000U, base = 0x08410000U, upload = base + 0x4000U;
+  auto m = ActionMemory(helper, base);
+  SariaHudRuntime hud;
+  const auto a = hud.Layout().Hud[SariaHud::AButton];
+  Require(hud.TransformActionGroup(m, true, false), "the A atlas is SariaUI's");
+  Require(Near(m.Float(upload), 368.0F + (349.0F - 368.0F) * a.Scale + a.X) &&
+              Near(m.Float(upload + 4U), 214.0F + (195.0F - 214.0F) * a.Scale + a.Y),
+          "A: about its native centre (368,214)");
+  const auto timer = hud.Layout().Hud[SariaHud::Timer];
+  Require(Near(m.Float(upload + 5U * 48U), 159.0F + timer.X) &&
+              Near(m.Float(base + 0xA000U + 5U * 64U + 12U), 0.4F),
+          "clock: moved with the timer, its alpha times A's");
+  // Without the map shown (our minimap toggle), the arrows collapse.
+  m = ActionMemory(helper, base);
+  Require(hud.TransformActionGroup(m, false, false), "the A atlas with the map hidden");
+  Require(m.Float(upload + 2U * 48U + 12U) == m.Float(upload + 2U * 48U) &&
+              m.Float(upload + 2U * 48U + 40U) == m.Float(upload + 2U * 48U + 4U),
+          "hidden map: its arrows collapse");
+  // Under an open Single Screen pause page, A is hidden.
+  m = ActionMemory(helper, base);
+  Require(hud.TransformActionGroup(m, true, true) && m.Float(upload + 36U) == m.Float(upload),
+          "an open pause page hides A");
+  // Horseback (5): A's native 35-unit raise is cancelled.
+  m = ActionMemory(helper, base);
+  m.Words[kAction + 0x48U] = 5U;
+  Require(hud.TransformActionGroup(m, true, false) &&
+              Near(m.Float(upload + 4U), 214.0F + (195.0F - 214.0F) * a.Scale + a.Y + 35.0F * a.Scale),
+          "horseback: A's mode raise is cancelled");
+}
+
+void TestModelView() {
+  constexpr std::uint32_t model = 0x08500000U, owner = 0x08510000U, sp = 0x0FFF0000U;
+  auto m = CodeMemory();
+  SariaHudRuntime hud;
+  // The timer's number model (Action+0x2C owner, +0x10 its model).
+  m.Words[model] = kVtable;
+  m.Words[kAction + 0x2CU] = owner;
+  m.Words[owner + 0x10U] = model;
+  for (const auto offset : {0x78U, 0x80U, 0x88U, 0x30U, 0x40U}) m.Words[kAction + offset] = 0U;
+  m.PutFloats(sp + 0x20U, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+  oot3d::recomp::a32::GuestState state;
+  constexpr std::uint32_t drawer = 0x08520000U;
+  state.r[4] = drawer;
+  state.r[13] = sp;
+  m.Words[drawer + 0x354U] = model;
+  hud.Execute(kSariaHudModelViewPc, state, m);
+  const auto t = hud.Layout().Hud[SariaHud::Timer];
+  Require(Near(m.Float(sp + 0x20U), t.Scale) && Near(m.Float(sp + 0x2CU), t.X + 159.0F * (1.0F - t.Scale)) &&
+              Near(m.Float(sp + 0x3CU), t.Y + 216.0F * (1.0F - t.Scale)),
+          "timer model: scaled about the clock (159,216) in its fresh view");
+
+  // The minimap: its visible bottom-right corner to SariaUI's corner.
+  auto map = CodeMemory();
+  constexpr std::uint32_t mesh = 0x08600000U, helper = 0x08610000U, source = 0x08620000U, offset = 0x08630000U;
+  map.Words[model] = kVtable;
+  map.Words[model + 4U] = mesh;
+  map.PutFloats(model + 0xCU, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+  map.Words[SariaHudGuest::kMinimap + 4U] = mesh;
+  map.Words[SariaHudGuest::kMinimap + 8U] = model;
+  map.Words[SariaHudGuest::kMinimap + 0x18U] = helper;
+  map.Words[SariaHudGuest::kMinimap + 0x50U] = 1U; // a room map
+  map.Words[helper] = 1U;
+  map.Words[helper + 0xCU] = source;
+  map.Words[helper + 0x1CU] = offset;
+  map.Words[helper + 0x14U] = 0U; // no UVs: the quad's own corner
+  map.PutQuad(source, 10, 120, 110, 220);
+  map.PutFloats(offset, {2.0F, 3.0F});
+  map.Words[kAction + 0x2CU] = 0U;
+  for (const auto o : {0x78U, 0x80U, 0x88U, 0x30U, 0x40U}) map.Words[kAction + o] = 0U;
+  map.PutFloats(sp + 0x20U, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+  map.Words[drawer + 0x354U] = model;
+  hud.Execute(kSariaHudModelViewPc, state, map);
+  const auto p = hud.Layout().Hud[SariaHud::Minimap];
+  const float cornerX = 112.0F, cornerY = 223.0F;
+  const float tx = 128.0F + p.X - cornerX + cornerX * (1.0F - p.Scale);
+  const float ty = 232.0F + p.Y - cornerY + cornerY * (1.0F - p.Scale);
+  Require(Near(map.Float(sp + 0x2CU), tx) && Near(map.Float(sp + 0x3CU), ty) && Near(map.Float(sp + 0x20U), p.Scale),
+          "minimap: its corner locked to (128,232) plus the layout, scaled about it");
+  // Another model's view is untouched.
+  map.Words[drawer + 0x354U] = 0x08700000U;
+  map.PutFloats(sp + 0x20U, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0});
+  const auto writes = map.Writes;
+  hud.Execute(kSariaHudModelViewPc, state, map);
+  Require(map.Writes == writes, "other models' views are untouched");
+}
+
+void TestLoadingIcon() {
+  auto m = CodeMemory();
+  constexpr std::uint32_t controller = 0x08800000U, sp = 0x0FFF0000U, rect = sp + 0x44U;
+  m.Words[controller] = SariaHudGuest::kLoadingVtable;
+  m.Words[controller + 8U] = 0x0101U;  // visible, 16-unit half size
+  m.Words[controller + 0x20U] = 0x0101U; // upper screen
+  m.PutFloats(controller + 0x14U, {370.0F, 210.0F});
+  m.PutFloats(rect, {194.0F, 226.0F, 354.0F, 386.0F});
+  oot3d::recomp::a32::GuestState state;
+  state.r[4] = controller;
+  state.r[13] = sp;
+  SariaHudRuntime hud;
+  hud.Execute(kSariaHudLoadingIconPc, state, m);
+  const auto p = hud.Layout().Hud[SariaHud::LoadingIcon];
+  Require(Near(m.Float(rect), 210.0F + p.Y - 16.0F * p.Scale) && Near(m.Float(rect + 8U), 370.0F + p.X - 16.0F * p.Scale),
+          "loading icon: its rectangle scaled about its centre and moved");
+  const float once = m.Float(rect);
+  hud.Execute(kSariaHudLoadingIconPc, state, m);
+  Require(m.Float(rect) == once, "a moved rectangle is not moved again");
+}
+
+UiPrimitive Control(float x, float y, float size) {
+  UiPrimitive p;
+  p.destination = {x - size * 0.5F, y - size * 0.5F, size, size};
+  return p;
+}
+
+void TestControls() {
+  SariaHudRuntime hud;
+  const auto &r = hud.Layout();
+  const auto pivot = SariaHud::ItemPivot(r.Buttons);
+  const auto x = SariaHud::ItemPose(r.Buttons, SariaHud::X, pivot);
+  const auto itemI = SariaHud::ItemPose(r.Buttons, SariaHud::I, pivot);
+  std::vector<UiPrimitive> controls{Control(358, 20, 32), Control(346, 14, 16), Control(382, 44, 32),
+                                    Control(248, 24, 32), Control(30.5F, 67, 28), Control(9, 67, 14),
+                                    Control(200, 120, 10)};
+  auto m = CodeMemory();
+  m.Words[kAction + 0x48U] = 0U;
+  RelocateSariaHudControls(controls, hud.ControlAnchorsNow(m));
+  const auto center = [](const UiPrimitive &p) {
+    return std::array{p.destination.x + p.destination.width * 0.5F, p.destination.y + p.destination.height * 0.5F};
+  };
+  Require(Near(center(controls[0])[0], x.X) && Near(center(controls[0])[1], x.Y) &&
+              Near(controls[0].destination.width, 40.0F * x.Scale),
+          "X circle: on SariaUI's X bubble at its size");
+  const float f = 40.0F * x.Scale / 32.0F;
+  Require(Near(center(controls[1])[0], x.X - 12.0F * f) && Near(center(controls[1])[1], x.Y - 6.0F * f),
+          "X label: keeps its place on the circle");
+  Require(Near(center(controls[2])[0], itemI.X) && Near(center(controls[2])[1], itemI.Y), "Item I: on SariaUI's I");
+  const auto &b = r.Buttons.Buttons[SariaHud::B].Placement;
+  Require(Near(center(controls[3])[0], b.X) && Near(controls[3].destination.width, 48.0F * b.Scale),
+          "B: on SariaUI's B bubble");
+  const auto &g = r.Dpad.Group;
+  Require(Near(center(controls[4])[0], SariaHud::kDpadCenterX + g.X) &&
+              Near(controls[4].destination.width, 18.0F * g.ScaleX * kSariaDpadCrossVisible),
+          "D-pad cross: our cross at SariaUI's D-pad, its visible size");
+  Require(Near(center(controls[5])[0], SariaHud::kDpadCenterX + g.X - 20.0F * g.ScaleX) &&
+              Near(controls[5].destination.width, 20.0F * g.ScaleX),
+          "D-pad left: SariaUI's left slot and icon size");
+  Require(Near(controls[6].destination.x, 195.0F), "something far from every control stays");
+
+  // Horseback and minigames: the native special B replaces ours; minigames
+  // draw no buttons or D-pad.
+  std::vector<UiPrimitive> b5{Control(248, 24, 32), Control(358, 20, 32)};
+  m.Words[kAction + 0x48U] = 5U;
+  RelocateSariaHudControls(b5, hud.ControlAnchorsNow(m));
+  Require(!b5[0].visible && b5[1].visible, "horseback: our B is hidden");
+  std::vector<UiPrimitive> b4{Control(248, 24, 32), Control(358, 20, 32), Control(30.5F, 67, 28)};
+  m.Words[kAction + 0x48U] = 4U;
+  RelocateSariaHudControls(b4, hud.ControlAnchorsNow(m));
+  Require(!b4[0].visible && !b4[1].visible && !b4[2].visible, "minigame: no buttons or D-pad");
+}
+
+void TestWideCanvas() {
+  std::vector<UiPrimitive> output{Control(0, 100, 10), Control(-10, 100, 10)};
+  output[1].uv = {0.0F, 0.0F, 1.0F, 1.0F};
+  PlaceSariaHudOnWideCanvas(output);
+  Require(Near(output[0].destination.x, -5.0F + kSariaHudWideMargin) && output[0].visible,
+          "left of 400-unit canvas: visible on the 16:9 canvas");
+  Require(Near(output[1].destination.x, 0.0F) && Near(output[1].destination.width, kSariaHudWideMargin - 5.0F) &&
+              Near(output[1].uv.x, (5.0F - kSariaHudWideMargin + 10.0F) / 10.0F, 1e-3F) && output[1].visible,
+          "past the 16:9 edge: clipped with its UVs");
+  Require(Near(SariaNaviOpacity(0, 1.0F), 1.0F) && Near(SariaNaviOpacity(600000, 1.0F), 0.3F),
+          "Navi's call pulse: full, then 30% half a cycle later");
+}
+
+void TestCodeDiffers() {
+  // One differing EUR word keeps every SariaUI HUD edit off: the Single
+  // Screen HUD stays as it is.
+  constexpr std::uint32_t helper = 0x08400000U, base = 0x08410000U;
+  auto m = ActionMemory(helper, base);
+  m.Words[0x003FB918U] = 0xE1A00000U;
+  SariaHudRuntime hud;
+  const auto before = m.Words;
+  Require(!hud.TransformActionGroup(m, true, false) && hud.CodeDiffers(), "the A atlas is left to Single Screen");
+  oot3d::recomp::a32::GuestState state;
+  state.r[13] = 0x0FFF0000U;
+  hud.Execute(kSariaHudModelViewPc, state, m);
+  hud.Execute(kSariaHudLoadingIconPc, state, m);
+  std::vector<UiPrimitive> output;
+  SariaHudTextures textures;
+  textures.HudAtlas.semantic_name = "hud";
+  Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U && output.empty(), "no native HUD copies");
+  Require(m.Words == before, "no guest memory written");
+  // The hooks run only at their own pcs.
+  Require(!IsSariaHudHookPc(kSariaHudActionPc) && IsSariaHudHookPc(0x003FB910U) && IsSariaHudHookPc(0x0041F280U),
+          "the two SariaUI HUD hook pcs");
+}
+
+void TestFade() {
+  auto m = CodeMemory();
+  constexpr std::uint32_t play = 0x08900000U, helper = 0x08910000U, colors = 0x08920000U;
+  m.Words[SariaHudGuest::kUi + 0xCU] = play;
+  m.Words[play + 0x100U] = 0x0203U;
+  m.Words[play + 0x7F24U] = 0x0100U;
+  m.Words[play + 0x5C2CU] = 0U;
+  m.Words[play + 0x7F10U] = 0U;
+  m.Words[kMain + 0x34U] = 2U;
+  m.Words[kAction + 0x18U] = helper;
+  m.Words[helper] = 8U;
+  m.Words[helper + 0x18U] = colors;
+  for (std::uint32_t v = 0; v < 4U; ++v) m.PutFloats(colors + v * 16U, {1, 1, 1, 1});
+  m.Words[SariaHudGuest::kQueue + 0x14U + 16U] = 0U;
+  m.Words[SariaHudGuest::kQueue + 8U] = 0U;
+  SariaHudRuntime hud;
+  Require(hud.AdvanceFade(m, false, 1000000) == 0.0F, "the first frame starts from nothing");
+  Require(Near(hud.AdvanceFade(m, false, 1075000), 0.5F), "half of A's opacity after 75 ms");
+  Require(Near(hud.AdvanceFade(m, false, 1150000), 1.0F), "A's opacity after 150 ms");
+  Require(hud.AdvanceFade(m, true, 1160000) == 0.0F, "hidden at once while paused");
+}
+
+} // namespace
+
+int main() {
+  TestLayout();
+  TestNativeHud();
+  TestKeysGate();
+  TestActionGroup();
+  TestModelView();
+  TestLoadingIcon();
+  TestControls();
+  TestWideCanvas();
+  TestCodeDiffers();
+  TestFade();
+  std::puts("oot3d_saria_hud_tests: ok");
+  return 0;
+}

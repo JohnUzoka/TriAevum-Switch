@@ -16,6 +16,7 @@
 #include "oot3d_native_pica_composition.h"
 #include "oot3d_native_player_temporal_bridge.h"
 #include "oot3d_native_ui_lifecycle_bridge.h"
+#include "oot3d_saria_hud.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_item_dispatch.h"
@@ -150,8 +151,11 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   // exist only while it is on.
   if (options.ActorProfile) add("actor_profile", NativeActorProfile::HookPcs());
   if (options.HdFonts) hooks.push_back({kNativeQbfA4Blit, "hd_fonts"});
-  // SariaUI interface (oot3d_saria_interface.h): its title prompt.
-  if (options.SariaInterface) add("saria_title", kSariaTitleHookPcs);
+  // SariaUI interface (oot3d_saria_interface.h): its title prompt and HUD.
+  if (options.SariaInterface) {
+    add("saria_title", kSariaTitleHookPcs);
+    add("saria_hud", kSariaHudHookPcs);
+  }
   return hooks;
 }
 

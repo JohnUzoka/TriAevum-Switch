@@ -217,6 +217,7 @@
     "0x003C49CC",
     "0x003CC298",
     "0x003FB5EC",
+    "0x003FB910",
     "0x003FB984",
     "0x003FB998",
     "0x003FBC5C",
@@ -258,6 +259,7 @@
     "0x0041EC50",
     "0x0041EE1C",
     "0x0041EE74",
+    "0x0041F280",
     "0x0041F308",
     "0x004228E4",
     "0x0042401C",
@@ -1038,6 +1040,9 @@
     "0x003FB5EC": [
       "pica_composition"
     ],
+    "0x003FB910": [
+      "saria_hud"
+    ],
     "0x003FB984": [
       "pica_composition"
     ],
@@ -1167,6 +1172,9 @@
     ],
     "0x0041EE74": [
       "top_screen_source_port"
+    ],
+    "0x0041F280": [
+      "saria_hud"
     ],
     "0x0041F308": [
       "pica_composition"

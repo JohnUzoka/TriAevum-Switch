@@ -770,7 +770,8 @@ bool CaptureTopScreenQuestBButtonCopies(NativeA32Memory &memory,
 bool ApplyTopScreenPauseProjection(NativeA32Memory &memory,
                                    TopScreenPauseProjectionState &state,
                                    std::string *error,
-                                   const TopScreenUiConfig *config) {
+                                   const TopScreenUiConfig *config,
+                                   bool relocateMinimap) {
   constexpr std::uint32_t kProjectionOwnerRoot = 0x004FDA84U;
   constexpr std::array<std::uint32_t, 4> kIndicatorRendererRoots{
       0x004FDA8CU, 0x004FDA90U, 0x004FDA94U, 0x004FDA98U};
@@ -903,7 +904,7 @@ bool ApplyTopScreenPauseProjection(NativeA32Memory &memory,
   }
   const float maximumExtent = std::max(extentA, extentB);
   float projectedOffsetX = nativeOffsetX;
-  if (maximumExtent - std::min(extentA, extentB) > 0.0F) {
+  if (relocateMinimap && maximumExtent - std::min(extentA, extentB) > 0.0F) {
     const float rightEdge = secondaryLayer == 1U ? 425.0F : 438.0F;
     const float configuredMargin = config != nullptr
                                        ? static_cast<float>(config->HudMarginX)

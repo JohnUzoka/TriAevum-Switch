@@ -9,6 +9,7 @@
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
+#include "oot3d_saria_hud.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_actor_visibility.h"
@@ -175,9 +176,12 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   if (options.HdFonts) blockEntryHooks.push_back(Oot3dNativeGame::kNativeQbfA4Blit);
-  if (options.SariaInterface)
+  if (options.SariaInterface) {
     blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
                            Oot3dNativeGame::kSariaTitleHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
+                           Oot3dNativeGame::kSariaHudHookPcs.end());
+  }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),
                         blockEntryHooks.end());
@@ -245,7 +249,11 @@ void TestEveryConfigurationMatchesThePreviousInlineAssembly() {
                              Oot3dA32Window::kEnMagInit),
          "extended diagnostics stay out of the product list");
   Expect(!std::binary_search(productList.begin(), productList.end(),
-                             Oot3dNativeGame::kSariaTitlePromptTargetPc),
+                             Oot3dNativeGame::kSariaTitlePromptTargetPc) &&
+             !std::binary_search(productList.begin(), productList.end(),
+                                 Oot3dNativeGame::kSariaHudModelViewPc) &&
+             !std::binary_search(productList.begin(), productList.end(),
+                                 Oot3dNativeGame::kSariaHudLoadingIconPc),
          "the SariaUI hooks exist only with the SariaUI interface");
   Expect(!std::binary_search(productList.begin(), productList.end(), 0x00442F38U),
          "0x00442F38 (dungeon map cursor) is never a hook");

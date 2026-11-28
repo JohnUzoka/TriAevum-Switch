@@ -121,9 +121,10 @@ private:
       mSaria = choice == 1;
       mInterfaceError = !SaveSariaInterface(mConfig, mSaria);
     }
-    ImGui::TextWrapped("SariaUI is being ported one screen at a time; so far, the title's PRESS START. "
-                       "Its other screens and the settings below stay as in Single Screen. "
-                       "Applies at the next start.");
+    ImGui::TextWrapped("SariaUI is being ported one screen at a time; so far, the title's PRESS START and "
+                       "the gameplay HUD's layout (your own offsets: config/saria_hud.ini, SariaUI's UserHUD "
+                       "keys). Its other screens stay as in Single Screen; with SariaUI the HUD scale, margins "
+                       "and magic bar Y below apply to Single Screen only. Applies at the next start.");
     if (mSaria != mBootSaria) ImGui::TextUnformatted("Restart required.");
     if (mInterfaceError)
       ImGui::TextWrapped("Could not write config/%s.", kSariaInterfaceConfigName);

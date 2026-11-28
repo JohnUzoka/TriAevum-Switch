@@ -99,9 +99,16 @@ code from [SariaUI](https://github.com/tgacquin/oot3d-sariaui) by tgacquin, an
 Azahar fork for Ocarina of Time 3D, at commit `40703bf5`, under
 GPL-2.0-or-later. `tools/oot3d/native_game_runtime/oot3d_saria_title.h` adapts
 its `src/oot3d/title_hooks.h` to the EUR code and this runtime's block-entry
-hooks and keeps the SPDX notice. Addresses were translated from the USA Rev 1
-code with `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
-SariaUI's Project Restoration D-pad graphic is not used.
+hooks; `oot3d_saria_hud.h` and `oot3d_saria_hud_layout.h` adapt its
+`hud_hooks.h`, `hud_layout.h`, `hud_fade.h`, `hud_buttons_layout.h`,
+`hud_defaults.h`, `user_hud.h`, `user_hud_config.h`, `screen_model_hooks.h`,
+`minimap_control.h`, `minimap_bounds.h`, `heart_pulse.h`, `atlas_seams.h`,
+`dpad_layout.h` and `dpad_hud.h`, with the layout values of its
+`src/oot3d/defaults/presentation.ini`. All keep the SPDX notice. Addresses
+were translated from the USA Rev 1 code with
+`tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
+SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is
+drawn with this port's own Single Screen cross.
 
 The read-only transferable shader-cache importer follows Citra's legacy
 `gl_shader_disk_cache` format and Azahar's successor (GPL-2.0-or-later,

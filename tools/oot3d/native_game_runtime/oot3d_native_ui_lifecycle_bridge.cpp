@@ -9,6 +9,7 @@
 #include "oot3d_ui/ui_gameplay_hud_inline_semantics.h"
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <span>
 #include <string>
@@ -68,6 +69,12 @@ bool RouteGuestForPhase(oot3d::ui::UiSeamPhase phase,
     return true;
   }
   return true;
+}
+
+std::int64_t SariaHudNowUs() noexcept {
+  return std::chrono::duration_cast<std::chrono::microseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
 }
 
 } // namespace
@@ -187,14 +194,21 @@ void Oot3dNativeUiLifecycleBridge::ObserveGameplayComposition() noexcept {
   mLastObservedSubsystem = oot3d::ui::UiSubsystem::GameplayHud;
 }
 
+static_assert(kSariaHudActionPc == kTopScreenQuestMaterializedHook,
+              "SariaUI's HUD site 1 is the Single Screen A atlas hook");
+
 bool Oot3dNativeUiLifecycleBridge::ApplyTopScreenGuestHook(uint32_t guestPc,
                                                            uint32_t guestR0) {
+  // SariaUI moves the special-B models through their view instead
+  // (oot3d_saria_hud.h), and draws no host copies of them.
+  const bool saria = SariaHudActive();
   if (guestPc == kTopScreenQuestSubmitModelsHook) {
     // Native submit refreshes counter geometry before the next draw.
     // TopScreen 2.1.1 resets its guard (005E3D1C) in update 005D4A8C.
     mTopScreenPauseProjection.QuestDrawModelAdjusted = false;
     mTopScreenQuestBCopies.clear();
     ++mStats.topscreen_quest_hook_calls;
+    if (saria) return true;
     TopScreenQuestModelTransformStats stats;
     std::string error;
     if (!ApplyTopScreenQuestSubmitModelTransforms(mMemory, mTopScreenConfig,
@@ -208,6 +222,7 @@ bool Oot3dNativeUiLifecycleBridge::ApplyTopScreenGuestHook(uint32_t guestPc,
   }
   if (guestPc == kTopScreenQuestDrawHook) {
     ++mStats.topscreen_quest_hook_calls;
+    if (saria) return true;
     TopScreenQuestModelTransformStats stats;
     std::string error;
     if (!ApplyTopScreenQuestDrawModelTransform(
@@ -242,6 +257,14 @@ bool Oot3dNativeUiLifecycleBridge::ApplyTopScreenGuestHook(uint32_t guestPc,
     return true;
   }
   if (context.NativePageGateActive) {
+    return true;
+  }
+  // SariaUI's HUD site 1: its placement replaces the Single Screen one and
+  // the timer digits move with their model's view.
+  if (saria) {
+    if (mSariaHud->TransformActionGroup(mMemory, mTopScreenPauseProjection.AlternatePage,
+                                        context.PauseState >= 12U))
+      ++mStats.topscreen_quest_transforms;
     return true;
   }
   context.HudScale = mTopScreenConfig.HudScale;
@@ -350,6 +373,11 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   if (!texture.has_value()) {
     return output;
   }
+  // SariaUI interface (oot3d_saria_hud.h): the same compositor, then its
+  // placement; the hearts, magic, rupee and key rows and carrots are its
+  // copies of the native quads.
+  const bool saria = SariaHudActive();
+  bool naviCalling = false;
   if (compositorGateKnown && compositorGate.Draw &&
       mTopScreenConfig.RenderHud) {
     std::uint32_t pulsePhase = 0U;
@@ -360,8 +388,9 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
     const NativeA32UiMemoryReader reader(mMemory);
     const auto capture = oot3d::ui::CaptureOot3dUiState(reader, mRoots);
     const auto content = oot3d::ui::BuildOot3dUiHudContent(capture.state);
-    (void)AppendTopScreenHealthPresentation(
-        content, *texture, static_cast<std::uint8_t>(pulsePhase), output);
+    if (!saria)
+      (void)AppendTopScreenHealthPresentation(
+          content, *texture, static_cast<std::uint8_t>(pulsePhase), output);
     TopScreenTouchDynamicState touchState;
     std::string touchStateError;
     if (ReadTopScreenTouchDynamicState(mMemory, &touchState,
@@ -396,6 +425,8 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       if (ReadTopScreenAuxiliaryTouchInputs(mMemory, &auxiliaryInputs,
                                             &auxiliaryInputError)) {
         auxiliaryInputs.SuppressBCopies = mTopScreenTouchCopies.SuppressBCopies;
+        naviCalling = auxiliaryInputs.HasPlayState && auxiliaryInputs.StateType == 3U &&
+                      auxiliaryInputs.StateSubtype == 2U && auxiliaryInputs.PlayerHudMode != 0;
         auto auxiliaryGeometry = BuildTopScreenAuxiliaryTouchGeometry(
             auxiliaryInputs, touchState.Alpha);
         auxiliaryGeometry.Quads[4].Visible = false;
@@ -456,21 +487,27 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       mStats.topscreen_native_touch_copy_primitives +=
           nativeTouchStats.PrimitivesEmitted;
     }
-    if (content.health.capacity_units.IsKnown()) {
+    if (!saria && content.health.capacity_units.IsKnown()) {
       const auto magic = BuildTopScreenMagicMeterGeometry(
           content.magic, content.health.capacity_units.value);
       (void)AppendTopScreenMagicMeterPresentation(magic, *texture, output);
     }
-    ApplyTopScreenHudScale(output, mTopScreenConfig);
-    if (const auto itemIcons = NativePauseSharedTextureIdentity(
-            oot3d::ui::UiPauseSharedTextureSlot::ItemIcons)) {
-      const auto numberGlyphs = NativePauseSharedTextureIdentity(
-          oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs);
-      (void)AppendTopScreenQuestBButtonCopiesPresentation(
-          mTopScreenQuestBCopies, *itemIcons,
-          numberGlyphs.value_or(oot3d::ui::UiTextureIdentity{}), output);
+    if (saria) {
+      ComposeSariaHud(output, *texture, naviCalling);
+    } else {
+      ApplyTopScreenHudScale(output, mTopScreenConfig);
+      if (const auto itemIcons = NativePauseSharedTextureIdentity(
+              oot3d::ui::UiPauseSharedTextureSlot::ItemIcons)) {
+        const auto numberGlyphs = NativePauseSharedTextureIdentity(
+            oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs);
+        (void)AppendTopScreenQuestBButtonCopiesPresentation(
+            mTopScreenQuestBCopies, *itemIcons,
+            numberGlyphs.value_or(oot3d::ui::UiTextureIdentity{}), output);
+      }
     }
-    ApplyTopScreenGameplayCanvas(output);
+    // SariaUI's HUD is clipped to its wider canvas instead
+    // (PlaceSariaHudOnWideCanvas, at its submission).
+    if (!saria) ApplyTopScreenGameplayCanvas(output);
     std::uint64_t visibleNativeTouchCopies = 0U;
     std::uint64_t visibleHorseStamina = 0U;
     for (std::size_t index = nativeTouchStart; index < nativeTouchEnd;
@@ -490,7 +527,13 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       ++mStats.topscreen_horse_stamina_visible_frames;
       mStats.topscreen_horse_stamina_visible_primitives += visibleHorseStamina;
     }
+  } else if (saria) {
+    // Hidden: the next HUD fades in from nothing.
+    (void)mSariaHud->AdvanceFade(mMemory, true, SariaHudNowUs());
   }
+  // The Single Screen screens after the HUD keep the 400-unit canvas under
+  // SariaUI's wider one (PlaceSariaHudOnWideCanvas).
+  const std::size_t hudEnd = output.size();
   std::uint32_t systemPage = 0U;
   const bool systemActive = mTopScreenSystemPagePresentation ||
                             (mMemory.Read32(0x0050A530U, &systemPage) && systemPage != 0U);
@@ -536,11 +579,55 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
           output);
     }
   }
+  if (saria)
+    ApplyTopScreenGameplayCanvas(std::span<oot3d::ui::UiPrimitive>(output).subspan(hudEnd));
   if (!output.empty()) {
     ++mStats.shadow_presentation_frames;
     mStats.shadow_presentation_primitives += output.size();
   }
   return output;
+}
+
+void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
+    std::vector<oot3d::ui::UiPrimitive> &output,
+    const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling) {
+  using oot3d::ui::UiPrimitiveRole;
+  constexpr std::uint32_t kSave = 0x00587958U;
+  constexpr std::uint32_t kTouchCopyOwner = 0x005D4A8CU; // copies and D-pad icons
+  constexpr std::uint32_t kHubOwner = 0x005C9940U;
+  const std::int64_t nowUs = SariaHudNowUs();
+  const float opacity = mSariaHud->AdvanceFade(mMemory, false, nowUs);
+  const float naviPulse =
+      SariaNaviOpacity(nowUs, mSariaHud->Layout().Dpad.NaviPulseSpeed);
+  for (auto &primitive : output) {
+    // SariaUI places the rupee and key icons and digits and the carrots
+    // itself (AppendNativeHud below).
+    const bool touchCopy = primitive.owner_address == kTouchCopyOwner &&
+                           (primitive.role == UiPrimitiveRole::TouchControl ||
+                            primitive.role == UiPrimitiveRole::HorseStamina);
+    const bool replacedCopy =
+        touchCopy && (primitive.source_quad == 26U || primitive.source_quad == 27U ||
+                      primitive.source_quad >= 86U);
+    const bool replacedCounter =
+        primitive.role == UiPrimitiveRole::CounterDigit && primitive.owner_address == kHubOwner &&
+        (primitive.descriptor_address == kSave + 0x48U ||
+         (primitive.descriptor_address >= kSave + 0xD4U &&
+          primitive.descriptor_address < kSave + 0x1D4U));
+    if (replacedCopy || replacedCounter) {
+      primitive.visible = false;
+      continue;
+    }
+    // dpad_hud.h: Navi's call pulses on the D-pad.
+    if (naviCalling && primitive.owner_address == kTouchCopyOwner &&
+        primitive.role == UiPrimitiveRole::ActionButton && primitive.source_quad >= 38U)
+      primitive.color.alpha *= naviPulse;
+    primitive.color.alpha *= opacity;
+  }
+  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory));
+  const SariaHudTextures textures{
+      hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)
+                    .value_or(oot3d::ui::UiTextureIdentity{})};
+  (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output);
 }
 
 void Oot3dNativeUiLifecycleBridge::SetTopScreenPauseEdgePresentation(

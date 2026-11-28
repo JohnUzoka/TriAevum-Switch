@@ -184,6 +184,17 @@ target_include_directories(oot3d_saria_title_tests PRIVATE
 target_compile_features(oot3d_saria_title_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_title_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# SariaUI interface: the HUD layout, hooks and placement (oot3d_saria_hud.h;
+# header-only).
+add_executable(oot3d_saria_hud_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_hud_tests.cpp
+)
+target_include_directories(oot3d_saria_hud_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/ui_contract)
+target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
 add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL

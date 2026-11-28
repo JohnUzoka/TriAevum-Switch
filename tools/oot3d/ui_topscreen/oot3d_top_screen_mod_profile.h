@@ -630,10 +630,14 @@ bool ReadTopScreenQuestGeometryContext(
     const TopScreenPauseProjectionState *projection = nullptr,
     std::string *error = nullptr);
 
+// `relocateMinimap` false (the SariaUI interface, which places the minimap
+// through its view, oot3d_saria_hud.h) keeps the native X; the hide by
+// AlternatePage stays.
 bool ApplyTopScreenPauseProjection(NativeA32Memory &memory,
                                    TopScreenPauseProjectionState &state,
                                    std::string *error = nullptr,
-                                   const TopScreenUiConfig *config = nullptr);
+                                   const TopScreenUiConfig *config = nullptr,
+                                   bool relocateMinimap = true);
 
 struct TopScreenQuestGeometryStats {
   std::uint32_t QuadsVisited = 0;

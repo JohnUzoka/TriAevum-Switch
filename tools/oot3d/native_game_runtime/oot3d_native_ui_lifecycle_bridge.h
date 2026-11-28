@@ -3,6 +3,7 @@
 #include "oot3d_n64_integrated_ui_runtime.h"
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_omote_ura_selector.h"
+#include "oot3d_saria_hud.h"
 #include "oot3d_top_screen_config.h"
 #include "oot3d_top_screen_items_hint.h"
 #include "oot3d_top_screen_mod_profile.h"
@@ -116,6 +117,11 @@ public:
   void SetTopScreenUiAtlasAvailable(bool available) noexcept {
     mTopScreenUiAtlasAvailable = available;
   }
+  // SariaUI interface (oot3d_saria_hud.h): its HUD placement over the Single
+  // Screen compositor and the A atlas hook; null while the interface is off.
+  void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
+  // Set, and its EUR code words match.
+  bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
   bool ReadOcarinaGeometry(TopScreenOcarinaGeometry &geometry, std::string *error) {
     return ReadTopScreenOcarinaGeometry(mMemory, mTopScreenOcarina, &geometry, error);
   }
@@ -166,6 +172,10 @@ public:
   static const std::vector<uint32_t> &GuestEntryPoints();
 
 private:
+  // The Single Screen HUD primitives in `output`, moved and faded as
+  // SariaUI places them, and its copies of the native HUD quads appended.
+  void ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
+                       const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
   void BeginObservationFrameIfNeeded() noexcept;
   void CaptureState();
 
@@ -199,6 +209,7 @@ private:
   bool mTopScreenUiAtlasAvailable = false;
   std::array<bool, 2> mTopScreenSwappedItemLabels{};
   TopScreenUiConfig mTopScreenConfig;
+  SariaHudRuntime *mSariaHud = nullptr;
 };
 
 } // namespace Oot3dNativeGame

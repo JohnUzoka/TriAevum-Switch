@@ -76,6 +76,7 @@
 #include "oot3d_link_ghost.h"
 #include "oot3d_lan_multiplayer.h"
 #include "oot3d_lan_panel.h"
+#include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
@@ -418,8 +419,10 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::LinkGhostRuntime *LinkGhost = nullptr;
   // Simple shadow (oot3d_simple_shadow.h): Player_DrawFeetShadow's entry.
   Oot3dNativeGame::SimpleShadowRuntime *SimpleShadow = nullptr;
-  // SariaUI interface (oot3d_saria_interface.h): its title prompt hooks.
+  // SariaUI interface (oot3d_saria_interface.h): its title prompt hooks and
+  // its HUD's model-view and loading-icon hooks (oot3d_saria_hud.h).
   Oot3dNativeGame::SariaTitleRuntime *SariaTitle = nullptr;
+  Oot3dNativeGame::SariaHudRuntime *SariaHud = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).

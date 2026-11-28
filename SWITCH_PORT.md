@@ -1575,6 +1575,58 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   restore), `oot3d_native_block_entry_hooks_tests`, census.
 - **Console (11/28, sys-autopilot):** PRESS START shows under the logo and pulses with the
   copyright; Start reaches file select as before.
+- **Ported next, the gameplay HUD and D-pad** (`oot3d_saria_hud.h`, `oot3d_saria_hud_layout.h`; from
+  SariaUI's `hud_hooks.h`, `hud_layout.h`, `hud_fade.h`, `hud_buttons_layout.h`, `hud_defaults.h`,
+  `user_hud*.h`, `screen_model_hooks.h`, `minimap_control.h`, `minimap_bounds.h`, `heart_pulse.h`,
+  `atlas_seams.h`, `dpad_layout.h`, `dpad_hud.h`):
+  - **Design (decided):** SariaUI's placement is applied through the Single Screen compositor.
+    SariaUI queues the lower-screen HUD model (PauseTouchButtons, 0x0050AF34) a second time on the
+    upper screen, moves its fresh upload per element, and its Vulkan rasterizer drops each screen's
+    other triangles (`HUD::KeepTriangle`). This port has no such filter, but Single Screen already
+    draws that HUD on the upper screen as host primitives. Under SariaUI the same native quads
+    (hearts 63-82, magic 59-62, rupee 26, key 27, carrots 86-91) and the native rupee and key
+    counters are copied with SariaUI's own per-element math (`MoveQuad`, its `Quads`: anchor, scale,
+    `TopPose` routing offsets, heart spacing, magic row); the Single Screen button circles, item
+    icons, labels and counts and the D-pad (our `custom_ui01` cross and icons) are moved and sized
+    onto SariaUI's button diamond, B and D-pad slots (`RelocateSariaHudControls`). The guest-drawn
+    parts keep SariaUI's guest edits: its HUD site 1 at the Single Screen A-atlas hook 0x0042B884
+    (A, special B, Navi's label, map arrows, clock, minigame quad), its model-view site 0x003FB918
+    (minimap and markers with the visible-corner lock, timer, minigame, Shard of Agony, targeting;
+    hooked at its block start 0x003FB910, `[r4+0x354]` and `sp+0x20` read there) and its loading-icon
+    site 0x0041F29C (hooked at its block start 0x0041F280, the rectangle already at `sp+0x44`).
+    **Rejected:** porting SariaUI's routing (HUD sites 0, 3, 4, 6-8: the second queue entry, the
+    staged counter preparation, the material alpha) plus a triangle filter in the PICA backend; it
+    needs renderer work for the same picture and would duplicate the Single Screen compositor.
+  - **Layout:** SariaUI's shipped one (`presentation.ini` [HUD]: padding -2/-3/-3/-4, overall scale
+    0.9446, its poses), resolved as its `GetEffectiveLayout`. The player's own offsets are its
+    UserHUD keys in `config/saria_hud.ini` (flat `UserHUD/hearts/x=4` or a `[UserHUD]` section),
+    read at start; no editor. SariaUI draws its upper screen at 16:9 with the 400-unit UI centred and
+    its layout uses that margin (the D-pad, the minimap corner), so the host HUD goes on the 16:9 UI
+    canvas, moved 40/3 units right (`PlaceSariaHudOnWideCanvas`); the HUD touch targets keep the
+    400-unit canvas. Guest-drawn parts stay inside the native 400 units.
+  - **Behaviour kept from SariaUI:** the HUD fades with A's vertex alpha at 1/150 ms and with
+    fullscreen covers (`hud_fade.h`; A's material alpha is not reachable from the host), half the
+    native heartbeat, the magic meter's seam UVs, Navi's call pulse on the D-pad (speed 1.66), no
+    buttons, D-pad or native HUD in its minigame mode 4, the native special B (modes 1-5) instead of
+    ours. Our input layer, minimap toggle (map hidden: arrows collapse, Single Screen's +3000 stays)
+    and D-pad mapping stay; Single Screen's minimap relocation (`ApplyTopScreenPauseProjection`,
+    now `relocateMinimap`), HUD scale and margins, A-atlas transform, timer relocation and special-B
+    copies are off under SariaUI. The pause pages and their layout patches stay Single Screen's
+    (`kVerifiedLayoutPatches` are all pause-page values; none is a HUD one).
+  - **Not ported:** the renderer styling (magic meter shape and colours, heart contours and colour,
+    ammo backdrops, carrot shadow and animation, HD numbers and their text offsets; plan step 12),
+    SariaUI's own B/X/Y/I/II bubbles and sword (GuestUI meshes; ours are moved there instead),
+    `hud_return.h`'s return envelope (the fade above restarts from nothing instead), the minimap's
+    ocarina exit fade, SariaUI's D-pad icon assignment (Navi/ocarina/boots: our D-pad mapping keeps
+    its icons, in SariaUI's slots), rumble.
+  - **Hooks:** 2 gates (`saria_hud`: 0x003FB910, 0x0041F280), both existing block starts, so no
+    observed site, program regeneration or product-count change; the product refuses a module
+    without them while the interface is on. 41 EUR words (`kSariaHudCode`) are checked once; if any
+    differs, the Single Screen HUD stays.
+  - **Test:** `oot3d_saria_hud_tests` (layout numbers, ini offsets, copied quads per element, A
+    atlas, model views, loading icon, control anchors, 16:9 canvas, fade, differing code changes
+    nothing), `oot3d_top_screen_mod_profile_tests` (projection without relocation),
+    `oot3d_native_block_entry_hooks_tests`, census, guards.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;

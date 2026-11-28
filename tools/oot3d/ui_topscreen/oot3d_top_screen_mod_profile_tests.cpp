@@ -2709,6 +2709,22 @@ int main() {
           std::bit_cast<float>(projectedXBits) == 221.0F &&
           projectionState.OffsetX == 211.0F,
       "TopScreen 1.2 secondary-layer minimap margin was not decoded");
+  // The SariaUI interface (oot3d_saria_hud.h) places the minimap through its
+  // view: the anchor returns to its native X; hiding still displaces it.
+  Require(ApplyTopScreenPauseProjection(questStateMemory, projectionState, &error,
+                                        nullptr, false) &&
+              questStateMemory.Read32(projectionOffset, &projectedXBits) &&
+              std::bit_cast<float>(projectedXBits) == 10.0F &&
+              projectionState.OffsetX == 0.0F,
+          "pause projection without minimap relocation must keep the native X");
+  projectionState.AlternatePage = false;
+  Require(ApplyTopScreenPauseProjection(questStateMemory, projectionState, &error,
+                                        nullptr, false) &&
+              questStateMemory.Read32(projectionOffset, &projectedXBits) &&
+              std::bit_cast<float>(projectedXBits) == 10.0F &&
+              projectionState.OffsetY == 3000.0F,
+          "pause projection without minimap relocation must still hide the map");
+  projectionState.AlternatePage = true;
   {
     // 2.1.1 0x005CDC78: an open pause page (here the dungeon map, owner
     // 0x00506CB0+0x38) leaves the shared map markers and anchor native.

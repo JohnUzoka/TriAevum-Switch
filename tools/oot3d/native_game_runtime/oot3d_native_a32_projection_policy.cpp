@@ -253,7 +253,8 @@ void ApplyNativeWidescreenProjectionPolicy(
     const bool applied = Oot3dNativeGame::ApplyTopScreenPauseProjection(
         *runtime.TraceMemory,
         runtime.UiLifecycleBridge->TopScreenPauseProjection(),
-        &projectionError, &runtime.TopScreenConfig);
+        &projectionError, &runtime.TopScreenConfig,
+        !runtime.UiLifecycleBridge->SariaHudActive());
     if (!applied) {
       ++runtime.TopScreenPauseProjectionFailures;
     }
@@ -655,6 +656,10 @@ void ApplyNativeWidescreenProjectionPolicy(
   // screen; register and memory edits only, the block then runs natively.
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
+  // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
+  // fresh view, and the loading icon's rectangle.
+  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc))
+    runtime.SariaHud->Execute(pc, state, memory);
   if (runtime.CollectExtendedDiagnostics &&
       (pc == kGameStateUpdate || pc == kFileChooseInit ||
        pc == kPlayTransitionUpdate || pc == kFileSelectActivate)) {

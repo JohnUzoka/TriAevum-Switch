@@ -238,6 +238,11 @@ void NativeA32WindowSession::Setup() {
     // TopScreen profile, fixed for this start.
     sariaInterface = launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
                      Oot3dNativeGame::ReadSariaInterface(configDirectory);
+    // Its HUD (oot3d_saria_hud.h): SariaUI's authored layout with the
+    // player's offsets from config/saria_hud.ini.
+    if (sariaInterface)
+      sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(
+          Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory)));
     Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
                                   " (L3+R3 > HUD > Interface, config/interface_saria)");
   }
@@ -489,7 +494,10 @@ void NativeA32WindowSession::Setup() {
   blockEntryHookOptions.ExtendedDiagnostics = launch.ExtendedDiagnostics;
   blockEntryHookOptions.HdFonts = hdFontsLoaded;
   blockEntryHookOptions.SariaInterface = sariaInterface;
-  if (sariaInterface) widescreenProjection.SariaTitle = &sariaTitle;
+  if (sariaInterface) {
+    widescreenProjection.SariaTitle = &sariaTitle;
+    widescreenProjection.SariaHud = &sariaHud;
+  }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
   // exist only while it is on (oot3d_native_actor_profile.h).
@@ -745,6 +753,7 @@ void NativeA32WindowSession::Setup() {
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr);
   uiLifecycleBridge.SetVersionChoiceRevealRequired(
       launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen);
+  uiLifecycleBridge.SetSariaHud(sariaInterface ? &sariaHud : nullptr);
   widescreenProjection.UiLifecycleBridge = &uiLifecycleBridge;
   widescreenProjection.PicaCompositionDomain = &picaCompositionDomain;
   widescreenProjection.PicaCompositionTracker = &picaCompositionTracker;
@@ -780,9 +789,12 @@ void NativeA32WindowSession::Setup() {
     std::sort(sortedEntries.begin(), sortedEntries.end());
     std::string missing;
     std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs();
-    if (sariaInterface)
+    if (sariaInterface) {
       required.insert(required.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
                       Oot3dNativeGame::kSariaTitleHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
+                      Oot3dNativeGame::kSariaHudHookPcs.end());
+    }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
         char text[16];
