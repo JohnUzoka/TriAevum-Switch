@@ -144,6 +144,8 @@ inline constexpr std::string_view kPendingJournal = "update/pending.json";
 // renamed file a HOME Menu forwarder points to. Compare loader path syntax
 // without using argv to select any write destination.
 bool IsManagedNroLaunchPath(const std::filesystem::path &root, std::string_view launchPath);
+// False only when the loader named a different NRO; an absent argv[0] allows installs.
+bool MayInstallOverLaunchedNro(const std::filesystem::path &root, std::string_view launchPath);
 
 std::filesystem::path StagedPath(const std::filesystem::path &target); // <target>.new
 std::filesystem::path BackupPath(const std::filesystem::path &target); // <target>.old

@@ -82,12 +82,19 @@ void TestManagedNroLaunchPath() {
   const fs::path root = "sdmc:/switch/oot3dre";
   for (const char *good : {"sdmc:/switch/oot3dre/oot3d_native_game.nro",
                            "/switch/oot3dre/oot3d_native_game.nro",
-                           "\"SDMC:/Switch/OOT3DRE/OOT3D_NATIVE_GAME.NRO\""})
+                           "\"SDMC:/Switch/OOT3DRE/OOT3D_NATIVE_GAME.NRO\"",
+                           "sdmc:/switch//oot3dre/./oot3d_native_game.nro"})
     Require(IsManagedNroLaunchPath(root, good), "loader path names the NRO installed by OTA");
   for (const char *bad : {"", "oot3d_native_game.nro", "/switch/oot3dre/oot3dre.nro",
                           "sdmc:/switch/other/oot3d_native_game.nro",
-                          "other:/switch/oot3dre/oot3d_native_game.nro"})
+                          "other:/switch/oot3dre/oot3d_native_game.nro",
+                          "/switch/other/../oot3dre/oot3dre.nro"})
     Require(!IsManagedNroLaunchPath(root, bad), "OTA cannot replace the NRO launched at another path");
+  Require(MayInstallOverLaunchedNro(root, "") && MayInstallOverLaunchedNro(root, "\"\""),
+          "a loader without argv[0] keeps OTA installs available");
+  Require(MayInstallOverLaunchedNro(root, "/switch/oot3dre/oot3d_native_game.nro") &&
+              !MayInstallOverLaunchedNro(root, "/switch/oot3dre/oot3dre.nro"),
+          "only a known different launch path blocks OTA installs");
 }
 
 std::string Sha(char digit) { return std::string(64, digit); }
