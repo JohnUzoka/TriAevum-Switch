@@ -7,6 +7,11 @@
 //   with the same params, room and home position and rotation; its init finds
 //   the flag set and starts it open (lid up, nothing to take), as on a room
 //   load. The closed one is killed.
+// - a door locked with that switch flag (params & 0x3F) opens for a key no
+//   more: En_Door 0x0009 (lock timer s16 at +0x3E8) and Door_Shutter 0x002E
+//   (small-key and boss doors, unlock timer s8 at +0x1C6) lose their lock
+//   timer, as their init leaves them when the flag is set; the chains and
+//   padlock go and the door opens like any other.
 // - an item on the floor (En_Item00 0x0015, collectibleFlag u16 at +0x1A8)
 //   with that collectible flag is killed: a heart piece or small key someone
 //   else picked up is not there to take a second time.
@@ -47,6 +52,11 @@ inline constexpr std::uint16_t kEnBox = 0x000AU;
 inline constexpr std::uint16_t kEnBoxFlagMask = 0x1FU;
 inline constexpr std::uint16_t kEnItem00 = 0x0015U;
 inline constexpr std::uint32_t kEnItem00CollectibleFlag = 0x1A8U;
+inline constexpr std::uint16_t kEnDoor = 0x0009U;
+inline constexpr std::uint32_t kEnDoorLockTimer = 0x3E8U;
+inline constexpr std::uint16_t kDoorShutter = 0x002EU;
+inline constexpr std::uint32_t kDoorShutterUnlockTimer = 0x1C6U;
+inline constexpr std::uint16_t kDoorSwitchFlagMask = 0x3FU;
 
 struct SpawnRequest {
   std::uint32_t Play = 0U;
@@ -60,6 +70,7 @@ struct SpawnRequest {
 struct RefreshCounts {
   std::uint32_t ChestsOpened = 0U;
   std::uint32_t ItemsRemoved = 0U;
+  std::uint32_t DoorsUnlocked = 0U;
   std::uint32_t SpawnFailures = 0U;
 };
 
@@ -81,7 +92,7 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
     return false;
   };
   // Collected first: a spawn adds to the lists being walked.
-  std::vector<std::uint32_t> chests, items;
+  std::vector<std::uint32_t> chests, items, doors;
   for (std::uint32_t category = 0; category < kActorCategories; ++category) {
     std::uint32_t actor = 0U;
     if (!memory.Read32(play + kPlayActorContext + kActorContextFirst + 8U * category, &actor)) return counts;
@@ -99,6 +110,9 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
             collectible < 32U && wanted(LanProgress::LiveFlagField::Collectible, collectible))
           items.push_back(actor);
       }
+      if (update != 0U && (id == kEnDoor || id == kDoorShutter) &&
+          wanted(LanProgress::LiveFlagField::Switch, params & kDoorSwitchFlagMask))
+        doors.push_back(actor);
       actor = next;
     }
   }
@@ -126,6 +140,20 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
   for (const std::uint32_t item : items) {
     KillActor(memory, item);
     ++counts.ItemsRemoved;
+  }
+  for (const std::uint32_t door : doors) {
+    std::uint16_t id = 0U;
+    if (!memory.Read16(door + kActorId, &id)) continue;
+    const std::uint32_t timer = door + (id == kEnDoor ? kEnDoorLockTimer : kDoorShutterUnlockTimer);
+    const std::uint32_t bytes = id == kEnDoor ? 2U : 1U;
+    bool locked = false;
+    for (std::uint32_t byte = 0; byte < bytes; ++byte) {
+      std::uint8_t value = 0U;
+      locked |= memory.Read8(timer + byte, &value) && value != 0U;
+    }
+    if (!locked) continue; // an unlocked door, or a switch flag it uses otherwise
+    for (std::uint32_t byte = 0; byte < bytes; ++byte) memory.Write8(timer + byte, 0U);
+    ++counts.DoorsUnlocked;
   }
   return counts;
 }

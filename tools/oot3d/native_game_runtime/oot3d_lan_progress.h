@@ -83,10 +83,11 @@ struct ItemGive {
   bool operator==(const ItemGive &) const = default;
 };
 
-// Another player's chest or collectible flag set in the scene this player is
-// in: the actor showing it (a closed chest, a heart piece or key on the floor)
-// is still there until refreshed (oot3d_lan_actors.h).
-enum class LiveFlagField : std::uint8_t { Chest, Collectible };
+// Another player's chest, switch or collectible flag set in the scene this
+// player is in: the actor showing it (a closed chest, a door locked with that
+// switch flag, a heart piece or key on the floor) is still as it was until
+// refreshed (oot3d_lan_actors.h).
+enum class LiveFlagField : std::uint8_t { Chest, Switch, Collectible };
 struct LiveFlagSet {
   LiveFlagField Field = LiveFlagField::Chest;
   std::uint8_t Flag = 0U; // 0..31
@@ -212,6 +213,7 @@ private:
         const std::uint32_t field = (event.Offset - kSceneFlagsOffset) % kSceneFlagsStride;
         const auto flag = static_cast<std::uint8_t>((field % 4U) * 8U + event.A);
         if (set && field / 4U == 0U) mLiveSets.push_back({LiveFlagField::Chest, flag});
+        if (set && field / 4U == 1U) mLiveSets.push_back({LiveFlagField::Switch, flag});
         if (set && field / 4U == 3U) mLiveSets.push_back({LiveFlagField::Collectible, flag});
       }
       mBaseline[event.Offset] = after;

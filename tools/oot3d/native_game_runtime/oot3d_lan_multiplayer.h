@@ -49,7 +49,7 @@ public:
     std::string Message;
     std::uint64_t ProgressSent = 0U, ProgressReceived = 0U, ItemsGiven = 0U;
     std::size_t ProgressQueued = 0U;
-    std::uint32_t ChestsOpened = 0U, ItemsRemoved = 0U;
+    std::uint32_t ChestsOpened = 0U, ItemsRemoved = 0U, DoorsUnlocked = 0U;
     std::uint8_t GhostsShown = 0U;
   };
 
@@ -106,7 +106,7 @@ private:
   // select, a cutscene) is hidden after kLanPoseStaleTicks.
   std::array<std::uint32_t, Lan::kMaxPlayers> mRemotePoseAge{};
   std::uint64_t mProgressSent = 0U, mProgressReceived = 0U, mItemsGiven = 0U;
-  std::uint32_t mChestsOpened = 0U, mItemsRemoved = 0U;
+  std::uint32_t mChestsOpened = 0U, mItemsRemoved = 0U, mDoorsUnlocked = 0U;
   std::uint8_t mGhostsShown = 0U;
 
   // Shared with the panel.

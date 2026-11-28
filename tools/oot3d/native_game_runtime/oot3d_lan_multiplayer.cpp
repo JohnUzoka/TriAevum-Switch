@@ -372,18 +372,21 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
     else
       WriteGameLog("multiplayer: giving item " + std::to_string(give.Item) + " failed: " + error);
   }
-  // Chests and floor items another player took, in this scene: shown as a
-  // room reload would (oot3d_lan_actors.h), once the game is idle.
+  // Chests, doors and floor items another player opened or took, in this
+  // scene: shown as a room reload would (oot3d_lan_actors.h), once idle.
   if (!idle || mProgress.LiveSetsPending() == 0U) return;
   const auto sets = mProgress.TakeLiveSets();
   const auto counts = LanActors::RefreshLiveActors(
       memory, play, sets, [&](const LanActors::SpawnRequest &request) { return SpawnActor(process, request); });
   mChestsOpened += counts.ChestsOpened;
   mItemsRemoved += counts.ItemsRemoved;
-  if (counts.ChestsOpened != 0U || counts.ItemsRemoved != 0U || counts.SpawnFailures != 0U)
+  mDoorsUnlocked += counts.DoorsUnlocked;
+  if (counts.ChestsOpened != 0U || counts.ItemsRemoved != 0U || counts.DoorsUnlocked != 0U ||
+      counts.SpawnFailures != 0U)
     WriteGameLog("multiplayer: another player's flags in this room: chests opened " +
                  std::to_string(counts.ChestsOpened) + ", items removed " + std::to_string(counts.ItemsRemoved) +
-                 ", chest spawns failed " + std::to_string(counts.SpawnFailures));
+                 ", doors unlocked " + std::to_string(counts.DoorsUnlocked) + ", chest spawns failed " +
+                 std::to_string(counts.SpawnFailures));
 }
 
 void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
@@ -458,6 +461,7 @@ void LanMultiplayer::PublishStatus() {
   mStatus.ProgressQueued = mProgress.Queued();
   mStatus.ChestsOpened = mChestsOpened;
   mStatus.ItemsRemoved = mItemsRemoved;
+  mStatus.DoorsUnlocked = mDoorsUnlocked;
   mStatus.GhostsShown = mGhostsShown;
 }
 

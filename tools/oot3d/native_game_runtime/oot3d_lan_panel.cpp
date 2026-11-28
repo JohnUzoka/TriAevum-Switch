@@ -154,8 +154,9 @@ private:
                 static_cast<unsigned long long>(status.ProgressSent),
                 static_cast<unsigned long long>(status.ProgressReceived), status.ProgressQueued,
                 static_cast<unsigned long long>(status.ItemsGiven));
-    ImGui::Text("Chests opened and items removed by others in your room: %u, %u",
-                static_cast<unsigned>(status.ChestsOpened), static_cast<unsigned>(status.ItemsRemoved));
+    ImGui::Text("In your room, by others: %u chests opened, %u doors unlocked, %u items taken",
+                static_cast<unsigned>(status.ChestsOpened), static_cast<unsigned>(status.DoorsUnlocked),
+                static_cast<unsigned>(status.ItemsRemoved));
     ImGui::Text("Other players shown: %u", static_cast<unsigned>(status.GhostsShown));
     if (ImGui::Button(status.State == Lan::SessionState::Host ? "End the game" : "Leave")) mMultiplayer->RequestLeave();
   }

@@ -153,14 +153,16 @@ void TestLiveSets() {
   sb.Detect(b, kView);
   a.Bytes[kPlay + kLiveSceneFlagOffsets[0]] = 0x04;      // chest 2
   a.Bytes[kPlay + kLiveSceneFlagOffsets[3] + 1U] = 0x20; // collectible 13 (a heart piece)
-  a.Bytes[kPlay + kLiveSceneFlagOffsets[1]] = 0x01;      // a switch: no actor refresh
+  a.Bytes[kPlay + kLiveSceneFlagOffsets[1]] = 0x01;      // switch 0 (a door's, or a floor switch)
   a.Save(SceneField(0x51, 0)) = 0x08;                     // another scene's chest
   Require(Relay(sa, a, sb), "sent");
   sb.Apply(b, kView, false);
-  Require(sb.LiveSetsPending() == 2U, "two live sets wait for the refresh");
+  Require(sb.LiveSetsPending() == 3U, "three live sets wait for the refresh");
   const auto sets = sb.TakeLiveSets();
-  Require(sets == std::vector<LiveFlagSet>{{LiveFlagField::Chest, 2U}, {LiveFlagField::Collectible, 13U}},
-          "this room's chest and collectible flags, not switches or other scenes");
+  Require(sets == std::vector<LiveFlagSet>{{LiveFlagField::Chest, 2U},
+                                           {LiveFlagField::Switch, 0U},
+                                           {LiveFlagField::Collectible, 13U}},
+          "this room's chest, switch and collectible flags, not other scenes");
   Require(sb.TakeLiveSets().empty(), "taken once");
   // A clear (the toggling rule) refreshes nothing; a chest already open here
   // neither.
@@ -233,15 +235,35 @@ void TestActorRefresh() {
   memory.AddActor(kKey, 8U, kEnItem00, 0x0E11U);   // small key, collectible 14
   memory.Write16(kKey + kEnItem00CollectibleFlag, 14U);
   for (std::uint32_t offset = 0; offset < 0x200U; offset += 4U) memory.Write32(kSpawned + offset, 0U);
+  // Doors: locked with switch 5 (a wooden door and a dungeon shutter), one
+  // with switch 5 already open, one locked with switch 6.
+  constexpr std::uint32_t kDoor = 0x08108000U, kShutter = 0x08109000U, kOpenDoor = 0x0810A000U,
+                          kOtherDoor = 0x0810B000U;
+  memory.AddActor(kDoor, 10U, kEnDoor, 0x0085U);
+  memory.Write16(kDoor + kEnDoorLockTimer, 10U);
+  memory.AddActor(kShutter, 10U, kDoorShutter, 0x02C5U);
+  memory.Write8(kShutter + kDoorShutterUnlockTimer, 10U);
+  memory.AddActor(kOpenDoor, 10U, kEnDoor, 0x0005U);
+  memory.Write16(kOpenDoor + kEnDoorLockTimer, 0U);
+  memory.AddActor(kOtherDoor, 10U, kEnDoor, 0x0086U);
+  memory.Write16(kOtherDoor + kEnDoorLockTimer, 10U);
 
   const std::vector<LiveFlagSet> sets{{LiveFlagField::Chest, 2U}, {LiveFlagField::Collectible, 13U},
-                                      {LiveFlagField::Collectible, 0U}};
+                                      {LiveFlagField::Collectible, 0U}, {LiveFlagField::Switch, 5U}};
   std::vector<SpawnRequest> requests;
   const auto counts = RefreshLiveActors(memory, kPlay, sets, [&](const SpawnRequest &request) {
     requests.push_back(request);
     return kSpawned;
   });
-  Require(counts.ChestsOpened == 1U && counts.ItemsRemoved == 1U && counts.SpawnFailures == 0U, "counts");
+  Require(counts.ChestsOpened == 1U && counts.ItemsRemoved == 1U && counts.DoorsUnlocked == 2U &&
+              counts.SpawnFailures == 0U,
+          "counts");
+  std::uint16_t timer = 1U;
+  std::uint8_t shutterTimer = 1U;
+  Require(memory.Read16(kDoor + kEnDoorLockTimer, &timer) && timer == 0U &&
+              memory.Read8(kShutter + kDoorShutterUnlockTimer, &shutterTimer) && shutterTimer == 0U,
+          "the doors locked with that switch flag are unlocked in place");
+  Require(memory.Read16(kOtherDoor + kEnDoorLockTimer, &timer) && timer == 10U, "another door stays locked");
   Require(requests.size() == 1U && requests[0].Play == kPlay && requests[0].Id == kEnBox &&
               requests[0].Params == 0x5842U && requests[0].Position == std::array<float, 3>{100.0F, 200.0F, 300.0F} &&
               requests[0].Rotation == std::array<std::int16_t, 3>{0x1000, 0x2000, 0x3000},
