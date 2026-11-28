@@ -31,6 +31,7 @@
 #include <deque>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame::LanProgress {
@@ -80,6 +81,16 @@ struct ItemGive {
   std::uint8_t Slot = 0U;
   std::uint8_t Item = 0U;
   bool operator==(const ItemGive &) const = default;
+};
+
+// Another player's chest or collectible flag set in the scene this player is
+// in: the actor showing it (a closed chest, a heart piece or key on the floor)
+// is still there until refreshed (oot3d_lan_actors.h).
+enum class LiveFlagField : std::uint8_t { Chest, Collectible };
+struct LiveFlagSet {
+  LiveFlagField Field = LiveFlagField::Chest;
+  std::uint8_t Flag = 0U; // 0..31
+  bool operator==(const LiveFlagSet &) const = default;
 };
 
 enum class ByteRule : std::uint8_t { Ignore, Grow, Toggle };
@@ -145,6 +156,10 @@ public:
   // the queue.
   void Reset() noexcept;
   std::size_t Queued() const noexcept { return mQueue.size(); }
+  // The current scene's chest and collectible flags Apply set since the last
+  // call (forgotten on a scene change or Reset).
+  std::vector<LiveFlagSet> TakeLiveSets() { return std::exchange(mLiveSets, {}); }
+  std::size_t LiveSetsPending() const noexcept { return mLiveSets.size(); }
 
   // Testing seam: the diff of a view built by the caller.
   std::vector<std::uint8_t> DetectFrom(const Save &current, const SceneView &view);
@@ -194,6 +209,10 @@ private:
         std::uint8_t value = 0U;
         if (memory.Read8(*live, &value))
           memory.Write8(*live, set ? static_cast<std::uint8_t>(value | bit) : static_cast<std::uint8_t>(value & ~bit));
+        const std::uint32_t field = (event.Offset - kSceneFlagsOffset) % kSceneFlagsStride;
+        const auto flag = static_cast<std::uint8_t>((field % 4U) * 8U + event.A);
+        if (set && field / 4U == 0U) mLiveSets.push_back({LiveFlagField::Chest, flag});
+        if (set && field / 4U == 3U) mLiveSets.push_back({LiveFlagField::Collectible, flag});
       }
       mBaseline[event.Offset] = after;
       if (set && event.Offset >= kGsFlagsOffset && event.Offset < kGsFlagsOffset + kGsFlagsSize) {
@@ -245,6 +264,7 @@ private:
   // Snapshots that arrived before this player's own baseline (title, file
   // select): merged at the first gameplay frame.
   std::vector<Save> mPendingSnapshots;
+  std::vector<LiveFlagSet> mLiveSets;
 };
 
 } // namespace Oot3dNativeGame::LanProgress

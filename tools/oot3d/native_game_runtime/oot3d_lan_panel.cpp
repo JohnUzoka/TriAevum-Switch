@@ -35,6 +35,8 @@ public:
   const char *Group() const noexcept override { return Fast::Oot3d::kGameSettingsGroup; }
 
   void Draw() override {
+    // Drawn only while the tab shows: the search runs as long as it does.
+    mMultiplayer->KeepSearching();
     const auto status = mMultiplayer->Snapshot();
     ImGui::Text("%s", StateLabel(status.State));
     if (!status.Message.empty()) ImGui::TextWrapped("%s", status.Message.c_str());
@@ -50,44 +52,65 @@ public:
     ImGui::Separator();
     ImGui::TextWrapped("Shared: items, quest items (medallions, stones, songs), dungeon maps, compasses and boss "
                        "keys, upgrades, Gold Skulltulas, opened chests, switches, cleared rooms and the game's "
-                       "event flags. Each player keeps their own hearts, magic, rupees, ammo, keys, equipped "
+                       "event flags. A chest someone else opens opens for you too, and an item on the floor they "
+                       "pick up goes away. Each player keeps their own hearts, magic, rupees, ammo, keys, equipped "
                        "items and position. Players in the same area at the same age see each other as Link.");
-    ImGui::TextWrapped("Everyone needs this version of the game and the same Wi-Fi network. Networks that keep "
-                       "devices apart (some guest or mesh Wi-Fi) hide the game from searches: join by address.");
+    ImGui::TextWrapped("Everyone needs this version of the game and the same network (a Switch or a PC). Games "
+                       "are found by themselves; a network that keeps devices apart (some guest Wi-Fi) can "
+                       "block play entirely.");
   }
 
 private:
   void DrawIdle(const LanMultiplayer::Status &status) {
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5F);
+    const float width = ImGui::GetContentRegionAvail().x;
+    if (status.PlayTogetherPending) {
+      ImGui::TextUnformatted("Looking for a game to join...");
+      ImGui::SameLine();
+      if (ImGui::Button("Cancel")) mMultiplayer->CancelPlayTogether();
+    } else if (ImGui::Button("Play together", ImVec2(width * 0.6F, 0.0F))) {
+      mMultiplayer->RequestPlayTogether();
+    }
+    ImGui::TextDisabled("Joins a game on this network, or hosts one when there is none.");
+
+    ImGui::SeparatorText("Games on this network");
+    std::size_t listed = 0U;
+    for (const auto &session : status.Sessions) {
+      ImGui::PushID(static_cast<int>(session.SessionId));
+      const std::string address = Lan::FormatAddress(session.Host);
+      char label[96];
+      std::snprintf(label, sizeof(label), "%s  (%u/%u players)", session.HostName.c_str(), session.Players,
+                    session.MaxPlayers);
+      if (!session.Compatible) {
+        ImGui::TextDisabled("%s  another version of the game", label);
+      } else if (session.Players >= session.MaxPlayers) {
+        ImGui::TextDisabled("%s  full", label);
+      } else {
+        char button[112];
+        std::snprintf(button, sizeof(button), "Join %s", label);
+        if (ImGui::Button(button, ImVec2(width * 0.6F, 0.0F))) mMultiplayer->RequestJoin(address);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", address.c_str());
+      }
+      ++listed;
+      ImGui::PopID();
+    }
+    if (listed == 0U)
+      ImGui::TextDisabled(status.Browsing ? "Searching... no game yet. Games appear here as they start."
+                                          : "Starting the search...");
+
+    ImGui::Spacing();
+    if (ImGui::Button("Host a game")) mMultiplayer->RequestHost();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(width * 0.35F);
     if (ImGui::InputText("Name", mName.data(), mName.size(), ImGuiInputTextFlags_EnterReturnsTrue) ||
         ImGui::IsItemDeactivatedAfterEdit())
       mMultiplayer->SetName(mName.data());
-    if (ImGui::Button("Host a game")) mMultiplayer->RequestHost();
-    ImGui::SameLine();
-    if (ImGui::Button(status.Browsing ? "Stop searching" : "Search the network"))
-      mMultiplayer->RequestBrowse(!status.Browsing);
-    if (status.Browsing) {
-      if (status.Sessions.empty()) ImGui::TextDisabled("Looking for games on this network...");
-      for (const auto &session : status.Sessions) {
-        ImGui::PushID(static_cast<int>(session.SessionId));
-        const std::string address = Lan::FormatAddress(session.Host);
-        ImGui::Text("%s  (%u/%u players)  %s", session.HostName.c_str(), session.Players, session.MaxPlayers,
-                    address.c_str());
-        ImGui::SameLine();
-        if (!session.Compatible) {
-          ImGui::TextDisabled("other version");
-        } else if (session.Players >= session.MaxPlayers) {
-          ImGui::TextDisabled("full");
-        } else if (ImGui::Button("Join")) {
-          mMultiplayer->RequestJoin(address);
-        }
-        ImGui::PopID();
-      }
-    }
-    ImGui::SeparatorText("Join by address");
+
+    // A fallback for networks where the search finds nothing.
+    if (!ImGui::CollapsingHeader("Join by address")) return;
     for (std::size_t octet = 0; octet < mOctets.size(); ++octet) {
       ImGui::PushID(static_cast<int>(octet));
-      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.2F);
+      ImGui::SetNextItemWidth(width * 0.2F);
       ImGui::SliderInt("##octet", &mOctets[octet], 0, 255);
       ImGui::PopID();
       if (octet + 1U < mOctets.size()) {
@@ -116,8 +139,9 @@ private:
           mAddresses += Lan::FormatAddress(address);
         }
       }
-      ImGui::TextWrapped("Others can find this game with Search, or join %s.",
-                         mAddresses.empty() ? "by this console's address" : mAddresses.c_str());
+      ImGui::TextWrapped("Others on this network see this game in their Multiplayer list (Play together joins "
+                         "it). This device: %s.",
+                         mAddresses.empty() ? "address unknown" : mAddresses.c_str());
     } else {
       mAddressesPort = 0U;
     }
@@ -130,6 +154,8 @@ private:
                 static_cast<unsigned long long>(status.ProgressSent),
                 static_cast<unsigned long long>(status.ProgressReceived), status.ProgressQueued,
                 static_cast<unsigned long long>(status.ItemsGiven));
+    ImGui::Text("Chests opened and items removed by others in your room: %u, %u",
+                static_cast<unsigned>(status.ChestsOpened), static_cast<unsigned>(status.ItemsRemoved));
     ImGui::Text("Other players shown: %u", static_cast<unsigned>(status.GhostsShown));
     if (ImGui::Button(status.State == Lan::SessionState::Host ? "End the game" : "Leave")) mMultiplayer->RequestLeave();
   }

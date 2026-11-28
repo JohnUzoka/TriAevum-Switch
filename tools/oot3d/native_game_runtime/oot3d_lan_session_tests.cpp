@@ -1,8 +1,12 @@
 // LAN session (oot3d_lan_session.h): handshake and rejections, reliable ordered
 // delivery (fragmented 16 KiB included) under 20% loss with reordering and
 // duplicates, unreliable latest-wins, host relay, timeouts and leaving,
-// discovery beacons and their expiry over an in-process fake network; then a
-// manual join over real UDP sockets on 127.0.0.1.
+// discovery by beacons and their expiry, by probes and the subnet sweep with
+// every broadcast dropped, remembered hosts on another network, and the
+// Multiplayer panel's flow (oot3d_lan_lobby.h: search while shown, one-press
+// join, Play together) over an in-process fake network; then a manual join
+// over real UDP sockets on 127.0.0.1.
+#include "oot3d_lan_lobby.h"
 #include "oot3d_lan_session.h"
 
 #include <algorithm>
@@ -50,6 +54,7 @@ struct FakeNetwork {
   std::set<std::uint32_t> Cut; // machines whose traffic is dropped both ways
   std::mt19937 Random{20261128U};
   double Loss = 0.0, Duplicate = 0.0;
+  bool DropBroadcast = false; // client isolation of broadcasts, a NAT'd VM
   std::uint32_t MaxDelayMs = 0;
   std::uint64_t Now = 0, Order = 0;
   std::uint16_t NextEphemeral = 50000;
@@ -59,7 +64,8 @@ struct FakeNetwork {
 
   void Send(const Address &from, const Address &to, std::span<const std::uint8_t> bytes) {
     ++Sent;
-    if (Cut.contains(from.Ip) || Cut.contains(to.Ip) || Chance(Loss)) return;
+    const bool broadcast = to.Ip == kLimitedBroadcastIp || (to.Ip & 0xFFU) == 0xFFU;
+    if (Cut.contains(from.Ip) || Cut.contains(to.Ip) || (broadcast && DropBroadcast) || Chance(Loss)) return;
     const int copies = Chance(Duplicate) ? 2 : 1;
     for (int copy = 0; copy < copies; ++copy) {
       const std::uint64_t delay = MaxDelayMs == 0 ? 0 : Random() % (MaxDelayMs + 1);
@@ -126,9 +132,7 @@ public:
     mNetwork.Endpoints.push_back(endpoint);
     return std::make_unique<FakeSocket>(mNetwork, std::move(endpoint));
   }
-  void BroadcastTargets(std::uint16_t port, std::vector<Address> *targets) override {
-    *targets = {Address{kLimitedBroadcastIp, port}, Address{kSubnetBroadcast, port}};
-  }
+  void Subnets(std::vector<Subnet> *subnets) override { *subnets = {Subnet{mIp, 0xFFFFFF00U}}; }
 
 private:
   FakeNetwork &mNetwork;
@@ -165,8 +169,9 @@ struct World {
   std::vector<std::unique_ptr<Peer>> Peers;
   std::uint64_t Now = 1000;
 
-  Peer &Add() {
-    const auto host = static_cast<std::uint32_t>(Peers.size() + 1);
+  Peer &Add() { return AddAt(static_cast<std::uint32_t>(Peers.size() + 1)); }
+  // A machine at kSubnet | host (0x105: 10.0.1.5, another /24).
+  Peer &AddAt(std::uint32_t host) {
     Peers.push_back(std::make_unique<Peer>(Network, host, 0x1000U + host));
     return *Peers.back();
   }
@@ -610,6 +615,228 @@ void TestRealLoopback() {
                         : discovered ? "ok" : "skipped (the sandbox blocks broadcast)");
 }
 
+void TestSweepTargets() {
+  const auto own24 = SweepTargets(std::vector<Subnet>{{0xC0A80114U, 0xFFFFFF00U}}); // 192.168.1.20/24
+  Require(own24.size() == 253U && own24.front() == 0xC0A80101U && own24.back() == 0xC0A801FEU,
+          "a /24 sweeps .1-.254");
+  Require(std::find(own24.begin(), own24.end(), 0xC0A80114U) == own24.end(), "not this device");
+  const auto wide = SweepTargets(std::vector<Subnet>{{0xAC1D3A07U, 0xFFFFF000U}}); // 172.29.58.7/20
+  Require(wide.size() == 253U && wide.front() == 0xAC1D3A01U && wide.back() == 0xAC1D3AFEU,
+          "a wider subnet sweeps only its /24 around this device");
+  const auto small = SweepTargets(std::vector<Subnet>{{0x0A000005U, 0xFFFFFFFCU}, {0x0A000009U, 0xFFFFFFFEU}});
+  Require(small == std::vector<std::uint32_t>{0x0A000006U}, "a /30 has one other host, a /31 none");
+  const auto twice = SweepTargets(std::vector<Subnet>{{0xC0A80114U, 0xFFFFFF00U}, {0xC0A80115U, 0xFFFFFF00U}});
+  Require(twice.size() == 253U, "two adapters on one network sweep it once");
+  std::vector<Subnet> many;
+  for (std::uint32_t net = 0; net < 6; ++net) many.push_back({0x0A000001U | (net << 8), 0xFFFFFF00U});
+  Require(SweepTargets(many).size() == kMaxSweepAddresses, "at most kMaxSweepAddresses");
+  Require(SweepTargets(std::vector<Subnet>{{0x0A000001U, 0U}}).size() == 253U, "an unknown mask sweeps the /24");
+  std::vector<Address> targets;
+  BroadcastTargets(std::vector<Subnet>{{0xC0A80114U, 0xFFFFFF00U}, {0xC0A80114U, 0xFFFFFFFFU}}, 47131, &targets);
+  Require(targets == std::vector<Address>{{kLimitedBroadcastIp, 47131}, {0xC0A801FFU, 47131}},
+          "limited and directed broadcasts, none for a /32");
+}
+
+// Wi-Fi that drops every broadcast (client isolation of broadcasts, a NAT'd
+// VM): the browser's subnet sweep finds the host, its answers keep it listed,
+// and a join from the list works; the traffic stays a few probes a second.
+void TestDiscoveryWithoutBroadcasts() {
+  World world;
+  world.Network.DropBroadcast = true;
+  Peer &host = world.Add();
+  world.AddAt(40); // another machine on the network, not hosting
+  Peer &browser = world.AddAt(200);
+  host.Lan.Host("Saria", 4);
+  Require(browser.Lan.StartBrowsing(), "browsing");
+  Require(world.RunUntil([&] { return !browser.Lan.Sessions().empty(); }, 1500),
+          "the sweep finds the host with every broadcast dropped (within one sweep, ~0.8 s)");
+  const SessionInfo info = browser.Lan.Sessions().front();
+  Require(info.Host == host.GameAddress() && info.HostName == "Saria" && info.Compatible && info.Players == 1,
+          "the answer carries the beacon");
+  world.Run(8000);
+  Require(browser.Lan.Sessions().size() == 1U && browser.Count(EventType::SessionListChanged) == 1U,
+          "probes of the listed host keep it listed without beacons");
+  // About 9 s: one sweep (253) and nine probe rounds (2 broadcasts + 1 listed).
+  Require(browser.Lan.ProbesSent() >= 253U && browser.Lan.ProbesSent() <= 300U, "traffic stays small");
+  Require(browser.Lan.Join(info.Host, "Browser"), "join from the list");
+  Require(world.RunUntil([&] { return browser.Lan.State() == SessionState::Client; }, 1000), "joined");
+
+  // The host leaves: the listing expires without beacons or answers.
+  Peer &other = world.AddAt(201);
+  Require(other.Lan.StartBrowsing(), "second browser");
+  Require(world.RunUntil([&] { return !other.Lan.Sessions().empty(); }, 1500), "second browser finds it");
+  Require(other.Lan.Sessions().front().Players == 2, "with both players");
+  host.Lan.Leave();
+  Require(world.RunUntil([&] { return other.Lan.Sessions().empty(); }, 4500), "gone within the expiry");
+
+  // A host answers at most kMaxProbeRepliesPerSecond probes a second.
+  other.Lan.StopBrowsing();
+  browser.Lan.StopBrowsing();
+  Peer &busy = world.AddAt(50);
+  busy.Lan.Host("Busy", 4);
+  FakeMachine raw(world.Network, 77);
+  auto socket = raw.Open(0, false);
+  const std::vector<std::uint8_t> probe{'O', '3', 'L', 'N', kProtocolVersion, 10, kNoPlayer, 0, 0, 0, 0, 0};
+  for (int i = 0; i < 200; ++i) socket->Send(busy.GameAddress(), probe);
+  world.Run(20);
+  std::array<std::uint8_t, 64> buffer{};
+  Address from;
+  std::size_t answers = 0;
+  while (const auto size = socket->Receive(buffer, &from))
+    answers += ParseBeacon(std::span(buffer.data(), *size)).has_value() ? 1U : 0U;
+  Require(answers == kMaxProbeRepliesPerSecond, "probe answers are rate-limited");
+}
+
+// A host on another network (a remembered host): no sweep or broadcast
+// reaches it; the known-host probe does.
+void TestKnownHostElsewhere() {
+  World world;
+  world.Network.DropBroadcast = true;
+  Peer &host = world.AddAt(0x105); // 10.0.1.5
+  Peer &plain = world.AddAt(3);
+  Peer &remembering = world.AddAt(4);
+  host.Lan.Host("Far", 4);
+  plain.Lan.StartBrowsing();
+  remembering.Lan.SetKnownHosts({0, host.Machine.Ip()});
+  remembering.Lan.StartBrowsing();
+  Require(world.RunUntil([&] { return !remembering.Lan.Sessions().empty(); }, 1100), "known host found in a second");
+  world.Run(3000);
+  Require(plain.Lan.Sessions().empty(), "not found by the sweep of another /24");
+  std::vector<std::uint32_t> many(12, 0x0A000001U);
+  for (std::uint32_t i = 0; i < many.size(); ++i) many[i] += i;
+  remembering.Lan.SetKnownHosts(many);
+  const std::uint64_t before = remembering.Lan.ProbesSent();
+  world.Run(1000);
+  Require(remembering.Lan.ProbesSent() - before <= 2U + kMaxKnownHosts + 1U + 16U * 20U,
+          "at most kMaxKnownHosts known hosts probed");
+}
+
+void TestLobbyHelpers() {
+  std::vector<SessionInfo> sessions(4);
+  sessions[0] = {.Host = {1, 1}, .SessionId = 1, .HostName = "Old", .Players = 1, .MaxPlayers = 4, .Version = 9};
+  sessions[1] = {.Host = {2, 1}, .SessionId = 2, .HostName = "Full", .Players = 4, .MaxPlayers = 4,
+                 .Version = kProtocolVersion, .Compatible = true};
+  sessions[2] = {.Host = {3, 1}, .SessionId = 3, .HostName = "One", .Players = 1, .MaxPlayers = 4,
+                 .Version = kProtocolVersion, .Compatible = true};
+  sessions[3] = {.Host = {4, 1}, .SessionId = 4, .HostName = "Two", .Players = 2, .MaxPlayers = 4,
+                 .Version = kProtocolVersion, .Compatible = true};
+  Require(PickSession(sessions) == &sessions[3], "Play together picks the compatible game with the most players");
+  Require(PickSession(std::span(sessions.data(), 2)) == nullptr, "nothing to pick among other versions and full");
+
+  std::vector<std::uint32_t> hosts;
+  for (std::uint32_t ip = 1; ip <= 10; ++ip) RememberHost(hosts, 0xC0A80100U | ip);
+  RememberHost(hosts, 0xC0A80105U);
+  RememberHost(hosts, 0);
+  Require(hosts.size() == kMaxKnownHosts && hosts[0] == 0xC0A80105U && hosts[1] == 0xC0A8010AU &&
+              std::count(hosts.begin(), hosts.end(), 0xC0A80105U) == 1,
+          "remembered hosts: newest first, unique, capped");
+  const std::string text = FormatKnownHosts(hosts);
+  Require(text.starts_with("192.168.1.5\n192.168.1.10\n"), "one address per line");
+  Require(ParseKnownHosts(text) == hosts, "known hosts round trip");
+  Require(ParseKnownHosts("10.0.0.1\r\nnot an address\n\n10.0.0.1:5000\n10.0.0.2") ==
+              std::vector<std::uint32_t>{0x0A000001U, 0x0A000002U},
+          "bad lines skipped, duplicates dropped, CRLF and ports accepted");
+}
+
+// A player of the panel: the session on a fake machine and its lobby.
+struct PanelPlayer {
+  Peer &Machine;
+  Lobby Flow;
+  bool PanelOpen = true;
+  std::vector<Lobby::ActionType> Actions;
+  void Tick(std::uint64_t now) {
+    if (PanelOpen) Flow.KeepSearching(now);
+    Session &lan = Machine.Lan;
+    const Lobby::Action action =
+        Flow.Update(now, {lan.State(), lan.Browsing(), lan.Sessions(), lan.SessionId(), lan.Players().size()});
+    if (action.Type != Lobby::ActionType::None) Actions.push_back(action.Type);
+    switch (action.Type) {
+    case Lobby::ActionType::None: break;
+    case Lobby::ActionType::StartSearch: Require(lan.StartBrowsing(), "lobby search starts"); break;
+    case Lobby::ActionType::StopSearch: lan.StopBrowsing(); break;
+    case Lobby::ActionType::Join:
+      lan.StopBrowsing();
+      Require(lan.Join(action.Target, "Player"), "lobby join");
+      break;
+    case Lobby::ActionType::Host:
+      lan.StopBrowsing();
+      Require(lan.Host("Player", 4), "lobby host");
+      break;
+    case Lobby::ActionType::Rejoin:
+      lan.Leave();
+      Require(lan.Join(action.Target, "Player"), "lobby rejoin");
+      break;
+    }
+  }
+  std::size_t Count(Lobby::ActionType type) const {
+    return static_cast<std::size_t>(std::count(Actions.begin(), Actions.end(), type));
+  }
+};
+
+template <typename Condition>
+bool RunPanels(World &world, std::vector<PanelPlayer *> players, Condition condition, std::uint64_t limitMs) {
+  for (std::uint64_t waited = 0; waited < limitMs; waited += 10) {
+    if (condition()) return true;
+    world.Run(10);
+    for (PanelPlayer *player : players) player->Tick(world.Now);
+  }
+  return condition();
+}
+
+void TestPanelFlow(bool dropBroadcast) {
+  World world;
+  world.Network.DropBroadcast = dropBroadcast;
+  PanelPlayer a{world.Add()}, b{world.AddAt(30)}, c{world.AddAt(31)};
+  // A opens Multiplayer: the search starts with nothing pressed.
+  a.PanelOpen = true;
+  RunPanels(world, {&a}, [] { return false; }, 100);
+  Require(a.Machine.Lan.Browsing() && a.Count(Lobby::ActionType::StartSearch) == 1U, "opening the panel searches");
+  // Play together with nobody around: it hosts after the settle time.
+  a.Flow.RequestPlayTogether(world.Now, 0);
+  Require(RunPanels(world, {&a}, [&] { return a.Machine.Lan.State() == SessionState::Host; }, 2300) == false,
+          "not before kPlayTogetherSettleMs");
+  Require(RunPanels(world, {&a}, [&] { return a.Machine.Lan.State() == SessionState::Host; }, 500),
+          "Play together hosts when nothing is found");
+  // B opens the panel: A's game is listed live; one press joins it.
+  Require(RunPanels(world, {&a, &b}, [&] { return !b.Machine.Lan.Sessions().empty(); }, 1500),
+          "B's list fills with A's game, nothing typed");
+  b.Flow.RequestPlayTogether(world.Now, 1000);
+  Require(RunPanels(world, {&a, &b}, [&] { return b.Machine.Lan.State() == SessionState::Client; }, 500),
+          "B's Play together joins A at once");
+  Require(!b.Machine.Lan.Browsing() && b.Count(Lobby::ActionType::Host) == 0U, "B stopped searching, did not host");
+  RunPanels(world, {&a, &b}, [] { return false; }, 12500); // past A's merge window
+  Require(!a.Machine.Lan.Browsing() && a.Machine.Lan.Players().size() == 2U, "A's search ends with a player in");
+  // C closes the panel: its search stops within kSearchLeaseMs.
+  RunPanels(world, {&a, &b, &c}, [&] { return c.Machine.Lan.Sessions().size() == 1U; }, 1500);
+  c.PanelOpen = false;
+  Require(RunPanels(world, {&a, &b, &c}, [&] { return !c.Machine.Lan.Browsing(); }, kSearchLeaseMs + 50),
+          "closing the panel stops the search");
+}
+
+// Two players press Play together at once with nobody hosting: both host,
+// then the newer game joins the older one.
+void TestPlayTogetherAtOnce(bool dropBroadcast) {
+  World world;
+  world.Network.DropBroadcast = dropBroadcast;
+  PanelPlayer a{world.Add()}, b{world.AddAt(30)};
+  RunPanels(world, {&a, &b}, [] { return false; }, 50);
+  a.Flow.RequestPlayTogether(world.Now, 0);
+  b.Flow.RequestPlayTogether(world.Now, 0);
+  Require(RunPanels(world, {&a, &b},
+                    [&] {
+                      return a.Machine.Lan.State() == SessionState::Client ||
+                             b.Machine.Lan.State() == SessionState::Client;
+                    },
+                    kPlayTogetherSettleMs + kPlayTogetherMergeMs),
+          "two simultaneous Play together presses end in one game");
+  const bool aHosts = a.Machine.Lan.State() == SessionState::Host;
+  Peer &host = aHosts ? a.Machine : b.Machine;
+  Peer &client = aHosts ? b.Machine : a.Machine;
+  Require(client.Lan.State() == SessionState::Client && (aHosts ? b : a).Count(Lobby::ActionType::Rejoin) == 1U,
+          "the newer host rejoined");
+  Require(host.Lan.SessionId() == client.Lan.SessionId(), "same game");
+}
+
 } // namespace
 
 int main() {
@@ -622,6 +849,14 @@ int main() {
   TestRelay();
   TestLeaveAndTimeouts();
   TestDiscovery();
+  TestSweepTargets();
+  TestDiscoveryWithoutBroadcasts();
+  TestKnownHostElsewhere();
+  TestLobbyHelpers();
+  TestPanelFlow(false);
+  TestPanelFlow(true);
+  TestPlayTogetherAtOnce(false);
+  TestPlayTogetherAtOnce(true);
   TestLocalAddresses();
   TestRealLoopback();
   std::printf("oot3d_lan_session_tests: ok\n");

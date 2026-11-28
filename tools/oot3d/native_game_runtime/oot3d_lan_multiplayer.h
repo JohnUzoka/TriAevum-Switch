@@ -3,15 +3,18 @@
 // LAN multiplayer (L3+R3 > Game > Multiplayer): players on one Wi-Fi find a
 // host (any Switch or PC build of the port), join it, share progress
 // (oot3d_lan_progress.h) and see each other as Link ghosts
-// (oot3d_link_ghost.h). The session layer is oot3d_lan_session.h; this class
-// owns it, runs it once per guest refresh from the window's frame loop
-// (Tick, guest stopped) and takes the panel's commands from its own thread.
+// (oot3d_link_ghost.h). The session layer is oot3d_lan_session.h, the
+// panel's search and Play together oot3d_lan_lobby.h; this class owns them,
+// runs them once per guest refresh from the window's frame loop (Tick, guest
+// stopped) and takes the panel's commands from its own thread.
 
+#include "oot3d_lan_lobby.h"
 #include "oot3d_lan_progress.h"
 #include "oot3d_lan_session.h"
 #include "oot3d_lan_socket.h"
 #include "oot3d_link_ghost.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -25,7 +28,10 @@ namespace Oot3dNativeGame {
 class NativeA32Process;
 
 inline constexpr const char *kLanNameConfigName = "lan_name";
+// The address last typed in "Join by address" (a.b.c.d:port).
 inline constexpr const char *kLanLastHostConfigName = "lan_last_host";
+// Hosts played with, newest first (oot3d_lan_lobby.h): every search probes them.
+inline constexpr const char *kLanKnownHostsConfigName = "lan_known_hosts";
 
 class LanMultiplayer final {
 public:
@@ -34,6 +40,7 @@ public:
     std::vector<Lan::PlayerInfo> Players;
     std::vector<Lan::SessionInfo> Sessions;
     bool Browsing = false;
+    bool PlayTogetherPending = false;
     std::uint16_t Port = 0U;
     std::uint8_t LocalPlayer = Lan::kNoPlayer;
     std::string Name;
@@ -42,6 +49,7 @@ public:
     std::string Message;
     std::uint64_t ProgressSent = 0U, ProgressReceived = 0U, ItemsGiven = 0U;
     std::size_t ProgressQueued = 0U;
+    std::uint32_t ChestsOpened = 0U, ItemsRemoved = 0U;
     std::uint8_t GhostsShown = 0U;
   };
 
@@ -51,8 +59,12 @@ public:
   LanMultiplayer &operator=(const LanMultiplayer &) = delete;
 
   // Panel thread.
+  // The panel is showing: search the network (stops ~2 s after the last call).
+  void KeepSearching();
+  // Join the game found, else host (oot3d_lan_lobby.h); Cancel stops waiting.
+  void RequestPlayTogether();
+  void CancelPlayTogether();
   void RequestHost();
-  void RequestBrowse(bool browse);
   void RequestJoin(std::string address);
   void RequestLeave();
   void SetName(std::string name);
@@ -66,13 +78,15 @@ public:
   void AttachGhosts(LinkGhostRuntime *ghosts) noexcept { mGhosts = ghosts; }
 
 private:
-  enum class Command : std::uint8_t { Host, BrowseOn, BrowseOff, Join, Leave };
+  enum class Command : std::uint8_t { Host, Join, Leave };
   struct PendingCommand {
     Command Kind;
     std::string Address;
   };
   void RunCommand(const PendingCommand &command);
+  void RunLobby(std::uint64_t nowMs);
   void HandleEvents(const std::vector<Lan::Event> &events);
+  void RememberPlayer(std::uint8_t player);
   void SyncProgress(NativeA32Process &process);
   void SyncGhosts(NativeA32Process &process);
   void PublishStatus();
@@ -86,16 +100,19 @@ private:
   std::unique_ptr<Lan::Transport> mTransport;
   std::unique_ptr<Lan::Session> mSession;
   LanProgress::ProgressSync mProgress;
+  std::vector<std::uint32_t> mKnownHosts;
   std::array<std::optional<LinkGhostPose>, Lan::kMaxPlayers> mRemotePoses{};
   // Ticks since each pose arrived: a player who stopped sending (title, file
   // select, a cutscene) is hidden after kLanPoseStaleTicks.
   std::array<std::uint32_t, Lan::kMaxPlayers> mRemotePoseAge{};
   std::uint64_t mProgressSent = 0U, mProgressReceived = 0U, mItemsGiven = 0U;
+  std::uint32_t mChestsOpened = 0U, mItemsRemoved = 0U;
   std::uint8_t mGhostsShown = 0U;
 
   // Shared with the panel.
   mutable std::mutex mMutex;
   std::vector<PendingCommand> mCommands;
+  Lan::Lobby mLobby;
   std::string mName;
   std::string mLastHost;
   Status mStatus;

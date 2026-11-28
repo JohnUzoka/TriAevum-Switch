@@ -3,7 +3,7 @@
 //
 // Use: one Session per game, polled once per frame on one thread.
 //   Lan::Session session(*transport);
-//   session.StartBrowsing();               // fills Sessions() from beacons
+//   session.StartBrowsing();               // fills Sessions() (beacons, probes)
 //   session.Host("Link", 4);  or  session.Join(info.Host, "Link");
 //   session.Send(Lan::kAllPlayers, Lan::Channel::Unreliable, pose);
 //   for (const Lan::Event &event : session.Poll()) ...
@@ -12,12 +12,20 @@
 // only to the host; the host relays what a client addresses to other players
 // (keeping the original sender), so every Message names its origin player.
 //
-// Discovery: a host broadcasts a beacon every BeaconIntervalMs to the discovery
-// port at 255.255.255.255 and at every local subnet's directed broadcast;
-// browsers list each host until SessionExpiryMs without a beacon. Wi-Fi with
-// client (AP) isolation, guest networks and some mesh setups drop broadcasts
-// and traffic between stations: there discovery finds nothing and only a
-// manual Join by IP can work (and only if unicast between stations passes).
+// Discovery, two ways that need nothing typed:
+// - beacons: a host broadcasts a beacon every BeaconIntervalMs to the
+//   discovery port at 255.255.255.255 and at every local subnet's directed
+//   broadcast;
+// - probes: a browser asks, from its own socket, every address that may host
+//   (the broadcasts, the remembered hosts and the hosts it lists, every
+//   ProbeIntervalMs) and every address of its subnets (a sweep: the /24 around
+//   it when the subnet is larger; SweepBatch probes every SweepStepMs, a new
+//   sweep every SweepIntervalMs). A host answers a probe with its beacon, to
+//   the asker only. This finds hosts where broadcasts are dropped (Wi-Fi
+//   client isolation of broadcasts, some mesh and guest networks, a NAT'd VM)
+//   while unicast still passes; traffic is a 12-byte probe per address.
+// Browsers list each host until SessionExpiryMs without a beacon or answer.
+// Networks that also block unicast between stations allow no play at all.
 //
 // Wire format: see the comment at the top of oot3d_lan_session.cpp.
 #pragma once
@@ -49,6 +57,10 @@ inline constexpr std::size_t kMaxNameBytes = 16; // UTF-8 bytes
 inline constexpr std::size_t kMaxUnreliablePayload = 1400;
 inline constexpr std::size_t kMaxReliablePayload = 256 * 1024;
 inline constexpr std::size_t kFragmentPayload = 1024;
+inline constexpr std::size_t kMaxKnownHosts = 8;
+inline constexpr std::size_t kMaxSweepAddresses = 1024; // per sweep, over all subnets
+// Probe answers a host sends per second at most.
+inline constexpr std::uint32_t kMaxProbeRepliesPerSecond = 64;
 
 enum class Channel : std::uint8_t {
   Unreliable, // latest wins: a datagram older than one already seen from that player is dropped
@@ -103,6 +115,13 @@ struct Beacon {
 std::vector<std::uint8_t> EncodeBeacon(const Beacon &beacon);
 std::optional<Beacon> ParseBeacon(std::span<const std::uint8_t> bytes);
 
+// The limited broadcast and each subnet's directed broadcast, on `port`.
+void BroadcastTargets(std::span<const Subnet> subnets, std::uint16_t port, std::vector<Address> *targets);
+// The addresses a sweep probes: every host address of each subnet (only the
+// /24 around this device's address when the subnet is larger), not its own,
+// at most kMaxSweepAddresses in all.
+std::vector<std::uint32_t> SweepTargets(std::span<const Subnet> subnets);
+
 // A host seen by StartBrowsing.
 struct SessionInfo {
   Address Host; // beacon source IP and its game port: pass to Join
@@ -120,6 +139,10 @@ struct SessionConfig {
   std::uint16_t DiscoveryPort = kDiscoveryPort;
   std::uint32_t BeaconIntervalMs = 1000;
   std::uint32_t SessionExpiryMs = 4000;
+  std::uint32_t ProbeIntervalMs = 1000; // broadcasts, known and listed hosts
+  std::uint32_t SweepIntervalMs = 10000; // a new subnet sweep
+  std::uint32_t SweepStepMs = 50;
+  std::uint32_t SweepBatch = 16;         // probes per step: a /24 in ~0.8 s
   std::uint32_t KeepaliveMs = 1000; // a ping when nothing else went to a peer for this long
   std::uint32_t TimeoutMs = 5000;   // a peer silent this long is gone
   std::uint32_t HelloIntervalMs = 250;
@@ -146,11 +169,17 @@ public:
   // Says goodbye to the peers; queues Disconnected{Left}. No-op when Idle.
   void Leave();
 
-  // Listens for beacons on DiscoveryPort, independent of the session state.
+  // Searches for hosts (beacons and probes, see Discovery above),
+  // independent of the session state. True if either way could start.
   bool StartBrowsing();
   void StopBrowsing();
-  bool Browsing() const { return mDiscovery != nullptr; }
+  bool Browsing() const { return mDiscovery != nullptr || mProbe != nullptr; }
   const std::vector<SessionInfo> &Sessions() const { return mSessions; }
+  // Addresses probed every ProbeIntervalMs besides the subnets (remembered
+  // hosts, possibly on other networks), at most kMaxKnownHosts.
+  void SetKnownHosts(std::vector<std::uint32_t> ips);
+  // Probes sent since the Session was made (traffic accounting, tests).
+  std::uint64_t ProbesSent() const { return mProbesSent; }
 
   // Host or Client only. target is a player id or kAllPlayers (everyone but
   // the sender). False when not connected, the target is unknown or self, or
@@ -166,6 +195,9 @@ public:
   std::uint8_t LocalPlayer() const { return mLocalId; }
   const std::string &LocalName() const { return mLocalName; }
   const std::vector<PlayerInfo> &Players() const { return mPlayers; } // includes the local player
+  // Where a player's datagrams come from: the host sees each client's, a
+  // client only the host's (player 0). nullopt otherwise.
+  std::optional<Address> PlayerAddress(std::uint8_t id) const;
   std::uint32_t SessionId() const { return mSessionId; }
   std::uint8_t MaxPlayers() const { return mMaxPlayers; }
   std::uint16_t LocalPort() const; // the game socket's port, 0 when Idle
@@ -208,6 +240,11 @@ private:
   void HandleClientPacket(std::span<const std::uint8_t> bytes, const Address &from);
   void HandleHello(std::uint8_t version, std::span<const std::uint8_t> body, const Address &from);
   void ReceiveDiscovery();
+  void ReceiveBeacons(DatagramSocket &socket);
+  void UpdateSearch();
+  void StartSweep();
+  void SendProbe(const Address &to);
+  void ReplyToProbe(const Address &from);
   void ReceiveReliable(Link &link, std::span<const std::uint8_t> body);
   void AcceptFragment(Link &link, std::uint8_t kind, std::uint8_t origin, std::uint8_t target, std::uint16_t index,
                       std::uint16_t count, std::span<const std::uint8_t> payload);
@@ -222,6 +259,7 @@ private:
                       std::span<const std::uint8_t> bytes);
   void SendWelcome(const Link &link);
   void SendReject(const Address &to, std::uint32_t nonce, RejectReason reason);
+  std::vector<std::uint8_t> HostBeacon() const;
   void SendBeacon();
   // `keepsAlive`: a sent datagram postpones the next ping. Unreliable payloads
   // do not: a network that drops large (fragmented) datagrams would otherwise
@@ -253,6 +291,7 @@ private:
   SessionState mState = SessionState::Idle;
   std::unique_ptr<DatagramSocket> mSocket;
   std::unique_ptr<DatagramSocket> mDiscovery;
+  std::unique_ptr<DatagramSocket> mProbe; // ephemeral: probes out, answers in
   std::uint32_t mRandomState = 0;
   std::uint32_t mSessionId = 0;
   std::uint8_t mLocalId = kNoPlayer;
@@ -267,7 +306,15 @@ private:
   std::optional<std::uint64_t> mJoinStartMs;
   std::optional<std::uint64_t> mLastHelloMs;
   std::optional<std::uint64_t> mLastBeaconMs;
+  std::vector<Subnet> mSubnets;
   std::vector<Address> mBroadcastTargets;
+  std::vector<std::uint32_t> mKnownHosts;
+  std::vector<std::uint32_t> mSweep; // this sweep's addresses
+  std::size_t mSweepNext = 0;
+  std::optional<std::uint64_t> mLastSweepMs, mLastSweepStepMs, mLastProbeMs;
+  std::uint64_t mProbesSent = 0;
+  std::uint64_t mReplyWindowMs = 0;
+  std::uint32_t mRepliesInWindow = 0;
   std::vector<SessionInfo> mSessions;
   bool mSessionsChanged = false;
   std::vector<Event> mQueue;

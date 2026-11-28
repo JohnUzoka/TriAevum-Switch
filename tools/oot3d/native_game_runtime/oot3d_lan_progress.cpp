@@ -158,6 +158,7 @@ std::vector<std::uint8_t> ProgressSync::DetectFrom(const Save &current, const Sc
     std::vector<Event> merged;
     for (const Save &remote : mPendingSnapshots) UnionEvents(mBaseline, remote, merged);
     mPendingSnapshots.clear();
+    mLiveSets.clear();
     mQueue.insert(mQueue.end(), merged.begin(), merged.end());
     return {};
   }
@@ -201,6 +202,7 @@ void ProgressSync::Reset() noexcept {
   mView = {};
   mQueue.clear();
   mPendingSnapshots.clear();
+  mLiveSets.clear();
 }
 
 bool ProgressSync::IsSceneFlag(std::uint16_t offset) noexcept {
