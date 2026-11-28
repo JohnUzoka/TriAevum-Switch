@@ -1613,12 +1613,10 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     now `relocateMinimap`), HUD scale and margins, A-atlas transform, timer relocation and special-B
     copies are off under SariaUI. The pause pages and their layout patches stay Single Screen's
     (`kVerifiedLayoutPatches` are all pause-page values; none is a HUD one).
-  - **Not ported:** the renderer styling (magic meter shape and colours, heart contours and colour,
-    ammo backdrops, carrot shadow and animation, HD numbers and their text offsets; plan step 12),
-    SariaUI's own B/X/Y/I/II bubbles and sword (GuestUI meshes; ours are moved there instead),
-    `hud_return.h`'s return envelope (the fade above restarts from nothing instead), the minimap's
-    ocarina exit fade, SariaUI's D-pad icon assignment (Navi/ocarina/boots: our D-pad mapping keeps
-    its icons, in SariaUI's slots), rumble.
+  - **Not ported in that slice** (done in the next one, below): the renderer styling, SariaUI's own
+    bubbles and sword, `hud_return.h`, the minimap's ocarina exit fade, rumble. Still not ported:
+    SariaUI's D-pad icon assignment (Navi/ocarina/boots: our D-pad mapping keeps its icons, in
+    SariaUI's slots).
   - **Hooks:** 2 gates (`saria_hud`: 0x003FB910, 0x0041F280), both existing block starts, so no
     observed site, program regeneration or product-count change; the product refuses a module
     without them while the interface is on. 41 EUR words (`kSariaHudCode`) are checked once; if any
@@ -1627,6 +1625,60 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     atlas, model views, loading icon, control anchors, 16:9 canvas, fade, differing code changes
     nothing), `oot3d_top_screen_mod_profile_tests` (projection without relocation),
     `oot3d_native_block_entry_hooks_tests`, census, guards.
+- **HUD, second slice** (branch `saria-hud2`): the rest of SariaUI's HUD.
+  - **Renderer styling** (`oot3d_saria_hud_style.h`, `oot3d_saria_hud_textures.{h,cpp}`; from
+    `magic_meter.h`, `heart_contour.h`, `ammo_backdrop.h`, `carrot_animation.h`, `magic_lens_pulse.h`,
+    `hd_rupee_font.cpp` and the HUD parts of its `glsl_fs_shader_gen.cpp`). SariaUI does this in its
+    Vulkan HUD shader; our host HUD backends only sample a texture and multiply a colour, so the
+    same per-texel results are computed into textures, asked for by a `saria/...` semantic name of a
+    provider placed in front of the UI renderer's only under SariaUI (a texture it cannot build
+    draws as nothing). Hearts: tint (1, .09, .09) x1.03 and the outline/double-defence rim, a padded
+    copy of each atlas cell (`QuantizeUvPerUnit`: a pulsing heart reuses a few sizes). Rupee gem: its
+    faint drop shadow. Magic meter: shadow, white contour ring (grey/white Lens pulse), 0.75 black
+    backdrop and the fill clipped by the rounded corners (a solid fill colour; SariaUI keeps the
+    fill texel's highlight). HD numbers: SariaUI's thin and bold glyphs (digits and colon only,
+    `oot3d_saria_number_glyphs_data.h`, `tools/oot3d/sariaui/extract_number_glyphs.py`) in padded
+    cells so the outline is not cut; rupees and keys thin with shadow and outline, ammo bold with
+    shadow and the soft backdrop, with the [HDNumbers] text poses and spacing. Carrots: spend bounce
+    after 0.22 s, fade with the riding HUD, drop shadow.
+  - **The game's own number draws** (timer, scores, Skulltula tokens): `PublishHdNumbers` builds the
+    HD digits in num_all00's own layout at 4x (timer look: thin, outlined, red bank) and publishes it
+    with the atlas' exact base-level bytes (`oot3d/renderer/texture_substitution.h`); the deko3d PICA
+    backend draws that image for a texture with those bytes, before the texture pack. One look for
+    all of them (SariaUI varies it per counter); the outline stays inside each native cell.
+  - **Bubbles and sword** (`oot3d_guest_ui_mesh.h`, reusable for pause/maps; `oot3d_saria_hud_buttons.h`;
+    from `guest_ui_mesh.h`, `guest_texture_transfer.h`, `hud_buttons.h`): meshes built in the SDK
+    linear heap and drawn by the game, a chain of native calls (allocate 0x002A8BDC, mesh 0x00348F34,
+    model 0x0034897C, uploads 0x0036759C/0x00317D1C/0x002F9934, draw 0x003F9680) each returning to
+    the hook pc, the render queue's pass draw 0x002FEA30 (pass 5; SariaUI's HUD site 4 is 0x002FEA38),
+    handled before every other observer so they see the entry once. B/X/Y/I/II bubbles from the A
+    model's hud_all00 tiles, the letters from the game's resident menu_cursor00, B's sword from the
+    lower HUD's quad 35. When they drew, the Single Screen circles and labels of the button lanes are
+    hidden; its item icons and ammo counts stay, above them.
+  - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
+    menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
+    colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
+    stack copy at 0x003FBA04). The fade target is A's material x vertex alpha; hearts and magic do not
+    slide in; the parked rupee number shows where it returns to.
+  - **Minimap ocarina fade** (`minimap_control.h` InstrumentFade): when the ocarina opens the map is
+    submitted once more from the HUD draw's entry 0x0042B9F4 (its fade site 2 is 0x0042B9F8; the call
+    returns there), the native gate's draw is skipped at 0x0042BB28 (to 0x0042BBB8), submissions are
+    seen at 0x00441F28 (its fade site 1, 0x00441F44, is past the loading gate, re-checked), and the
+    map models' material alpha fades out and back in.
+  - **Rumble** (`oot3d_saria_rumble.h`, `oot3d_saria_rumble_output.cpp`; from `rumble.h`,
+    `rumble_hooks.h`, `fishing_rumble.h`): L3+R3 > HUD > Interface > Rumble (SariaUI),
+    `config/saria_rumble`, live. Its 22 event sites: 13 are past their block start in EUR, each hooked
+    at its block start (straight-line blocks; the values the site reads computed from the block-start
+    state: the stored r7 of the bomb, the action and 120.0 literals, the fish hook's
+    s0 = 120 + length x s20/s28); damage at Health_ChangeBy. Motors: libnx
+    `hidInitializeVibrationDevices`/`hidSendVibrationValues` (handheld, player 1 Pro Controller,
+    Joy-Con pair; 160/320 Hz), changes only; `rumble:` lines in the game log (devices, first 64
+    events). As in SariaUI, the Shard of Agony's sound and HUD icon stay off while it is on. A Switch
+    Lite has no motor: verified by host tests and the log.
+  - **Hooks:** 27 more gates, all existing block starts (census 410): no observed site, the program
+    unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
+  - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
+    atlas, texture substitution match, bubble geometry, rumble cues), hook lists, census, guards.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
