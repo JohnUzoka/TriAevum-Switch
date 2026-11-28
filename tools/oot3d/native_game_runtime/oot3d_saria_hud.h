@@ -110,7 +110,7 @@ struct SariaHudCodeWord {
 // The EUR words the HUD assumes (SariaUI's HUD, ScreenModels, HUDFade,
 // HeartPulse, HUDReturn, MinimapControl and CarrotAnimation CodeMatches,
 // translated with tools/oot3d/sariaui/usa_to_eur_map.py).
-inline constexpr std::array<SariaHudCodeWord, 63> kSariaHudCode{{
+inline constexpr std::array<SariaHudCodeWord, 62> kSariaHudCode{{
     {0x0042B884U, 0xE5940018U}, // A atlas: ldr r0, [r4, #0x18]
     {0x0042B888U, 0xE5900010U},
     {0x0041F280U, 0xE594000CU}, // loading icon: ldr r0, [r4, #0xc]
@@ -174,6 +174,9 @@ inline constexpr std::array<SariaHudCodeWord, 63> kSariaHudCode{{
     {0x004C5114U, 0xE3C00502U},
     {0x0042BF14U, 0x005C1878U},
 }};
+// Every entry written (a missing one would be {0, 0}, never matching).
+static_assert(std::none_of(kSariaHudCode.begin(), kSariaHudCode.end(),
+                           [](const SariaHudCodeWord &w) { return w.Address == 0U; }));
 
 namespace SariaHudDetail {
 
