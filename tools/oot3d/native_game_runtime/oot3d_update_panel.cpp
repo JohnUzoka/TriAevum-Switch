@@ -166,8 +166,12 @@ private:
       break;
     }
     if (status.Message.rfind("Download cancelled", 0) == 0) ImGui::TextDisabled("%s", status.Message.c_str());
-    if (ImGui::Button(action)) mUpdater.Install();
-    ImGui::SameLine();
+    if (mUpdater.CanInstall()) {
+      if (ImGui::Button(action)) mUpdater.Install();
+      ImGui::SameLine();
+    } else {
+      ImGui::TextWrapped("%s", kLaunchedOtherNroMessage.data());
+    }
     if (ImGui::Button("Check again")) mUpdater.Check(mChannel);
     ImGui::SeparatorText("Release notes");
     const float height = ImGui::GetTextLineHeightWithSpacing() * 10.0F;

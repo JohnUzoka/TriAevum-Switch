@@ -5182,10 +5182,11 @@ Checked against deko3d 0.5.0's source (`source/maxwell/gpu_base.cpp`, `dk_queue.
   removes the `.new` files and leaves the installed version as it was. Log: `logs/update.txt`.
 - Before downloading, `SwitchUpdater` compares the original loader `argv[0]` to the managed NRO.
   Issue #19 launched a different file (`/switch/oot3dre/oot3dre.nro`), which would stay unchanged
-  even after a successful install to the shipped path. Checks still work from a renamed copy; an
-  install stops with instructions to launch the shipped NRO directly or recreate the forwarder.
-  The launch argument never selects a write destination. Tests cover both loader path spellings,
-  case differences on FAT, and wrong paths.
+  even after a successful install to the shipped path. Checks still work from a renamed copy; the
+  Updates tab then shows the instructions in place of the install button (launch the shipped NRO
+  directly or recreate the forwarder), and `Install` refuses as well. A launch without `argv[0]`
+  keeps installs available, as before. Paths compare after removing `sdmc:`, quotes, case and
+  `.`/`..`/repeated slashes. The launch argument never selects a write destination.
 - After an install the tab offers "Close game" (confirmation), which exits like Exit game; the new
   version runs at the next launch. The loader cannot start it directly (see Exit game). Rollback:
   rename `oot3d_native_game.nro.old` back to `oot3d_native_game.nro`.

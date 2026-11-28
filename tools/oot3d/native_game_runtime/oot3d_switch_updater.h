@@ -17,6 +17,11 @@
 
 namespace Oot3dNativeGame {
 
+inline constexpr std::string_view kLaunchedOtherNroMessage =
+    "Updates can only replace switch/oot3dre/oot3d_native_game.nro. Launch that file from the Homebrew Menu, "
+    "or recreate your HOME Menu forwarder to point to it, then check for updates. If the file is missing, "
+    "extract the release ZIP over your existing installation without deleting the folder.";
+
 class SwitchUpdater {
 public:
   enum class Phase { Idle, Checking, Checked, Downloading, Installed, Failed };
@@ -51,6 +56,8 @@ public:
   Status Snapshot() const;
   bool Busy() const;
   const std::string &Repository() const { return mRepository; }
+  // False when the loader launched an NRO other than the one installs replace.
+  bool CanInstall() const { return mLaunchedManagedNro; }
 
 private:
   bool Start(Phase phase, void (SwitchUpdater::*job)());

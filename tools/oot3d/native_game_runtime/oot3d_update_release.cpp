@@ -469,14 +469,19 @@ OfferKind ClassifyOffer(std::uint64_t installedBuild, std::uint64_t releaseBuild
 // --- Installing -----------------------------------------------------------
 
 bool IsManagedNroLaunchPath(const std::filesystem::path &root, std::string_view launchPath) {
-  const auto sdPath = [](std::string_view path) {
-    if (path.starts_with("sdmc:")) path.remove_prefix(5);
-    return path;
-  };
   // The homebrew loader can report sdmc:/... or /..., and FAT ignores case.
-  const std::string running = Lower(WithoutQuotes(launchPath));
-  const std::string target = Lower((root / kNroPath).generic_string());
-  return sdPath(running).starts_with('/') && sdPath(running) == sdPath(target);
+  const auto sdPath = [](std::string_view path) {
+    std::string text = Lower(WithoutQuotes(path));
+    if (text.starts_with("sdmc:")) text.erase(0, 5);
+    return std::filesystem::path(text).lexically_normal().generic_string();
+  };
+  const std::string running = sdPath(launchPath);
+  return running.starts_with('/') && running == sdPath((root / kNroPath).generic_string());
+}
+
+bool MayInstallOverLaunchedNro(const std::filesystem::path &root, std::string_view launchPath) {
+  // No loader path is no evidence of a different file: keep updating as before.
+  return WithoutQuotes(launchPath).empty() || IsManagedNroLaunchPath(root, launchPath);
 }
 
 std::filesystem::path StagedPath(const std::filesystem::path &target) {
