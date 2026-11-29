@@ -397,9 +397,9 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
           r'"sdmc:/switch/oot3dre/config/fastmem_window".*?if \(file == nullptr\) \{\s+mode = Mode::On;.*?'
           r'gProcess = envGetOwnProcessHandle\(\);\s+if \(gProcess == INVALID_HANDLE\) \{'),
-    Guard("fastmem window: a refused slab mapping stops every new placement (today's allocation from then on)",
+    Guard("fastmem window: a refused slab mapping stops every new placement in that window (today's allocation from then on)",
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
-          r'if \(!PlatformMapSlab\(index\)\) \{.*?gAccepting\.store\(false, std::memory_order_release\);',
+          r'if \(!PlatformMapSlab\(slot, index\)\) \{.*?slot\.Accepting\.store\(false, std::memory_order_release\);',
           test="oot3d_switch_guest_window_tests (TestRefusedMapping)"),
     Guard("fastmem window: newlib's free never gets a window buffer",
           "tools/oot3d/native_game_runtime/oot3d_switch_guard_alloc.cpp",
