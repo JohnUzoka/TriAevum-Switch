@@ -416,8 +416,11 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
 
 void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
   if (mGhosts == nullptr) return;
-  if (const auto local = CaptureLinkGhostPose(process.Memory()))
+  if (auto local = CaptureLinkGhostPose(process.Memory())) {
+    // The worn tunic's colour (oot3d_tunic_colors.h), drawn on our ghost.
+    local->Color = PoseTunicColor(LoadTunicColorSettings(), local->Tunic, local->Age);
     mSession->Send(Lan::kAllPlayers, Lan::Channel::Unreliable, EncodeLinkGhostPose(*local));
+  }
   // Every other player in the session: one whose pose has not arrived (or
   // was lost) keeps a hidden ghost instead of losing it.
   std::vector<LinkGhostRemote> remotes;

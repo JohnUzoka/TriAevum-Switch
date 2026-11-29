@@ -5,7 +5,7 @@
 //   oot3d_lan_peer_tool find [--list-only 1] [--known A.B.C.D] [options]
 //   oot3d_lan_peer_tool host [options]
 //   oot3d_lan_peer_tool <host[:port]> [options]
-//   options: [--name N] [--seconds S] [--mirror DX]
+//   options: [--name N] [--seconds S] [--mirror DX] [--tunic RRGGBB|default]
 //            [--give SLOT:ITEM@T] [--set OFFSET:BIT@T] [--clear OFFSET:BIT@T]
 //            [--commands FILE]
 //
@@ -16,6 +16,9 @@
 // --mirror DX  sends every pose received from another player back as this
 //              player's own, DX units along world X: that player sees its
 //              Link followed by a ghost through the whole network path.
+// --tunic      the mirrored poses' tunic colour (oot3d_tunic_colors.h):
+//              RRGGBB, or "default" for the game's; without it they keep the
+//              colour received.
 // --give       at second T, a shared-progress ItemSlot event (oot3d_lan_progress.h).
 // --set/clear  at second T, a BitSet/BitClear event on save byte OFFSET (hex).
 // --commands   lines appended to FILE while it runs: "scene chest|switch|collect
@@ -33,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,6 +53,8 @@ struct Timed {
 
 // 'L' 'G' version, s16 scene, s8 room, u8 age, then position (3 floats).
 constexpr std::size_t kPosePositionOffset = 7U;
+// Then rotation (3 s16), mesh masks (2 u32), tunic (s8), its colour (u32).
+constexpr std::size_t kPoseColorOffset = kPosePositionOffset + 12U + 6U + 8U + 1U;
 
 void PrintProgress(std::uint8_t from, const std::vector<std::uint8_t> &bytes) {
   if (bytes.size() < 4U || bytes[0] != 'L' || bytes[1] != 'P') return;
@@ -77,7 +83,7 @@ int main(int argc, char **argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   if (argc < 2) {
     std::fprintf(stderr, "usage: %s find|host|<host[:port]> [--list-only 1] [--known A.B.C.D] [--name N] "
-                         "[--seconds S] [--mirror DX] [--give SLOT:ITEM@T] [--set OFFSET:BIT@T] "
+                         "[--seconds S] [--mirror DX] [--tunic RRGGBB|default] [--give SLOT:ITEM@T] [--set OFFSET:BIT@T] "
                          "[--clear OFFSET:BIT@T]\n", argv[0]);
     return 2;
   }
@@ -87,6 +93,7 @@ int main(int argc, char **argv) {
   double seconds = 120.0;
   bool mirror = false, listOnly = false;
   float mirrorDx = 0.0F;
+  std::optional<std::uint32_t> tunicColor; // 0xRRGGBBFF, 0 the game's
   std::vector<Timed> timed;
   std::vector<std::uint32_t> known;
   std::string commandsPath;
@@ -102,6 +109,14 @@ int main(int argc, char **argv) {
     } else if (flag == "--mirror") {
       mirror = true;
       mirrorDx = static_cast<float>(std::atof(value.c_str()));
+    } else if (flag == "--tunic") {
+      char *end = nullptr;
+      const unsigned long rgb = std::strtoul(value.c_str(), &end, 16);
+      if (value != "default" && (value.size() != 6U || end == nullptr || *end != '\0')) {
+        std::fprintf(stderr, "bad --tunic %s (RRGGBB or default)\n", value.c_str());
+        return 2;
+      }
+      tunicColor = value == "default" ? 0U : static_cast<std::uint32_t>(rgb) << 8U | 0xFFU;
     } else if (flag == "--list-only") {
       listOnly = value != "0";
     } else if (flag == "--known") {
@@ -191,6 +206,9 @@ int main(int argc, char **argv) {
             std::memcpy(&x, pose.data() + kPosePositionOffset, sizeof(x));
             x += mirrorDx;
             std::memcpy(pose.data() + kPosePositionOffset, &x, sizeof(x));
+            if (tunicColor && pose.size() >= kPoseColorOffset + 4U)
+              for (std::size_t i = 0; i < 4U; ++i)
+                pose[kPoseColorOffset + i] = static_cast<std::uint8_t>(*tunicColor >> (8U * i));
             if (session.Send(Lan::kAllPlayers, Lan::Channel::Unreliable, pose)) ++posesOut;
           }
         }

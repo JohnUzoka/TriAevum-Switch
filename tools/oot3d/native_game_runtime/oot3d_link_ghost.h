@@ -38,9 +38,20 @@
 // the echo off and no remote poses nothing is spawned and no call is issued;
 // after a state load the loaded actors with the ghost id and params are
 // adopted (or killed when there is no pose for them).
+//
+// Tunic colours (oot3d_tunic_colors.h), at the same Player_Update entry: an
+// adult Link (the local one in any play state, title demo included, and
+// each ghost with the colour its pose carries) whose tunic has a custom
+// colour draws it from an address list of his own: one block of the SDK
+// linear heap per Link (allocator 0x002A8BDC, called as the other steps,
+// kept for the session) holds the list and the recoloured textures, and his
+// material's list pointer (+0x120) and channel flag are written each frame;
+// the game's colours put the archive's list back. Nothing is allocated or
+// written while every colour is the game's.
 
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_area.h"
+#include "oot3d_tunic_colors.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -75,6 +86,11 @@ inline constexpr std::uint32_t kLinkGhostSkelInitLink = 0x003413ECU;
 inline constexpr std::uint32_t kLinkGhostSkelDrawOpa = 0x0035E240U;
 inline constexpr std::uint32_t kLinkGhostSkelFree = 0x00350BE0U;
 inline constexpr std::uint32_t kLinkGhostMatAnimInit = 0x00372D94U;
+// The SDK linear heap's allocator (r0 0x10000, r1 0x101, r2 0, r3 bytes;
+// oot3d_guest_ui_mesh.h): GPU-addressable memory for the tunic textures.
+inline constexpr std::uint32_t kLinkGhostLinearAllocate = 0x002A8BDCU;
+inline constexpr std::uint32_t kLinkGhostLinearHeapBase = 0x14000000U;
+inline constexpr std::uint32_t kLinkGhostLinearHeapEnd = 0x1C000000U;
 
 // The ghost actor and its init data.
 inline constexpr std::uint16_t kLinkGhostActorId = 0x013AU;
@@ -107,6 +123,9 @@ inline constexpr std::uint32_t kLinkGhostZeldaArena = 0x005A2E3CU;
 inline constexpr std::uint32_t kLinkGhostSystemArena = 0x00565500U;
 // SkelAnime_InitLink adds one to this word, SkelAnime_Free2 takes one off.
 inline constexpr std::uint32_t kLinkGhostSkeletonCounter = 0x0050C058U + 0x08U;
+// Player: the tunic's MaterialAnimation (tunicTexAnim; subSAM10, cmabMan,
+// frame), set up by the Player's init with ZAR_GetCMABByIndex(zarInfo, 2).
+inline constexpr std::uint32_t kLinkGhostPlayerTunicAnimation = 0x2704U;
 
 // Read by the runtime at each host frame, written by the panel.
 inline std::atomic<bool> &EchoGhostEnabled() noexcept {
@@ -139,7 +158,7 @@ struct LinkGhostPose {
   std::array<std::int16_t, 3> Rotation{}; // shape.rot
   std::array<std::uint32_t, 2> MeshMasks{}; // mesh groups 0..31, 32..63
   std::int8_t Tunic = 0;
-  std::uint32_t Color = 0U; // 0xRRGGBBAA, 0 none
+  std::uint32_t Color = 0U; // the worn tunic's colour: 0xRRGGBBFF, 0 the game's (oot3d_tunic_colors.h)
   std::array<std::uint8_t, kLinkGhostJointBytes> Joints{}; // Player +0x2D8 as in memory
   bool operator==(const LinkGhostPose &) const = default;
 };
@@ -167,7 +186,8 @@ inline constexpr std::uint32_t kLinkGhostJointSize = 0x34U;
 // One element is then within s / 65534 of the original (under 1e-3 degrees
 // for a unit rotation); the translations are exact. 988 bytes: one datagram under
 // the 1150-byte payload limit of a 1280-byte MTU (version 1 sent the 1300-byte
-// table raw and is refused).
+// table raw and is refused). Color, unused before tunic colours, is 0 from
+// older peers (the game's colours), which ignore it in turn.
 inline constexpr std::uint8_t kLinkGhostPoseVersion = 2U;
 inline constexpr std::size_t kLinkGhostJointEncodedSize = 4U + 9U * 2U + 3U * 4U + 4U;
 inline constexpr std::size_t kLinkGhostPoseEncodedSize =
@@ -340,6 +360,9 @@ public:
   // next Player_Update (their memory is freed when the game destroys them).
   // While the echo is on, the echo ghost (player 0) is drawn instead.
   void SetRemotePoses(std::span<const LinkGhostRemote> remotes);
+  // Outside guest code, at each host frame: the local Link's tunic colours
+  // (oot3d_tunic_colors.h); the echo ghost's poses carry them too.
+  void SetLocalTunicColors(const TunicColors &colors) noexcept { mLocalColors = colors; }
 
   // Whether the hook at `pc` has anything to do.
   [[nodiscard]] bool ShouldObserve(std::uint32_t pc) const noexcept;
@@ -370,6 +393,8 @@ public:
   // Why the last failure refused a ghost (a log word), nullptr none.
   [[nodiscard]] const char *LastFailure() const noexcept { return mLastFailure; }
   [[nodiscard]] std::uint64_t MissedFrees() const noexcept { return mMissedFrees; }
+  // Recoloured tunic textures made (oot3d_tunic_colors.h).
+  [[nodiscard]] std::uint64_t TunicTextures() const noexcept { return mTunicTextures; }
   // The ghost actor of `player`, 0 if none.
   [[nodiscard]] std::uint32_t GhostActor(std::uint8_t player) const noexcept;
   // The ghost of `player` is drawn this frame (posed, not killed, the local
@@ -377,7 +402,7 @@ public:
   [[nodiscard]] bool GhostShown(std::uint8_t player) const noexcept;
 
 private:
-  enum class Step : std::uint8_t { None, Spawn, Init, Tunic, Draw, Free };
+  enum class Step : std::uint8_t { None, Spawn, Init, Tunic, Draw, Free, Palette };
   struct Slot {
     bool Used = false;
     std::uint8_t Player = 0U;
@@ -386,6 +411,23 @@ private:
     bool Posed = false;   // initialized and posed at least once
     bool Visible = false; // a pose this frame and no local cutscene
   };
+  // A Link's tunic palette: his material's lists (+0x118 count, +0x11C keys,
+  // +0x120 addresses), the channel whose flag (+7 + channel) rebinds it,
+  // the archive's address list (cmabMan +0x18) and its textures' format.
+  struct TunicSite {
+    std::uint32_t Material = 0U;
+    std::uint32_t Channel = 0U;
+    std::uint32_t Values = 0U;
+    std::uint32_t TextureBytes = 0U;
+    bool Alpha = false; // ETC1A4, else ETC1
+  };
+  // A linear heap block per Link (oot3d_link_ghost.cpp: its layout).
+  struct TunicPalette {
+    std::uint32_t Block = 0U;
+    bool Refused = false; // the allocator gave nothing usable: not asked again before a Reset
+    bool Applied = false; // his material holds the block's list
+  };
+  static constexpr std::size_t kLocalTunicPalette = kLinkGhostMaxGhosts; // after the ghosts' slots
 
   std::optional<std::uint32_t> PlayerUpdate(oot3d::recomp::a32::GuestState &state, bool compiled);
   // The call's return into its hook: the next call of the sequence, or the
@@ -411,6 +453,22 @@ private:
   // The skeleton the init left is the one the draw needs (its joint table
   // ours, no morph table, at most 25 limbs, a model); else the reason.
   const char *CheckSkeleton(std::uint32_t actor) const;
+  // ZAR_GetCMABByIndex(zarInfo, 2) (0x00372F0C): the adult tunic animation, 0 none.
+  std::uint32_t TunicAnimation(std::uint32_t zarInfo) const;
+  // The palette `animation` (a MaterialAnimation) drives, if it is the tunic
+  // archive's three textures and his material still lists them (or ours).
+  std::optional<TunicSite> FindTunicSite(std::uint32_t animation) const;
+  // The palette's block, if it is still ours (a state load may have taken it)
+  // for textures of this size and format.
+  bool PaletteOwned(const TunicPalette &palette, const TunicSite &site) const;
+  // Points `animation`'s material at the archive's list (every wanted colour
+  // the game's) or at palette `index`'s, the textures of the wanted colours
+  // made first; without a block, asks for one (mPaletteRequest).
+  void ApplyTunicColors(std::size_t index, std::uint32_t animation, const TunicColors &wanted);
+  // The local Link wants a colour, or still holds one to undo.
+  bool LocalTunicPending() const noexcept;
+  std::optional<std::uint32_t> CallPaletteAllocate(oot3d::recomp::a32::GuestState &state);
+  void FinishPaletteAllocate(std::uint32_t block);
 
   NativeA32Memory &mMemory;
   bool mEcho = false;
@@ -435,7 +493,17 @@ private:
   std::uint64_t mSpawns = 0U, mInits = 0U, mDraws = 0U, mFrees = 0U, mKills = 0U, mAdopted = 0U,
                 mFailures = 0U, mMissedFrees = 0U;
   const char *mLastFailure = nullptr;
-  std::optional<std::array<std::uint64_t, 10>> mLogged;
+  std::optional<std::array<std::uint64_t, 11>> mLogged;
+  TunicColors mLocalColors{};
+  std::array<TunicPalette, kLinkGhostMaxGhosts + 1U> mPalettes{};
+  // A block to allocate at the next Player_Update: its palette and textures.
+  struct PaletteRequest {
+    std::size_t Index = 0U;
+    std::uint32_t TextureBytes = 0U;
+    bool Alpha = false;
+  };
+  std::optional<PaletteRequest> mPaletteRequest;
+  std::uint64_t mTunicTextures = 0U;
 };
 
 } // namespace Oot3dNativeGame
