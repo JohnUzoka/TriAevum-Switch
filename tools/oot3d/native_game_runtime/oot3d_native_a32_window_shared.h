@@ -80,6 +80,7 @@
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_pause_buttons.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"

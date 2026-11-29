@@ -430,15 +430,22 @@ void TestDescription() {
 } // namespace
 
 // pause_input.h: R from Items touches the hidden Map tab, the outward R on
-// the map is swallowed; with the default bindings the controller's L/R are
-// the pages' and its ZL/ZR the I (3DS ZR) / II (3DS ZL) slots.
+// the map is swallowed; remapped (the default bindings with Bumpers) the
+// controller's L/R are the pages' and its ZL/ZR the I (3DS ZR) / II (3DS ZL)
+// slots.
 void TestMenuInput() {
   using In = SariaPauseMenuInput;
   // The default bindings' bits of the controller's buttons.
   constexpr std::uint32_t kL = In::Zl, kR = In::Zr, kZl = In::L, kZr = In::R;
   auto m = PauseMemory();
   In input;
+  // The pages open with the shoulders up (a shoulder held as the mapping
+  // changes is held from the guest and does not page).
   std::uint32_t buttons = kR;
+  Require(!input.Filter(m, buttons, true, true) && buttons == 0U, "a shoulder held as the pages open");
+  buttons = 0U;
+  input.Filter(m, buttons, true, true);
+  buttons = kR;
   auto touch = input.Filter(m, buttons, true, true);
   Require(touch == std::optional<std::uint16_t>{170U} && buttons == 0U, "R from Items touches the Map tab");
   for (int i = 0; i < 9; ++i) buttons = kR, touch = input.Filter(m, buttons, true, true);
@@ -492,15 +499,103 @@ void TestHeader() {
           "the slide's travel");
 }
 
+// oot3d_saria_pause_buttons.h: which controller pair pages, on the Switch
+// (SDL's shoulders are ZL/ZR) and elsewhere.
+void TestPauseButtons() {
+  using B = ThreeDsRecomp::Input::GamepadButton;
+  using Choice = SariaPauseButtons;
+  // The game's L, R, ZL, ZR on the Switch defaults (L/R on ZL/ZR, ZL/ZR on L/R).
+  constexpr std::array<B, 4> defaults{B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger};
+  constexpr std::array<B, 4> swapped{B::LeftTrigger, B::RightTrigger, B::LeftShoulder, B::RightShoulder};
+  const auto labels = [](const SariaPauseControls &c) {
+    return std::array{SwitchButtonLabel(c.PageLeft, c.ShouldersAreZlZr), SwitchButtonLabel(c.PageRight, c.ShouldersAreZlZr),
+                      SwitchButtonLabel(c.EquipI, c.ShouldersAreZlZr), SwitchButtonLabel(c.EquipII, c.ShouldersAreZlZr)};
+  };
+  using L4 = std::array<std::string_view, 4>;
+  auto c = ResolveSariaPauseControls(defaults, Choice::Triggers, true);
+  Require(!c.Remap && labels(c) == L4{"ZL", "ZR", "R", "L"}, "default: the triggers page, R/L equip to I/II");
+  c = ResolveSariaPauseControls(defaults, Choice::Bumpers, true);
+  Require(c.Remap && labels(c) == L4{"L", "R", "ZL", "ZR"}, "Bumpers: SariaUI's L/R pages, ZL/ZR I/II");
+  c = ResolveSariaPauseControls(swapped, Choice::Triggers, true);
+  Require(c.Remap && labels(c) == L4{"ZL", "ZR", "L", "R"}, "swapped bindings, Triggers: still the triggers page");
+  c = ResolveSariaPauseControls(swapped, Choice::Bumpers, true);
+  Require(!c.Remap && labels(c) == L4{"L", "R", "ZR", "ZL"}, "swapped bindings, Bumpers: native");
+  // Elsewhere a shoulder is L/R and a trigger ZL/ZR.
+  constexpr std::array<B, 4> pc{B::LeftTrigger, B::RightTrigger, B::LeftShoulder, B::RightShoulder};
+  c = ResolveSariaPauseControls(pc, Choice::Triggers, false);
+  Require(!c.Remap && labels(c) == L4{"ZL", "ZR", "R", "L"}, "PC defaults: the triggers page");
+  // Other bindings: whatever is on the game's L/R pages, either choice.
+  constexpr std::array<B, 4> custom{B::X, B::Y, B::LeftTrigger, B::RightTrigger};
+  for (const auto choice : {Choice::Triggers, Choice::Bumpers}) {
+    c = ResolveSariaPauseControls(custom, choice, true);
+    Require(!c.Remap && labels(c) == L4{"X", "Y", "R", "L"}, "other bindings keep the game's L/R");
+  }
+
+  // The Triggers default through the input: no remap, the 3DS L/R (ZL/ZR)
+  // page and the 3DS ZR (R) reaches the guest as slot I's.
+  using In = SariaPauseMenuInput;
+  auto m = PauseMemory();
+  In input;
+  std::uint32_t buttons = In::R;
+  Require(input.Filter(m, buttons, true, false) == std::optional<std::uint16_t>{170U} && buttons == 0U,
+          "ZR from Items touches the Map tab");
+  In slots;
+  buttons = In::Zr;
+  Require(!slots.Filter(m, buttons, true, false) && buttons == In::Zr, "R is slot I's (3DS ZR)");
+  buttons = 0U;
+  slots.Filter(m, buttons, true, false);
+  buttons = In::Zl;
+  Require(!slots.Filter(m, buttons, true, false) && buttons == In::Zl, "L is slot II's (3DS ZL)");
+  // Switching to Bumpers while R is held: held until released.
+  buttons = In::Zl;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == 0U, "a changed choice holds the shoulders");
+
+  // The file: "bumpers"; none, or anything else, the default.
+  const auto dir = std::filesystem::temp_directory_path() / "oot3d_saria_pause_buttons_test";
+  std::filesystem::remove_all(dir);
+  Require(ReadSariaPauseButtons(dir) == Choice::Triggers, "no file: Triggers");
+  Require(SaveSariaPauseButtons(dir, Choice::Bumpers) && ReadSariaPauseButtons(dir) == Choice::Bumpers,
+          "Bumpers saved");
+  Require(SaveSariaPauseButtons(dir, Choice::Triggers) &&
+              !std::filesystem::exists(dir / kSariaPauseButtonsConfigName) &&
+              ReadSariaPauseButtons(dir) == Choice::Triggers,
+          "Triggers removes the file");
+  Require(ParseSariaPauseButtons("x") == Choice::Triggers, "an unknown word is the default");
+  std::filesystem::remove_all(dir);
+}
+
 void TestPrompts() {
   using namespace SariaPausePrompts;
+  using B = ThreeDsRecomp::Input::GamepadButton;
   auto m = PauseMemory();
   Require(CurrentPage(m) == Page::Items, "the Items page's prompts");
-  const auto items = LayoutFor(Page::Items);
-  Require(items.RowCount == kRowCount && items.Arrow == 1 && items.ArrowText == "Map", "Items: the row, R > Map");
-  const auto map = LayoutFor(Page::Map);
-  Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1, "Map: the column, < L Items");
-  Require(LayoutFor(Page::Gear).Arrow == 0, "Gear: no arrow");
+  const auto triggers = ResolveSariaPauseControls(
+      {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
+  const auto items = LayoutFor(Page::Items, triggers);
+  Require(items.RowCount == kRowCount && items.Arrow == 1 && items.ArrowText == "Map" &&
+              items.ArrowButton.Shape == Glyph::Shoulder && items.ArrowButton.Label == "ZR",
+          "Items: the row, ZR > Map");
+  const auto &tabs = items.Row[0];
+  Require(tabs.Text == "Change tab" && tabs.Buttons[0].Shape == Glyph::Shoulder && tabs.Buttons[0].Label == "ZL" &&
+              tabs.Buttons[1].Label == "ZR",
+          "ZL / ZR Change tab");
+  Require(items.Row[3].Buttons[0].Label == "R" && items.Row[3].Text == "- Equip to I" &&
+              items.Row[4].Buttons[0].Label == "L" && items.Row[4].Text == "- Equip to II",
+          "R - Equip to I, L - Equip to II");
+  const auto map = LayoutFor(Page::Map, triggers);
+  Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1 && map.ArrowButton.Label == "ZL",
+          "Map: the column, < ZL Items");
+  Require(LayoutFor(Page::Gear, triggers).Arrow == 0, "Gear: no arrow");
+  const auto bumpers = ResolveSariaPauseControls(
+      {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Bumpers, true);
+  const auto original = LayoutFor(Page::Gear, bumpers);
+  Require(original.Row[0].Buttons[0].Label == "L" && original.Row[0].Buttons[1].Label == "R" &&
+              original.Row[3].Buttons[0].Label == "ZL" && original.Row[4].Buttons[0].Label == "ZR",
+          "Bumpers: L / R Change tab, ZL - Equip to I, ZR - Equip to II");
+  Require(LayoutFor(Page::Items, bumpers).ArrowButton.Label == "R" && LayoutFor(Page::Map, bumpers).ArrowButton.Label == "L",
+          "Bumpers: R > Map, < L Items");
+  const auto face = ResolveSariaPauseControls({B::X, B::Y, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
+  Require(LayoutFor(Page::Items, face).Row[0].Buttons[0].Shape == Glyph::Round, "a face button's glyph");
   m.Words[kItems + 0x34U] = 0U;
   Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
@@ -572,7 +667,8 @@ void TestSaveMenu() {
   Require(pause.Routable(m) && SariaPausePrompts::CurrentPage(m) == SariaPausePrompts::Page::Save &&
               SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 1.0F,
           "A Select / B Back");
-  Require(SariaPausePrompts::LayoutFor(SariaPausePrompts::Page::Save).ColumnCount == 2U, "stacked at the bottom right");
+  Require(SariaPausePrompts::LayoutFor(SariaPausePrompts::Page::Save, SariaPauseControls{}).ColumnCount == 2U,
+          "stacked at the bottom right");
   m.Words[kOwner + 0x24U] = 8U;
   Require(SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 0.0F, "no prompts while saving");
   m.Words[kOwner + 0x24U] = 3U;
@@ -653,6 +749,7 @@ int main() {
   TestModelView();
   TestNavigationAndPanels();
   TestMenuInput();
+  TestPauseButtons();
   TestHeader();
   TestPrompts();
   TestSlide();
