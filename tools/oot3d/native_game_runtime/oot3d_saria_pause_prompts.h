@@ -20,11 +20,14 @@
 //  - the page arrows: Items "<right> > Map" at the right edge, Map
 //    "< <left> Items" at the left;
 //  - the file select (file_select.h Prompts): "Select A" and "Back B"
-//    stacked at the bottom right, name entry "Choose A" and "Clear B".
+//    stacked at the bottom right, name entry "Choose A" and "Clear B";
+//  - the song list (ocarina.h Prompts, oot3d_saria_songs.h): "Songs +" over
+//    "Back B" in the list, "Cancel B" in the notes.
 // Positions are fractions of the game image (16:9 upper screen).
 
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_songs.h"
 #include "oot3d_saria_pause_buttons.h"
 
 #include <array>
@@ -167,6 +170,20 @@ inline Layout LayoutFor(SariaFilesPrompts prompts) {
   Layout l;
   if (prompts == SariaFilesPrompts::Files) l.Column = kFilesColumn, l.ColumnCount = 2U;
   if (prompts == SariaFilesPrompts::Name) l.Column = kNameColumn, l.ColumnCount = 2U;
+  return l;
+}
+
+// The song list's (ocarina.h Prompts): "Songs" with Start (the Switch's
+// Plus) over "Back" in the list or "Cancel" in the notes, both B, stacked at
+// the bottom right; "Songs" only while the toggle is available.
+inline constexpr Prompt kSongsPrompt{{{{Glyph::Round, "+"}, {}}}, "Songs", true};
+inline constexpr Prompt kSongsBackPrompt{{{{Glyph::Round, "B"}, {}}}, "Back", true};
+inline constexpr Prompt kSongsCancelPrompt{{{{Glyph::Round, "B"}, {}}}, "Cancel", true};
+inline Layout LayoutFor(const SariaSongsPrompts &prompts) {
+  Layout l;
+  if (prompts.Alpha <= 0.0F) return l;
+  if (prompts.Songs) l.Column[l.ColumnCount++] = kSongsPrompt;
+  l.Column[l.ColumnCount++] = prompts.List ? kSongsBackPrompt : kSongsCancelPrompt;
   return l;
 }
 

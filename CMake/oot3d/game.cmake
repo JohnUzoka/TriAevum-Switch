@@ -225,6 +225,19 @@ target_include_directories(oot3d_saria_file_select_tests PRIVATE
 target_compile_features(oot3d_saria_file_select_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_file_select_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# SariaUI interface: the song list (oot3d_saria_songs.h) and shop prompts
+# (oot3d_saria_shops.h): the layout, the composed atlas, the toggles and
+# grid, the route and its posed models, the prompts; the shop rectangles.
+add_executable(oot3d_saria_songs_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_songs_tests.cpp
+)
+target_include_directories(oot3d_saria_songs_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
+target_compile_features(oot3d_saria_songs_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_songs_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
 add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL

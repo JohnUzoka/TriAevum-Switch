@@ -2676,6 +2676,23 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
           "oot3d_native_block_entry_hooks_tests"),
+    # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
+    Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaSongsHookPcs\.begin\(\),.*?'
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaShopsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI songs: Single Screen's song lane, browser and D-pad take-over stand down under its list "
+          "(two song menus at once otherwise, and the list could not be browsed)",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'if \(ocarinaLane && SariaSongsActive\(\)\) \{\s+return output;.*?'
+          r'if \(!SariaSongsActive\(\) && ReadTopScreenOcarinaState\(mMemory, &state\)\)',
+          "oot3d_saria_songs_tests"),
+    Guard("SariaUI songs: the routed list draw (0x0042676C returning to 0x00300560) is a UI view over the 16:9 view",
+          "runtime/three_ds_recomp/include/fast/oot3d/gl_widescreen_menu_policy.h",
+          r'\(sourcePc == kGlWidePauseViewSourcePc \|\| sourcePc == kGlWideSongsViewSourcePc\) &&\s+'
+          r'nativeValue == kGlWidePauseViewReturnPc',
+          "oot3d_saria_songs_tests (TestRoute)"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

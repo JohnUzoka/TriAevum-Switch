@@ -129,8 +129,11 @@ art); `oot3d_saria_pause_prompts.h` adapts its `pause_prompts.h` and
 `file_select_timing.h` (the page exchanges), `stone_focus.h`,
 `file_particles.h`, `file_particle_settings.h` and
 `file_background_assets.h`, with its [FileSelect] presentation defaults; the
-backdrop and mote art are read from the player's own RomFS at start. All keep
-the SPDX notice.
+backdrop and mote art are read from the player's own RomFS at start.
+`oot3d_saria_songs.h` adapts its `ocarina.h`, `ocarina_layout.h`,
+`ocarina_input.h` and the song parts of `atlas_seams.h`, with its [Ocarina]
+presentation defaults; `oot3d_saria_shops.h` adapts the presentation part of
+its `shop_controls.h`. All keep the SPDX notice.
 Addresses were translated from the USA Rev 1 code with
 `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
 SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is

@@ -20,6 +20,8 @@
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
 #include "oot3d_saria_rumble.h"
+#include "oot3d_saria_shops.h"
+#include "oot3d_saria_songs.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_item_dispatch.h"
@@ -156,8 +158,9 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   if (options.HdFonts) hooks.push_back({kNativeQbfA4Blit, "hd_fonts"});
   // SariaUI interface (oot3d_saria_interface.h): its title prompt, HUD,
   // rumble, pause pages (whose route and lower draw are the top_screen
-  // group's 0x0030055C and 0x0041EC50), save menu and file select (whose
-  // upper-pass call is that group's 0x00300520).
+  // group's 0x0030055C and 0x0041EC50), save menu, file select (whose
+  // upper-pass call is that group's 0x00300520), song list (routed at the
+  // same 0x0030055C) and shop prompts.
   if (options.SariaInterface) {
     add("saria_title", kSariaTitleHookPcs);
     add("saria_hud", kSariaHudHookPcs);
@@ -165,6 +168,8 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
     add("saria_pause", kSariaPauseHookPcs);
     add("saria_files", kSariaFilesHookPcs);
     add("saria_save", SariaSave::kHookPcs);
+    add("saria_songs", kSariaSongsHookPcs);
+    add("saria_shops", kSariaShopsHookPcs);
   }
   return hooks;
 }

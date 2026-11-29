@@ -519,6 +519,8 @@ void NativeA32WindowSession::Setup() {
     widescreenProjection.SariaRumble = &sariaRumble;
     widescreenProjection.SariaPause = &sariaPause;
     widescreenProjection.SariaFiles = &sariaFiles;
+    widescreenProjection.SariaSongs = &sariaSongs;
+    widescreenProjection.SariaShops = &sariaShops;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -776,6 +778,8 @@ void NativeA32WindowSession::Setup() {
   uiLifecycleBridge.SetVersionChoiceRevealRequired(
       launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen);
   uiLifecycleBridge.SetSariaHud(sariaInterface ? &sariaHud : nullptr);
+  // Its song list replaces Single Screen's song lane and browser.
+  uiLifecycleBridge.SetSariaSongs(sariaInterface ? &sariaSongs : nullptr);
   widescreenProjection.UiLifecycleBridge = &uiLifecycleBridge;
   widescreenProjection.PicaCompositionDomain = &picaCompositionDomain;
   widescreenProjection.PicaCompositionTracker = &picaCompositionTracker;
@@ -824,6 +828,10 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaFilesHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
                       Oot3dNativeGame::SariaSave::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaSongsHookPcs.begin(),
+                      Oot3dNativeGame::kSariaSongsHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaShopsHookPcs.begin(),
+                      Oot3dNativeGame::kSariaShopsHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1417,6 +1425,8 @@ void NativeA32WindowSession::Setup() {
   nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
   // Its file select's upper-pass layers at the scene-7 call.
   nativeCandidateDispatch.SariaFiles = sariaInterface ? &sariaFiles : nullptr;
+  // Its song list, routed at the same boundary when the pages are not open.
+  nativeCandidateDispatch.SariaSongs = sariaInterface ? &sariaSongs : nullptr;
   auto &itemDescription = itemDescriptionStorage.emplace(process.Memory());
   nativeCandidateDispatch.ItemDescription = &itemDescription;
   widescreenProjection.ItemDescription = &itemDescription;

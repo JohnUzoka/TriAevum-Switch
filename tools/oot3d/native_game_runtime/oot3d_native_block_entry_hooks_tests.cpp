@@ -12,6 +12,8 @@
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_shops.h"
+#include "oot3d_saria_songs.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_actor_visibility.h"
@@ -191,6 +193,10 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
                            Oot3dNativeGame::kSariaFilesHookPcs.end());
     blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
                            Oot3dNativeGame::SariaSave::kHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaSongsHookPcs.begin(),
+                           Oot3dNativeGame::kSariaSongsHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaShopsHookPcs.begin(),
+                           Oot3dNativeGame::kSariaShopsHookPcs.end());
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),

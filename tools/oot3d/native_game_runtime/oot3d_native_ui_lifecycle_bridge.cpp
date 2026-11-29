@@ -327,6 +327,10 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   if (index >= mObservedSubsystems.size()) {
     return output;
   }
+  // SariaUI's song list (oot3d_saria_songs.h) replaces the lane.
+  if (ocarinaLane && SariaSongsActive()) {
+    return output;
+  }
   if (ocarinaLane) {
     const auto ocarinaTexture = NativePauseSharedTextureIdentity(
         oot3d::ui::UiPauseSharedTextureSlot::OcarinaPage);
@@ -652,7 +656,8 @@ void Oot3dNativeUiLifecycleBridge::SetTopScreenInputFrame(
     const TopScreenExtendedInputFrame &input) noexcept {
   mTopScreenInput = input;
   TopScreenOcarinaState state;
-  if (ReadTopScreenOcarinaState(mMemory, &state)) {
+  // SariaUI's song list (oot3d_saria_songs.h) owns the ocarina's D-pad.
+  if (!SariaSongsActive() && ReadTopScreenOcarinaState(mMemory, &state)) {
     mTopScreenOcarina.Advance(state, input.DpadLeftHeld || input.DpadLeftPressed,
                             input.DpadRightHeld || input.DpadRightPressed,
                             input.DpadLeftPressed, input.DpadRightPressed,

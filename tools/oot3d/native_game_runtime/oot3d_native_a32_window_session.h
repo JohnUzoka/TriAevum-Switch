@@ -348,6 +348,7 @@ private:
   void DrawLanOverlay();
   void DrawSariaPausePrompts();
   void DrawSariaFilesPrompts();
+  void DrawSariaSongsPrompts();
   void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
@@ -551,6 +552,9 @@ private:
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
   // Its file select and name entry (oot3d_saria_file_select.h).
   Oot3dNativeGame::SariaFilesRuntime sariaFiles;
+  // Its song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h).
+  Oot3dNativeGame::SariaSongsRuntime sariaSongs;
+  Oot3dNativeGame::SariaShopsRuntime sariaShops;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
   Oot3dNativeGame::SariaPauseControls sariaPauseControls;
