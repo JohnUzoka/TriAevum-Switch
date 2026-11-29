@@ -41,6 +41,12 @@ inline constexpr std::uint32_t kSaveSize = 0x14DCU;
 inline constexpr std::uint32_t kPlayPointer = 0x005043E0U;
 inline constexpr std::uint32_t kPlaySceneOffset = 0x104U;
 inline constexpr std::uint32_t kItemGive = 0x00376A78U; // Item_Give(play, item)
+// The lower screen's page state (0x0050AF68): 2 on the gameplay page (in
+// every interface, Single Screen and SariaUI included), 0 before its first
+// page; the pause pages, Navi, the ocarina and the item popups set others.
+// Items, upgrades and room refreshes wait for an idle page.
+inline constexpr std::uint32_t kLowerScreenPageState = 0x0050AF68U;
+inline constexpr bool LowerScreenPageIdle(std::uint32_t state) noexcept { return state == 0U || state == 2U; }
 
 inline constexpr std::uint16_t kItemsOffset = 0x8CU;
 inline constexpr std::uint8_t kSharedItemSlots = 18U;

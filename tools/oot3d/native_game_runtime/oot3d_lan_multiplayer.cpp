@@ -23,7 +23,6 @@ namespace {
 
 using Oot3dA32Window::kNativeGameMode;
 using Oot3dA32Window::kTopScreenDirectCallReturn;
-using Oot3dA32Window::kTopScreenPauseState;
 
 constexpr std::uint32_t kGameplayInCsMode = 0x0037577CU; // (play): nonzero in a cutscene
 constexpr std::uint32_t kPlayTransitionTrigger = 0x5C2DU; // u8, nonzero while a transition starts
@@ -383,9 +382,10 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
       mProgress.SnapshotSent();
   }
   if (!view.Gameplay || (mProgress.Queued() == 0U && mProgress.LiveSetsPending() == 0U)) return;
-  std::uint32_t pause = 1U, cutscene = 1U;
+  std::uint32_t page = 1U, cutscene = 1U;
   const std::array<std::uint32_t, 1> playArgument{play};
-  const bool idle = memory.Read32(kTopScreenPauseState, &pause) && pause == 0U &&
+  const bool idle = memory.Read32(LanProgress::kLowerScreenPageState, &page) &&
+                    LanProgress::LowerScreenPageIdle(page) &&
                     process.InvokeFunctionWithResult(kGameplayInCsMode, playArgument, kTopScreenDirectCallReturn,
                                                      &cutscene) &&
                     cutscene == 0U;

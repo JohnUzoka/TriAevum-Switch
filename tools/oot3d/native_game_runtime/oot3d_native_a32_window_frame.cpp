@@ -5472,7 +5472,9 @@ void NativeA32WindowSession::ExecuteVisualSample(const Oot3dNativeGame::Oot3dPic
 }
 
 void NativeA32WindowSession::DrawLanOverlay() {
-  if (!lanMultiplayer) return;
+  // Not over the settings menu (L3+R3 / F1) or its dialogs: ImGui's
+  // foreground list would draw on top of them.
+  if (!lanMultiplayer || Fast::Oot3d::DebugMenuOpen()) return;
   const auto overlay = lanMultiplayer->OverlaySnapshot();
   if (overlay.Tags.empty() && overlay.Feed.empty()) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();

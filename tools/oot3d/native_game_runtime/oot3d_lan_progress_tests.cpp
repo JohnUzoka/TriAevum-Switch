@@ -318,6 +318,12 @@ void TestIdleGate() {
   sb.QueueRemote(EncodeEvents(std::array{Event{EventType::ItemSlot, 0U, 6U, 0x06U}}), 3U);
   const auto fromThree = sb.Apply(b, kView, true);
   Require(fromThree.size() == 1U && fromThree[0] == ItemGive{6U, 0x06U, 3U}, "the slingshot, from player 3");
+
+  // The lower screen's gameplay page (2, Single Screen and SariaUI too) is
+  // idle; pause pages (12-19), Navi or the ocarina (1) are not.
+  Require(LowerScreenPageIdle(2U) && LowerScreenPageIdle(0U), "the gameplay page is idle");
+  Require(!LowerScreenPageIdle(1U) && !LowerScreenPageIdle(12U) && !LowerScreenPageIdle(19U),
+          "pause pages, Navi and the ocarina are not idle");
 }
 
 void TestJoinUnion() {
