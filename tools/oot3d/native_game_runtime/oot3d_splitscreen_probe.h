@@ -32,7 +32,22 @@
 //                 controller 1). 1 is a test mode for sys-autopilot's
 //                 virtual controller, which is controller 1: it plays player
 //                 1 until player 1 is in gameplay, then player 2 only, and
-//                 player 1 keeps the handheld controls alone
+//                 player 1 keeps the handheld controls alone (not with
+//                 controllers=joycons, where controller 1 is player 1's)
+//   controllers=separate|joycons  how the two players hold their
+//                 controllers. separate (default): player 1 has the handheld
+//                 and controller 1 (through SDL), player 2 controller pad=.
+//                 joycons: one Joy-Con each, held sideways: each detached
+//                 pair of controllers 1 and 2 is split into two lone Joy-Cons
+//                 (single assignment; joined again at exit), player 1 reads
+//                 controller 1 (the left Joy-Con of the first pair) and
+//                 player 2 controller pad= (the right one, which Horizon puts
+//                 on the next free controller number: 2 with one pair). A
+//                 lone Joy-Con of either player is read sideways
+//                 (MapSidewaysJoyCon, oot3d_native_a32_input.h); any other
+//                 controller as it is, so a Pro Controller per player works
+//                 too. With either setting a lone Joy-Con as player 2's
+//                 controller is read sideways.
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
 //   save=NAME     its save folder beside savedata (default savedata-p2)
 //   mode=headless|view  no picture (default), or its GPU work through its
@@ -46,9 +61,9 @@
 //                 picture (cropped at the sides). In tall and zoom the
 //                 games' placed UI keeps its shape inside the half.
 //
-// Refused while config/second_core is on: its kernel lock and world stops
-// are process-wide (oot3d_native_a32_second_core.h), so the instance would
-// serialize with the game.
+// With config/second_core on, the game and the instance each have their own
+// kernel lock and world stops (one per guest image,
+// oot3d_native_a32_second_core.h): the instance's own second core stays off.
 
 #include "oot3d_native_a32_input.h"
 #include "oot3d_native_headless_instance.h"
@@ -81,6 +96,9 @@ struct SplitScreenProbeOptions {
     uint32_t Pad = 2U;
     // Its host thread's priority; 0 = the guest_instance role's.
     uint32_t Priority = 0U;
+    // controllers=: one controller each, or one Joy-Con each held sideways.
+    enum class Controllers : uint8_t { Separate, JoyCons };
+    Controllers Holding = Controllers::Separate;
 };
 
 // Unknown or malformed words are left at their default and named in

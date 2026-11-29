@@ -328,7 +328,6 @@ void NativeA32WindowSession::Setup() {
   // Save writes on the writer thread, not the game's (a save on the SD took
   // 70-110 ms there; oot3d_native_a32_ctr_save_writer.h).
   hostConfig.AsyncSaveWrites = true;
-  Oot3dNativeGame::SecondCore::gQuietWakes = kernelOptions.Wake;
   uiSubmitHoldsKernel = kernelOptions.UiLock;
   dspMixReleasesKernel = kernelOptions.Retake;
   {
@@ -668,6 +667,7 @@ void NativeA32WindowSession::Setup() {
       nativeCandidateEntries);
   auto &process = processStorage.emplace(
       Oot3dNativeGame::Oot3dNativeA32Registry(), hostServices);
+  process.Kernel().QuietWakes = kernelOptions.Wake;
   widescreenProjection.TraceMemory = &process.Memory();
   widescreenProjection.ActorVisibility.HostMemory = &process.Memory();
   process.Memory().EnableWriteTraceFingerprint(

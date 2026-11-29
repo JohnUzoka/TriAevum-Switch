@@ -15,7 +15,7 @@
 //        core used to wake at each of the game thread's SVCs (and each time
 //        the game thread readied one of its own threads), take the kernel
 //        lock the game thread then needed back, and go back to sleep
-//        (oot3d_native_a32_second_core.h, gQuietWakes). perf.txt second_core:
+//        (oot3d_native_a32_second_core.h, Kernel::QuietWakes). perf.txt second_core:
 //        core1_wakes / core1_empty_wakes.
 //  svc:  the hot SVCs (ArbitrateAddress, SleepThread, WaitSynchronizationN)
 //        build no strings per call: their SVC event keeps its numbers and its

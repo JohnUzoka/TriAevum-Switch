@@ -978,7 +978,7 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         }
 
         const bool decrement = type == 2U || type == 4U;
-        if (SecondCore::Active()) {
+        if (memory.Kernel().Active()) {
             // With the second core on, the other core may LDREX/STREX the
             // word right now: read it atomically and, for
             // DecrementAndWaitIfLessThan, compare and decrement as the CTR

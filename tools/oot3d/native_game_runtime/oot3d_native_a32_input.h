@@ -98,6 +98,24 @@ struct NativeSwitchPadSample {
     int16_t RightY = 0;
 };
 
+// A lone Joy-Con (single assignment: one Joy-Con per player in split
+// screen) as its npad reports it: buttons and stick as held upright.
+enum class NativeJoyConSide : uint8_t { Left, Right };
+
+// That Joy-Con held sideways, as a whole pad (the player's bindings then
+// apply as to any pad):
+// - its stick, turned a quarter, is the left stick (circle pad); there is no
+//   right stick (no free camera);
+// - its four buttons by where they sit sideways: right A, bottom B, top X,
+//   left Y;
+// - SL and SR (the rail's shoulders) are L and R;
+// - its stick click is ZR (item I), its trigger (ZL or ZR) ZL (item II);
+// - while its bumper (L or R) is held the four buttons are the D-pad
+//   instead (D-pad items, View, Ocarina): right, down, up, left;
+// - its Minus or Plus is Plus (START).
+NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
+                                        NativeJoyConSide side) noexcept;
+
 // The pad as a binding source (keyboard and mouse never held).
 class NativeSwitchPadButtonSource final
     : public ThreeDsRecomp::Input::HostButtonSource {

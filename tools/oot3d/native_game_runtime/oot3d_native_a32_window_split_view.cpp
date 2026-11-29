@@ -79,8 +79,8 @@ oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
 void NativeA32WindowSession::UpdateSplitScreenPads() {
   nativeControlPollingState.PadOverride = nullptr;
 #if defined(__SWITCH__)
-  if (splitPlayerTwo == nullptr || !splitPlayerTwo->PadTestMode()) return;
-  if (!splitPlayerTwo->HandedOff()) {
+  if (splitPlayerTwo == nullptr) return;
+  if (splitPlayerTwo->PadTestMode() && !splitPlayerTwo->HandedOff()) {
     // pad=1: sys-autopilot's controller plays player 1 through the title
     // and file select, then player 2 only.
     if (!Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory())))
@@ -89,8 +89,11 @@ void NativeA32WindowSession::UpdateSplitScreenPads() {
     Oot3dNativeGame::WriteGameLog("splitscreen_probe: pad=1: player 1 is in gameplay; controller 1 is "
                                   "player 2's from now on, player 1 has the handheld controls");
   }
-  splitPlayerOneHandheld = splitPlayerTwo->PlayerOneHandheld();
-  nativeControlPollingState.PadOverride = &splitPlayerOneHandheld;
+  // Joy-Cons (from the start) or pad=1 after the hand-off: player 1's own
+  // npad instead of SDL's pad 0.
+  if (!splitPlayerTwo->PlayerOneReadsNpad()) return;
+  splitPlayerOnePad = splitPlayerTwo->PlayerOnePad();
+  nativeControlPollingState.PadOverride = &splitPlayerOnePad;
 #endif
 }
 

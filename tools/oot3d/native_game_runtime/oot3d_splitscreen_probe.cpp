@@ -92,10 +92,20 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             else if (value == "tall") options.Layout = SplitScreenProbeOptions::Fill::Tall;
             else if (value == "zoom") options.Layout = SplitScreenProbeOptions::Fill::Zoom;
             else accepted = false;
+        } else if (key == "controllers") {
+            if (value == "separate") options.Holding = SplitScreenProbeOptions::Controllers::Separate;
+            else if (value == "joycons") options.Holding = SplitScreenProbeOptions::Controllers::JoyCons;
+            else accepted = false;
         } else {
             accepted = false;
         }
         if (!accepted && rejected != nullptr) rejected->emplace_back(word);
+    }
+    // Controller 1 is player 1's with Joy-Cons: pad=1 (its test mode) would
+    // give it to both.
+    if (options.Holding == SplitScreenProbeOptions::Controllers::JoyCons && options.Pad == 1U) {
+        options.Pad = 2U;
+        if (rejected != nullptr) rejected->emplace_back("pad=1");
     }
     return options;
 }

@@ -457,7 +457,7 @@ GUARDS = [
     Guard("fastmem phase 2: every guest context switch drops the reservation, every savestate load resets the monitor",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'if \(selectedId != mCurrentThreadId\) \{\s*mMemory\.ClearExclusive\(\);\s*\}.*?'
-          r'mMemory\.ResetExclusiveMonitor\(\);\s*if \(SecondCore::Active\(\) && secondCoreReady\)',
+          r'mMemory\.ResetExclusiveMonitor\(\);\s*if \(Kernel\(\)\.Active\(\) && secondCoreReady\)',
           test="oot3d_native_a32_second_core_tests (TestMonitorInactive, TestSchedulerExclusion)"),
     Guard("fastmem phase 2: the fastmem_window log line says whether the game's image takes the window (access=window|slow)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
@@ -546,25 +546,38 @@ GUARDS = [
           r'"sdmc:/switch/oot3dre/config/second_core".*?if \(secondCore\) StartSecondCore\(\);'),
     Guard("second core: Run() drops the kernel lock only for the dispatch",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'if \(concurrent\) SecondCore::EnterGuest\(\);.*?const SecondCore::KernelRelease release;\s+'
+          r'if \(concurrent\) Kernel\(\)\.EnterGuest\(\);.*?const SecondCore::KernelRelease release\(Kernel\(\)\);\s+'
           r'guestStart = ReadThreadProfileCounter\(\);\s+'
           r'exit = DispatchGuest\(state, dispatchBudget, false\);\s+'
           r'guestEnd = ReadThreadProfileCounter\(\);\s+\}\s+'
           r'ChargeDispatch\(guestStart, guestEnd,\s+concurrent \? ReadThreadProfileCounter\(\) : guestEnd\);\s+'
-          r'if \(concurrent\) SecondCore::LeaveGuest\(\);'),
+          r'if \(concurrent\) Kernel\(\)\.LeaveGuest\(\);'),
+    # --- 11/29 (split screen B1): the kernel lock, world stops and counters were process-wide
+    # globals, so a second game instance ran in turns with the game while config/second_core was on
+    # (the probe refused to start). Each guest image now owns its kernel ---
+    Guard("second core: one kernel (lock, world stops, counters) per guest image, not process-wide",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.h",
+          r'mutable SecondCore::Kernel mKernel;',
+          test="oot3d_native_a32_second_core_tests (TestTwoKernels)",
+          forbid=r'inline std::mutex gKernelMutex'),
+    Guard("second core: memory paths and world stops take their own image's kernel",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
+          r'const SecondCore::WorldStop stop\(mKernel\);.*?const KernelGuard kernel\(mKernel\);',
+          test="oot3d_native_a32_second_core_tests (TestTwoKernels)",
+          forbid=r'const KernelGuard kernel;|WorldStop stop;'),
     # --- 11/07 (Profile18): the idle second core woke at every game-thread SVC (LeaveGuest
     # notified the kernel condition), retook the kernel lock the game thread needed next and
     # handed it back; core1_lock_ms 5 ms/frame, SVC stubs 11-27 us. config/kernel_wake ---
     Guard("kernel_wake: a guest exit wakes the kernel waiters only while a world stop waits for it",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_second_core.h",
-          r'inline void LeaveGuest\(\) \{\s+--gInGuest\[tProcessor\];\s+'
-          r'if \(!gQuietWakes \|\| gStopWaiters != 0U\) NotifyKernel\(\);.*?'
-          r'LockKernel\(\);\s+\+\+gStopWaiters;.*?WaitKernel\(\[\] \{ return !OtherCoresInGuest\(\); \}\);\s+'
-          r'--gStopWaiters;',
+          r'void LeaveGuest\(\) \{\s+--InGuest\[tProcessor\];\s+'
+          r'if \(!QuietWakes \|\| StopWaiters != 0U\) Notify\(\);.*?'
+          r'k\.Lock\(\);\s+\+\+k\.StopWaiters;.*?k\.Wait\(\[&k\] \{ return !k\.OtherCoresInGuest\(\); \}\);\s+'
+          r'--k\.StopWaiters;',
           test="oot3d_native_a32_second_core_tests (TestQuietWakes, every two-core test with it off and on)"),
     Guard("kernel_wake: only config/kernel_wake (Switch: absent = on) sets the quiet wakes",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'Oot3dNativeGame::SecondCore::gQuietWakes = kernelOptions\.Wake;'),
+          r'process\.Kernel\(\)\.QuietWakes = kernelOptions\.Wake;'),
     Guard("kernel_svc: a hot SVC's name is written when the history is read, never lost",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host.cpp",
           r'mSnapshot\.push_back\(\(\*candidate\)->Event\);\s+MaterializeSvcEventName\(mSnapshot\.back\(\)\);.*?'
@@ -593,16 +606,16 @@ GUARDS = [
     Guard("kernel_retake: released idle work is a kernel section (a world stop waits for it), else held and counted",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'woken \|\| core0Waits\) \{\s+if \(woken\) \{\s+mSecondCoreIdleHeldWoken.*?work\(\);\s+return false;.*?'
-          r'\+\+SecondCore::gInKernel\[1\];\s+Process\.mSecondCoreIdleReleased = true;.*?'
+          r'\+\+Process\.Kernel\(\)\.InKernel\[1\];\s+Process\.mSecondCoreIdleReleased = true;.*?'
           r'Process\.mSecondCoreIdleReleased = false;\s+Process\.mReleasedSvcFilter = nullptr;\s+'
-          r'--SecondCore::gInKernel\[1\];\s+SecondCore::NotifyKernel\(\);',
+          r'--Process\.Kernel\(\)\.InKernel\[1\];\s+Process\.Kernel\(\)\.Notify\(\);',
           test="oot3d_native_a32_second_core_tests (TestReleasedIdleWork)"),
     Guard("kernel_retake: a game-thread wait on the DSP interrupt starts only after a released mix",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'if \(exit\.kind == oot3d::recomp::a32::ExitKind::Svc\) \{\s+'
           r'if \(concurrent\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);.*?'
           r'if \(exit\.kind == oot3d::recomp::a32::ExitKind::Svc\) \{\s+'
-          r'if \(SecondCore::Active\(\)\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);',
+          r'if \(Kernel\(\)\.Active\(\)\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);',
           test="oot3d_native_a32_second_core_tests (TestReleasedIdleWorkWaitGate)"),
     Guard("kernel_retake: no thread above the main thread's priority is dispatched during a released DSP frame",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
@@ -629,15 +642,15 @@ GUARDS = [
           test="oot3d_native_a32_second_core_tests (TestEventPingPong, TestSleepTimeout)"),
     Guard("second core: savestates hold it at a dispatch boundary",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_savestate.cpp",
-          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop;.*?'
-          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop;',
+          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop\(process\.Kernel\(\)\);.*?'
+          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop\(process\.Kernel\(\)\);',
           test="oot3d_native_a32_second_core_tests (TestSavestate)"),
     # 06/11 (logs13sc): core 0 waited 6-7 ms per frame in the Forest Temple for the sound
     # thread to park before each DSP frame, and audio got worse; the second core now delivers
     # the frames itself, only with its threads parked and nothing an interrupt woke still ready.
     Guard("second core: DSP frames run on the second core only while its threads are parked and no auxiliary work is ready",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'SecondCoreIdleWorkDue\(\) const \{.*?SecondCore::gStopRequests == 0U && !mSecondCoreFault\.has_value\(\) &&\s+'
+          r'SecondCoreIdleWorkDue\(\) const \{.*?Kernel\(\)\.StopRequests == 0U && !mSecondCoreFault\.has_value\(\) &&\s+'
           r'!AuxiliaryWorkPending\(\) && mSecondCoreIdleWork\.Pending\(\);.*?'
           r'thread = SelectSecondCoreThread\(\);\s+idleWork = thread == nullptr && SecondCoreIdleWorkDue\(\);',
           test="oot3d_native_a32_second_core_tests (TestDspOnSecondCore)"),
@@ -645,7 +658,7 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(deferredDspAudioFrames != 0U && !dspOnSecondCore &&.*?'
           r'if \(deferredDspAudioFrames != 0U && !dspOnSecondCore\) \{.*?'
-          r'if \(dspOnSecondCore && dspAudioFrames != 0U\)\s+Oot3dNativeGame::SecondCore::NotifyKernel\(\);',
+          r'if \(dspOnSecondCore && dspAudioFrames != 0U\)\s+processStorage->Kernel\(\)\.Notify\(\);',
           test="oot3d_native_a32_second_core_tests (TestDspOnSecondCore)"),
     Guard("second core: the DSP frames go to the second core only with the host audio stream",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",

@@ -168,7 +168,7 @@ void RequireRunnableGuest(
 void NativeA32WindowSession::StartSecondCore() {
   auto &process = *processStorage;
   process.EnableSecondCore();
-  Oot3dNativeGame::SecondCore::LockKernel();
+  process.Kernel().Lock();
   // With the host audio stream the DSP frames run on the second core's host
   // thread (DeliverDspAudioFrameOnSecondCore); without it (SDL player and
   // its resampler on the game thread) the game thread's pump delivers them.
@@ -193,13 +193,13 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
   process.RequestSecondCoreStop();
   {
     // It may be waiting for the lock to see the request.
-    const Oot3dNativeGame::SecondCore::KernelRelease release;
+    const Oot3dNativeGame::SecondCore::KernelRelease release(process.Kernel());
     secondCoreThread.join();
   }
   process.SetSecondCoreIdleWork({});
   dspOnSecondCore = false;
   process.DisableSecondCore();
-  Oot3dNativeGame::SecondCore::UnlockKernel();
+  process.Kernel().Unlock();
 }
 
 // config/splitscreen_probe (oot3d_splitscreen_probe.h): boots a second game
@@ -220,14 +220,11 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                                                                                                : " fill=letterbox") +
                      (options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad
                           ? " input=pad pad=" + std::to_string(options.Pad)
-                          : std::string());
+                          : std::string()) +
+                     (options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons
+                          ? " controllers=joycons"
+                          : " controllers=separate");
   for (const auto &word : rejected) line += " rejected=" + word;
-  // Its kernel lock and world stops are process-wide: the instance would
-  // run in turns with this one (split-screen audit, SecondCore).
-  if (Oot3dNativeGame::SecondCore::Active()) {
-    Oot3dNativeGame::WriteGameLog(line + ": refused, config/second_core is on");
-    return;
-  }
   Oot3dNativeGame::WriteGameLog(line);
   Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
   instance.Manifest = *manifest;
@@ -257,8 +254,9 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   playerTwo.FovMultiplier = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
   playerTwo.Pad = options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
   playerTwo.PadNumber = options.Pad;
+  playerTwo.JoyCons = options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons;
   playerTwo.Controls = controlConfigRuntime;
-  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value()) {
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.JoyCons || playerTwo.TallPresentation.has_value()) {
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
     splitPlayerTwo->Install(instance);
   }

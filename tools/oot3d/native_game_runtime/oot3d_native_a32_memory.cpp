@@ -17,8 +17,8 @@ namespace Oot3dNativeGame {
 namespace {
 
 // Second core (oot3d_native_a32_second_core.h): every out-of-line path below
-// that reads or changes the image's bytes or bookkeeping holds the kernel lock
-// while it is active; nothing is taken otherwise.
+// that reads or changes the image's bytes or bookkeeping holds the image's
+// kernel lock (mKernel) while it is active; nothing is taken otherwise.
 using KernelGuard = SecondCore::KernelGuard;
 
 // The exclusive monitor of each image (NativeA32Memory::mExclusiveGranule):
@@ -225,7 +225,7 @@ NativeA32Memory::NativeA32Memory(const NativeA32Memory& other)
 NativeA32Memory& NativeA32Memory::operator=(const NativeA32Memory& other) {
     if (this != &other) {
         // The old image's buffers and page groups are freed below.
-        const SecondCore::WorldStop stop;
+        const SecondCore::WorldStop stop(mKernel);
         if (!other.MaterializeDeferredWrites())
             throw std::runtime_error("cannot copy deferred guest memory");
         mDeferredWrites.clear();
@@ -261,7 +261,7 @@ NativeA32Memory::NativeA32Memory(NativeA32Memory&& other) noexcept {
 NativeA32Memory& NativeA32Memory::operator=(NativeA32Memory&& other) noexcept {
     if (this == &other) return *this;
     // The old image's buffers and page groups are freed below.
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(mKernel);
     const bool versionsValid = mRangeVersionsValid && other.mRangeVersionsValid;
     // Folds the source's written cards into its generation: the cards that
     // move with the image carry no Written bit afterwards.
@@ -449,7 +449,7 @@ void NativeA32Memory::SetError(std::string* error, std::string_view message) {
 bool NativeA32Memory::MapRegion(const NativeA32MemoryRegionConfig& config,
                                 std::string* error) {
     // A new region rebuilds the page table (RebuildPageTable).
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(mKernel);
     if (config.Name.empty()) {
         SetError(error, "guest memory region has no name");
         return false;
@@ -500,7 +500,7 @@ bool NativeA32Memory::MapRegion(const NativeA32MemoryRegionConfig& config,
 void NativeA32Memory::RebuildPageTable() {
     // Frees every page group: no other core may be in guest code, where it
     // holds page pointers.
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(mKernel);
     mPageRegions.assign(PageCount, 0U);
     for (auto& group : mFastPageGroups) {
         group.reset();
@@ -632,29 +632,29 @@ const NativeA32Memory::Region* NativeA32Memory::FindRegion(
 }
 
 bool NativeA32Memory::IsMapped(uint32_t address, size_t size) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     return FindRegion(address, size) != nullptr;
 }
 
 bool NativeA32Memory::IsWritable(uint32_t address, size_t size) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const auto* region = FindRegion(address, size);
     return region != nullptr && region->Writable;
 }
 
 bool NativeA32Memory::IsExecutable(uint32_t address, size_t size) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const auto* region = FindRegion(address, size);
     return region != nullptr && region->Executable;
 }
 
 size_t NativeA32Memory::RegionCount() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     return mRegions.size();
 }
 
 uint64_t NativeA32Memory::WriteGeneration() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     // One step per observation that saw new writes: two observations differ
     // exactly when something was written between them, as with the per-write
     // count this replaces (savestates compare it for equality only). The
@@ -669,7 +669,7 @@ uint64_t NativeA32Memory::WriteGeneration() const {
 std::optional<uint64_t>
 NativeA32Memory::RangeWriteGeneration(uint32_t address,
                                       size_t size) const noexcept {
-  const KernelGuard kernel;
+  const KernelGuard kernel(mKernel);
   if (!mRangeVersionsValid || FindRegion(address, size) == nullptr ||
       HasEscapedWritePointer(address, size)) return std::nullopt;
   uint64_t generation = 0;
@@ -701,7 +701,7 @@ void SetRangeWriteGenerationCardPeek(bool enabled) noexcept {
 }
 
 void NativeA32Memory::EnableWriteTraceFingerprint(bool enabled) noexcept {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const bool changed = mTraceWriteFingerprint != enabled;
     mTraceWriteFingerprint = enabled;
     mWriteTraceFingerprint = 14695981039346656037ULL;
@@ -711,7 +711,7 @@ void NativeA32Memory::EnableWriteTraceFingerprint(bool enabled) noexcept {
 }
 
 uint64_t NativeA32Memory::WriteTraceFingerprint() noexcept {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     FlushTracedPointerWrites();
     return mWriteTraceFingerprint;
 }
@@ -769,7 +769,7 @@ void NativeA32Memory::FlushTracedPointerWrites() noexcept {
 }
 
 uint64_t NativeA32Memory::ContentFingerprint() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!MaterializeDeferredWrites())
         throw std::runtime_error("cannot fingerprint deferred guest memory");
     uint64_t hash = 14695981039346656037ULL;
@@ -793,7 +793,7 @@ uint64_t NativeA32Memory::ContentFingerprint() const {
 }
 
 uint64_t NativeA32Memory::StateFingerprint() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!MaterializeDeferredWrites())
         throw std::runtime_error("cannot fingerprint deferred guest memory");
     uint64_t hash = 14695981039346656037ULL;
@@ -819,7 +819,7 @@ uint64_t NativeA32Memory::StateFingerprint() const {
 }
 
 nlohmann::json NativeA32Memory::CaptureState() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!MaterializeDeferredWrites())
         throw std::runtime_error("cannot capture deferred guest memory");
     CheckPageFlags();
@@ -842,7 +842,7 @@ nlohmann::json NativeA32Memory::CaptureState() const {
 
 bool NativeA32Memory::RestoreState(const nlohmann::json& state,
                                    std::string* error) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     try {
         if (!state.is_object() ||
             state.value("format", std::string{}) !=
@@ -895,7 +895,7 @@ bool NativeA32Memory::RestoreState(const nlohmann::json& state,
 
 void NativeA32Memory::SetRangeWatch(
     std::span<const std::pair<uint32_t, uint32_t>> ranges) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     mWatchRanges.assign(ranges.begin(), ranges.end());
     mWatchActive = !mWatchRanges.empty();
     std::vector<size_t> trapped;
@@ -922,7 +922,7 @@ void NativeA32Memory::SetRangeWatch(
 }
 
 void NativeA32Memory::ClearRangeWatch() {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (mWatchRanges.empty() && mTrappedPages.empty() && !mWatchActive) {
         return;
     }
@@ -936,7 +936,7 @@ void NativeA32Memory::ClearRangeWatch() {
 
 
 void NativeA32Memory::SetWriteObserver(WriteObserver observer) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     mWriteObserver = std::move(observer);
     if (!mWriteObserver && !mObservedWritePages.empty()) {
         mObservedWriteRanges.clear();
@@ -946,13 +946,13 @@ void NativeA32Memory::SetWriteObserver(WriteObserver observer) {
 }
 
 bool NativeA32Memory::HasEscapedWritePointer(uint32_t address, size_t size) const noexcept {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     return std::any_of(mEscapedWritePointers.begin(), mEscapedWritePointers.end(),
         [&](const auto& range) { return RangesOverlap(address, size, range.first, range.second); });
 }
 
 bool NativeA32Memory::ObserveWrites(uint32_t address, size_t size) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!mWriteObserver || !RangeFits(address, size) ||
         !IsMapped(address, size) || HasEscapedWritePointer(address, size)) return false;
     const auto covered = std::lower_bound(mObservedWriteRanges.begin(), mObservedWriteRanges.end(),
@@ -988,7 +988,7 @@ void NativeA32Memory::NotifyObservedWrite(uint32_t address, size_t size) {
 }
 
 void NativeA32Memory::PreserveAccessObserversFrom(const NativeA32Memory& memory) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     mWriteObserver = memory.mWriteObserver;
     mObservedWriteRanges = memory.mObservedWriteRanges;
     mObservedWritePages = memory.mObservedWritePages;
@@ -1047,7 +1047,7 @@ void NativeA32Memory::DiscardDeferredWrites(uint32_t address, size_t size) const
 
 bool NativeA32Memory::DeferWrites(
     std::span<const std::pair<uint32_t, size_t>> ranges, DeferredRead reader) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!reader || ranges.empty() || mTraceWriteFingerprint) return false;
     for (const auto& [address, size] : ranges) {
         if (!RangeFits(address, size) || !IsWritable(address, size) ||
@@ -1108,7 +1108,7 @@ bool NativeA32Memory::ResolveDeferredRead(uint32_t address, size_t size) const {
 }
 
 bool NativeA32Memory::MaterializeDeferredWrites() const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     while (!mDeferredWrites.empty()) {
         const auto address = mDeferredWrites.front().Address;
         const auto size = mDeferredWrites.front().Size;
@@ -1119,7 +1119,7 @@ bool NativeA32Memory::MaterializeDeferredWrites() const {
 
 std::span<const uint8_t> NativeA32Memory::SynchronousReadView(
     uint32_t address, size_t size) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const auto* region = FindRegion(address, size);
     if (!region || !ResolveDeferredRead(address, size)) return {};
     return {region->Bytes.data() + (address - region->BaseAddress), size};
@@ -1127,7 +1127,7 @@ std::span<const uint8_t> NativeA32Memory::SynchronousReadView(
 
 bool NativeA32Memory::ReadBytes(uint32_t address,
                                 std::span<uint8_t> bytes) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (bytes.empty()) {
         return true;
     }
@@ -1147,7 +1147,7 @@ bool NativeA32Memory::ReadBytes(uint32_t address,
 
 const uint8_t* NativeA32Memory::GetReadPointer(uint32_t address,
                                                size_t size) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const auto* region = FindRegion(address, size);
     if (region == nullptr) {
         return nullptr;
@@ -1164,7 +1164,7 @@ const uint8_t* NativeA32Memory::GetReadPointer(uint32_t address,
 }
 
 uint8_t* NativeA32Memory::GetWritePointer(uint32_t address, size_t size) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     auto* region = FindRegion(address, size);
     if (region == nullptr || !region->Writable) {
         return nullptr;
@@ -1187,7 +1187,7 @@ uint8_t* NativeA32Memory::GetWritePointer(uint32_t address, size_t size) {
 std::optional<uint32_t>
 NativeA32Memory::GetGuestAddress(const void* pointer,
                                  size_t size) const noexcept {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (pointer == nullptr || size == 0U) {
         return std::nullopt;
     }
@@ -1217,7 +1217,7 @@ NativeA32Memory::GetGuestAddress(const void* pointer,
 
 bool NativeA32Memory::WriteBytes(uint32_t address,
                                  std::span<const uint8_t> bytes) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (bytes.empty()) {
         return true;
     }
@@ -1249,7 +1249,7 @@ bool NativeA32Memory::WriteBytes(uint32_t address,
 
 bool NativeA32Memory::WriteHostBytes(
     uint32_t address, std::span<const uint8_t> bytes) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (bytes.empty()) {
         return true;
     }
@@ -1272,7 +1272,7 @@ bool NativeA32Memory::WriteHostBytes(
 }
 
 uint8_t* NativeA32Memory::BeginHostUpdate(uint32_t address, size_t size) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (size == 0) {
         return nullptr;
     }
@@ -1290,7 +1290,7 @@ uint8_t* NativeA32Memory::BeginHostUpdate(uint32_t address, size_t size) {
 }
 
 bool NativeA32Memory::EndHostUpdate(uint32_t address, size_t size) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (size == 0) {
         return true;
     }
@@ -1316,7 +1316,7 @@ bool NativeA32Memory::EndHostUpdate(uint32_t address, size_t size) {
 }
 
 bool NativeA32Memory::Fill(uint32_t address, size_t size, uint8_t value) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (size == 0) {
         return true;
     }
@@ -1343,7 +1343,7 @@ bool NativeA32Memory::Fill(uint32_t address, size_t size, uint8_t value) {
 bool NativeA32Memory::ReadSized(uint32_t address, uint8_t size,
                                 uint64_t* value,
                                 uint32_t* faultAddress) const {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (value == nullptr || !IsSupportedSize(size)) {
         if (faultAddress != nullptr) {
             *faultAddress = address;
@@ -1376,7 +1376,7 @@ bool NativeA32Memory::ReadSized(uint32_t address, uint8_t size,
 
 bool NativeA32Memory::WriteSized(uint32_t address, uint8_t size,
                                  uint64_t value, uint32_t* faultAddress) {
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     if (!IsSupportedSize(size)) {
         if (faultAddress != nullptr) {
             *faultAddress = address;
@@ -1472,7 +1472,7 @@ bool NativeA32Memory::LoadExclusive(uint32_t address, uint8_t size,
         *value = AtomicLoadGuest(bytes, size);
         mExclusiveGranule[SecondCore::Processor()] = granule;
     } else {
-        const KernelGuard kernel;
+        const KernelGuard kernel(mKernel);
         const std::lock_guard monitor(mExclusiveMutex);
         if (!ReadSized(address, size, value, faultAddress)) {
             return false;
@@ -1508,7 +1508,7 @@ oot3d::recomp::a32::ExclusiveStoreResult NativeA32Memory::StoreExclusive(
         MarkCardAtomic(mCards[address >> PageShift]);
         return ExclusiveStoreResult::Success;
     }
-    const KernelGuard kernel;
+    const KernelGuard kernel(mKernel);
     const std::lock_guard monitor(mExclusiveMutex);
     if (mExclusiveGranule[processor] != granule) {
         mExclusiveGranule[processor] = kNoReservation;
@@ -1546,7 +1546,7 @@ bool NativeA32Memory::AtomicSwap(uint32_t address, uint8_t size,
             MarkCardAtomic(mCards[address >> PageShift]);
             return true;
         }
-        const KernelGuard kernel;
+        const KernelGuard kernel(mKernel);
         const std::lock_guard monitor(mExclusiveMutex);
         ClearExclusiveGranule(mExclusiveGranule, granule);
         uint64_t oldValue = 0;

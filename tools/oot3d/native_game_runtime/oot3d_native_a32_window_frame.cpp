@@ -1027,7 +1027,7 @@ bool NativeA32WindowSession::RunFrame() {
   // by StartDraw above stay under the lock.
   std::optional<Oot3dNativeGame::SecondCore::HostWaitRelease> hostWorkRelease;
   hostWorkRelease.emplace();
-  const auto startLockBefore = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+  const auto startLockBefore = processStorage->Kernel().SampleCore0Lock();
   // Performance overlay (L3+R3 > Video, config/fps_counter): new images
   // per second (steps and fps60 in-betweens, each once however many
   // refreshes it stays; a dropped in-between is not one), the longest time
@@ -1292,7 +1292,7 @@ bool NativeA32WindowSession::RunFrame() {
   cpuRendererStart.Stop();
   phaseTiming.FrameStartSeconds += SecondsSince(phaseStart);
   {
-    const auto startLockAfter = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+    const auto startLockAfter = processStorage->Kernel().SampleCore0Lock();
     untimed.StartLockTakes += startLockAfter.Takes - startLockBefore.Takes;
     untimed.StartLockWaits += startLockAfter.Waits - startLockBefore.Waits;
     untimed.StartLockWait +=
@@ -1370,7 +1370,7 @@ bool NativeA32WindowSession::RunFrame() {
   const auto uiSubmitStart = std::chrono::steady_clock::now();
   const double uiPrepareBefore = untimed.UiPrepare + untimed.UiAhead;
   const auto uiProviderBefore = nativeUiTextureProviderStorage->Stats();
-  const auto uiLockBefore = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+  const auto uiLockBefore = processStorage->Kernel().SampleCore0Lock();
   Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::UiSubmit);
   // The HUD's texture pack images decode before its first frame: its
   // textures are asked for ahead, one per frame, as soon as the game has
@@ -1465,7 +1465,7 @@ bool NativeA32WindowSession::RunFrame() {
   }
 
   {
-    const auto uiLockAfter = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+    const auto uiLockAfter = processStorage->Kernel().SampleCore0Lock();
     untimed.UiLockTakes += uiLockAfter.Takes - uiLockBefore.Takes;
     untimed.UiLockWaits += uiLockAfter.Waits - uiLockBefore.Waits;
     untimed.UiLockWait +=
@@ -2991,7 +2991,7 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
   if (deferDspAudio || SecondCorePump() != nullptr || dspOnSecondCore) {
     deferredDspAudioFrames += dspAudioFrames;
     if (dspOnSecondCore && dspAudioFrames != 0U)
-      Oot3dNativeGame::SecondCore::NotifyKernel();
+      processStorage->Kernel().Notify();
   } else {
     DeliverDspAudioFrames(dspAudioFrames);
   }

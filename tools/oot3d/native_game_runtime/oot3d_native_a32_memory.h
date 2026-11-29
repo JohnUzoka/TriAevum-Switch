@@ -2,6 +2,7 @@
 
 #include "recomp/a32_runtime.h"
 #include "oot3d_guest_fp_environment.h"
+#include "oot3d_native_a32_second_core.h"
 
 #include <array>
 #include <bit>
@@ -575,7 +576,10 @@ class NativeA32Memory final : public oot3d::recomp::a32::MemoryBus {
     void ClearExclusive() noexcept;
     void ResetExclusiveMonitor() noexcept;
     // Host cores of one process (SecondCore::kProcessors).
-    static constexpr size_t kExclusiveCores = 2U;
+    static constexpr size_t kExclusiveCores = SecondCore::kProcessors;
+    // The guest kernel lock of this image's process (config/second_core;
+    // one per game instance). Not copied or moved with the image.
+    [[nodiscard]] SecondCore::Kernel& Kernel() const noexcept { return mKernel; }
 
   private:
     // A call-free AOT region may retain views until its next observable exit.
@@ -794,6 +798,7 @@ class NativeA32Memory final : public oot3d::recomp::a32::MemoryBus {
     // copied or moved with the image.
     std::mutex mExclusiveMutex;
     std::array<uint32_t, kExclusiveCores> mExclusiveGranule{1U, 1U};
+    mutable SecondCore::Kernel mKernel;
     bool ResolveDeferredRead(uint32_t address, size_t size) const;
     void DiscardDeferredWrites(uint32_t address, size_t size) const;
     void ReleaseDeferredPageTraps() const;

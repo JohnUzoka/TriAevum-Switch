@@ -110,7 +110,7 @@ void TestOptions() {
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U &&
-                defaults.Priority == 0U,
+                defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
@@ -136,12 +136,24 @@ void TestOptions() {
                 ParseSplitScreenProbeOptions("priority=0x2c").Priority == 0x2CU && rejected.empty(),
             "priority=, hex or decimal, 0x2C to 0x3B");
     rejected.clear();
+    const auto joyCons = ParseSplitScreenProbeOptions("controllers=joycons input=pad pad=3", &rejected);
+    Require(rejected.empty() && joyCons.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
+                joyCons.Pad == 3U &&
+                ParseSplitScreenProbeOptions("controllers=joycons controllers=separate").Holding ==
+                    SplitScreenProbeOptions::Controllers::Separate,
+            "controllers=joycons|separate");
+    // Controller 1 is player 1's with Joy-Cons: pad=1 falls back to 2.
+    const auto clash = ParseSplitScreenProbeOptions("pad=1 controllers=joycons", &rejected);
+    Require(clash.Pad == 2U && rejected.size() == 1U && rejected[0] == "pad=1",
+            "pad=1 with controllers=joycons is refused");
+    rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
         "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9 "
-        "priority=0x2B priority=60 priority=0x priority=",
+        "priority=0x2B priority=60 priority=0x priority= controllers=sideways",
         &rejected);
-    Require(rejected.size() == 15U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+    Require(rejected.size() == 16U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
                 bad.Pad == 2U && bad.Priority == 0U &&
+                bad.Holding == SplitScreenProbeOptions::Controllers::Separate &&
                 bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "malformed words keep the defaults and are named");

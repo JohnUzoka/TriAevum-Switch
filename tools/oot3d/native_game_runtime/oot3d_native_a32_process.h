@@ -188,7 +188,7 @@ struct NativeA32GuestThreadProfile {
     // game thread's waits for a released unit (before dispatching a thread
     // above the main thread's priority; before a wait SVC that lists the
     // effect's object), and all its waits for the kernel lock
-    // (SecondCore::gCore0Lock*: retakes after guest code, guest memory paths,
+    // (Kernel().Core0Lock*: retakes after guest code, guest memory paths,
     // the frame loop's released regions).
     uint64_t SecondCoreIdleReleasedTicks = 0;
     uint64_t SecondCoreIdleReleasedUnits = 0;
@@ -354,6 +354,9 @@ class NativeA32Process {
     [[nodiscard]] bool SecondCoreEnabled() const noexcept {
         return mSecondCoreEnabled;
     }
+    // This process's kernel lock (its image's: one per game instance). The
+    // thread that enabled the second core holds it for its host work.
+    [[nodiscard]] SecondCore::Kernel& Kernel() const noexcept { return mMemory.Kernel(); }
     // The second core's host thread: runs the ready second-core guest
     // threads (highest priority first, each dispatch at most
     // blockLimitPerDispatch blocks); while none is ready it does its idle

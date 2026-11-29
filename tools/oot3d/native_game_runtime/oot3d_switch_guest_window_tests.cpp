@@ -581,7 +581,7 @@ class TwoCores {
   public:
     explicit TwoCores(NativeA32Process& process) : mProcess(process) {
         mProcess.EnableSecondCore();
-        SecondCore::LockKernel();
+        mProcess.Kernel().Lock();
         mRunner = std::thread([this] { mProcess.RunSecondCore(kBudget); });
     }
     ~TwoCores() { Stop(); }
@@ -589,11 +589,11 @@ class TwoCores {
         if (!mRunner.joinable()) return;
         mProcess.RequestSecondCoreStop();
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(mProcess.Kernel());
             mRunner.join();
         }
         mProcess.DisableSecondCore();
-        SecondCore::UnlockKernel();
+        mProcess.Kernel().Unlock();
     }
 
   private:
@@ -627,7 +627,7 @@ void TestTwoCores(uint32_t increments) {
             const auto result = guest.process.Run(kBudget);
             Require(result.Kind != NativeA32ProcessRunKind::Faulted, result.Error);
             if (result.Kind != NativeA32ProcessRunKind::Yielded) {
-                SecondCore::WaitKernelFor(std::chrono::milliseconds(1), [] { return false; });
+                guest.process.Kernel().WaitFor(std::chrono::milliseconds(1), [] { return false; });
             }
             // A new slab every 8th run (16 of them), a savestate round trip
             // every 16th: the second core keeps counting in between.
@@ -639,7 +639,7 @@ void TestTwoCores(uint32_t increments) {
                 nextSlab += Window::kSlabSize;
             }
             if (runs % 16U == 0U) {
-                const SecondCore::WorldStop stop;
+                const SecondCore::WorldStop stop(guest.process.Kernel());
                 const auto state = guest.process.CaptureState();
                 std::string error;
                 Require(guest.process.RestoreState(state, &error), error);

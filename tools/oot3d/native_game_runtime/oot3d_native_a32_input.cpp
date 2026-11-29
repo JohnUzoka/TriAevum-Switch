@@ -415,6 +415,46 @@ NativeControlHostInputState MapNativeSwitchPadHostInput(
     return host;
 }
 
+NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
+                                        NativeJoyConSide side) noexcept {
+    // libnx HidNpadButton bits.
+    constexpr int kA = 0, kB = 1, kX = 2, kY = 3, kStickL = 4, kStickR = 5, kL = 6, kR = 7, kZl = 8,
+                  kZr = 9, kPlus = 10, kMinus = 11, kLeft = 12, kUp = 13, kRight = 14, kDown = 15,
+                  kLeftSl = 24, kLeftSr = 25, kRightSl = 26, kRightSr = 27;
+    const auto held = [&](int bit) { return (upright.Buttons & (uint64_t{1} << bit)) != 0U; };
+    const bool left = side == NativeJoyConSide::Left;
+    // Sideways, the left Joy-Con is turned a quarter counter-clockwise (its
+    // Down button on the right) and the right one clockwise (its X on the
+    // right): the buttons at right, bottom, top and left.
+    const bool right = held(left ? kDown : kX);
+    const bool bottom = held(left ? kLeft : kA);
+    const bool top = held(left ? kRight : kY);
+    const bool leftmost = held(left ? kUp : kB);
+    const bool dpad = held(left ? kL : kR);
+    NativeSwitchPadSample pad;
+    const auto set = [&](bool on, int bit) {
+        if (on) pad.Buttons |= uint64_t{1} << bit;
+    };
+    set(right, dpad ? kRight : kA);
+    set(bottom, dpad ? kDown : kB);
+    set(top, dpad ? kUp : kX);
+    set(leftmost, dpad ? kLeft : kY);
+    set(held(left ? kLeftSl : kRightSl), kL);
+    set(held(left ? kLeftSr : kRightSr), kR);
+    set(held(left ? kStickL : kStickR), kZr);
+    set(held(left ? kZl : kZr), kZl);
+    set(held(left ? kMinus : kPlus), kPlus);
+    const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
+    if (left) {
+        pad.LeftX = negate(upright.LeftY);
+        pad.LeftY = upright.LeftX;
+    } else {
+        pad.LeftX = upright.RightY;
+        pad.LeftY = negate(upright.RightX);
+    }
+    return pad;
+}
+
 NativeA32TouchMapping MapHostPointerToNativeA32Touch(
     int32_t pointerX, int32_t pointerY, uint32_t hostWidth,
     uint32_t hostHeight, bool pointerPressed,

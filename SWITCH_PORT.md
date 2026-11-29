@@ -2602,6 +2602,17 @@ scheduler. Absent = the previous single-thread code paths exactly (nothing below
   `InfoType_ThreadTickCount`, sampled each time it goes to sleep; `CLOCK_THREAD_CPUTIME_ID` on the
   host; `na` where unknown or in the first window): time other threads of core 1 took from it;
   `core0_saved_ms` its CPU time minus `dsp_wait_ms`, the work taken off core 0.
+- **One kernel per process** (split screen B1, 11/29): the lock, its condition, the world-stop
+  state, the in-guest/in-kernel counts, `QuietWakes` and the lock counters are a
+  `SecondCore::Kernel` owned by each guest image (`NativeA32Memory::Kernel()`,
+  `NativeA32Process::Kernel()`), not process-wide globals. Each kernel keeps its owner and depth,
+  so a thread may hold two instances' locks; `HostWaitRelease` releases the one the thread took
+  first (`tHeldKernel`); `tProcessor` (host core index) stays per thread. A split-screen second
+  instance then never waits for the game's lock or world stops, and the probe runs with
+  `config/second_core` on (it was refused). The kernel sits in `oot3d_native_a32_memory.h`: one
+  full shard rebuild, no generator or cache change. Test: `TestTwoKernels` (two processes, each
+  with its second core, on their own game threads; instance 2 runs to the end while instance 1
+  holds a world stop).
 - **Not made safe** (inline header paths, no shard rebuild): a page-pointer flip on core 0
   (`ObserveWrites`, `DeferWrites`) can meet a second-core store through the old pointer; store
   marks from both cores share the `mWritten` byte (plain stores, cache-line traffic); the guest
@@ -6927,7 +6938,7 @@ counts per host frame):
 - `ui_lock_takes` / `ui_lock_waits` / `ui_lock_wait`: game-thread kernel-lock acquisitions inside
   `ui_submit`, those that found the lock taken, and their wait; `start_lock_*` the same for the
   frame start's released region (host frame start, input). The game thread's acquisitions now
-  `try_lock` first and time only a failed one (`SecondCore::gCore0Lock*`);
+  `try_lock` first and time only a failed one (`Kernel::Core0Lock*`);
 - `sync:` `render_wakes`: submissions that woke the idle render thread.
 
 **`config/kernel_ui_lock`** (absent = on, `0` = the previous path; desktop
@@ -7743,8 +7754,9 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   command lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:`
   (boot time and heap, every change of its game state, the end). perf.txt's `threads:` line shows
   `game_cpu=…@c0:c1:c2` (the core of each host frame's start) and `guest_instance_cpu=…@c0:c1:c2`.
-  It is refused while `config/second_core` is on, because its kernel lock and world stops are
-  process-wide.
+  With `config/second_core` on it runs too (until 11/29 it was refused): the game and the
+  instance each have their own kernel lock and world stops ("One kernel per process" under
+  Second guest core); the instance's own second core stays off.
 - **Code:** `oot3d_native_headless_instance.*`, `oot3d_splitscreen_probe.*`,
   `oot3d_splitscreen_probe_runner.cpp` (thread, Switch heap), `StartSplitScreenProbe`
   (`oot3d_native_a32_window.cpp`), `oot3d_switch_guest_window.*` (window 1).
@@ -7863,6 +7875,23 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     controls (`NativeControlPollingState::PadOverride`); the game log says
     `pad=1: player 1 is in gameplay`, and `logs/splitscreen_probe.txt` gets
     `pad live: player 2's controller` (readable while the game runs: session scripts wait for it).
+  - *Joy-Con layouts (`controllers=separate|joycons`, 11/29):* `separate` (default) is the above:
+    player 1 the handheld and controller 1 through SDL, player 2 controller `pad=`. `joycons` is
+    one Joy-Con each, held sideways: from the start the Joy-Con pairs of controllers 1 and 2 are
+    split into lone Joy-Cons (`hidSetNpadJoyAssignmentModeSingleByDefault`, hold type horizontal;
+    joined again with `hidMergeSingleJoyAsDualJoy` and the old hold type when the session ends),
+    player 1 reads controller 1 (the left Joy-Con) from its npad instead of SDL's pad 0
+    (`PlayerOnePad`, the `PadOverride` of pad=1), player 2 `pad=` (the right Joy-Con, which Horizon
+    puts on the next free number: 2 with one pair). `pad=1` is refused with it. Any npad that
+    reports a lone Joy-Con (style JoyLeft or JoyRight), in either setting, is read sideways
+    (`MapSidewaysJoyCon`, `oot3d_native_a32_input.h`; RetroArch's rotation): the stick turned a
+    quarter is the circle pad (no right stick, so no free camera); the four buttons by where they
+    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are L/R (Z-target, shield);
+    the stick click is ZR (item I), the Joy-Con's own trigger ZL (item II); its own bumper (L or
+    R) held turns the four buttons into the D-pad (D-pad items, View, Ocarina); its Minus or Plus
+    is START. Then the player's bindings apply as to any pad. Any other controller is read as it
+    is, so a Pro Controller per player works under either setting. Test:
+    `oot3d_native_a32_input_tests` (TestSidewaysJoyCon), `oot3d_splitscreen_probe_tests`.
   - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
     any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
     view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is

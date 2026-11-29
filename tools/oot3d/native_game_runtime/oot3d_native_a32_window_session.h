@@ -865,7 +865,7 @@ private:
     double UiBuild = 0.0;
     double UiPrepare = 0.0;
     double UiQueue = 0.0;
-    // Game-thread kernel-lock acquisitions (SecondCore::gCore0Lock*) inside
+    // Game-thread kernel-lock acquisitions (Kernel().Core0Lock*) inside
     // ui_submit and inside the frame start's released region (host frame
     // start, input, savestate requests: up to the kernel_reacquire there).
     uint64_t UiLockTakes = 0U;
@@ -1083,8 +1083,9 @@ private:
   std::vector<oot3d::ui::UiPrimitive> splitHudGameplay;
   std::vector<oot3d::ui::UiPrimitive> splitHudOcarina;
   oot3d::ui::N64UiCanvasMode splitHudGameplayCanvas = oot3d::ui::N64UiCanvasMode::Widescreen16x9;
-  // pad=1 after the hand-off: player 1's handheld controls this frame.
-  Oot3dNativeGame::NativeSwitchPadSample splitPlayerOneHandheld;
+  // Player 1's controls read from their npad this frame (controllers=joycons,
+  // or pad=1 after the hand-off: the handheld).
+  Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
   // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second game
   // instance on its own host thread. Last: it goes first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
