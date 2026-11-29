@@ -160,6 +160,8 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     host.SaveDataDirectory = config.SaveDataDirectory;
     host.SystemLanguage = config.SystemLanguage;
     host.FastSvc = config.FastSvc;
+    // Its saves on its own writer thread, as the game's.
+    host.AsyncSaveWrites = true;
     // RomFS read calls, bytes and time (the probe logs them per window).
     host.ProfileRuntime = true;
     return host;
@@ -171,12 +173,15 @@ NativeHeadlessInstance::NativeHeadlessInstance(NativeHeadlessInstanceConfig conf
     : mManifest(std::move(config.Manifest)),
       mBlockBudget(config.WholeAotBlockBudget),
       mPicaView(config.PicaView),
+      mBlockEntry(std::move(config.BlockEntry)),
       mHostServices(BuildHeadlessHostConfig(mManifest, config, mPica)),
       mProcess(Oot3dNativeA32Registry(), mHostServices, NativeA32GuestWindowClaim::SecondInstance),
       mDsp(BuildNativeA32DspPhysicalRegions(mManifest)) {}
 
 bool NativeHeadlessInstance::Start(std::string* error) {
     if (!MountNativeA32ProcessImage(mProcess, mManifest, std::filesystem::path{}, error)) return false;
+    if (mBlockEntry.Callback != nullptr)
+        mProcess.SetBlockEntryCallback(mBlockEntry.Callback, mBlockEntry.User, mBlockEntry.Pcs);
     if (mPicaView != nullptr) mPicaView->Attach(mProcess.Memory(), mManifest);
     mNextVblankTick = mHostServices.SystemTicks();
     mStopped = false;

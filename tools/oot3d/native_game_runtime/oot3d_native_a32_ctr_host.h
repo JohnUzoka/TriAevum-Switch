@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "oot3d_native_a32_ctr_save_writer.h"
+
 namespace Oot3dNativeGame {
 
 class CtrSaveJournal;
@@ -274,6 +276,10 @@ struct NativeA32CtrHostConfig {
     // their event's numbers instead of building its name, and handle lookups
     // go through an exact cache. Guest results are the same either way.
     bool FastSvc = false;
+    // Save writes off the guest's thread (oot3d_native_a32_ctr_save_writer.h):
+    // the save file's Write/SetSize/Flush/Close reply at once and the SD work
+    // runs on a writer thread, in order; every other save access waits for it.
+    bool AsyncSaveWrites = false;
     // CTR RTC published in the shared page (0x1FF81000), in milliseconds
     // of local time since the CTR "1900" epoch, which nn::fnd::DateTime
     // places 36525 days before 2000-01-01 (ms since 2000 + 3155760000000).
@@ -362,6 +368,10 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     bool NdmSchedulerSuspended() const;
     bool NdmSchedulerRunsInBackground() const;
     NativeA32CtrRuntimeProfile RuntimeProfile() const noexcept;
+    // AsyncSaveWrites: waits for the posted save writes; the writer's
+    // counters (zero before its first job or without it).
+    void DrainSaveWrites() const;
+    [[nodiscard]] CtrSaveWriter::Stats SaveWriterStats() const;
     void WriteFsRequestSummary() const;
     nlohmann::json CaptureState() const;
     bool RestoreState(const nlohmann::json& state, NativeA32Process& process,
@@ -548,6 +558,10 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     // passes the same object along.
     std::shared_ptr<CtrSaveJournal> mSaveJournal;
     CtrSaveJournal* SaveJournal();
+    // AsyncSaveWrites: the writer thread (created at the first save write;
+    // a savestate restore passes it along with the journal).
+    std::shared_ptr<CtrSaveWriter> mSaveWriter;
+    CtrSaveWriter* SaveWriter();
     uint16_t mNextSlot = 0;
     uint16_t mNextGeneration = 1;
     uint32_t mFallbackPc = 0;

@@ -199,12 +199,15 @@ void SplitScreenProbeRunner::Run() {
     NativeA32CtrRuntimeProfile romFsSeen = instance->HostProfile();
     // mode=view: its drawn work up to the last window line.
     NativeGuestPicaView::Stats viewSeen = mView != nullptr ? mView->ReadStats() : NativeGuestPicaView::Stats{};
+    // Its game reached gameplay (input=menu stops there).
+    bool inGameplay = false;
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
         const auto begin = Clock::now();
         const uint64_t cpuBefore = ThreadCpuTicks();
         const bool late = begin - scheduled > kRefreshPeriod;
-        const NativeA32HidState input = SplitScreenProbeInput(mOptions.Script, instance->Refreshes());
+        const NativeA32HidState input =
+            SplitScreenProbeInput(mOptions.Script, instance->Refreshes(), inGameplay);
         if (!instance->RunRefresh(input, &error)) {
             failed = true;
             break;
@@ -247,14 +250,28 @@ void SplitScreenProbeRunner::Run() {
             WriteGameLog(text);
             lastView = view;
         }
+        // input=menu stops once its game plays (gameplay mode, a play state
+        // in a scene): it never walks into the pause menu's Save page.
+        if (!inGameplay && view.Valid && view.GameMode == 0U && view.GameStateType == 3U && view.Scene >= 0) {
+            inGameplay = true;
+            char text[128];
+            std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f in gameplay%s", seconds(),
+                          mOptions.Script == SplitScreenProbeOptions::Input::Menu ? ": scripted input stops" : "");
+            write(text);
+        }
         if (finished - windowStart >= std::chrono::seconds(mOptions.LogSeconds)) {
             const HeapSample heap = SampleHeap(false);
             const auto& pica = instance->Pica().Stats();
             const NativeA32CtrRuntimeProfile romFs = instance->HostProfile();
-            char text[384];
+            // Its save writer (cumulative): jobs, their time on the writer
+            // thread and the time the instance's thread waited for them.
+            const CtrSaveWriter::Stats saves = instance->SaveWrites();
+            char text[512];
             std::snprintf(text, sizeof(text),
                           " cores=%llu:%llu:%llu romfs_reads=%llu romfs_kb=%llu romfs_ms=%.1f "
-                          "dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu heap_arena_mb=%.1f ",
+                          "dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu heap_arena_mb=%.1f "
+                          "save_jobs=%llu save_ms=%.1f save_ms_max=%.1f save_failures=%llu save_waits=%llu "
+                          "save_wait_ms=%.1f ",
                           static_cast<unsigned long long>(cores[0]),
                           static_cast<unsigned long long>(cores[1]),
                           static_cast<unsigned long long>(cores[2]),
@@ -264,7 +281,10 @@ void SplitScreenProbeRunner::Run() {
                           static_cast<unsigned long long>(instance->DspFrames()),
                           static_cast<unsigned long long>(pica.CommandLists),
                           static_cast<unsigned long long>(pica.P3dInterrupts),
-                          static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb);
+                          static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb,
+                          static_cast<unsigned long long>(saves.Jobs), saves.JobMs, saves.MaxJobMs,
+                          static_cast<unsigned long long>(saves.Failures),
+                          static_cast<unsigned long long>(saves.Drains), saves.DrainMs);
             romFsSeen = romFs;
             cores = {};
             std::string drawn;

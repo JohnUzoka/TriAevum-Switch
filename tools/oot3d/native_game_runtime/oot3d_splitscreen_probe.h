@@ -16,13 +16,25 @@
 //   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
 //   core=1|2|any  the host cores it may run on (default 1, as the
 //                 guest_instance thread role; any = 1 or 2)
-//   input=idle|menu  idle; or START and A taps in turn every 1.5 s, which
-//                 walk the title and file select into the first file
+//   input=idle|menu|save  idle; menu: START and A taps in turn every 1.5 s,
+//                 which walk the title and file select into the first
+//                 file, and stop once its game is in gameplay (so it never
+//                 reaches the pause menu's Save page); save: the same taps
+//                 without the stop, which go on into the pause menu and save
+//                 into its own folder about every 6 s (a save-path test;
+//                 never on the player's folder)
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
 //   save=NAME     its save folder beside savedata (default savedata-p2)
 //   mode=headless|view  no picture (default), or its GPU work through its
 //                 own PICA frontend and queue into the right half
 //                 (oot3d_native_guest_pica_view.h)
+//   fill=letterbox|tall|zoom  mode=view: how each picture fills its 640x720
+//                 half. letterbox (default): the whole frame fitted, bars
+//                 above and below. tall: an 8:9 picture, the 3DS's
+//                 horizontal view and more above and below (both games'
+//                 frustums taller, Vert+). zoom: the middle 8:9 of the 16:9
+//                 picture (cropped at the sides). In tall and zoom the
+//                 games' placed UI keeps its shape inside the half.
 //
 // Refused while config/second_core is on: its kernel lock and world stops
 // are process-wide (oot3d_native_a32_second_core.h), so the instance would
@@ -45,14 +57,16 @@ namespace Oot3dNativeGame {
 
 struct SplitScreenProbeOptions {
     enum class Cores : uint8_t { Any, Core1, Core2 };
-    enum class Input : uint8_t { Idle, Menu };
+    enum class Input : uint8_t { Idle, Menu, Save };
     enum class Mode : uint8_t { Headless, View };
+    enum class Fill : uint8_t { Letterbox, Tall, Zoom };
     uint32_t Minutes = 5U;
     Cores HostCores = Cores::Core1;
     Input Script = Input::Idle;
     uint32_t LogSeconds = 5U;
     std::string SaveFolder = "savedata-p2";
     Mode Presentation = Mode::Headless;
+    Fill Layout = Fill::Letterbox;
 };
 
 // Unknown or malformed words are left at their default and named in
@@ -60,8 +74,10 @@ struct SplitScreenProbeOptions {
 SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
                                                      std::vector<std::string>* rejected = nullptr);
 
-// The scripted input of refresh `refresh` (0-based).
-NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh);
+// The scripted input of refresh `refresh` (0-based); `inGameplay`: its game
+// has reached gameplay (input=menu stops pressing from then on).
+NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,
+                                        bool inGameplay = false);
 
 // One logs/splitscreen_probe.txt window: per refresh, the host time of
 // NativeHeadlessInstance::RunRefresh, and the refreshes that started late.

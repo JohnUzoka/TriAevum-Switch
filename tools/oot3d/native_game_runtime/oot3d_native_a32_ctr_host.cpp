@@ -562,8 +562,14 @@ bool NativeA32CtrHostServices::CloseHandle(uint32_t handle) {
                 object->SaveJournalWriter != 0U &&
                 std::none_of(mHandles.begin(), mHandles.end(),
                              [&](const HandleRecord& other) { return other.Object == object; })) {
-                if (auto* journal = SaveJournal(); journal != nullptr && journal->Covers(object->FilePath))
-                    journal->Close(object->FilePath, object->SaveJournalWriter);
+                if (auto* journal = SaveJournal(); journal != nullptr && journal->Covers(object->FilePath)) {
+                    if (auto* writer = SaveWriter(); writer != nullptr) {
+                        writer->Post([journal = mSaveJournal, path = object->FilePath,
+                                      id = object->SaveJournalWriter] { return journal->Close(path, id); });
+                    } else {
+                        journal->Close(object->FilePath, object->SaveJournalWriter);
+                    }
+                }
                 object->FileClosed = true;
             }
             return true;

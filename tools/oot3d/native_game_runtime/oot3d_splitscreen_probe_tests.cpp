@@ -108,22 +108,29 @@ void TestOptions() {
                 defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
                 defaults.Script == SplitScreenProbeOptions::Input::Idle &&
                 defaults.SaveFolder == "savedata-p2" &&
-                defaults.Presentation == SplitScreenProbeOptions::Mode::Headless,
+                defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
+                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
-        " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view\n", &rejected);
+        " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view fill=tall\n", &rejected);
     Require(rejected.empty() && options.Minutes == 12U && options.LogSeconds == 10U &&
                 options.HostCores == SplitScreenProbeOptions::Cores::Core2 &&
                 options.Script == SplitScreenProbeOptions::Input::Menu &&
                 options.SaveFolder == "savedata-p3" &&
-                options.Presentation == SplitScreenProbeOptions::Mode::View,
+                options.Presentation == SplitScreenProbeOptions::Mode::View &&
+                options.Layout == SplitScreenProbeOptions::Fill::Tall,
             "every option");
+    Require(ParseSplitScreenProbeOptions("fill=zoom input=save").Layout == SplitScreenProbeOptions::Fill::Zoom &&
+                ParseSplitScreenProbeOptions("fill=zoom input=save").Script == SplitScreenProbeOptions::Input::Save &&
+                ParseSplitScreenProbeOptions("fill=letterbox").Layout == SplitScreenProbeOptions::Fill::Letterbox,
+            "fill=zoom, fill=letterbox, input=save");
     rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
-        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split", &rejected);
-    Require(rejected.size() == 8U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
-                bad.Presentation == SplitScreenProbeOptions::Mode::Headless,
+        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide", &rejected);
+    Require(rejected.size() == 9U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+                bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
+                bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "malformed words keep the defaults and are named");
 }
 
@@ -138,6 +145,12 @@ void TestInput() {
     Require(SplitScreenProbeInput(Input::Menu, 606U).Buttons == 0U, "then released");
     Require(SplitScreenProbeInput(Input::Menu, 690U).Buttons == a, "A next");
     Require(SplitScreenProbeInput(Input::Menu, 780U).Buttons == start, "in turn");
+    // input=menu stops in gameplay (never reaches the pause menu's Save
+    // page); input=save goes on.
+    Require(SplitScreenProbeInput(Input::Menu, 780U, true).Buttons == 0U, "menu stops in gameplay");
+    Require(SplitScreenProbeInput(Input::Save, 780U, true).Buttons == start &&
+                SplitScreenProbeInput(Input::Save, 690U, false).Buttons == a,
+            "save keeps tapping");
 }
 
 void TestWindowLine() {

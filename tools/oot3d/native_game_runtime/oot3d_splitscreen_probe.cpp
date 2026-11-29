@@ -65,6 +65,7 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
         } else if (key == "input") {
             if (value == "idle") options.Script = SplitScreenProbeOptions::Input::Idle;
             else if (value == "menu") options.Script = SplitScreenProbeOptions::Input::Menu;
+            else if (value == "save") options.Script = SplitScreenProbeOptions::Input::Save;
             else accepted = false;
         } else if (key == "save") {
             accepted = ValidFolderName(value);
@@ -72,6 +73,11 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
         } else if (key == "mode") {
             if (value == "headless") options.Presentation = SplitScreenProbeOptions::Mode::Headless;
             else if (value == "view") options.Presentation = SplitScreenProbeOptions::Mode::View;
+            else accepted = false;
+        } else if (key == "fill") {
+            if (value == "letterbox") options.Layout = SplitScreenProbeOptions::Fill::Letterbox;
+            else if (value == "tall") options.Layout = SplitScreenProbeOptions::Fill::Tall;
+            else if (value == "zoom") options.Layout = SplitScreenProbeOptions::Fill::Zoom;
             else accepted = false;
         } else {
             accepted = false;
@@ -81,9 +87,12 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
     return options;
 }
 
-NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh) {
+NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,
+                                        bool inGameplay) {
     NativeA32HidState state;
-    if (script != SplitScreenProbeOptions::Input::Menu) return state;
+    if (script == SplitScreenProbeOptions::Input::Idle ||
+        (script == SplitScreenProbeOptions::Input::Menu && inGameplay))
+        return state;
     // A tap of 6 refreshes (0.1 s) every 90 (1.5 s), START and A in turn,
     // after 10 s of boot.
     constexpr uint64_t kBoot = 600U, kPeriod = 90U, kHeld = 6U;

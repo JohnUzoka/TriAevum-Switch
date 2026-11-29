@@ -84,6 +84,14 @@ struct NativeHeadlessInstanceConfig {
     // Draw through this view (owned by the caller, outliving the instance)
     // instead of HeadlessPicaBridge.
     NativeGuestPicaView* PicaView = nullptr;
+    // Its game's block-entry hook (split screen: the widening projection
+    // hook with this instance's own state), called on the instance's thread
+    // at `Pcs` (whole-AOT hook gates) with `User`. None by default.
+    struct BlockEntryHook {
+        oot3d::recomp::a32::BlockEntryCallback Callback = nullptr;
+        void* User = nullptr;
+        std::vector<uint32_t> Pcs;
+    } BlockEntry;
 };
 
 // What the instance's game is doing, read from its guest memory
@@ -130,6 +138,8 @@ class NativeHeadlessInstance {
     [[nodiscard]] NativeA32CtrRuntimeProfile HostProfile() const noexcept {
         return mHostServices.RuntimeProfile();
     }
+    // Its save writer (the probe logs its jobs per window).
+    [[nodiscard]] CtrSaveWriter::Stats SaveWrites() const { return mHostServices.SaveWriterStats(); }
     [[nodiscard]] NativeA32Process& Process() noexcept { return mProcess; }
 
   private:
@@ -143,6 +153,7 @@ class NativeHeadlessInstance {
     uint32_t mBlockBudget;
     HeadlessPicaBridge mPica;
     NativeGuestPicaView* mPicaView;
+    NativeHeadlessInstanceConfig::BlockEntryHook mBlockEntry;
     NativeA32CtrHostServices mHostServices;
     NativeA32Process mProcess;
     NativeA32DspHle mDsp;
