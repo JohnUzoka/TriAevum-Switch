@@ -150,19 +150,20 @@ void TestGuestCore1() {
 }
 
 // config/splitscreen_probe: a second game instance never shares core 0 with
-// the game thread and never preempts render, the plan worker or audio, but
-// stays above the time-sliced service threads.
+// the game thread nor core 2 with the render thread; it preempts the plan
+// worker on core 1 (player 1's loads made it wait there), never the audio
+// threads, and stays above the time-sliced service threads.
 void TestGuestInstance() {
     for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
                               SwitchThreadLayout::Legacy}) {
         const auto instance = Place(layout, SwitchThreadRole::GuestInstance);
         Require(instance.CoreMask == 0x2U && instance.IdealCore == 1,
                 "second instance pinned to core 1 (core 2 stays the render thread's)");
-        Require(instance.Priority > Place(layout, SwitchThreadRole::PicaPlan).Priority &&
-                    instance.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
+        Require(instance.Priority < Place(layout, SwitchThreadRole::PicaPlan).Priority &&
                     instance.Priority > Place(layout, SwitchThreadRole::HostAudio).Priority &&
+                    instance.Priority > Place(layout, SwitchThreadRole::SdlAudio).Priority &&
                     instance.Priority < kSwitchServicePriority,
-                "second instance below render, plan and audio, above services");
+                "second instance above the plan worker, below audio, above services");
     }
     Require(std::string_view(SwitchThreadRoleName(SwitchThreadRole::GuestInstance)) ==
                 "guest_instance",

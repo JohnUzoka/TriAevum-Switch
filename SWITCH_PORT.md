@@ -7731,12 +7731,14 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   PPF without a copy. One `RunRefresh` is one 3DS vblank: guest clock, HID sample, DSP frames (mixed
   and dropped), VBlank.
 - **The probe:** the file's text holds `minutes=N` (default 5; 0 = until exit), `core=1|2|any`
-  (default 1), `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and
+  (default 1), `priority=N` (0x2C-0x3B, hex with `0x` or decimal; default the role's),
+  `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and
   `save=NAME` (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`.
-  The instance runs on its own thread (role `guest_instance`: priority 0x2F, pinned to core 1 below
-  the plan worker and the audio threads, so the render thread keeps core 2 and the game core 0) at
-  60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt` (the boot line
-  with `fastmem=window|slow` and the `fastmem_window_2:` status; per window: refreshes, Hz, guest
+  The instance runs on its own thread (role `guest_instance`: priority 0x2D, pinned to core 1
+  above the plan worker and below the audio threads, so the render thread keeps core 2 and the
+  game core 0) at 60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt`
+  (the boot line with `fastmem=window|slow`, the `fastmem_window_2:` status and `thread=` its
+  priority, ideal core and mask as placed; per window: refreshes, Hz, guest
   ms avg/p95/max, late and skipped refreshes, `cores=` refreshes run on cores 0:1:2, DSP frames,
   command lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:`
   (boot time and heap, every change of its game state, the end). perf.txt's `threads:` line shows
@@ -7842,7 +7844,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     `ui_lifecycle`, `top_screen*`, item dispatch, input boundary and SariaUI HUD hook groups
     (taken from `Oot3dNativeBlockEntryHookSources`, so always a subset of the hook gates; no new
     observed sites), the product hook (`ExecuteProductTopScreenHook`) with its own dispatcher
-    and pause transaction, System page, item description, wide Items and song text runtimes over
+    and pause transaction, System page, item description, page projection and song text runtimes over
     the same block lists (`BuildTopScreenHookBlocks`), the layout patch after its image is mounted
     (`NativeHeadlessInstanceConfig::Mounted`), its own TopScreen texture pack transform on its
     view, and player 1's step before each refresh (`UpdateTopScreenGuestInput`, START's latch and
@@ -7865,6 +7867,18 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
     view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is
     a per-scene guess. `zoom` is the mode to keep.
+  - *Console, split.9 (zoom):* the pad=1 hand-off runs from the log alone (`pad live` 50 s after
+    launch, then START/A taps until `in gameplay`). Player 2's Items page is the centred native
+    page, as Map (`TopScreenWideItemsRuntime(memory, false)`): its picture is the 3DS's 5:3, and
+    the widened page (made for player 1's 16:9) filled it edge to edge, its item column at the
+    picture's right edge. Item I/II work for player 2 outdoors (Kokiri Forest:
+    ZR takes out a bomb, ZL the bottle): in Link's house the game greys out every item button
+    (scene restriction), which is why X, R and L did nothing there. Its free camera turns around
+    it outdoors on the right stick (indoors the house's camera stays put and the stick only turns
+    Link's head). Instance 2's slow refreshes are RomFS reads and its own loads' CPU work, plus
+    45-60 ms waits on core 1 while player 1 loads (~16 ms of its CPU time): below the plan worker
+    (0x2F) it waited there. At 0x2D (now the role's priority) those waits are gone and player
+    1's fps, hitches and GPU time are unchanged; `core=any` only shortened them (45 and 34 ms).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

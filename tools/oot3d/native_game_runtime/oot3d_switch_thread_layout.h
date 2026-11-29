@@ -60,10 +60,13 @@ inline constexpr int kSwitchPicaPlanPriority = 0x2E;
 // time-sliced service threads.
 inline constexpr int kSwitchGuestCore1Priority = 0x2D;
 // A second game instance (config/splitscreen_probe): pinned to core 1 under
-// the plan worker and the audio threads, which preempt it there, so the
-// render thread keeps core 2 to itself and the game core 0; above the
-// time-sliced service threads, which then run on core 2.
-inline constexpr int kSwitchGuestInstancePriority = 0x2F;
+// the audio threads, which preempt it there, and above the plan worker, so
+// the render thread keeps core 2 to itself and the game core 0. Below the
+// plan worker (0x2F, split.9 session) it waited out player 1's loads there:
+// 45-60 ms refreshes with ~16 ms of its own CPU time; at 0x2D none, player
+// 1's fps, hitches and GPU unchanged (the plan worker's misses fall to the
+// render thread). Above the time-sliced service threads.
+inline constexpr int kSwitchGuestInstancePriority = 0x2D;
 inline constexpr int kSwitchAudioPriority = 0x2B;
 // The only priority with time-slicing; below all the others.
 inline constexpr int kSwitchServicePriority = 0x3B;
