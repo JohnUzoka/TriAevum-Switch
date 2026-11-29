@@ -40,6 +40,28 @@ double MillisecondsBetween(Clock::time_point begin, Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - begin).count();
 }
 
+// A refresh this long gets its own line with its phases.
+constexpr double kSlowRefreshMs = 30.0;
+
+// The calling thread's CPU time in system ticks (Switch; 0 elsewhere).
+uint64_t ThreadCpuTicks() {
+#if defined(__SWITCH__)
+    uint64_t ticks = 0U;
+    if (R_SUCCEEDED(svcGetInfo(&ticks, InfoType_ThreadTickCount, threadGetCurHandle(), UINT64_MAX)))
+        return ticks;
+#endif
+    return 0U;
+}
+
+double TicksToMs(uint64_t ticks) {
+#if defined(__SWITCH__)
+    return static_cast<double>(armTicksToNs(ticks)) / 1.0e6;
+#else
+    static_cast<void>(ticks);
+    return 0.0;
+#endif
+}
+
 // The heap's arena (lock-free) and, when `walk`, its bytes in use (the
 // bounded bin walk, which takes the malloc lock): -1 where unknown.
 struct HeapSample {
@@ -159,9 +181,12 @@ void SplitScreenProbeRunner::Run() {
     bool failed = false;
     // Refreshes run on each host core in the current window.
     std::array<uint64_t, 3> cores{};
+    // RomFS reads of the instance up to the last window line.
+    NativeA32CtrRuntimeProfile romFsSeen = instance->HostProfile();
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
         const auto begin = Clock::now();
+        const uint64_t cpuBefore = ThreadCpuTicks();
         const bool late = begin - scheduled > kRefreshPeriod;
         const NativeA32HidState input = SplitScreenProbeInput(mOptions.Script, instance->Refreshes());
         if (!instance->RunRefresh(input, &error)) {
@@ -174,6 +199,21 @@ void SplitScreenProbeRunner::Run() {
         totalMs += ms;
         maximumMs = std::max(maximumMs, ms);
         lateTotal += late ? 1U : 0U;
+        if (ms >= kSlowRefreshMs) {
+            // Where a slow refresh went: its phases, the RomFS reads inside
+            // them, and how much of the wall time this thread ran (the rest:
+            // preempted or blocked).
+            const auto& phases = instance->LastPhases();
+            char text[320];
+            std::snprintf(text, sizeof(text),
+                          "splitscreen_probe: t=%.1f slow refresh=%llu ms=%.1f cpu_ms=%.1f clock=%.1f "
+                          "hid=%.1f dsp=%.1f(mix %.1f, %u frames) vblank=%.1f romfs=%.1f",
+                          seconds(), static_cast<unsigned long long>(instance->Refreshes()), ms,
+                          TicksToMs(ThreadCpuTicks() - cpuBefore), phases.ClockMs, phases.HidMs,
+                          phases.DspMs, phases.DspMixMs, phases.DspFrames, phases.VBlankMs,
+                          phases.RomFsMs);
+            write(text);
+        }
 #if defined(__SWITCH__)
         // perf.txt's guest_instance_cpu=…@c0:c1:c2 and this file's cores=.
         NoteSwitchThreadCore();
@@ -194,17 +234,22 @@ void SplitScreenProbeRunner::Run() {
         if (finished - windowStart >= std::chrono::seconds(mOptions.LogSeconds)) {
             const HeapSample heap = SampleHeap(false);
             const auto& pica = instance->Pica().Stats();
-            char text[320];
+            const NativeA32CtrRuntimeProfile romFs = instance->HostProfile();
+            char text[384];
             std::snprintf(text, sizeof(text),
-                          " cores=%llu:%llu:%llu dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu "
-                          "heap_arena_mb=%.1f ",
+                          " cores=%llu:%llu:%llu romfs_reads=%llu romfs_kb=%llu romfs_ms=%.1f "
+                          "dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu heap_arena_mb=%.1f ",
                           static_cast<unsigned long long>(cores[0]),
                           static_cast<unsigned long long>(cores[1]),
                           static_cast<unsigned long long>(cores[2]),
+                          static_cast<unsigned long long>(romFs.RomFsReadCalls - romFsSeen.RomFsReadCalls),
+                          static_cast<unsigned long long>((romFs.RomFsReadBytes - romFsSeen.RomFsReadBytes) / 1024U),
+                          static_cast<double>(romFs.RomFsReadNanoseconds - romFsSeen.RomFsReadNanoseconds) / 1.0e6,
                           static_cast<unsigned long long>(instance->DspFrames()),
                           static_cast<unsigned long long>(pica.CommandLists),
                           static_cast<unsigned long long>(pica.P3dInterrupts),
                           static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb);
+            romFsSeen = romFs;
             cores = {};
             char head[48];
             std::snprintf(head, sizeof(head), "splitscreen_probe: t=%.1f ", seconds());

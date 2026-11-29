@@ -92,6 +92,17 @@ struct NativeHeadlessGuestView {
     bool Valid = false;            // every read succeeded
 };
 
+// Where one RunRefresh spent its host time (milliseconds).
+struct NativeHeadlessRefreshPhases {
+    double ClockMs = 0.0;   // guest clock to the vblank, sleeping threads woken on the way
+    double HidMs = 0.0;     // HID sample and the guest work it signals
+    double DspMs = 0.0;     // DSP frames: mix plus the guest runs they signal
+    double DspMixMs = 0.0;  // of which the HLE mix
+    double VBlankMs = 0.0;  // VBlank and the guest work it starts
+    double RomFsMs = 0.0;   // RomFS reads inside all of the above
+    uint32_t DspFrames = 0U;
+};
+
 class NativeHeadlessInstance {
   public:
     explicit NativeHeadlessInstance(NativeHeadlessInstanceConfig config);
@@ -109,6 +120,10 @@ class NativeHeadlessInstance {
     [[nodiscard]] uint64_t Refreshes() const noexcept { return mRefreshes; }
     [[nodiscard]] uint64_t DspFrames() const noexcept { return mDspFrames; }
     [[nodiscard]] const HeadlessPicaBridge& Pica() const noexcept { return mPica; }
+    [[nodiscard]] const NativeHeadlessRefreshPhases& LastPhases() const noexcept { return mLastPhases; }
+    [[nodiscard]] NativeA32CtrRuntimeProfile HostProfile() const noexcept {
+        return mHostServices.RuntimeProfile();
+    }
     [[nodiscard]] NativeA32Process& Process() noexcept { return mProcess; }
 
   private:
@@ -127,6 +142,7 @@ class NativeHeadlessInstance {
     uint64_t mRefreshTickRemainder = 0U;
     uint64_t mRefreshes = 0U;
     uint64_t mDspFrames = 0U;
+    NativeHeadlessRefreshPhases mLastPhases;
     bool mStopped = true;
 };
 

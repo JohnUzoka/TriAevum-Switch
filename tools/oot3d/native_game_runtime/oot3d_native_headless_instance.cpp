@@ -6,6 +6,7 @@
 #include "oot3d_native_area.h"
 #include "oot3d_native_pica_frontend.h"
 
+#include <chrono>
 #include <utility>
 
 namespace Oot3dNativeGame {
@@ -152,6 +153,8 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     host.SaveDataDirectory = config.SaveDataDirectory;
     host.SystemLanguage = config.SystemLanguage;
     host.FastSvc = config.FastSvc;
+    // RomFS read calls, bytes and time (the probe logs them per window).
+    host.ProfileRuntime = true;
     return host;
 }
 
@@ -216,10 +219,17 @@ bool NativeHeadlessInstance::RunRefresh(const NativeA32HidState& input, std::str
         SetError(error, "the instance is stopped");
         return false;
     }
+    using Clock = std::chrono::steady_clock;
+    const auto toMs = [](Clock::duration d) {
+        return std::chrono::duration<double, std::milli>(d).count();
+    };
+    const uint64_t romFsBefore = mHostServices.RuntimeProfile().RomFsReadNanoseconds;
+    const auto start = Clock::now();
     mRefreshTickRemainder += kArm11TicksPerSecond;
     mNextVblankTick += mRefreshTickRemainder / kDisplayRefreshRate;
     mRefreshTickRemainder %= kDisplayRefreshRate;
     if (!AdvanceClockTo(mNextVblankTick, error)) return false;
+    const auto clocked = Clock::now();
     const auto hid = mHostServices.AdvanceHidToCurrentTick(mProcess.Memory(), input);
     if (hid.Status == NativeA32CtrHidUpdateStatus::Failed) {
         SetError(error, "HID sample could not be written");
@@ -227,25 +237,36 @@ bool NativeHeadlessInstance::RunRefresh(const NativeA32HidState& input, std::str
         return false;
     }
     if (hid.EventsSignaled && !RunUntilWait(error)) return false;
+    const auto sampled = Clock::now();
     // DSP frames: mixed (the guest's sound thread waits for their buffers'
     // status) and dropped; one guest run per frame, as the session.
     const uint32_t dspFrames = mHostServices.TakePendingDspAudioFrames();
+    double dspMixMs = 0.0;
     for (uint32_t frame = 0U; frame < dspFrames; ++frame) {
         mDspSamples.clear();
+        const auto mixStart = Clock::now();
         if (!mDsp.ProcessFrame(mProcess.Memory(), mDspSamples, error)) {
             mStopped = true;
             return false;
         }
+        dspMixMs += toMs(Clock::now() - mixStart);
         ++mDspFrames;
         if (!mHostServices.SignalDspAudioFrame()) break;
         if (!RunUntilWait(error)) return false;
     }
+    const auto mixed = Clock::now();
     if (!mHostServices.SignalVBlank(mProcess.Memory())) {
         SetError(error, "VBlank could not enter the GSP relay queue");
         mStopped = true;
         return false;
     }
     if (!RunUntilWait(error)) return false;
+    const auto done = Clock::now();
+    mLastPhases = {toMs(clocked - start), toMs(sampled - clocked), toMs(mixed - sampled), dspMixMs,
+                   toMs(done - mixed),
+                   static_cast<double>(mHostServices.RuntimeProfile().RomFsReadNanoseconds -
+                                       romFsBefore) / 1.0e6,
+                   dspFrames};
     ++mRefreshes;
     return true;
 }
