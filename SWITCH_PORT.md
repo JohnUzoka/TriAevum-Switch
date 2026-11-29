@@ -7757,6 +7757,29 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   Player 1 unchanged: 13 hitches in the session against 11 without the probe (1458 before), guest
   6.46 ms against 6.50, game on core 0, render on core 2. Heap arena +143 MB. Open: one 73-84 ms
   refresh of instance 2 about every 5 s, and one 2.36 s stall while player 1 loaded a file.
+- **Split screen, slice 1: `mode=view` (11/29).** Instance 2's picture in the right half of the
+  screen, player 1's in the left, both letterboxed in their 640x720 half (player 1's 16:9 image at
+  640x360, instance 2's 5:3 image at 640x384): an 8:9 crop would cut off the hearts, rupees and
+  buttons at the image's sides, so each keeps its whole frame. Player 1's HUD is laid out on the
+  left half's canvas.
+  - Instance 2 draws through `NativeGuestPicaView` (`oot3d_native_guest_pica_view.h`) instead of
+    `HeadlessPicaBridge`: its own PICA frontend and submission queue, plans built on its thread
+    (own shader-source cache) and one visual frame closed per new top-screen transfer, as player
+    1's `RunGuestRefresh`/`PresentVisualFrame`. Its completions are numbered from 2^40: the
+    renderer keys raw-copy versions by completion.
+  - No dependency flush: the render thread replays each closed frame as a `CurrentFrame` in its
+    own namespace (`kSplitViewRenderTargetNamespace` = 0x100: both games draw at the same PICA
+    addresses), or shows the last one again. A raw TextureCopy makes its GPU version for the view's
+    later draws but never writes the guest's memory, and its PPF goes out when it is drained, so
+    the per-view guest-memory hook (`SetPicaPhysicalMemoryAccess`) is not needed in this slice.
+    The view's copy versions are pinned together with player 1's.
+  - deko3d: `SetPicaScanoutRegion(namespace, region)` fits, centres and clears a scanout inside
+    its region (player 1's namespaces 2 and 3 left, 0x100 right), set at every frame begin.
+  - Renderer singletons stay player 1's (grass colliders, player shadow, texture-pack scene, scene
+    environment, emission follow set, DRS request, vsync clock): the view publishes none. The
+    view shares the widescreen factor and the DRS scale of player 1's 400x240 targets.
+  - perf.txt `split_view: frames= repeats= rt_ms= failures=`; the probe's window line adds
+    `view: frames= frame_hz= draws= plan_ms= copies= dropped= drains=`.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
