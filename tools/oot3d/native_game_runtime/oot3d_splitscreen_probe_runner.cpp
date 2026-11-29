@@ -3,6 +3,7 @@
 #include "oot3d_splitscreen_probe.h"
 
 #include "oot3d_game_log.h"
+#include "oot3d_native_offload.h"
 #include "oot3d_switch_guest_window.h"
 #include "oot3d_switch_threads.h"
 
@@ -147,13 +148,12 @@ void SplitScreenProbeRunner::Run() {
 #endif
     std::error_code ignored;
     std::filesystem::create_directories(mLogPath.parent_path(), ignored);
-    std::ofstream log(mLogPath, std::ios::trunc);
-    const auto write = [&](const std::string& line) {
-        if (log) {
-            log << line << '\n';
-            log.flush();
-        }
-    };
+    // Each line appended and the file closed again on a service thread
+    // (perf.txt's writer): a file the game keeps open reads as empty on the
+    // Switch while it runs, and session scripts wait for lines of this one.
+    std::ofstream(mLogPath, std::ios::trunc).close();
+    AsyncLineWriter log(mLogPath.string(), 256U);
+    const auto write = [&](const std::string& line) { log.Push(line + '\n'); };
     const auto sessionStart = Clock::now();
     const auto seconds = [&] {
         return std::chrono::duration<double>(Clock::now() - sessionStart).count();

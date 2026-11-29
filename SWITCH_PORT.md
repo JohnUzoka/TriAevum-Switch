@@ -7836,17 +7836,31 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     physical memory, the same texture pack/HD art source, own N64 UI renderer); the render
     thread stages every prepared texture and draws the newest HUD over its half after its
     scanout, placed as player 1's (`PlaceTopScreenHud`: SariaUI's on the 16:9 canvas, with
-    tall/zoom over the whole half). perf.txt `split_view:` adds `hud_failures=`. Instance 2's
-    other TopScreen hooks (lower-screen pages on the upper screen, item I/II and D-pad items,
-    the free camera) stay player 1's.
+    tall/zoom over the whole half). perf.txt `split_view:` adds `hud_failures=`.
+  - *The rest of TopScreen (split.8):* instance 2 now runs player 1's whole TopScreen profile
+    with its own state (`SplitScreenPlayerTwo::Install`): the block-entry policy at player 1's
+    `ui_lifecycle`, `top_screen*`, item dispatch, input boundary and SariaUI HUD hook groups
+    (taken from `Oot3dNativeBlockEntryHookSources`, so always a subset of the hook gates; no new
+    observed sites), the product hook (`ExecuteProductTopScreenHook`) with its own dispatcher
+    and pause transaction, System page, item description, wide Items and song text runtimes over
+    the same block lists (`BuildTopScreenHookBlocks`), the layout patch after its image is mounted
+    (`NativeHeadlessInstanceConfig::Mounted`), its own TopScreen texture pack transform on its
+    view, and player 1's step before each refresh (`UpdateTopScreenGuestInput`, START's latch and
+    routing first): its pause pages are drawn by its own game into its picture, item I/II and
+    D-pad items, the View/Ocarina D-pad actions, the free camera on its right stick (player 1's
+    aim settings) and the ocarina lane with its song text. It keeps a copy of player 1's
+    TopScreen settings from the start; its Items page picker and minimap toggle change only its
+    copy. The probe client's `Input(instance, scripted)` runs before every refresh (guest calls
+    allowed).
   - *Its pad (`input=pad pad=N`):* player 2 is controller N (default 2) read straight from its
     npad through libnx (SDL's pad 0 is controller 1 and the handheld together), mapped as
     devkitPro's SDL with button labels reports it (`MapNativeSwitchPadHostInput`), with player 1's
-    bindings; the left stick is the circle pad (the right stick only drives the TopScreen free
-    camera, which instance 2 lacks). `pad=1` is the sys-autopilot test mode (its virtual Pro
-    Controller is controller 1): controller 1 plays player 1 until player 1 is in gameplay, then
-    player 2 only, and player 1 reads the handheld controls (`NativeControlPollingState::PadOverride`);
-    the game log says `pad=1: player 1 is in gameplay`.
+    bindings; the left stick is the circle pad, the right stick its free camera. `pad=1` is the
+    sys-autopilot test mode (its virtual Pro Controller is controller 1): controller 1 plays
+    player 1 until player 1 is in gameplay, then player 2 only, and player 1 reads the handheld
+    controls (`NativeControlPollingState::PadOverride`); the game log says
+    `pad=1: player 1 is in gameplay`, and `logs/splitscreen_probe.txt` gets
+    `pad live: player 2's controller` (readable while the game runs: session scripts wait for it).
   - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
     any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
     view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is
