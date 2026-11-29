@@ -686,12 +686,36 @@ void ApplyNativeWidescreenProjectionPolicy(
   // screen; register and memory edits only, the block then runs natively.
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
+  // Its Game Over menu (oot3d_saria_death.h): while its route draws (from
+  // 0x00427A3C, candidate dispatch) its parts' poses at the model draw's
+  // view (then no other) and their opacity for the material upload; the
+  // menu's own hooks at their blocks.
+  bool sariaDeathView = false;
+  if (runtime.SariaDeath != nullptr) {
+    if (pc == Oot3dNativeGame::kSariaHudModelViewPc) {
+      uint32_t model = 0U;
+      sariaDeathView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                       runtime.SariaDeath->TransformModelView(memory, state.r[13] + 0x20U, model);
+    } else if (pc == Oot3dNativeGame::kSariaHudMaterialPc) {
+      runtime.SariaDeath->MaterialEntry(memory, state.r[0]);
+    } else if (pc == Oot3dNativeGame::kSariaHudMaterialEndPc) {
+      runtime.SariaDeath->MaterialEnd(memory, state.r[4]);
+    } else if (Oot3dNativeGame::SariaDeath::IsHookPc(pc)) {
+      if (const auto exitPc = runtime.SariaDeath->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+        Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+        Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+      }
+    }
+  }
   // Its file select and name entry (oot3d_saria_file_select.h): the text and
   // cursor models' poses at the model draw's view (then neither the pause
   // pages' nor the HUD's), the board's and name atlases' uploads (before the
   // pause pages see them) and the title scene's logo and caption skipped.
-  bool sariaFilesView = false;
-  if (runtime.SariaFiles != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc) {
+  bool sariaFilesView = sariaDeathView;
+  if (runtime.SariaFiles != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaDeathView) {
     uint32_t model = 0U;
     sariaFilesView = memory.Read32(state.r[4] + 0x354U, &model) &&
                      runtime.SariaFiles->TransformModelView(memory, state.r[13] + 0x20U, model);

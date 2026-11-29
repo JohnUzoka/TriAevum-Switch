@@ -454,15 +454,18 @@ struct GlWidescreenPresentedAxis {
 // (kGlWideHudViewSourcePc, its composition source pc), and its pause pages,
 // which it draws with PauseUi_Draw in the upper pass returning to
 // kGlWidePauseViewReturnPc (the span's native value; Single Screen's page
-// draws return elsewhere and keep their placed canvas): they are stretched
+// draws return elsewhere and keep their placed canvas), and its Game Over
+// menu, drawn from the native upper draw kGlWideDeathViewSourcePc (Single
+// Screen does not draw there under SariaUI): they are stretched
 // over the target like the scene (no Canvas) and their projection's row 1
 // (clip y) is divided by the widescreen factor, so they keep their native
 // proportions and centre while what lies past the 400 units shows at the sides.
 inline constexpr std::uint32_t kGlWideHudViewSourcePc = 0x0042B9F4U;
 inline constexpr std::uint32_t kGlWidePauseViewSourcePc = 0x0041EC50U;
 inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
+inline constexpr std::uint32_t kGlWideDeathViewSourcePc = 0x00427A3CU;
 [[nodiscard]] constexpr bool IsGlWideHudView(std::uint32_t sourcePc, std::uint32_t nativeValue) noexcept {
-    return sourcePc == kGlWideHudViewSourcePc ||
+    return sourcePc == kGlWideHudViewSourcePc || sourcePc == kGlWideDeathViewSourcePc ||
            (sourcePc == kGlWidePauseViewSourcePc && nativeValue == kGlWidePauseViewReturnPc);
 }
 

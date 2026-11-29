@@ -1523,6 +1523,7 @@ bool NativeA32WindowSession::RunFrame() {
     DrawLanOverlay();
     DrawSariaPausePrompts();
     DrawSariaFilesPrompts();
+    DrawSariaDeathPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -5600,6 +5601,13 @@ void NativeA32WindowSession::DrawSariaFilesPrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
   DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F);
+}
+
+// SariaUI's Game Over prompt (oot3d_saria_death.h): "A Select" with the
+// stones' fade, while its route draws the menu.
+void NativeA32WindowSession::DrawSariaDeathPrompts() {
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity());
 }
 
 void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout,
