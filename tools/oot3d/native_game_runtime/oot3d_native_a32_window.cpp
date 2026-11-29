@@ -223,7 +223,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           : std::string()) +
                      (options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons
                           ? " controllers=joycons"
-                          : " controllers=separate");
+                          : " controllers=separate") +
+                     (options.Link ? " link=on" : " link=off");
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
   Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
@@ -256,7 +257,25 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   playerTwo.PadNumber = options.Pad;
   playerTwo.JoyCons = options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons;
   playerTwo.Controls = controlConfigRuntime;
-  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.JoyCons || playerTwo.TallPresentation.has_value()) {
+  // The in-process LAN link (link=on): player 1's session hosts it, player
+  // 2's joins.
+  if (view && options.Link && lanMultiplayer) {
+    auto link = Oot3dNativeGame::Lan::CreateInProcessLink();
+    lanMultiplayer->Link(std::move(link[0]), std::nullopt, "P1");
+#if defined(__SWITCH__)
+    const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
+#else
+    const std::filesystem::path gameConfig =
+        std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
+#endif
+    playerTwo.Lan = std::make_unique<Oot3dNativeGame::LanMultiplayer>(gameConfig);
+    playerTwo.Lan->Link(std::move(link[1]),
+                        Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0),
+                                                      Oot3dNativeGame::Lan::kDefaultGamePort},
+                        "P2");
+  }
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.JoyCons || playerTwo.TallPresentation.has_value() ||
+      playerTwo.Lan != nullptr) {
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
     splitPlayerTwo->Install(instance);
   }

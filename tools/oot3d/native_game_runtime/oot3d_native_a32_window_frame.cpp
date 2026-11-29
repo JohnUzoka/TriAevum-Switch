@@ -5166,38 +5166,82 @@ void NativeA32WindowSession::ExecuteVisualSample(const Oot3dNativeGame::Oot3dPic
 void NativeA32WindowSession::DrawLanOverlay() {
   // Not over the settings menu (L3+R3 / F1) or its dialogs: ImGui's
   // foreground list would draw on top of them.
-  if (!lanMultiplayer || Fast::Oot3d::DebugMenuOpen()) return;
-  const auto overlay = lanMultiplayer->OverlaySnapshot();
+  if (Fast::Oot3d::DebugMenuOpen()) return;
+  namespace Overlay = Oot3dNativeGame::LanOverlay;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  const auto &visibility = widescreenProjection.ActorVisibility;
+  auto *playerTwoLan = splitPlayerTwo != nullptr ? splitPlayerTwo->Lan() : nullptr;
+  if (playerTwoLan == nullptr || !splitRegionsPlaced.load(std::memory_order_relaxed)) {
+    if (!lanMultiplayer) return;
+    // The game image: centred, as wide as sceneAspect allows.
+    const float sceneWidth = std::min(size.x, size.y * sceneAspect);
+    DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), {origin.x, origin.y, size.x, size.y},
+                     {origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth, size.y},
+                     &visibility.Presentation, visibility.FovMultiplier);
+    return;
+  }
+  // Split screen: each player's names and feed in their half, over their
+  // picture as the half shows it (fill=: letterbox and tall fitted, zoom
+  // cropped at the sides). Player 1's picture: the window's 16:9 with
+  // letterbox, the 3DS's 5:3 with zoom, the half's shape with tall; player
+  // 2's the 3DS's 5:3 drawn by its game's own frustum, or the half's shape
+  // with tall (its frustum hook).
+  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+  const float left = std::floor(size.x * 0.5F);
+  const Overlay::Rect halves[2] = {{origin.x, origin.y, left, size.y},
+                                   {origin.x + left, origin.y, size.x - left, size.y}};
+  const bool cover = splitFill == SplitFill::Zoom;
+  const auto aspect = [&](const Overlay::Rect &half, float picture) {
+    return splitFill == SplitFill::Tall ? half.Width / half.Height : picture;
+  };
+  const float playerOneAspect =
+      aspect(halves[0], splitFill == SplitFill::Zoom ? Fast::Oot3d::kNativeTopScreenAspect : sceneAspect);
+  DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), halves[0],
+                   Overlay::PlacePicture(halves[0], playerOneAspect, cover), &visibility.Presentation,
+                   visibility.FovMultiplier);
+  const auto &playerTwoTall = splitPlayerTwo->TallPresentation();
+  DrawLanOverlayIn(playerTwoLan->OverlaySnapshot(), halves[1],
+                   Overlay::PlacePicture(halves[1], aspect(halves[1], Fast::Oot3d::kNativeTopScreenAspect), cover),
+                   playerTwoTall.has_value() ? &*playerTwoTall : nullptr, splitPlayerTwo->FovMultiplier());
+}
+
+void NativeA32WindowSession::DrawLanOverlayIn(const Oot3dNativeGame::LanMultiplayer::Overlay &overlay,
+                                              const Oot3dNativeGame::LanOverlay::Rect &area,
+                                              const Oot3dNativeGame::LanOverlay::Rect &picture,
+                                              const Fast::Oot3d::ScenePresentationPolicy *presentation,
+                                              float fovMultiplier) {
   if (overlay.Tags.empty() && overlay.Feed.empty()) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  draw->PushClipRect(ImVec2(area.X, area.Y), ImVec2(area.X + area.Width, area.Y + area.Height), true);
   const auto text = [&](float fontSize, ImVec2 at, float alpha, const std::string &line) {
     const auto a = static_cast<int>(std::clamp(alpha, 0.0F, 1.0F) * 255.0F);
     draw->AddText(font, fontSize, ImVec2(at.x + 2.0F, at.y + 2.0F), IM_COL32(0, 0, 0, a * 200 / 255), line.c_str());
     draw->AddText(font, fontSize, at, IM_COL32(255, 255, 255, a), line.c_str());
   };
   // Names: the ghost's head projected with the game's camera, through the
-  // FOV and widescreen scales the rendered frustum got, onto the game image
-  // (centred, as wide as sceneAspect allows).
+  // FOV and widescreen scales the rendered frustum got (none: the game's own
+  // frustum), onto the picture.
   if (overlay.Camera && !overlay.Tags.empty()) {
     const auto [scaleX, scaleY] = Oot3dNativeGame::LanOverlay::FrustumScales(overlay.ViewProjection);
-    const auto &visibility = widescreenProjection.ActorVisibility;
     if (std::isfinite(scaleX) && std::isfinite(scaleY) && scaleX > 1.0e-6F && scaleY > 1.0e-6F) {
-      const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
-          {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
-          visibility.FovMultiplier,
-          visibility.Presentation,
-          true,
-      });
-      const float sceneWidth = std::min(size.x, size.y * sceneAspect);
-      const Oot3dNativeGame::LanOverlay::Rect scene{origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth,
-                                                    size.y};
-      const float fontSize = std::max(16.0F, size.y / 28.0F);
+      float horizontal = 1.0F, vertical = 1.0F;
+      if (presentation != nullptr) {
+        const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
+            {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
+            fovMultiplier,
+            *presentation,
+            true,
+        });
+        horizontal = resolved.HorizontalScale;
+        vertical = resolved.VerticalScale;
+      }
+      const float fontSize = std::max(16.0F, area.Height / 28.0F);
       for (const auto &tag : overlay.Tags) {
-        const auto at = Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position,
-                                                             resolved.HorizontalScale, resolved.VerticalScale, scene);
+        const auto at =
+            Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position, horizontal, vertical, picture);
         if (!at) continue;
         const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, tag.Name.c_str());
         text(fontSize, ImVec2(at->X - extent.x * 0.5F, at->Y - extent.y), 1.0F, tag.Name);
@@ -5205,18 +5249,19 @@ void NativeA32WindowSession::DrawLanOverlay() {
     }
   }
   // Feed: at the left, from a little above the middle down, oldest first.
-  const float fontSize = std::max(16.0F, size.y / 32.0F);
+  const float fontSize = std::max(16.0F, area.Height / 32.0F);
   const float margin = fontSize * 0.6F;
-  float y = origin.y + size.y * 0.42F;
+  float y = area.Y + area.Height * 0.42F;
   for (const auto &line : overlay.Feed) {
     const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, line.Text.c_str());
     const auto a = static_cast<int>(std::clamp(line.Alpha, 0.0F, 1.0F) * 110.0F);
-    draw->AddRectFilled(ImVec2(origin.x + margin * 0.5F, y - fontSize * 0.15F),
-                        ImVec2(origin.x + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
+    draw->AddRectFilled(ImVec2(area.X + margin * 0.5F, y - fontSize * 0.15F),
+                        ImVec2(area.X + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
                         IM_COL32(0, 0, 0, a), fontSize * 0.3F);
-    text(fontSize, ImVec2(origin.x + margin, y), line.Alpha, line.Text);
+    text(fontSize, ImVec2(area.X + margin, y), line.Alpha, line.Text);
     y += extent.y + fontSize * 0.45F;
   }
+  draw->PopClipRect();
 }
 
 // SariaUI's pause prompts (oot3d_saria_pause_prompts.h): host UI over the

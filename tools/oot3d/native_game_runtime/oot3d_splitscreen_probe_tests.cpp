@@ -110,7 +110,8 @@ void TestOptions() {
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U &&
-                defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate,
+                defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate &&
+                defaults.Link,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
@@ -147,13 +148,17 @@ void TestOptions() {
     Require(clash.Pad == 2U && rejected.size() == 1U && rejected[0] == "pad=1",
             "pad=1 with controllers=joycons is refused");
     rejected.clear();
+    Require(!ParseSplitScreenProbeOptions("link=off", &rejected).Link &&
+                ParseSplitScreenProbeOptions("link=off link=on", &rejected).Link && rejected.empty(),
+            "link=on|off");
+    rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
         "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9 "
-        "priority=0x2B priority=60 priority=0x priority= controllers=sideways",
+        "priority=0x2B priority=60 priority=0x priority= controllers=sideways link=yes",
         &rejected);
-    Require(rejected.size() == 16U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+    Require(rejected.size() == 17U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
                 bad.Pad == 2U && bad.Priority == 0U &&
-                bad.Holding == SplitScreenProbeOptions::Controllers::Separate &&
+                bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link &&
                 bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "malformed words keep the defaults and are named");

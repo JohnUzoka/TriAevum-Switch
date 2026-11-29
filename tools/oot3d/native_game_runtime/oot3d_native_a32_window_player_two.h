@@ -41,7 +41,16 @@
 // assignment, hold type horizontal) and joined again when this object goes;
 // player 1 reads controller 1 from its npad as well (PlayerOnePad), sideways
 // when it is a lone Joy-Con, instead of SDL's pad 0.
+//
+// The in-process LAN link (link=on, the default with mode=view): player 2's
+// LAN session (oot3d_lan_multiplayer.h) joins player 1's over
+// Lan::CreateInProcessLink, run before each refresh as player 1's runs in its
+// frame loop, with its own Link ghosts (oot3d_link_ghost.h: their hook PCs on
+// its block-entry policy): progress, item gives and poses flow as between two
+// consoles, and each player sees the other's Link, named, in their half.
 
+#include "oot3d_lan_multiplayer.h"
+#include "oot3d_link_ghost.h"
 #include "oot3d_n64_ui_renderer.h"
 #include "oot3d_native_a32_input.h"
 #include "oot3d_native_a32_window_shared.h"
@@ -82,6 +91,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // controllers=joycons.
         bool JoyCons = false;
         std::shared_ptr<Oot3dNativeGame::NativeControlConfigRuntime> Controls;
+        // The in-process LAN link: player 2's session, its link set up
+        // (LanMultiplayer::Link); null without the link.
+        std::unique_ptr<Oot3dNativeGame::LanMultiplayer> Lan;
     };
 
     explicit SplitScreenPlayerTwo(Config config);
@@ -130,6 +142,14 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // with Joy-Cons (sideways when a lone Joy-Con), the handheld with pad=1.
     [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad();
 
+    // Player 2's LAN session (its overlay is read from any thread), or null.
+    [[nodiscard]] Oot3dNativeGame::LanMultiplayer* Lan() const noexcept { return mConfig.Lan.get(); }
+    // Its frustum as drawn: fill=tall's shape and FOV, else its game's own.
+    [[nodiscard]] const std::optional<Fast::Oot3d::ScenePresentationPolicy>& TallPresentation() const noexcept {
+        return mConfig.TallPresentation;
+    }
+    [[nodiscard]] float FovMultiplier() const noexcept { return mConfig.FovMultiplier; }
+
   private:
     struct Npad;
 
@@ -159,6 +179,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> mOcarinaText;
     std::optional<Oot3dNativeGame::TopScreenTextureOverrideRuntime> mTextureOverrides;
     std::optional<oot3d::ui::N64UiFast3dRenderer> mRenderer;
+    // Its Link ghosts (with the LAN link).
+    std::optional<Oot3dNativeGame::LinkGhostRuntime> mGhosts;
     uint32_t mHudFrames = 0U;
     // Probe thread: its pad, the stick filters of its mapping and the
     // TopScreen aim (right stick) of player 1's settings.

@@ -48,6 +48,13 @@
 //                 controller as it is, so a Pro Controller per player works
 //                 too. With either setting a lone Joy-Con as player 2's
 //                 controller is read sideways.
+//   link=on|off   mode=view: the in-process LAN link (default on): player
+//                 1's LAN session hosts as "P1" and player 2's joins it as
+//                 "P2" over Lan::CreateInProcessLink, so progress, item
+//                 gives and Link ghosts flow between the two games as
+//                 between two consoles, each player seeing the other's Link
+//                 with its name in their half. Player 1's Multiplayer panel
+//                 shows that session and takes no commands meanwhile.
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
 //   save=NAME     its save folder beside savedata (default savedata-p2)
 //   mode=headless|view  no picture (default), or its GPU work through its
@@ -99,6 +106,8 @@ struct SplitScreenProbeOptions {
     // controllers=: one controller each, or one Joy-Con each held sideways.
     enum class Controllers : uint8_t { Separate, JoyCons };
     Controllers Holding = Controllers::Separate;
+    // mode=view: the in-process LAN link between the two games.
+    bool Link = true;
 };
 
 // Unknown or malformed words are left at their default and named in

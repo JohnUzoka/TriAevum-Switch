@@ -7,6 +7,7 @@
 // polled; nothing here starts a thread.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -68,6 +69,17 @@ public:
 // The platform's UDP stack. The socket driver is held only while a socket of
 // it is open (see AcquireSocketDriver).
 std::unique_ptr<Transport> CreateUdpTransport();
+
+// Split screen (both players' games in one process): two transports joined
+// by an in-process wire, each a machine of its own (InProcessLinkIp(0) and
+// (1)) with no subnets, so no beacons and no searches. A datagram goes into
+// the queue of the socket bound to its address, under the wire's mutex; with
+// no socket there, or kInProcessQueueLimit datagrams already waiting in its
+// queue (a full socket buffer), it is dropped. Either side may run on its own
+// thread; the wire lives until both transports and their sockets are gone.
+inline constexpr std::size_t kInProcessQueueLimit = 256U;
+constexpr std::uint32_t InProcessLinkIp(int side) noexcept { return 0x7F500001U + static_cast<std::uint32_t>(side); }
+std::array<std::unique_ptr<Transport>, 2> CreateInProcessLink();
 
 // This device's IPv4 networks, not loopback or link-local (169.254/16); empty
 // when offline. Switch: nifm's current address and mask (needs no socket

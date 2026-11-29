@@ -2,9 +2,12 @@
 // (oot3d_native_a32_window_player_two.h).
 #include "oot3d_native_a32_window_player_two.h"
 
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
+#include "oot3d_game_log.h"
 #include "oot3d_native_block_entry_hooks.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_mod_profile.h"
+#include "oot3d_tunic_colors.h"
 
 #include <algorithm>
 #include <iterator>
@@ -139,6 +142,12 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
                 mBlockEntryPcs.push_back(hook.Pc);
         }
     }
+    // The LAN link's ghosts: their hooks (player 1's base and
+    // pica_composition hooks, already in the list).
+    if (mConfig.Lan != nullptr) {
+        const auto ghostPcs = Oot3dNativeGame::LinkGhostRuntime::HookPcs();
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), ghostPcs.begin(), ghostPcs.end());
+    }
     std::sort(mBlockEntryPcs.begin(), mBlockEntryPcs.end());
     mBlockEntryPcs.erase(std::unique(mBlockEntryPcs.begin(), mBlockEntryPcs.end()), mBlockEntryPcs.end());
     if (mBlockEntryPcs.empty()) return;
@@ -163,6 +172,10 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
 void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                   Oot3dNativeGame::NativeGuestPicaView* view) {
     mView = view;
+    if (mConfig.Lan != nullptr) {
+        mProjection.LinkGhost = &mGhosts.emplace(instance.Process().Memory());
+        mConfig.Lan->AttachGhosts(&*mGhosts);
+    }
     if (!mConfig.TopScreen || view == nullptr) return;
     auto& memory = instance.Process().Memory();
     auto& bridge = mBridge.emplace(memory);
@@ -259,6 +272,13 @@ Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
 
 Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                                                const Oot3dNativeGame::NativeA32HidState& scripted) {
+    // Its LAN session's step (as player 1's, between refreshes): the link's
+    // traffic, shared progress and ghost poses; its ghosts' settings and log.
+    if (mConfig.Lan != nullptr) {
+        mGhosts->SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings());
+        if (auto line = mGhosts->TakeLogLine()) Oot3dNativeGame::WriteGameLog("player 2: " + *line);
+        mConfig.Lan->Tick(instance.Process());
+    }
     Oot3dNativeGame::NativeA32InputFrame frame;
     if (mPad != nullptr) {
         frame = ReadPad();
@@ -304,7 +324,8 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
     auto preparedOcarina = mRenderer->PrepareTextures(ocarina);
     prepared.insert(prepared.end(), std::make_move_iterator(preparedOcarina.begin()),
                     std::make_move_iterator(preparedOcarina.end()));
-    const bool saria = bridge.SariaHudActive();
+    // SariaUI's HUD on the wide canvas as player 1's (GlWideHudView).
+    const bool saria = bridge.SariaHudActive() && Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
     const std::scoped_lock lock(mHudMutex);
     mHud.Renderer = &*mRenderer;
     mHud.Gameplay = std::move(gameplay);

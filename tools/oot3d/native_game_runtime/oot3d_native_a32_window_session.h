@@ -364,8 +364,16 @@ private:
   void UpdateLinkGhost();
   // LAN multiplayer over the game image (oot3d_lan_overlay.h): the other
   // players' names over their ghosts and the activity feed; ImGui's
-  // foreground list, between StartDraw and EndDraw.
+  // foreground list, between StartDraw and EndDraw. Split screen with the
+  // in-process link: each player's in their half.
   void DrawLanOverlay();
+  // One player's names and feed, clipped to `area`: the names projected onto
+  // `picture` (the rectangle the game image fills) through the rendered
+  // frustum's `presentation` and FOV (null: the game's own frustum).
+  void DrawLanOverlayIn(const Oot3dNativeGame::LanMultiplayer::Overlay &overlay,
+                        const Oot3dNativeGame::LanOverlay::Rect &area,
+                        const Oot3dNativeGame::LanOverlay::Rect &picture,
+                        const Fast::Oot3d::ScenePresentationPolicy *presentation, float fovMultiplier);
   void DrawSariaPausePrompts();
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
