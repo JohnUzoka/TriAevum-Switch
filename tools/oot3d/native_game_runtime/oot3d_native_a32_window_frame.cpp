@@ -1360,6 +1360,14 @@ bool NativeA32WindowSession::RunFrame() {
                                     " amplitude " + std::to_string(last->Value.Amplitude) + " hold " +
                                     std::to_string(last->Value.Hold) + " decay " +
                                     std::to_string(last->Value.Decay) + (last->Override ? " (override)" : ""));
+    // Once a minute: whether its HUD runs and what it drew.
+    if (frameCount % 3600U == 600U)
+      Oot3dNativeGame::WriteGameLog(
+          std::string("saria hud: code ") + (sariaHud.CodeDiffers() ? "differs (Single Screen HUD)" : "matches") +
+          ", bubbles drawn " + std::to_string(sariaHud.Buttons().Frames()) + " frames, mesh failures " +
+          std::to_string(sariaHud.Buttons().Failures()) + ", hd numbers " +
+          std::to_string(sariaHud.HdNumberRevision()) + ", rumble requests " +
+          std::to_string(sariaRumble.Requests()) + (sariaRumble.CodeDiffers() ? " (rumble code differs)" : ""));
   }
 
   // config/second_core: the UI submission and the presentation hand-off
@@ -1428,15 +1436,12 @@ bool NativeA32WindowSession::RunFrame() {
     if (topScreenPresentation) {
       lastTopScreenPrimitivesBySubsystem[subsystemIndex] = primitives;
     }
-    // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas; the HUD touch
-    // targets above keep the 400-unit canvas they map from.
-    const bool sariaWideHud = topScreenPresentation &&
-                              subsystem == oot3d::ui::UiSubsystem::GameplayHud &&
-                              uiLifecycleBridge.SariaHudActive();
-    if (sariaWideHud) Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
     uiSplit(untimed.UiBuild);
+    // SariaUI's HUD (oot3d_saria_hud.h) shares this 400-unit canvas with the
+    // game's own top-screen UI (A, its bubbles, the minimap): one space for
+    // both.
     const auto canvasMode =
-        topScreenPresentation && !sariaWideHud
+        topScreenPresentation
             ? oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240
             : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
     // Texture payloads are read from guest memory here; the renderer

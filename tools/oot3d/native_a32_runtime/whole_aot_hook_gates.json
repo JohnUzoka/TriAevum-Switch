@@ -159,7 +159,6 @@
     "0x002FBC50",
     "0x002FC37C",
     "0x002FDE9C",
-    "0x002FEA30",
     "0x002FEA68",
     "0x002FEA74",
     "0x002FEABC",
@@ -890,9 +889,6 @@
     ],
     "0x002FDE9C": [
       "base"
-    ],
-    "0x002FEA30": [
-      "saria_hud"
     ],
     "0x002FEA68": [
       "pica_composition"

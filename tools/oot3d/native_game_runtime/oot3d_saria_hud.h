@@ -31,8 +31,8 @@
 // button bubbles and sword (oot3d_saria_hud_buttons.h, guest UI meshes),
 // hud_return.h (one return envelope after menus) and minimap_control.h's
 // instrument fade. Hooks, all existing block starts:
-//  - 0x002FEA30 the render queue's pass draw (its HUD site 4 at 0x002FEA38):
-//    the bubbles, drawn by native calls returning here;
+//  - 0x0042B9F4 the HUD draw's entry: its own bubbles (SariaUI draws them
+//    at its HUD site 4, the pass draw), by native calls returning here;
 //  - 0x003FB9AC / 0x003FBA10 a UI model draw's entry and the return of its
 //    material upload (its site 8 at 0x003FBA04 writes the fresh stack copy):
 //    the model's material alpha is set for the upload and put back after;
@@ -68,7 +68,6 @@ namespace Oot3dNativeGame {
 inline constexpr std::uint32_t kSariaHudModelViewPc = 0x003FB910U;   // ldr r0, [r4, #0x354]
 inline constexpr std::uint32_t kSariaHudLoadingIconPc = 0x0041F280U; // ldr r0, [r4, #0xc]
 inline constexpr std::uint32_t kSariaHudActionPc = 0x0042B884U;      // ldr r0, [r4, #0x18]
-inline constexpr std::uint32_t kSariaHudQueueDrawPc = SariaHudButtons::kQueueDrawPc; // push {r4-r8, lr}
 inline constexpr std::uint32_t kSariaHudMaterialPc = 0x003FB9ACU;    // push {r4-r9, lr}
 inline constexpr std::uint32_t kSariaHudMaterialEndPc = 0x003FBA10U; // mov r5, #0
 inline constexpr std::uint32_t kSariaHudEntryPc = 0x0042B9F4U;       // push {r4-r10, lr}
@@ -76,17 +75,13 @@ inline constexpr std::uint32_t kSariaHudMapGatePc = 0x0042BB28U;     // ldr r6, 
 inline constexpr std::uint32_t kSariaHudMapGateSkipPc = 0x0042BBB8U;
 inline constexpr std::uint32_t kSariaHudMapGateLiteral = 0x0042BF14U;
 inline constexpr std::uint32_t kSariaHudMapSubmitPc = 0x00441F28U;   // push {r4, lr}
-inline constexpr std::array<std::uint32_t, 8> kSariaHudHookPcs{
-    kSariaHudModelViewPc, kSariaHudLoadingIconPc, kSariaHudQueueDrawPc, kSariaHudMaterialPc,
+inline constexpr std::array<std::uint32_t, 7> kSariaHudHookPcs{
+    kSariaHudModelViewPc, kSariaHudLoadingIconPc, kSariaHudMaterialPc,
     kSariaHudMaterialEndPc, kSariaHudEntryPc, kSariaHudMapGatePc, kSariaHudMapSubmitPc};
 
 constexpr bool IsSariaHudHookPc(std::uint32_t pc) noexcept {
   return std::find(kSariaHudHookPcs.begin(), kSariaHudHookPcs.end(), pc) != kSariaHudHookPcs.end();
 }
-// The pass draw issues the bubbles' native calls before any other observer
-// sees its entry (each returns there); the HUD draw's entry issues the map's
-// after the composition tracker has opened its UI scope.
-constexpr bool IsSariaHudCallHookPc(std::uint32_t pc) noexcept { return pc == kSariaHudQueueDrawPc; }
 
 namespace SariaHudGuest {
 inline constexpr std::uint32_t kMain = 0x0050AF34U;   // PauseTouchButtons: the lower-screen HUD
@@ -110,7 +105,7 @@ struct SariaHudCodeWord {
 // The EUR words the HUD assumes (SariaUI's HUD, ScreenModels, HUDFade,
 // HeartPulse, HUDReturn, MinimapControl and CarrotAnimation CodeMatches,
 // translated with tools/oot3d/sariaui/usa_to_eur_map.py).
-inline constexpr std::array<SariaHudCodeWord, 62> kSariaHudCode{{
+inline constexpr std::array<SariaHudCodeWord, 60> kSariaHudCode{{
     {0x0042B884U, 0xE5940018U}, // A atlas: ldr r0, [r4, #0x18]
     {0x0042B888U, 0xE5900010U},
     {0x0041F280U, 0xE594000CU}, // loading icon: ldr r0, [r4, #0xc]
@@ -168,8 +163,6 @@ inline constexpr std::array<SariaHudCodeWord, 62> kSariaHudCode{{
     {0x003FB9BCU, 0xE28100F0U}, // its colour from model+0xF0,
     {0x003FBA0CU, 0xEBFC6392U}, // the upload and its return
     {0x003FBA10U, 0xE3A05000U},
-    {0x002FEA30U, 0xE92D41F0U}, // the render queue's pass draw
-    {0x002FEA34U, 0xE0806101U},
     {0x004C502CU, 0xE92D41F0U}, // CarrotAnimation: the dismount action
     {0x004C5114U, 0xE3C00502U},
     {0x0042BF14U, 0x005C1878U},
@@ -520,34 +513,6 @@ inline float SariaNaviOpacity(std::int64_t nowUs, float speed) {
   return 0.3F + 0.7F * static_cast<float>(0.5 + 0.5 * std::cos(phase * 6.283185307179586));
 }
 
-// SariaUI presents the upper screen at 16:9 with its 400-unit UI centred
-// (widescreen.h, on in its shipped settings), and its layout reaches 40/3
-// units past either side (the D-pad, the minimap corner). Its host HUD is
-// drawn on the 16:9 UI canvas (1280/3 x 240): moved right by that margin and
-// clipped to it.
-inline constexpr float kSariaHudWideCanvasWidth = 1280.0F / 3.0F;
-inline constexpr float kSariaHudWideMargin = (kSariaHudWideCanvasWidth - 400.0F) * 0.5F;
-
-inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
-  const auto clip = [](float low, float high, float &position, float &extent, float &uvPosition, float &uvExtent) {
-    if (!(extent > 0.0F)) return false;
-    const float start = std::max(position, low), end = std::min(position + extent, high);
-    if (end <= start) return false;
-    uvPosition += uvExtent * (start - position) / extent;
-    uvExtent *= (end - start) / extent;
-    position = start;
-    extent = end - start;
-    return true;
-  };
-  for (auto &p : primitives) {
-    auto &d = p.destination;
-    d.x += kSariaHudWideMargin;
-    if (p.visible && (!clip(0.0F, kSariaHudWideCanvasWidth, d.x, d.width, p.uv.x, p.uv.width) ||
-                      !clip(0.0F, 240.0F, d.y, d.height, p.uv.y, p.uv.height)))
-      p.visible = false;
-  }
-}
-
 // hud_fade.h: the HUD follows the A button's opacity at a fixed rate.
 struct SariaHudFade {
   float Progress = 0.0F, Opacity = 0.0F;
@@ -650,24 +615,20 @@ public:
   std::optional<std::uint32_t> Execute(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, M &m,
                                        bool compiled = false, std::int64_t nowUs = 0) {
     using namespace SariaHudDetail;
-    // A sequence of native calls in flight finishes whatever happens.
-    if (pc == kSariaHudQueueDrawPc && mButtons.Pending()) return QueueDraw(state, m, compiled);
+    // A sequence of native calls in flight finishes whatever happens: the
+    // outgoing map, then the bubbles, each returning to the HUD draw's entry.
     if (pc == kSariaHudEntryPc && mMapForcedPending) {
       mMapForcedPending = false;
       state.r = mMapSaved;
-      return std::nullopt;
+      return Bubbles(state, m, compiled);
     }
+    if (pc == kSariaHudEntryPc && mButtons.Pending()) return Bubbles(state, m, compiled);
     if (!CodeMatches(m)) return std::nullopt;
     if (pc == kSariaHudModelViewPc) {
       // The model is [r4+0x354]; the fresh view copy is sp+0x20.
       if (const auto model = Read(m, state.r[4] + 0x354U)) TransformModelView(m, state.r[13] + 0x20U, *model);
     } else if (pc == kSariaHudLoadingIconPc) {
       PlaceLoadingIcon(m, state.r[4], state.r[13] + 0x44U);
-    } else if (pc == kSariaHudQueueDrawPc) {
-      // 0x00300328 draws pass 3, A, pass 4, then pass 5: A's opacity is
-      // captured afresh for each frame.
-      if (state.r[0] == kQueue && state.r[1] == 3U) mActionCapture.reset();
-      return QueueDraw(state, m, compiled);
     } else if (pc == kSariaHudMaterialPc) {
       Material(state.r[0], m, nowUs);
     } else if (pc == kSariaHudMaterialEndPc) {
@@ -675,6 +636,8 @@ public:
       if (mMaterialSaved && Is(m, state.r[4] + 0x354U, mMaterialModel)) m.Write32(mMaterialModel + 0xFCU, mMaterialAlpha);
       mMaterialSaved = false;
     } else if (pc == kSariaHudEntryPc) {
+      // A's opacity is captured afresh for each frame's HUD.
+      mActionCapture.reset();
       if (MapEntry(state, m, nowUs)) {
         if (compiled) {
           // Enter the map submission with the HUD draw's own frame; its
@@ -686,6 +649,7 @@ public:
         }
         mMap.Forced = mMap.RetainedDraw = false;
       }
+      return Bubbles(state, m, compiled);
     } else if (pc == kSariaHudMapGatePc) {
       // The entry already submitted the outgoing map: not twice.
       if (mMap.RetainedDraw && compiled) {
@@ -1095,12 +1059,13 @@ private:
     return in;
   }
 
-  // The bubbles at the pass draw: pass 5, while the HUD is up.
+  // The bubbles from the HUD draw's entry, while the HUD is up.
   template <typename M>
-  std::optional<std::uint32_t> QueueDraw(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+  std::optional<std::uint32_t> Bubbles(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaHudDetail;
     const bool allowed = !mPaused && !mPagesOpen && !mReturn.Hidden && !MinigameActive(m);
-    return mButtons.Execute(m, state, mLayout.Buttons, mFade.Opacity, allowed, UsesBLayout(m), compiled);
+    return mButtons.Execute(m, state, kSariaHudEntryPc, mLayout.Buttons, mFade.Opacity, allowed, UsesBLayout(m),
+                            compiled);
   }
 
   // 0x0042C0C8 sets owner+0x50 to 1 for room/floor maps, 0 for field maps.

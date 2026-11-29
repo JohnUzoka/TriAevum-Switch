@@ -14,8 +14,12 @@
 // HUD's, moved onto them (RelocateSariaHudControls), drawn above.
 //
 // SariaUI starts this at its HUD site 4 (USA 0x002FEA38, the render queue's
-// pass draw) for pass 5. Here: the pass draw's entry, EUR 0x002FEA30 (r0 =
-// queue, r1 = pass; a block start), which every call returns to.
+// pass draw) for pass 5. Here: the HUD draw's entry (the caller's hook pc,
+// EUR 0x0042B9F4, a block start), which every call returns to: its draws
+// then belong to the HUD's UI view (oot3d_native_pica_composition), which
+// places them in the same frame as A and the host HUD. Drawn from the pass
+// draw, outside that view, they were placed as scene draws (stretched to
+// 16:9) and sat right of the icons on the console.
 
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_hud_layout.h"
@@ -30,8 +34,7 @@ namespace Oot3dNativeGame::SariaHudButtons {
 
 using GuestUi::U32;
 
-inline constexpr U32 kQueueDrawPc = 0x002FEA30U; // push {r4-r8, lr}
-inline constexpr U32 kQueue = 0x005C0BA8U, kMain = 0x0050AF34U, kAction = 0x004FC648U;
+inline constexpr U32 kMain = 0x0050AF34U, kAction = 0x004FC648U;
 // RendererTextureDescriptor_GetBuiltin's CTXB sources; menu_cursor00 is
 // slot 13 (UiPauseSharedTextureSlot::Cursor), its pixels at +0x4C.
 inline constexpr U32 kBuiltinCtxbSources = 0x0055B490U, kCursorSlot = 13U;
@@ -185,14 +188,16 @@ template <typename M> bool NativeBVisible(M &m, bool usesBLayout) {
 
 class Runtime {
 public:
-  // At kQueueDrawPc. `alpha`: the HUD's fade; `allowed`: the HUD is drawn
-  // (gameplay, no minigame HUD, no Single Screen page over it). Returns the
-  // pc of the next native call, or nothing (the block runs natively).
+  // At `returnPc`, a block start every native call returns to. `alpha`: the
+  // HUD's fade; `allowed`: the HUD is drawn (gameplay, no minigame HUD, no
+  // Single Screen page over it). Returns the pc of the next native call, or
+  // nothing (the block runs natively).
   template <typename M>
-  std::optional<U32> Execute(M &m, oot3d::recomp::a32::GuestState &state, const SariaHud::ButtonLayout &layout,
-                             float alpha, bool allowed, bool usesBLayout, bool compiled) {
+  std::optional<U32> Execute(M &m, oot3d::recomp::a32::GuestState &state, U32 returnPc,
+                             const SariaHud::ButtonLayout &layout, float alpha, bool allowed, bool usesBLayout,
+                             bool compiled) {
     if (Pending()) return Resume(m, state);
-    if (!compiled || state.r[0] != kQueue || state.r[1] != 5U) return std::nullopt;
+    if (!compiled) return std::nullopt;
     mDrawn = false;
     if (!allowed || !(alpha > 0.0F) || !GuestUi::CodeMatches(m)) return std::nullopt;
     const U32 helper = GuestUi::Read(m, kAction + 0x18U).value_or(0U);
@@ -225,10 +230,10 @@ public:
       }
       mLettersReady = !mCursorPixels.empty();
     }
-    mReturnPc = kQueueDrawPc;
+    mReturnPc = returnPc;
     mDrawing = true;
     if (geometry.Circles.Count != 0U)
-      if (const auto exit = mCircles.Begin(m, state, kQueueDrawPc, geometry.Circles, {}, mSource)) return exit;
+      if (const auto exit = mCircles.Begin(m, state, mReturnPc, geometry.Circles, {}, mSource)) return exit;
     return BeginSword(m, state);
   }
 
@@ -288,7 +293,7 @@ private:
   SwordGeometry mSword{};
   std::optional<Sampler> mSwordSampler;
   std::vector<U32> mCursorPixels;
-  U32 mCursorAddress = 0U, mSource = 0U, mReturnPc = kQueueDrawPc;
+  U32 mCursorAddress = 0U, mSource = 0U, mReturnPc = 0U;
   bool mLettersReady = false, mDrawing = false, mDrawn = false;
   std::uint64_t mFrames = 0U;
 };

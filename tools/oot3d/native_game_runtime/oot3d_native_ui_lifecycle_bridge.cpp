@@ -505,9 +505,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
             numberGlyphs.value_or(oot3d::ui::UiTextureIdentity{}), output);
       }
     }
-    // SariaUI's HUD is clipped to its wider canvas instead
-    // (PlaceSariaHudOnWideCanvas, at its submission).
-    if (!saria) ApplyTopScreenGameplayCanvas(output);
+    ApplyTopScreenGameplayCanvas(output);
     std::uint64_t visibleNativeTouchCopies = 0U;
     std::uint64_t visibleHorseStamina = 0U;
     for (std::size_t index = nativeTouchStart; index < nativeTouchEnd;
@@ -528,12 +526,9 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       mStats.topscreen_horse_stamina_visible_primitives += visibleHorseStamina;
     }
   } else if (saria) {
-    // Hidden: the next HUD fades in from nothing.
+    // Hidden: hud_return.h's envelope takes the HUD back in afterwards.
     (void)mSariaHud->AdvanceFade(mMemory, true, SariaHudNowUs());
   }
-  // The Single Screen screens after the HUD keep the 400-unit canvas under
-  // SariaUI's wider one (PlaceSariaHudOnWideCanvas).
-  const std::size_t hudEnd = output.size();
   std::uint32_t systemPage = 0U;
   const bool systemActive = mTopScreenSystemPagePresentation ||
                             (mMemory.Read32(0x0050A530U, &systemPage) && systemPage != 0U);
@@ -579,8 +574,6 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
           output);
     }
   }
-  if (saria)
-    ApplyTopScreenGameplayCanvas(std::span<oot3d::ui::UiPrimitive>(output).subspan(hudEnd));
   if (!output.empty()) {
     ++mStats.shadow_presentation_frames;
     mStats.shadow_presentation_primitives += output.size();

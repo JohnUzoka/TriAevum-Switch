@@ -38,27 +38,6 @@ void ApplyNativeWidescreenProjectionPolicy(
 #endif
     }
   }
-  // SariaUI's HUD (oot3d_saria_hud.h) bubbles, like the ghosts: their guest
-  // meshes' native calls at the queue's pass draw each return to its pc; at
-  // the last return the caller's registers are back and the observers below
-  // see the entry once.
-  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudCallHookPc(pc)) {
-#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
-    const bool compiled = Oot3dNativeGame::Oot3dWholeAotPluginExecutionActive();
-#else
-    const bool compiled = Oot3dNativeGame::Oot3dWholeAotExecutionActive();
-#endif
-    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
-                         std::chrono::steady_clock::now().time_since_epoch())
-                         .count();
-    if (const auto exitPc = runtime.SariaHud->Execute(pc, state, memory, compiled, now)) {
-#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
-      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
-#else
-      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
-#endif
-    }
-  }
   // First, so the timed intervals carry as little of this policy as possible.
   if (runtime.ActorProfile != nullptr) [[unlikely]] {
     const uint64_t begin = Oot3dNativeGame::NativeProfileTicks();
@@ -680,10 +659,10 @@ void ApplyNativeWidescreenProjectionPolicy(
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
   // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
-  // fresh view, the loading icon's rectangle and model material alphas (the
-  // native-call hooks are at the top).
-  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc) &&
-      !Oot3dNativeGame::IsSariaHudCallHookPc(pc)) {
+  // fresh view, the loading icon's rectangle, model material alphas, and at
+  // the HUD draw's entry (after the composition tracker opened its UI view)
+  // the outgoing map's and its bubbles' native calls, each returning there.
+  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc)) {
     const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
                          std::chrono::steady_clock::now().time_since_epoch())
                          .count();

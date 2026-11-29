@@ -1600,10 +1600,11 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **Layout:** SariaUI's shipped one (`presentation.ini` [HUD]: padding -2/-3/-3/-4, overall scale
     0.9446, its poses), resolved as its `GetEffectiveLayout`. The player's own offsets are its
     UserHUD keys in `config/saria_hud.ini` (flat `UserHUD/hearts/x=4` or a `[UserHUD]` section),
-    read at start; no editor. SariaUI draws its upper screen at 16:9 with the 400-unit UI centred and
-    its layout uses that margin (the D-pad, the minimap corner), so the host HUD goes on the 16:9 UI
-    canvas, moved 40/3 units right (`PlaceSariaHudOnWideCanvas`); the HUD touch targets keep the
-    400-unit canvas. Guest-drawn parts stay inside the native 400 units.
+    read at start; no editor. SariaUI draws its upper screen at 16:9 with the 400-unit UI centred;
+    here the game's own top-screen UI (A, the minimap, SariaUI's guest-drawn bubbles) spans the
+    whole 16:9 width, so the host HUD uses that same 400-unit canvas (the first slice put it on a
+    centred 16:9 canvas, which left the item icons off their bubbles on the console). Parts the
+    layout puts past 0 or 400 units (the D-pad's left icon, II's rim) are clipped at the edge.
   - **Behaviour kept from SariaUI:** the HUD fades with A's vertex alpha at 1/150 ms and with
     fullscreen covers (`hud_fade.h`; A's material alpha is not reachable from the host), half the
     native heartbeat, the magic meter's seam UVs, Navi's call pulse on the D-pad (speed 1.66), no
