@@ -435,7 +435,13 @@ void TestMenuInput() {
   constexpr std::uint32_t kL = In::Zl, kR = In::Zr, kZl = In::L, kZr = In::R;
   auto m = PauseMemory();
   In input;
+  // The pages open with the shoulders up (a shoulder held as the mapping
+  // changes is held from the guest and does not page).
   std::uint32_t buttons = kR;
+  Require(!input.Filter(m, buttons, true, true) && buttons == 0U, "a shoulder held as the pages open");
+  buttons = 0U;
+  input.Filter(m, buttons, true, true);
+  buttons = kR;
   auto touch = input.Filter(m, buttons, true, true);
   Require(touch == std::optional<std::uint16_t>{170U} && buttons == 0U, "R from Items touches the Map tab");
   for (int i = 0; i < 9; ++i) buttons = kR, touch = input.Filter(m, buttons, true, true);
