@@ -1775,7 +1775,7 @@ GUARDS = [
           "oot3d_native_cadence_governor_tests"),
     Guard("Log rotated on open (upstream #72) broke reading the .o3tu on the SD",
           "runtime/three_ds_recomp/src/ship/Context.cpp",
-          r'__SWITCH__\s+auto fileSink = std::make_shared<SyncedFileSink>\(logPath\);',
+          r'__SWITCH__\)\s+auto fileSink = std::make_shared<SyncedFileSink>\(logPath\);',
           "tests/switch/eden_smoke.sh (status=failed + SD md5)"),
     Guard("FPS counter (and all ImGui) invisible on Switch: ImGui without a GL context on the game thread",
           "runtime/three_ds_recomp/src/fast/Fast3dGui.cpp",
