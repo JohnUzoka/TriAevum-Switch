@@ -11,13 +11,15 @@
 // target 6, the 3DS's lower screen, which the Switch never shows. The hook
 // right after that `mov r1, #6` (0x002E7AA8) moves the prompt alone (the
 // owner's +0x10C record, a 208x32 atlas sprite) to the upper target 5, below
-// the logo and centred on the 400-wide screen. The title UI draw (0x0043FE14,
-// entered by fall-through, so hooked at its `mov r4, r0`) fades the prompt with
-// the copyright line, EnMag's alpha, for that draw only, and both of its
-// returns put the owner's own alpha back for its next update.
+// the logo and centred on the 400-wide screen, scaled about its centre as
+// SariaUI's pose scale does. The title UI draw (0x0043FE14, entered by
+// fall-through, so hooked at its `mov r4, r0`) fades the prompt with the
+// copyright line, EnMag's alpha, for that draw only, and both of its returns
+// put the owner's own alpha back for its next update.
 //
 // SariaUI's layout editor offsets (title_layout.h) are not ported: its
-// default layout is used, so the logo matrices (its sites 0-2) are untouched.
+// default layout is used, so the logo matrices (its sites 0-2, identity at
+// that layout) are untouched.
 
 #include "recomp/a32_runtime.h"
 
@@ -45,6 +47,13 @@ inline constexpr std::uint32_t kSariaTitleUpperTarget = 5U;
 // upper screen, the prompt 70 units under its native centre.
 inline constexpr float kSariaTitlePromptOffsetX = 40.0F;
 inline constexpr float kSariaTitlePromptOffsetY = 70.0F;
+// The prompt SariaUI shows (title_prompt.h MakeGeometry) is "PRESS START" in
+// the textbox font (ltn16.qbf) at 0.75 units per pixel: 86 units of ink, 15
+// units tall. The native sprite's lettering spans 158 of its 208 units; this
+// scale gives it SariaUI's width. SariaUI's text sits 28 units lower, where a
+// texture pack's two-line copyright has its second line, so the prompt keeps
+// the native sprite's place.
+inline constexpr float kSariaTitlePromptScale = 0.55F;
 
 struct SariaCodeWord {
   std::uint32_t Address;
@@ -95,8 +104,9 @@ template <typename Memory> std::optional<float> ReadSariaFloat(Memory &memory, s
   return value;
 }
 
-// Moves the prompt's bounds {top, bottom, left, right} to the upper screen;
-// false (nothing written) for any other sprite of the same renderer.
+// Moves the prompt's bounds {top, bottom, left, right} to the upper screen,
+// scaled about its centre; false (nothing written) for any other sprite of
+// the same renderer.
 template <typename Memory>
 bool PlaceSariaTitlePrompt(Memory &memory, std::uint32_t record, std::uint32_t rect) {
   std::uint32_t owner = 0U, width = 0U, height = 0U;
@@ -111,10 +121,11 @@ bool PlaceSariaTitlePrompt(Memory &memory, std::uint32_t record, std::uint32_t r
     if (!value) return false;
     bounds[index] = *value;
   }
-  bounds[0] += kSariaTitlePromptOffsetY;
-  bounds[1] += kSariaTitlePromptOffsetY;
-  bounds[2] += kSariaTitlePromptOffsetX;
-  bounds[3] += kSariaTitlePromptOffsetX;
+  const float centreY = (bounds[0] + bounds[1]) * 0.5F + kSariaTitlePromptOffsetY;
+  const float centreX = (bounds[2] + bounds[3]) * 0.5F + kSariaTitlePromptOffsetX;
+  const float halfHeight = (bounds[1] - bounds[0]) * 0.5F * kSariaTitlePromptScale;
+  const float halfWidth = (bounds[3] - bounds[2]) * 0.5F * kSariaTitlePromptScale;
+  bounds = {centreY - halfHeight, centreY + halfHeight, centreX - halfWidth, centreX + halfWidth};
   for (std::uint32_t index = 0; index < bounds.size(); ++index)
     memory.Write32(rect + 4U * index, std::bit_cast<std::uint32_t>(bounds[index]));
   return true;
