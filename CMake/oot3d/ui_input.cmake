@@ -421,6 +421,12 @@ target_link_libraries(oot3d_switch_motion_tests PRIVATE
     three_ds_recomp_input)
 oot3d_target_defaults(oot3d_switch_motion_tests FOLDER Tests)
 
+# Player 1's stick merge over the handheld and npad No1 (oot3d_switch_sticks.h).
+add_executable(oot3d_switch_sticks_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_switch_sticks_tests.cpp
+)
+oot3d_target_defaults(oot3d_switch_sticks_tests FOLDER Tests)
+
 # First-launch ROM import core (oot3d_rom_import.h): synthetic NCSD/NCCH,
 # LZSS, COPY program, RomFS adaptation and manifest. `--import <dump> <dir>`
 # runs a real import on the PC.

@@ -8,11 +8,13 @@
 #include "oot3d_host_menu_touch.h"
 #include "oot3d_switch_controller_applet.h"
 #include "oot3d_switch_motion.h"
+#include "oot3d_switch_sticks.h"
 #include "oot3d_top_screen_hud_touch.h"
 
 #include <cfloat>
 #include <cstdio>
 #include <imgui_internal.h>
+#include <optional>
 #include <switch.h>
 #endif
 
@@ -212,6 +214,55 @@ Oot3dNativeGame::SwitchMotionLog &MotionLog() {
   return log;
 }
 
+// Player 1's sticks over SDL pad 0's devices, the handheld and npad No1
+// (oot3d_switch_sticks.h), read from HID shared memory (no IPC). A single
+// sideways Joy-Con on No1 gives none, as in SDL (its stick is its D-pad).
+// The first time a stick comes from No1 while the handheld's is off centre
+// (where SDL/libnx kept the handheld's), one game log line says so.
+Oot3dNativeGame::SwitchSticks ReadPlayerOneSticks() {
+  struct Pads {
+    PadState Handheld{};
+    PadState PlayerOne{};
+    bool Logged = false;
+    Pads() {
+      padInitializeWithMask(&Handheld, 1ULL << HidNpadIdType_Handheld);
+      padInitializeWithMask(&PlayerOne, 1ULL << HidNpadIdType_No1);
+    }
+  };
+  static Pads pads;
+  const auto read = [](PadState &pad) {
+    Oot3dNativeGame::SwitchSticks sticks;
+    padUpdate(&pad);
+    const u32 style = padGetStyleSet(&pad);
+    if (!padIsConnected(&pad) ||
+        ((style & (HidNpadStyleTag_NpadJoyLeft | HidNpadStyleTag_NpadJoyRight)) != 0 &&
+         (style & HidNpadStyleTag_NpadJoyDual) == 0)) {
+      return sticks;
+    }
+    const auto stick = [&pad](u32 index) {
+      const HidAnalogStickState state = padGetStickPos(&pad, index);
+      return Oot3dNativeGame::SwitchStick{static_cast<std::int16_t>(std::clamp<s32>(state.x, -32767, 32767)),
+                                          static_cast<std::int16_t>(std::clamp<s32>(state.y, -32767, 32767))};
+    };
+    sticks.Left = stick(0);
+    sticks.Right = stick(1);
+    return sticks;
+  };
+  const std::array<Oot3dNativeGame::SwitchSticks, 2> sources{read(pads.Handheld), read(pads.PlayerOne)};
+  const auto merge = Oot3dNativeGame::MergeSwitchSticks(sources);
+  const auto &handheld = sources[0].Left;
+  if (!pads.Logged && merge.LeftSource == 1 && (handheld.X != 0 || handheld.Y != 0)) {
+    pads.Logged = true;
+    char text[256];
+    std::snprintf(text, sizeof(text),
+                  "controllers: left stick from player 1 (%d, %d) while the handheld stick reads (%d, %d) "
+                  "(SDL pad 0 kept the handheld's)",
+                  sources[1].Left.X, sources[1].Left.Y, handheld.X, handheld.Y);
+    Oot3dNativeGame::WriteGameLog(text);
+  }
+  return merge.Sticks;
+}
+
 } // namespace
 #endif
 
@@ -379,6 +430,18 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
       config.ControllerEnabled ? selectedController.Controller : nullptr, host, !hostGuiVisible,
       config.ControllerTouchpadEnabled ? config.ControllerTouchpadIndex : -1, triggerThreshold);
 #if defined(__SWITCH__)
+  // SDL pad 0 takes each stick from the handheld unless it rests at exactly
+  // (0, 0) (libnx padUpdate), so a controller on No1 never moved Link while
+  // its buttons worked (oot3d_switch_sticks.h). Its sticks are replaced by
+  // the merge over both devices.
+  std::optional<SwitchSticks> playerOneSticks;
+  if (selectedController.InstanceId == 0) playerOneSticks = ReadPlayerOneSticks();
+  if (playerOneSticks && config.ControllerEnabled && !hostGuiVisible) {
+    host.LeftStickX = playerOneSticks->Left.X;
+    host.LeftStickY = playerOneSticks->Left.Y;
+    host.RightStickX = playerOneSticks->Right.X;
+    host.RightStickY = playerOneSticks->Right.Y;
+  }
   // devkitPro's SDL has no sensor support: the console's own six-axis sensor
   // (oot3d_switch_motion.h) fills the same observation for SDL pad 0. It
   // also runs while host UI is visible so calibration from the L3+R3 menu
@@ -441,16 +504,27 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   pollingState.DevMouseDeltaY += mouseDelta.y;
   pollingState.DevMouseRightHeld = window.GetMouseState(Ship::LUS_MOUSE_BTN_RIGHT);
   {
+    // Up-positive raw axes: SDL's, or player 1's merged sticks on the Switch.
     SDL_GameController *pad = selectedController.Controller;
-    const auto axis = [&](SDL_GameControllerAxis which, float sign) {
-      if (pad == nullptr) return 0.0F;
-      const float value = static_cast<float>(SDL_GameControllerGetAxis(pad, which)) / 32767.0F * sign;
+    const auto sdlAxis = [pad](SDL_GameControllerAxis which) -> std::int32_t {
+      return pad != nullptr ? SDL_GameControllerGetAxis(pad, which) : 0;
+    };
+    std::array<std::int32_t, 4> raw{sdlAxis(SDL_CONTROLLER_AXIS_LEFTX), -sdlAxis(SDL_CONTROLLER_AXIS_LEFTY),
+                                    sdlAxis(SDL_CONTROLLER_AXIS_RIGHTX), -sdlAxis(SDL_CONTROLLER_AXIS_RIGHTY)};
+#if defined(__SWITCH__)
+    if (playerOneSticks) {
+      raw = {playerOneSticks->Left.X, playerOneSticks->Left.Y, playerOneSticks->Right.X,
+             playerOneSticks->Right.Y};
+    }
+#endif
+    const auto axis = [](std::int32_t value32) {
+      const float value = static_cast<float>(value32) / 32767.0F;
       constexpr float kDeadZone = 0.2F;
       return std::abs(value) < kDeadZone ? 0.0F
           : std::clamp((value - std::copysign(kDeadZone, value)) / (1.0F - kDeadZone), -1.0F, 1.0F);
     };
-    pollingState.DevPadLeftStick = {axis(SDL_CONTROLLER_AXIS_LEFTX, 1.0F), axis(SDL_CONTROLLER_AXIS_LEFTY, -1.0F)};
-    pollingState.DevPadRightStick = {axis(SDL_CONTROLLER_AXIS_RIGHTX, 1.0F), axis(SDL_CONTROLLER_AXIS_RIGHTY, -1.0F)};
+    pollingState.DevPadLeftStick = {axis(raw[0]), axis(raw[1])};
+    pollingState.DevPadRightStick = {axis(raw[2]), axis(raw[3])};
     pollingState.DevPadLeftShoulder =
         pad != nullptr && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) != 0;
     pollingState.DevPadRightShoulder =

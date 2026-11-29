@@ -3200,6 +3200,16 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
           r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon\);',
           "oot3d_switch_motion_tests (TestSourceSelector)"),
+    Guard("sys-autopilot's virtual Pro Controller (npad No1) pressed buttons but its stick never moved Link "
+          "(11/28, LAN/HUD/rando sessions): SDL pad 0 is libnx's handheld + No1 pad, whose padUpdate takes "
+          "each stick from the handheld unless it rests at exactly (0, 0). Player 1's sticks are the "
+          "largest deflection over both devices",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
+          r'const std::array<Oot3dNativeGame::SwitchSticks, 2> sources\{read\(pads\.Handheld\), read\(pads\.PlayerOne\)\};'
+          r'.*?if \(selectedController\.InstanceId == 0\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
+          r'if \(playerOneSticks && config\.ControllerEnabled && !hostGuiVisible\) \{\s+'
+          r'host\.LeftStickX = playerOneSticks->Left\.X;',
+          "oot3d_switch_sticks_tests (TestControllerStickBeatsRestingHandheld)"),
     # --- 11/14: settings reset by copying a release zip over an install ---
     Guard("players had to set their settings again after every update (user, 11/13: 'turn off grass on every "
           "update'): release zips up to 0.2.6-test.2 shipped config/, so a zip copied over an install replaced "
