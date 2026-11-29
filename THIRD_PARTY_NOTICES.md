@@ -121,7 +121,14 @@ the pause parts of `atlas_seams.h` and `screen_model_hooks.h`;
 `oot3d_saria_pause_shadow.h` adapts its `pause_shadow.h` and
 `assets/panel_shadow.h` (SariaUI's own procedural shadow texture, no game
 art); `oot3d_saria_pause_prompts.h` adapts its `pause_prompts.h` and
-`pause_prompt_layout.h`. All keep the SPDX notice.
+`pause_prompt_layout.h`; `oot3d_saria_maps.h` and
+`oot3d_saria_map_art.{h,cpp}` adapt its `world_map.h`, `world_map_assets.h`,
+`world_map_clouds.h`, `dungeon_sides.h`, `dungeon_parchment.h`,
+`dungeon_floor_line.h`, `map_top_fade.h`, `map_location.h`,
+`map_time_tint.h`, `map_extension.h` (its crop) and `map_cutout.h` (its
+polygon test), with the world map outline points of its
+`src/oot3d/defaults/oot3d-world-map-outline.json` (SariaUI's own polygon, no
+game art). All keep the SPDX notice.
 Addresses were translated from the USA Rev 1 code with
 `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
 SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is

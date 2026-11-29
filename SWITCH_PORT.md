@@ -1721,9 +1721,9 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     with our font and drawn Switch glyphs: Items/Gear "L / R Change tab, A Choose, B Return, ZL - Equip
     to I, ZR - Equip to II", Map "Move cursor, Return", the page arrows (Items "R > Map", Map
     "< L Items").
-  - **Kept:** the dungeon floor stones (SariaUI hides them behind its floor line, the maps' step);
-    Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's heart pieces
-    and counters stay on the page as drawn, which matches SariaUI's Gear shot).
+  - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
+    heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
+    dungeon floor stones are hidden behind the floor line since the maps' step (below).
   - **Slide** (`pause_header.h`'s shared one, `SlideMotion` in `oot3d_saria_pause_layout.h`): on
     opening the panels come in from the left, the slot row from above and the page cards from below
     over transition_seconds (0.108 s, smoothstep), and leave the same way on the accepted close; a
@@ -1759,6 +1759,40 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     layout, the map pages' art.
   - **Tests:** `oot3d_saria_pause_tests` (slide, shadows, close hold, cards, dim, closing preview,
     description), hook lists, census, guards.
+- **Maps** (branch `saria-maps`; `oot3d_saria_maps.h`, the artwork in `oot3d_saria_map_art.{h,cpp}`;
+  from SariaUI's `world_map*.h`, `dungeon_sides.h`, `dungeon_parchment.h`, `dungeon_floor_line.h`,
+  `map_top_fade.h`, `map_location.h`, `map_time_tint.h` and the maps' parts of `pause_header.h`,
+  `pause_shadow.h`, `pause_menu.h`, `pause_prompts.h`; the pause pages' guest helpers moved to
+  `oot3d_saria_pause_detail.h`).
+  - **Hook:** the UI model draw's entry 0x003F9680 (SariaUI's own site there). In the routed page draw
+    the world map's 30-quad model becomes its composed artwork (the map inside SariaUI's outline on
+    its three parchment stacks, top fade and time-of-day tint; one 1024x512 RGBA8 guest texture) and
+    then its other quads; the cloud model its composed copy; the dungeon atlas, key and cursor models
+    are split (parchment with SariaUI's three extra pieces, stones and map now; items, floors and
+    banner later). The paper is menu_map_parts00's (builtin texture 6), the map and clouds the live
+    textures; a worker thread composes from host copies and the native art shows until it is done.
+    Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
+  - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
+    fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
+    stones' and paper's edge shadows; after the title the held-back models and the map prompts'
+    corner shade.
+  - **Location banner:** held back from the upper UI queue (the routed page covered it) and drawn
+    after the header at SariaUI's pose, tinted by half the clock's tint, rising and fading with the
+    slide on a direct opening; the world map's location panel rises and fades with it; created during
+    the map's entrance (0x0042D388 calls 0x00441688, every register kept). The dungeon item
+    descriptions (messages 0x774..0x776) are held back the same way.
+  - **Also:** the dungeon entrance's atlas offsets cleared at once (0x0042D350); the dungeon and world
+    map exits wait for the shared slide (0x0042D55C, 0x0042D574, the world loop's `vldr s16` done in
+    the hook); the selected floor grows (1.13, `GrowFloor`); the minimap arrows follow a loading room
+    map's alpha and the map opacity (`CopyArrows`, in `oot3d_saria_hud.h`).
+  - **Hooks:** 5 `saria_maps` gates, all existing block starts (census 444): no observed site.
+  - **Not ported:** off in SariaUI's defaults (map frame, extension, side shadows, dungeon
+    particles, dungeon brightness); the dungeon location paper and title (its art is in the scene
+    archives, RomFS); the maps' carry and floor holds through unpause (mid-block sites 0x0042CD6C,
+    0x0042DA1C, 0x0042C30C, 0x0042C564).
+  - **Tests:** `oot3d_saria_map_art_tests` (ETC1A4, paper, parchments, world compose, outline, tint,
+    fades, geometry, growth), `oot3d_saria_pause_tests` (TestMaps: the banner held back, drawn,
+    tinted and restored; the banner setup; the exits; the dungeon entrance; the world map colours).
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
