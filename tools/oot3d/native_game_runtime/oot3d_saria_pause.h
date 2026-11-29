@@ -2,7 +2,8 @@
 #pragma once
 
 // SariaUI interface (oot3d_saria_interface.h): the pause pages. Ported from
-// SariaUI's pause_menu.h, gear_panel.h, atlas_seams.h and the pause parts of
+// SariaUI's pause_menu.h, gear_panel.h, pause_header.h, pause_shadow.h,
+// pause_description.h, atlas_seams.h and the pause parts of
 // screen_model_hooks.h (tgacquin/oot3d-sariaui 40703bf5, GPL-2.0-or-later)
 // to the EUR code, with the layout of oot3d_saria_pause_layout.h.
 //
@@ -29,31 +30,52 @@
 //    the transformed words are written to the stream slot the native copy
 //    would fill and its byte count set to 0;
 //  - 0x0041EE54 after the brown background's draw (its site 5): the
-//    stacked background copies; 0x0041EE68 the gameplay HUD's draw in the
-//    page pass (its site 11), skipped while routed; 0x0041EE78 between the
-//    Items and Gear draws (its site 14 at 0x0041EE7C, both nops): the
-//    gear's green panels, a guest UI mesh;
+//    stacked background copies, then the panels' shadows (a guest UI mesh
+//    with SariaUI's own shadow texture); 0x0041EE68 the gameplay HUD's draw
+//    in the page pass (its site 11), skipped while routed, the Items tabs'
+//    shadows drawn there; 0x0041EE78 between the Items and Gear draws (its
+//    site 14 at 0x0041EE7C, both nops): the gear's green panels, then the
+//    Gear tabs' shadows, guest UI meshes;
 //  - 0x00425878, the item preview's fresh matrix (its site 4 one
 //    instruction later: the model is [r6+0xFC], the matrix r8);
 //  - 0x002ECB00 / 0x002ED124 the Items cursor's directions (its sites 6/7
 //    one instruction later, a tst and a nop) and 0x0043874C Gear's (site 8);
 //  - 0x0041EECC after the page draws (pause_header.h at its 0x00300564,
-//    mid-block here): the green header, a guest UI mesh, then the page
+//    mid-block here): the header's shadow, the green header, then the page
 //    title again over it, still inside the routed span;
 //  - 0x00434CA4 / 0x00434CB0, the Items draw's entrance counter and icon
 //    delay (its sites 12/13);
+//  - 0x00433E5C / 0x00424A1C, the Items and Gear exits' calls of their
+//    native exit helpers (pause_header.h CloseSites): on the accepted close
+//    the helper waits for the shared slide instead (0x00433E64/0x00424A24);
+//  - the tab cards' visual dispatch cases of the pressed states (its sites
+//    17/18 at 0x00445404 / 0x00438C74, mid-block): Items 4..6 at
+//    0x004454D8 / 0x004455F8 / 0x00445598 and Gear 5..7 at 0x00438D50 /
+//    0x00438E10 / 0x00438E70 continue as the resting case 2 (0x00445438 /
+//    0x00438CB0);
+//  - 0x002F8B80, the batch colour helper's entry (its site 20 is the call
+//    at 0x004459E8): called from the arrow chooser's opening it returns at
+//    once (0x004459EC), the Items page keeps its colours;
+//  - 0x002FAE28 / 0x002FAD44, the opaque / translucent model queues' loop
+//    heads (its sites 15/16 one instruction later): while closing the item
+//    preview's entry is skipped (0x002FAE80 / 0x002FAD9C);
+//  - the description's message update (pause_description.h, its sites 0..4):
+//    SariaPauseDescription;
 //  - the HUD's model-view hook 0x003FB910 (oot3d_saria_hud.h): the routed
 //    page's view, the page title, the description and the dungeon rooms.
-// The L/R page input is SariaPauseMenuInput (pause_input.h), the prompts
-// oot3d_saria_pause_prompts.h. Not ported yet (pause_shadow.h,
-// pause_description.h and the sites they need): panel shadows, the panels'
-// slides, the description's instant text, the tab press states (17/18), the
-// arrow chooser dim (20), the closing preview (15/16), the quit fade (21)
-// and the save menu's own layout (save_menu.h, with the death menu): while
-// it is open the Single Screen page shows.
+// The shared slide (pause_header.h) moves the parts in their uploads, the
+// background's pose and the gear panels; once it has left on a close the
+// routed draw stops. The L/R page input is SariaPauseMenuInput
+// (pause_input.h), the prompts oot3d_saria_pause_prompts.h. Not ported (the
+// maps' step or later): the arrow chooser's shadow (drawn just before its
+// panel inside the Items draw: no hook there), the dungeon pages' shadows,
+// the quit fade (21, save_quit_backdrop.h, with the save menu) and the save
+// menu's own layout (save_menu.h, with the death menu): while it is open the
+// Single Screen page shows.
 
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_pause_layout.h"
+#include "oot3d_saria_pause_shadow.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -91,13 +113,43 @@ inline constexpr std::uint32_t kSariaPauseHeaderPc = 0x0041EECCU;
 inline constexpr std::uint32_t kSariaPauseEntranceDelayPc = 0x00434CA4U;
 inline constexpr std::uint32_t kSariaPauseEntranceIconPc = 0x00434CB0U;
 inline constexpr std::uint32_t kSariaPauseEntranceDrawPc = 0x00434CBCU;
+inline constexpr std::uint32_t kSariaPauseItemsClosePc = 0x00433E5CU;  // nop; bl 0x004452B8 (exit helper)
+inline constexpr std::uint32_t kSariaPauseGearClosePc = 0x00424A1CU;   // nop; bl 0x00438600
+inline constexpr std::uint32_t kSariaPauseItemsTabRestPc = 0x00445438U;
+inline constexpr std::array<std::uint32_t, 3> kSariaPauseItemsTabPressPcs{0x004454D8U, 0x004455F8U, 0x00445598U};
+inline constexpr std::uint32_t kSariaPauseGearTabRestPc = 0x00438CB0U;
+inline constexpr std::array<std::uint32_t, 3> kSariaPauseGearTabPressPcs{0x00438D50U, 0x00438E10U, 0x00438E70U};
+inline constexpr std::uint32_t kSariaPauseDimPc = 0x002F8B80U;          // batch colour helper
+inline constexpr std::uint32_t kSariaPauseArrowDimReturn = 0x004459ECU; // after the arrow chooser's call
+inline constexpr std::uint32_t kSariaPauseOpaqueQueuePc = 0x002FAE28U;
+inline constexpr std::uint32_t kSariaPauseOpaqueQueueNextPc = 0x002FAE80U;
+inline constexpr std::uint32_t kSariaPauseTranslucentQueuePc = 0x002FAD44U;
+inline constexpr std::uint32_t kSariaPauseTranslucentQueueNextPc = 0x002FAD9CU;
+// The message update (pause_description.h).
+inline constexpr std::uint32_t kSariaDescriptionUpdatePc = 0x00480818U;   // push {r4, r5, lr}
+inline constexpr std::uint32_t kSariaDescriptionDispatchPc = 0x00480830U; // ldrb r0, [r4, #0xF38]
+inline constexpr std::uint32_t kSariaDescriptionCleanupPc = 0x00480BA0U;  // retired text, tail call
+inline constexpr std::uint32_t kSariaDescriptionEpiloguePc = 0x00480BBCU; // add sp, #0xC; pop
+inline constexpr std::uint32_t kSariaDescriptionCleanupCall = 0x00487CD8U;
+inline constexpr std::uint32_t kSariaDescriptionRevealPc = 0x0048B5D8U;   // reveal loop: r1 the budget
 // Block-entry hooks (the route and the lower draw are Single Screen's
 // 0x0030055C and 0x0041EC50).
-inline constexpr std::array<std::uint32_t, 13> kSariaPauseHookPcs{
-    kSariaPausePositionsPc, kSariaPauseUvsPc, kSariaPauseColorsPc, kSariaPauseBackgroundPc,
-    kSariaPauseHudDrawPc, kSariaPauseGearPanelPc, kSariaPausePreviewPc, kSariaPauseItemsNavPc,
-    kSariaPauseEquipNavPc, kSariaPauseGearNavPc, kSariaPauseHeaderPc, kSariaPauseEntranceDelayPc,
-    kSariaPauseEntranceIconPc};
+inline constexpr std::array<std::uint32_t, 29> kSariaPauseHookPcs{
+    kSariaPausePositionsPc,         kSariaPauseUvsPc,
+    kSariaPauseColorsPc,            kSariaPauseBackgroundPc,
+    kSariaPauseHudDrawPc,           kSariaPauseGearPanelPc,
+    kSariaPausePreviewPc,           kSariaPauseItemsNavPc,
+    kSariaPauseEquipNavPc,          kSariaPauseGearNavPc,
+    kSariaPauseHeaderPc,            kSariaPauseEntranceDelayPc,
+    kSariaPauseEntranceIconPc,      kSariaPauseItemsClosePc,
+    kSariaPauseGearClosePc,         kSariaPauseItemsTabPressPcs[0],
+    kSariaPauseItemsTabPressPcs[1], kSariaPauseItemsTabPressPcs[2],
+    kSariaPauseGearTabPressPcs[0],  kSariaPauseGearTabPressPcs[1],
+    kSariaPauseGearTabPressPcs[2],  kSariaPauseDimPc,
+    kSariaPauseOpaqueQueuePc,       kSariaPauseTranslucentQueuePc,
+    kSariaDescriptionUpdatePc,      kSariaDescriptionDispatchPc,
+    kSariaDescriptionCleanupPc,     kSariaDescriptionEpiloguePc,
+    kSariaDescriptionRevealPc};
 
 constexpr bool IsSariaPauseHookPc(std::uint32_t pc) noexcept {
   return std::find(kSariaPauseHookPcs.begin(), kSariaPauseHookPcs.end(), pc) != kSariaPauseHookPcs.end();
@@ -110,7 +162,7 @@ struct SariaPauseCodeWord {
 // The EUR words the pages assume (SariaUI's PauseMenu and GearPanel
 // CodeMatches, translated with tools/oot3d/sariaui/usa_to_eur_map.py, and
 // the hooks' own blocks).
-inline constexpr std::array<SariaPauseCodeWord, 44> kSariaPauseCode{{
+inline constexpr std::array<SariaPauseCodeWord, 90> kSariaPauseCode{{
     {0x0030055CU, 0xEB0488DCU}, // route: bl 0x004228D4
     {0x00300560U, 0xE1A00005U},
     {0x00300564U, 0xE320F000U},
@@ -155,6 +207,52 @@ inline constexpr std::array<SariaPauseCodeWord, 44> kSariaPauseCode{{
     {0x00434CB0U, 0xE5960084U},
     {0x00434CB4U, 0xE3500000U},
     {0x00434CBCU, 0xE596003CU},
+    {0x00433E5CU, 0xE320F000U}, // Items exit: nop; bl 0x004452B8; cmp r0, #0
+    {0x00433E60U, 0xEB004514U},
+    {0x00433E64U, 0xE3500000U},
+    {0x00424A1CU, 0xE320F000U}, // Gear exit: nop; bl 0x00438600; cmp r0, #0
+    {0x00424A20U, 0xEB004EF6U},
+    {0x00424A24U, 0xE3500000U},
+    {0x00445414U, 0x379FF101U}, // Items tab cards: the state's jump table
+    {0x00445424U, 0x00445438U},
+    {0x0044542CU, 0x004454D8U},
+    {0x00445430U, 0x004455F8U},
+    {0x00445434U, 0x00445598U},
+    {0x00445438U, 0xE320F000U},
+    {0x004454D8U, 0xEDCD0A01U},
+    {0x004455F8U, 0xEDCD0A01U},
+    {0x00445598U, 0xEDCD0A01U},
+    {0x00438C84U, 0x379FF101U}, // Gear tab cards
+    {0x00438C94U, 0x00438CB0U},
+    {0x00438CA0U, 0x00438D50U},
+    {0x00438CA4U, 0x00438E10U},
+    {0x00438CA8U, 0x00438E70U},
+    {0x00438CB0U, 0xE320F000U},
+    {0x00438D50U, 0xEDCD0A01U},
+    {0x00438E10U, 0xEDCD0A01U},
+    {0x00438E70U, 0xEDCD0A01U},
+    {0x002F8B80U, 0xE92D4FF0U}, // batch colour helper; the arrow chooser's call
+    {0x004459E8U, 0xEBFACC64U},
+    {0x004459ECU, 0xE3A00002U},
+    {0x002FAE28U, 0xE0880184U}, // model queues: add r0, r8, r4, lsl #3; ldr r5, [r0]
+    {0x002FAE2CU, 0xE5905000U},
+    {0x002FAE80U, 0xE2844001U},
+    {0x002FAD44U, 0xE0880184U},
+    {0x002FAD48U, 0xE5905000U},
+    {0x002FAD9CU, 0xE2844001U},
+    {0x00480818U, 0xE92D4030U}, // message update: entry, dispatch, states 3 and 13
+    {0x00480830U, 0xE5D40F38U},
+    {0x0048084CU, 0x00480904U},
+    {0x00480874U, 0x00480AD0U},
+    {0x00480BA0U, 0xE3A00000U}, // retired text: mov r0, #0; strb; str; ...; b 0x00487CD8
+    {0x00480BA4U, 0xE5C40FC8U},
+    {0x00480BA8U, 0xE5840FCCU},
+    {0x00480BB8U, 0xEA001C46U},
+    {0x00480BBCU, 0xE28DD00CU}, // its epilogue
+    {0x00480BC0U, 0xE8BD8030U},
+    {0x00487CD8U, 0xE92D4010U},
+    {0x0048B5D8U, 0xE92D4FF0U}, // the reveal loop
+    {0x0048B5DCU, 0xE1A04000U},
 }};
 
 namespace SariaPauseGuest {
@@ -373,8 +471,8 @@ template <typename M> bool PressedTabQuad(M &m, U32 mesh, unsigned q, unsigned c
   return Is(m, root + (items ? 0x1CU : 0U), mesh) && Is(m, model, kModelVtable) && Is(m, model + 4U, mesh) &&
          Is(m, helper, count);
 }
-// The native entrance offsets of the plate and slot rail (the panels rest
-// in place; the shared slide is not ported).
+// The native entrance offsets of the plate and slot rail (the panels enter
+// with the shared slide instead).
 template <typename M> void RestingQuad(M &m, U32 mesh, unsigned q, std::array<float, 12> &v) {
   const bool items = Is(m, kItems + 0x1CU, mesh);
   const bool gear = Is(m, kGear, mesh);
@@ -552,9 +650,13 @@ template <typename M> bool CopyDungeonMarkers(M &m, U32 mesh, U32 dst, U32 src, 
   return true;
 }
 
-// The pages' parts moved in their fresh upload (pause_menu.h CopyPositions,
-// at rest: the shared slide and floor growth are not ported).
-template <typename M> bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes) {
+// The pages' parts moved in their fresh upload, then the shared slide's
+// `motion` (pause_menu.h CopyPositions; the dungeon floors' growth is the
+// maps step's). Applied at the upload: the motion is the last routed
+// frame's, the deferred re-animation SariaUI does at its tick is not needed
+// for that one frame.
+template <typename M>
+bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes, const Motion &motion) {
   if (bytes == 0U || bytes % 48U != 0U || bytes > 256U * 48U || !Pointer(src, bytes) || !Pointer(dst, bytes) ||
       !Owned(m, mesh))
     return false;
@@ -629,6 +731,8 @@ template <typename M> bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 ds
             v[i + 1] = center[1] + (v[i + 1] - center[1]) * scale;
           }
         }
+        const auto d = PartMotion(*part, motion);
+        for (unsigned i = 0; i < 12U; i += 3U) v[i] += d[0] / kScale, v[i + 1] += d[1] / kScale;
       }
       WriteQuad(m, dst + q * 48U, v);
       continue;
@@ -697,7 +801,8 @@ template <typename M> bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 ds
       }
       auto p = Move(x, y, part, poses[part]);
       if (IsTab(part)) p = Move(p[0], p[1], Tabs, poses[Tabs]);
-      v[i] = p[0], v[i + 1] = p[1];
+      const auto d = PartMotion(part, motion);
+      v[i] = p[0] + d[0] / kScale, v[i + 1] = p[1] + d[1] / kScale;
     }
     WriteQuad(m, dst + q * 48U, v);
   }
@@ -1143,13 +1248,248 @@ bool HeaderGeometry(GuestUi::QuadGeometry<Capacity> &g, float top, const std::ar
   }
   return true;
 }
-// Its slide: smoothstep over transition_seconds, the whole travel above.
-inline constexpr float kHeaderSeconds = 0.108F, kHeaderTravel = kHeaderHeight;
-inline float HeaderOffset(float progress) {
-  return -kHeaderTravel * (1.0F - progress * progress * (3.0F - 2.0F * progress));
+// Its slide: the shared one's easing, the whole travel above.
+inline constexpr float kHeaderTravel = kHeaderHeight;
+inline float HeaderOffset(float progress) { return -kHeaderTravel * Remaining(progress); }
+inline float TransitionSeconds(const Layout &l) {
+  return std::isfinite(l.TransitionSeconds) ? std::clamp(l.TransitionSeconds, 0.02F, 2.0F) : 0.108F;
+}
+
+// pause_shadow.h Bounds: `count` vertices through a model's matrix (page
+// units).
+template <typename M>
+std::optional<SariaPauseShadow::Rect> ModelBounds(M &m, U32 vertices, U32 count, U32 model) {
+  if (count == 0U || count > 256U || !Pointer(vertices, count * 12U)) return std::nullopt;
+  std::array<float, 12> matrix{};
+  if (!ReadFloats(m, model + 0xCU, matrix)) return std::nullopt;
+  SariaPauseShadow::Rect b{1e9F, 1e9F, -1e9F, -1e9F};
+  for (U32 i = 0; i < count; ++i) {
+    std::array<float, 3> v{};
+    if (!ReadFloats(m, vertices + i * 12U, v)) return std::nullopt;
+    const float x = matrix[0] * v[0] + matrix[1] * v[1] + matrix[2] * v[2] + matrix[3];
+    const float y = matrix[4] * v[0] + matrix[5] * v[1] + matrix[6] * v[2] + matrix[7];
+    b.Left = std::min(b.Left, x), b.Right = std::max(b.Right, x);
+    b.Top = std::min(b.Top, y), b.Bottom = std::max(b.Bottom, y);
+  }
+  return b;
+}
+// The vertex buffer the GPU draws this frame (a descriptor's own positions
+// can point to expired stack).
+template <typename M> U32 LiveVertices(M &m, U32 mesh) {
+  const U32 current = Read(m, mesh + 0x124U).value_or(2U);
+  return current < 2U ? Read(m, mesh + 0x1A0U + 4U * current).value_or(0U) : 0U;
+}
+
+// The Items plate's ring and the slot row's bottom shadow (pause_shadow.h
+// ItemPanel and the slots' edge), from the native vertices at rest moved
+// as their uploads are.
+template <typename M, unsigned N>
+void ItemShadows(M &m, GuestUi::QuadGeometry<N> &g, const Layout &l, const Motion &motion) {
+  namespace S = SariaPauseShadow;
+  const U32 helper = Read(m, kItems + 0x24U).value_or(0U), model = Read(m, kItems + 0x20U).value_or(0U);
+  const U32 vertices = Read(m, helper + 0x10U).value_or(0U), colors = Read(m, helper + 0x18U).value_or(0U);
+  const U32 mesh = Read(m, model + 4U).value_or(0U);
+  std::array<float, 12> matrix{};
+  if (!Is(m, helper, 37U) || !ReadFloats(m, model + 0xCU, matrix)) return;
+  const auto transform = [&](std::array<float, 2> p, float z) {
+    return std::array{matrix[0] * p[0] + matrix[1] * p[1] + matrix[2] * z + matrix[3],
+                      matrix[4] * p[0] + matrix[5] * p[1] + matrix[6] * z + matrix[7]};
+  };
+  const auto onScreen = [](const std::array<float, 4> &b) {
+    return b[0] < 320.0F && b[1] < 240.0F && b[2] > 0.0F && b[3] > 0.0F && b[2] > b[0] && b[3] > b[1];
+  };
+  const auto extend = [](S::Rect &r, std::array<float, 2> p) {
+    r.Left = std::min(r.Left, p[0]), r.Right = std::max(r.Right, p[0]);
+    r.Top = std::min(r.Top, p[1]), r.Bottom = std::max(r.Bottom, p[1]);
+  };
+  // The plate, quads 0 and 1.
+  S::Rect plate{1e9F, 1e9F, -1e9F, -1e9F};
+  float alpha = 1.0F;
+  bool valid = true;
+  for (unsigned q = 0; q < 2U && valid; ++q) {
+    std::array<float, 12> v{};
+    std::array<float, 16> rgba{};
+    valid = ReadFloats(m, vertices + q * 48U, v) && ReadFloats(m, colors + q * 64U, rgba);
+    if (!valid) break;
+    RestingQuad(m, mesh, q, v);
+    valid = onScreen(Bounds(v));
+    for (unsigned i = 0; valid && i < 4U; ++i) {
+      alpha = std::min(alpha, std::clamp(rgba[i * 4U + 3U], 0.0F, 1.0F));
+      extend(plate, transform(AnimatedMove(v[i * 3U], v[i * 3U + 1U], Items, l.Parts[Items], motion), v[i * 3U + 2U]));
+    }
+  }
+  if (valid)
+    S::Perimeter(g, S::ToTop(plate), S::kDepth * ShadowWidth(l.ItemsShadow) * kScale * l.Parts[Items].Scale,
+                 ShadowOpacity(l.ItemsShadow) * alpha);
+  // The slot row's rail, quad 12: a shadow under its bottom edge.
+  std::array<float, 12> v{};
+  std::array<float, 16> rgba{};
+  if (!ReadFloats(m, vertices + 12U * 48U, v) || !ReadFloats(m, colors + 12U * 64U, rgba)) return;
+  RestingQuad(m, mesh, 12U, v);
+  if (!onScreen(Bounds(v))) return;
+  const float railAlpha = std::clamp((rgba[3] + rgba[7] + rgba[11] + rgba[15]) * 0.25F, 0.0F, 1.0F);
+  S::Rect rail{1e9F, 1e9F, -1e9F, -1e9F};
+  for (unsigned i = 0; i < 12U; i += 3U) {
+    float x = v[i], y = v[i + 1U];
+    if (l.Horizontal) x = 288.0F + (v[i + 1U] - 120.0F), y = 120.0F - (v[i] - 288.0F);
+    extend(rail, transform(AnimatedMove(x, y, Slots, l.Parts[Slots], motion), 0.0F));
+  }
+  const auto box = S::ToTop(rail);
+  S::Add(g, {box.Left, box.Bottom, box.Right, box.Bottom + S::kDepth * ShadowWidth(l.SlotsShadow) * kScale * l.Parts[Slots].Scale},
+         ShadowOpacity(l.SlotsShadow) * railAlpha);
+}
+
+// pause_shadow.h Panels: the map pages' background shades; elsewhere the
+// bottom gradient, the brown panel's shade and edge, the gear panels' rings
+// or the Items plate's and the slot row's shadows. `visibility` the slide's
+// progress. In the routed page's units. (SariaUI also cuts the gradient
+// where the description's plate covers it; the plate is drawn later over
+// it, so that is left out.)
+using PanelShadowGeometry = GuestUi::QuadGeometry<SariaPauseShadow::kPanelQuads>;
+template <typename M>
+PanelShadowGeometry PanelShadows(M &m, const Layout &l, const Motion &motion, float visibility) {
+  namespace S = SariaPauseShadow;
+  PanelShadowGeometry g;
+  const U32 background = Read(m, kUi + 0x10U).value_or(0U), mesh = Read(m, background + 4U).value_or(0U);
+  const U32 descriptor = Read(m, mesh).value_or(0U);
+  const auto bounds = ModelBounds(m, LiveVertices(m, mesh), Read(m, descriptor + 0xCU).value_or(4U), background);
+  if (MapPage(m)) {
+    if (bounds) {
+      const bool dungeon = DungeonPage(m);
+      for (unsigned side = 0; side < 2U; ++side) {
+        const auto &pose = l.MapBackgrounds[side];
+        auto box = S::ToTop(*bounds, pose);
+        box.Top -= 240.0F * kScale * pose.Scale;
+        S::Add(g, box, dungeon ? l.DungeonBackgroundDarkness[side] : l.MapBackgroundDarkness[side], false, true);
+      }
+    }
+    S::ToPage(g);
+    return g;
+  }
+  S::Rect brown{};
+  if (bounds) {
+    auto pose = l.Parts[Background];
+    pose.X += motion.X;
+    brown = S::ToTop(*bounds, pose);
+    if (l.StackBackground) brown.Top -= 240.0F * kScale * pose.Scale;
+  }
+  S::BottomGradient(g, l, kHeaderLeft, kHeaderRight, visibility, brown);
+  S::BrownPanel(g, l, brown);
+  if (GearPage(m)) {
+    const U32 helper = Read(m, kGear + 0xCU).value_or(0U);
+    std::array<float, 4> color{};
+    if (Is(m, helper, 41U) && ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), color))
+      S::GearPanels(g, l, std::clamp(color[3], 0.0F, 1.0F), motion.X);
+  }
+  if (ItemPage(m)) ItemShadows(m, g, l, motion);
+  S::ToPage(g);
+  return g;
+}
+
+// pause_shadow.h TabHook: the page cards' stones (Items quads 9 and 11,
+// Gear 21 and 23) as soft black copies from the live buffer, so they follow
+// their moved, sliding cards. In the routed page's units.
+using TabShadowGeometry = GuestUi::QuadGeometry<SariaPauseShadow::kTabQuads>;
+template <typename M> TabShadowGeometry TabShadows(M &m, const Layout &l, bool items) {
+  TabShadowGeometry g;
+  const U32 root = items ? kItems : kGear, count = items ? 37U : 41U;
+  const U32 mesh = Read(m, root + (items ? 0x1CU : 0U)).value_or(0U);
+  const U32 model = Read(m, root + (items ? 0x20U : 4U)).value_or(0U);
+  const U32 helper = Read(m, root + (items ? 0x24U : 0xCU)).value_or(0U);
+  if (!ModelOf(m, model, mesh) || !Is(m, helper, count)) return g;
+  const U32 live = LiveVertices(m, mesh);
+  std::array<float, 12> matrix{};
+  if (!Is(m, Read(m, mesh).value_or(0U) + 0xCU, count * 4U) || !Pointer(live, count * 144U) ||
+      !ReadFloats(m, model + 0xCU, matrix))
+    return g;
+  for (const unsigned q : items ? std::array{9U, 11U} : std::array{21U, 23U}) {
+    std::array<float, 12> p{};
+    std::array<float, 8> uv{};
+    std::array<float, 16> color{};
+    if (!ReadFloats(m, live + q * 48U, p) || !ReadFloats(m, live + count * 48U + q * 32U, uv) ||
+        !ReadFloats(m, live + count * 80U + q * 64U, color))
+      return {};
+    const auto b = Bounds(p);
+    if (b[2] <= b[0] || b[3] <= b[1]) continue; // a parked card, collapsed
+    for (unsigned i = 0; i < 12U; i += 3U) {
+      const float x = matrix[0] * p[i] + matrix[1] * p[i + 1U] + matrix[2] * p[i + 2U] + matrix[3];
+      const float y = matrix[4] * p[i] + matrix[5] * p[i + 1U] + matrix[6] * p[i + 2U] + matrix[7];
+      p[i] = x, p[i + 1U] = y, p[i + 2U] = 0.0F;
+    }
+    SariaPauseShadow::TabCopies(g, p, uv, color, l.PageTabShadow);
+  }
+  return g;
 }
 
 } // namespace SariaPauseDetail
+
+// pause_description.h: the Items and Gear pages' description (messages
+// 0x700..0x7FF) built and revealed in the update that selects it instead of
+// typing out. At the message update's entry (0x00480818) the update is
+// marked; the replacement wait (state 13) is cut to one update at the
+// dispatch (0x00480830); the retired text's cleanup (0x00480BA0) is called
+// with the update's frame kept, returning to its epilogue (0x00480BBC),
+// which runs the preparation and reveal states again, at most eight passes;
+// the reveal loop's character budget (0x0048B5D8) is 4096 (the parser still
+// stops at page and control codes). Dialogue keeps its pace; SariaUI's
+// opening speed, close and dialogue bootstrap are the textbox step's.
+struct SariaPauseDescription {
+  using U32 = std::uint32_t;
+  bool Updating = false;
+  U32 Stack = 0U;
+  unsigned Passes = 0U;
+
+  template <typename M> static bool Description(M &m) {
+    using namespace SariaPauseDetail;
+    if (!PauseActive(m) || !Is(m, kMessage, 0x004ED0A0U) || Byte(m, kMessage + 0xCU) == 0U) return false;
+    const U32 page = Read(m, kItems + 0x34U).value_or(0U), gear = Read(m, kGear + 0x18U).value_or(0U);
+    const U32 id = Read(m, kMessage + 0xF40U).value_or(~0U);
+    // Items (0x002EB9D8) and Gear (0x00438964) select 0x700 + the item, in
+    // their opening, selection and equip states.
+    const bool items = page == 1U || page == 2U || page == 8U || page == 13U;
+    const bool equipment = page == 0U && (gear == 1U || gear == 2U || gear == 3U || gear == 9U);
+    return (items || equipment) && id >= 0x700U && id < 0x800U;
+  }
+
+  template <typename M>
+  std::optional<U32> Execute(U32 pc, oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    using namespace SariaPauseDetail;
+    if (pc == kSariaDescriptionUpdatePc) {
+      // Before its push {r4, r5, lr} and sub sp, #0xC.
+      Updating = compiled && state.r[0] == kMessage && Description(m);
+      Stack = state.r[13] - 24U;
+      Passes = 0U;
+      return std::nullopt;
+    }
+    if (pc == kSariaDescriptionRevealPc) {
+      if (Updating && state.r[0] == kMessage + 0xEACU && Description(m)) state.r[1] = std::max(state.r[1], 4096U);
+      return std::nullopt;
+    }
+    const bool active = Updating && compiled && state.r[4] == kMessage && state.r[13] == Stack && Description(m);
+    if (pc == kSariaDescriptionDispatchPc) {
+      if (active && Byte(m, kMessage + 0xF38U) == 13U && Read(m, kMessage + 0xFA4U).value_or(0U) != 0U)
+        m.Write32(kMessage + 0xFA4U, 1U);
+      return std::nullopt;
+    }
+    if (pc == kSariaDescriptionCleanupPc) {
+      if (!active) return std::nullopt;
+      // The block's own stores, then its tail call as a call.
+      m.Write32(kMessage + 0xFC8U, Read(m, kMessage + 0xFC8U).value_or(0U) & ~0xFFU);
+      m.Write32(kMessage + 0xFCCU, 0U);
+      state.r[0] = kMessage + 0x44U;
+      state.r[14] = kSariaDescriptionEpiloguePc;
+      return kSariaDescriptionCleanupCall;
+    }
+    if (pc == kSariaDescriptionEpiloguePc) {
+      if (active) {
+        const U32 step = Byte(m, kMessage + 0xF38U), text = Byte(m, kMessage + 0xEB4U);
+        if ((step == 3U || (step == 4U && (text == 1U || text == 2U))) && ++Passes < 8U) return kSariaDescriptionDispatchPc;
+      }
+      Updating = false;
+    }
+    return std::nullopt;
+  }
+};
 
 // pause_input.h MenuInput: L/R step the non-wrapping Gear <-> Items <-> Map
 // order by a short touch of the native (hidden) tab, so native transitions
@@ -1228,12 +1568,23 @@ using SariaPauseGearPanelMesh = GuestUi::Mesh<SariaPauseGearPanelGeometry, 512U,
 // Items model's moving one would carry it off with the page.
 using SariaPauseHeaderGeometry = GuestUi::QuadGeometry<SariaPauseDetail::kHeaderQuads>;
 using SariaPauseHeaderMesh = GuestUi::Mesh<SariaPauseHeaderGeometry, 256U, 256U, 0U, true, true, false>;
+// The shadows: SariaUI's own shadow texture (RGBA8) and identity poses; the
+// tabs' borrow their page's atlas.
+using SariaPausePanelShadowMesh =
+    GuestUi::Mesh<SariaPauseDetail::PanelShadowGeometry, SariaPauseShadow::kTextureWidth,
+                  SariaPauseShadow::kTextureHeight, 0U, false, true, false>;
+using SariaPauseHeaderShadowMesh = GuestUi::Mesh<GuestUi::QuadGeometry<1>, SariaPauseShadow::kTextureWidth,
+                                                 SariaPauseShadow::kTextureHeight, 0U, false, true, false>;
+using SariaPauseTabShadowMesh = GuestUi::Mesh<SariaPauseDetail::TabShadowGeometry, 1U, 1U, 0U, true, true, false>;
 
 class SariaPauseRuntime {
 public:
   using U32 = std::uint32_t;
 
-  void SetLayout(const SariaPause::Layout &layout) { mLayout = layout; }
+  void SetLayout(const SariaPause::Layout &layout) {
+    mLayout = layout;
+    mTravels = SariaPause::SlideTravels(layout);
+  }
   const SariaPause::Layout &Layout() const noexcept { return mLayout; }
 
   template <typename M> bool CodeMatches(M &m) {
@@ -1285,11 +1636,17 @@ public:
       return branch(kSariaPauseQueueCall, kSariaPauseRoutePc);
     }
     mQueueCalled = false;
-    mDrawing = true;
     mRouted = true;
     mBackgroundIndex = 0U;
     mBackgroundCopy = false;
     AdvanceHeader(m);
+    // The slide has left on a close: nothing more of the pages is drawn
+    // while the native close finishes (pause_header.h ShowContents). An open
+    // map's art stays at rest through it (its exit holds).
+    if (mClosing && mHeaderProgress <= 0.0F &&
+        !(SariaPauseDetail::MapPage(m) && SariaPauseDetail::Read(m, SariaPauseGuest::kMap + 0x38U).value_or(0U) != 0U))
+      return branch(kSariaPauseRouteResumePc, kSariaPauseRouteResumePc);
+    mDrawing = true;
     return branch(kSariaPauseUiDraw, kSariaPauseRouteResumePc);
   }
   // At 0x00300560: the routed draw returned.
@@ -1309,8 +1666,19 @@ public:
   template <typename M>
   std::optional<U32> Execute(U32 pc, oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaPauseDetail;
+    if (pc == kSariaDescriptionUpdatePc || pc == kSariaDescriptionDispatchPc || pc == kSariaDescriptionCleanupPc ||
+        pc == kSariaDescriptionEpiloguePc || pc == kSariaDescriptionRevealPc)
+      return mDescription.Execute(pc, state, m, compiled && CodeMatches(m));
+    if (pc == kSariaPauseOpaqueQueuePc || pc == kSariaPauseTranslucentQueuePc) return ClosingPreview(pc, state, m, compiled);
+    if (pc == kSariaPauseDimPc) return ArrowChooserDim(state, m, compiled);
+    if (pc == kSariaPauseBackgroundPc && mPanelShadow.Pending()) return mPanelShadow.Resume(m, state);
     if (pc == kSariaPauseBackgroundPc && mBackgroundPending) return Background(state, m, compiled);
+    if (pc == kSariaPauseHudDrawPc && mTabShadow.Pending()) {
+      if (const auto next = mTabShadow.Resume(m, state)) return next;
+      return kSariaPauseHudSkipPc;
+    }
     if (pc == kSariaPauseHeaderPc) return Header(state, m, compiled);
+    if (pc == kSariaPauseGearPanelPc && mTabShadow.Pending()) return mTabShadow.Resume(m, state);
     if (pc == kSariaPauseGearPanelPc && mGearPanel.Pending()) return GearPanelResume(state, m);
     if (!Routable(m)) return std::nullopt;
     switch (pc) {
@@ -1327,7 +1695,7 @@ public:
       bool copied = false;
       if (stream == Stream::Positions)
         copied = CopyDungeonMarkers(m, mesh, slot->Destination, src, bytes) ||
-                 CopyPositions(m, mLayout, mesh, slot->Destination, src, bytes);
+                 CopyPositions(m, mLayout, mesh, slot->Destination, src, bytes, CurrentMotion(m));
       else if (stream == Stream::Uvs)
         copied = CopyPanelUvs(m, mesh, slot->Destination, src, bytes) ||
                  CopySeams(m, mesh, slot->Destination, src, bytes);
@@ -1340,12 +1708,16 @@ public:
     case kSariaPauseBackgroundPc:
       return Background(state, m, compiled);
     case kSariaPauseHudDrawPc:
-      // The gameplay HUD in the page pass: not in the routed one.
-      if (mDrawing && compiled) return kSariaPauseHudSkipPc;
-      return std::nullopt;
+      // The gameplay HUD in the page pass: not in the routed one. The Items
+      // tabs' shadows there, before the Items draw.
+      if (!mDrawing || !compiled) return std::nullopt;
+      if (ItemPage(m))
+        if (const auto first = BeginTabShadow(state, m, true, kSariaPauseHudDrawPc)) return first;
+      return kSariaPauseHudSkipPc;
     case kSariaPauseGearPanelPc:
-      if (mDrawing && compiled) return GearPanelBegin(state, m);
-      return std::nullopt;
+      if (!mDrawing || !compiled) return std::nullopt;
+      if (const auto first = GearPanelBegin(state, m)) return first;
+      return BeginTabShadow(state, m, false, kSariaPauseGearPanelPc);
     case kSariaPausePreviewPc:
       PreviewMatrix(m, state.r[4], Read(m, state.r[6] + 0xFCU).value_or(0U), state.r[8],
                     mLayout.Parts[SariaPause::Preview]);
@@ -1358,8 +1730,11 @@ public:
     case kSariaPauseEntranceDelayPc:
     case kSariaPauseEntranceIconPc:
       return Entrance(pc, state, m, compiled);
+    case kSariaPauseItemsClosePc:
+    case kSariaPauseGearClosePc:
+      return CloseStep(pc, state, m, compiled);
     default:
-      return std::nullopt;
+      return TabPress(pc, state, compiled);
     }
   }
 
@@ -1406,21 +1781,34 @@ public:
   void Forget() noexcept {
     mGearPanel.Forget();
     mHeader.Forget();
+    mPanelShadow.Forget();
+    mHeaderShadow.Forget();
+    mTabShadow.Forget();
+    mDescription = {};
     mArmed = mRouted = mDrawing = mQueueCalled = mBackgroundPending = mBackgroundCopy = false;
     mTitlePending = mTitleRedraw = false;
     mBackgroundIndex = 0U;
     ResetHeader();
   }
   float HeaderProgress() const noexcept { return mHeaderProgress; }
+  // The shared slide's offsets for the page open now.
+  template <typename M> SariaPause::Motion CurrentMotion(M &m) const {
+    return SariaPause::SlideMotion(mTravels, mHeaderProgress, SariaPauseDetail::MapPage(m),
+                                   SariaPauseDetail::DungeonPage(m), HeaderShift());
+  }
 
 private:
   enum class Code : std::uint8_t { Unchecked, Matches, Differs };
   enum class Page : std::uint8_t { None, Items, Gear, Map };
+  // An accepted close waits for the slide at most this many exit updates.
+  static constexpr unsigned kCloseHoldLimit = 60U;
 
   void ResetHeader() noexcept {
     mHeaderProgress = 0.0F;
     mHeaderPage = Page::None;
     mHeaderClock.reset();
+    mClosing = false;
+    mCloseHolds = 0U;
   }
   // pause_header.h Update: the header slides in on opening and out on the
   // accepted close; a page change shows it at rest. Once per routed frame.
@@ -1440,8 +1828,9 @@ private:
       if (mHeaderPage != Page::None && page != mHeaderPage) mHeaderProgress = 1.0F;
       mHeaderPage = page;
     }
-    const float step = std::clamp(elapsed, 0.0F, 0.05F) / kHeaderSeconds;
+    const float step = std::clamp(elapsed, 0.0F, 0.05F) / TransitionSeconds(mLayout);
     mHeaderProgress = std::clamp(mHeaderProgress + (open ? step : -step), 0.0F, 1.0F);
+    mClosing = !open;
   }
   float HeaderShift() const noexcept { return SariaPauseDetail::HeaderOffset(mHeaderProgress); }
   template <typename M> void TitleView(M &m, U32 view) {
@@ -1458,10 +1847,15 @@ private:
   }
 
   // pause_header.h Hook: after the page draws (0x0041EECC, still inside the
-  // routed PauseUi_Draw, so its span is the pages'), the header mesh, then
-  // the page title drawn again over it; each call returns here.
+  // routed PauseUi_Draw, so its span is the pages'), the header's shadow and
+  // the header mesh, then the page title drawn again over it; each call
+  // returns here.
   template <typename M> std::optional<U32> Header(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaPauseDetail;
+    if (mHeaderShadow.Pending()) {
+      if (const auto next = mHeaderShadow.Resume(m, state)) return next;
+      return HeaderBanner(state, m);
+    }
     if (mHeader.Pending()) {
       if (const auto next = mHeader.Resume(m, state)) return next;
       return HeaderTitle(state, m);
@@ -1472,6 +1866,17 @@ private:
       return std::nullopt;
     }
     if (!mDrawing || !compiled || !Routable(m)) return std::nullopt;
+    if (mHeaderProgress > 0.0F) {
+      const auto shadow = SariaPauseShadow::HeaderShadow(mLayout, kHeaderY + HeaderShift() + kHeaderHeight, kHeaderLeft,
+                                                         kHeaderRight);
+      if (const auto first = mHeaderShadow.Begin(m, state, kSariaPauseHeaderPc, shadow, SariaPauseShadow::kTexture,
+                                                 Read(m, kItems + 0x20U).value_or(0U)))
+        return first;
+    }
+    return HeaderBanner(state, m);
+  }
+  template <typename M> std::optional<U32> HeaderBanner(oot3d::recomp::a32::GuestState &state, M &m) {
+    using namespace SariaPauseDetail;
     const U32 source = Read(m, kItems + 0x20U).value_or(0U), helper = Read(m, kItems + 0x24U).value_or(0U);
     const U32 uvs = Read(m, helper + 0x14U).value_or(0U);
     std::array<float, 8> atlas{};
@@ -1516,6 +1921,7 @@ private:
                                           : mLayout.Parts[SariaPause::Background];
     if (SariaPauseDetail::MapPage(m) ? (mBackgroundIndex % 2U) != 0U : mBackgroundCopy)
       p.Y -= 240.0F * kScale * p.Scale;
+    p.X += CurrentMotion(m).X;
     return p;
   }
 
@@ -1545,7 +1951,28 @@ private:
     mBackgroundPending = false;
     mBackgroundCopy = false;
     mBackgroundIndex = 0U;
-    return std::nullopt;
+    if (!mDrawing || !compiled) return std::nullopt;
+    return PanelShadowBegin(state, m);
+  }
+
+  // pause_shadow.h Panels after the background (its site 5), each call
+  // returning here; the Items model's material with our texture.
+  template <typename M> std::optional<U32> PanelShadowBegin(oot3d::recomp::a32::GuestState &state, M &m) {
+    using namespace SariaPauseDetail;
+    const auto geometry = PanelShadows(m, mLayout, CurrentMotion(m), mHeaderProgress);
+    if (geometry.Count == 0U) return std::nullopt;
+    return mPanelShadow.Begin(m, state, kSariaPauseBackgroundPc, geometry, SariaPauseShadow::kTexture,
+                              Read(m, kItems + 0x20U).value_or(0U));
+  }
+  // pause_shadow.h TabHook: the page cards' shadows before the page's own
+  // draw, with its atlas; each call returns to `returnPc`.
+  template <typename M>
+  std::optional<U32> BeginTabShadow(oot3d::recomp::a32::GuestState &state, M &m, bool items, U32 returnPc) {
+    using namespace SariaPauseDetail;
+    if (!(items ? ItemPage(m) : GearPage(m))) return std::nullopt;
+    const auto geometry = TabShadows(m, mLayout, items);
+    if (geometry.Count == 0U) return std::nullopt;
+    return mTabShadow.Begin(m, state, returnPc, geometry, {}, Read(m, items ? kItems + 0x20U : kGear + 4U).value_or(0U));
   }
 
   // gear_panel.h: the two green panels in the gear atlas, coloured as the
@@ -1558,7 +1985,8 @@ private:
     std::array<float, 4> color{};
     if (!ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), color)) return std::nullopt;
     SariaPauseGearPanelGeometry geometry;
-    for (const auto &rect : {mLayout.GearPanel, mLayout.GearPanelLower}) {
+    for (auto rect : {mLayout.GearPanel, mLayout.GearPanelLower}) {
+      rect.X += CurrentMotion(m).X;
       const auto quads = SariaPause::MakeGearPanel(rect);
       for (unsigned q = 0; q < quads.Count; ++q) {
         const unsigned at = geometry.Count;
@@ -1571,8 +1999,62 @@ private:
     if (geometry.Count == 0U) return std::nullopt;
     return mGearPanel.Begin(m, state, kSariaPauseGearPanelPc, geometry, {}, Read(m, kGear + 4U).value_or(0U));
   }
+  // The panels drawn: the Gear tabs' shadows next.
   template <typename M> std::optional<U32> GearPanelResume(oot3d::recomp::a32::GuestState &state, M &m) {
-    return mGearPanel.Resume(m, state);
+    if (const auto next = mGearPanel.Resume(m, state)) return next;
+    return BeginTabShadow(state, m, false, kSariaPauseGearPanelPc);
+  }
+
+  // pause_header.h CloseSites (Items, Gear): on the accepted close the
+  // native exit helper's call (`bl` at pc + 4) reports done only once the
+  // shared slide has left, so the panels are not parked under it; r0 the
+  // helper's result, resumed at its compare (pc + 8).
+  template <typename M>
+  std::optional<U32> CloseStep(U32 pc, oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    if (!compiled || !SariaPauseDetail::Closing(m)) {
+      mCloseHolds = 0U;
+      return std::nullopt;
+    }
+    const bool finished = mHeaderProgress <= 0.0F || ++mCloseHolds > kCloseHoldLimit;
+    state.r[0] = finished ? 1U : 0U;
+    return pc + 8U;
+  }
+  // pause_menu.h sites 17/18: the cards' pressed looks (Items 4..6, Gear
+  // 5..7) drawn as resting (2): the page touches of the L/R input are
+  // visual only. r5 the page's controller, r1 its state.
+  std::optional<U32> TabPress(U32 pc, oot3d::recomp::a32::GuestState &state, bool compiled) const {
+    using namespace SariaPauseGuest;
+    const auto in = [pc](const auto &pcs) { return std::find(pcs.begin(), pcs.end(), pc) != pcs.end(); };
+    const bool items = in(kSariaPauseItemsTabPressPcs);
+    if (!compiled || !(items || in(kSariaPauseGearTabPressPcs)) || state.r[5] != (items ? kItems : kGear))
+      return std::nullopt;
+    state.r[1] = 2U;
+    return items ? kSariaPauseItemsTabRestPc : kSariaPauseGearTabRestPc;
+  }
+  // pause_menu.h site 20: the arrow chooser's opening (state 12, phase 1)
+  // dims the whole Items atlas (the helper with r0 its UV helper, r1 37, r2
+  // 0); that call returns at once, the page keeps its colours.
+  template <typename M>
+  std::optional<U32> ArrowChooserDim(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    using namespace SariaPauseDetail;
+    if (!compiled || state.r[14] != kSariaPauseArrowDimReturn || state.r[8] != kItems || state.r[1] != 37U ||
+        state.r[2] != 0U || !Routable(m) || !Is(m, kItems + 0x34U, 12U) || !Is(m, kItems + 0x38U, 1U) ||
+        !Is(m, kItems + 0x24U, state.r[0]))
+      return std::nullopt;
+    return kSariaPauseArrowDimReturn;
+  }
+  // pause_menu.h sites 15/16: while closing, the model queues skip the item
+  // preview's entry (r8 the entries, r4 the index) as the loop skips an
+  // empty one; the queue and the model's own update are untouched.
+  template <typename M>
+  std::optional<U32> ClosingPreview(U32 pc, oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    using namespace SariaPauseDetail;
+    if (!mClosing || !compiled) return std::nullopt;
+    const U32 entry = state.r[8] + (state.r[4] << 3U);
+    if (!PreviewModel(m, Read(m, entry).value_or(0U)) || !Closing(m) || !CodeMatches(m)) return std::nullopt;
+    state.r[0] = entry;
+    state.r[5] = 0U;
+    return pc == kSariaPauseOpaqueQueuePc ? kSariaPauseOpaqueQueueNextPc : kSariaPauseTranslucentQueueNextPc;
   }
 
   // pause_menu.h sites 6/7: the Items cursor's step in the slot-row layout;
@@ -1608,6 +2090,7 @@ private:
   }
 
   SariaPause::Layout mLayout = SariaPause::DefaultLayout();
+  SariaPause::Travels mTravels = SariaPause::SlideTravels(SariaPause::DefaultLayout());
   Code mCode = Code::Unchecked;
   bool mArmed = false, mRouted = false, mDrawing = false, mQueueCalled = false;
   bool mBackgroundPending = false, mBackgroundCopy = false;
@@ -1615,11 +2098,18 @@ private:
   std::array<std::uint32_t, 16> mBackgroundSaved{};
   SariaPauseGearPanelMesh mGearPanel;
   SariaPauseHeaderMesh mHeader;
+  SariaPausePanelShadowMesh mPanelShadow;
+  SariaPauseHeaderShadowMesh mHeaderShadow;
+  SariaPauseTabShadowMesh mTabShadow;
+  SariaPauseDescription mDescription;
   std::array<std::uint32_t, 16> mTitleSaved{};
   bool mTitlePending = false, mTitleRedraw = false;
   float mHeaderProgress = 0.0F;
   Page mHeaderPage = Page::None;
   std::optional<std::chrono::steady_clock::time_point> mHeaderClock;
+  // The last routed frame saw an accepted close; exit updates held for it.
+  bool mClosing = false;
+  unsigned mCloseHolds = 0U;
 };
 
 } // namespace Oot3dNativeGame

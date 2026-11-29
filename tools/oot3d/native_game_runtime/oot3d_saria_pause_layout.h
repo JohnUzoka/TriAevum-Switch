@@ -42,7 +42,20 @@ struct ColorOverlay {
 struct GearPanelRect {
   float X = 0.0F, Y = 0.0F, Width = 1.0F, Height = 1.0F;
 };
-
+// pause_shadow.h: a shadow `Width` x 8 units deep at `Opacity`.
+struct Shadow {
+  float Width = 1.0F, Opacity = 0.45F;
+};
+// The page tabs' soft copy (tab_shadow): `Softness` the ring radius,
+// offset (X, Y), `Strength` the sixteen copies' combined opacity.
+struct TabShadow {
+  float Softness = 3.0F, X = 0.0F, Y = 1.0F, Strength = 0.5F;
+};
+// The dungeon pages' side blocks (dungeon_sides.h, the maps step): only
+// their reach is used here, by the panels' slide.
+struct DungeonBlock {
+  float X = 0.0F, Width = 72.0F;
+};
 struct Layout {
   std::array<Pose, PartCount> Parts{};
   // The slot bar (I, X, Y, II) as a row above the items instead of a column.
@@ -69,7 +82,23 @@ struct Layout {
   float DungeonCursorScale = 0.83F;
   // [Textboxes] width: the description's background width.
   float DescriptionWidth = 1.05F;
+  // pause_shadow.h.
+  Shadow HeaderShadow{}, SlotsShadow{}, BackgroundShadow{}, ItemsShadow{};
+  std::array<Shadow, 2> GearShadows{};
+  Shadow DungeonRightShadow{1.63F, 0.45F}, DungeonEdgeShadow{1.0F, 0.45F};
+  // Solid shades over the brown background and the map pages' backgrounds.
+  float BackgroundDarkness = 0.1F;
+  std::array<float, 2> MapBackgroundDarkness{0.46F, 0.46F}, DungeonBackgroundDarkness{0.64F, 0.64F};
+  // The bottom gradient: the view's width, 23 high, 0.49 at the bottom
+  // edge (not on the map pages).
+  float BottomGradientHeight = 23.0F, BottomGradientOpacity = 0.49F;
+  TabShadow PageTabShadow{};
+  std::array<DungeonBlock, 2> DungeonBlocks{{{-164.2F, 72.0F}, {164.4F, 72.0F}}};
+  // The shared open/close slide (pause_header.h transition_seconds).
+  float TransitionSeconds = 0.108F;
 };
+// Off in SariaUI's defaults and not ported: the background vignette, the
+// map's side shadows, frame and extension.
 
 inline Layout DefaultLayout() {
   Layout l;
@@ -250,6 +279,93 @@ inline GearPanelQuads MakeGearPanel(const GearPanelRect &p) {
     }
   g.Count = 9U;
   return g;
+}
+
+// pause_header.h's shared slide: on opening the panels come in from the
+// left, the slot row from above and the page cards from below, over
+// TransitionSeconds with a smoothstep, and leave the same way on the
+// accepted close. Each travel reaches past its parts' farthest edge in the
+// 16:9 view (upper-screen units). The map pages' art stays at rest.
+inline constexpr float kWideWidth = 240.0F * 16.0F / 9.0F;
+inline float ShadowWidth(const Shadow &s) { return std::isfinite(s.Width) ? std::clamp(s.Width, 0.1F, 4.0F) : 1.0F; }
+inline float ShadowOpacity(const Shadow &s) {
+  return std::isfinite(s.Opacity) ? std::clamp(s.Opacity, 0.0F, 1.0F) : 0.45F;
+}
+inline float ShadowReach(const Shadow &s) { return s.Opacity > 0.0F ? 8.0F * ShadowWidth(s) : 0.0F; }
+
+struct Travels {
+  float Panels = 0.0F, Slots = 0.0F, Bottom = 0.0F;
+};
+inline float PanelTravel(const Layout &l) {
+  const float edge = (400.0F - kWideWidth) * 0.5F;
+  const auto &bg = l.Parts[Background], &items = l.Parts[Items], &map = l.Parts[Map];
+  float right = std::max(200.0F + 128.0F * bg.Scale + bg.X + ShadowReach(l.BackgroundShadow) * bg.Scale,
+                         200.0F + kScale * (-32.0F + 124.0F * items.Scale) + items.X);
+  right = std::max(right, 200.0F + kScale * (-32.0F + 192.0F * map.Scale) + map.X);
+  for (const auto &g : {l.GearPanel, l.GearPanelLower}) right = std::max(right, 200.0F + 160.0F * kScale * g.Width + g.X);
+  for (const auto &b : l.MapBackgrounds) right = std::max(right, 200.0F + 128.0F * b.Scale + b.X);
+  constexpr std::array<float, 7> dungeonExtent{104, 160, 40, 42, 96, 40, 42};
+  for (unsigned i = DungeonMap; i <= DungeonFloors; ++i) {
+    const auto &p = l.Parts[i];
+    const float shadow = i == DungeonRight ? ShadowReach(l.DungeonRightShadow) : 0.0F;
+    right = std::max(right, 200.0F + kScale * (kAnchors[i][0] - 160.0F + (dungeonExtent[i - DungeonMap] + shadow) * p.Scale) + p.X);
+  }
+  for (unsigned side = 0; side < 2U; ++side) {
+    const auto &b = l.DungeonBlocks[side];
+    const auto &p = l.MapBackgrounds[side];
+    right = std::max(right, 200.0F + p.X + (side ? -128.0F : 128.0F) * p.Scale + b.X +
+                                (side ? 0.0F : std::clamp(b.Width, 0.0F, 600.0F)));
+  }
+  const auto &dungeon = l.Parts[DungeonMap];
+  right = std::max(right, 200.0F + 104.0F * kScale * dungeon.Scale + dungeon.X + ShadowReach(l.DungeonEdgeShadow));
+  for (unsigned i = GearLeft; i <= GearBottomRight; ++i)
+    right = std::max(right, 200.0F + kScale * (kAnchors[i][0] - 160.0F + 100.0F * l.Parts[i].Scale) + l.Parts[i].X);
+  return std::max(0.0F, right - edge) + 1.0F;
+}
+inline float SlotsTravel(const Layout &l) {
+  const auto &slots = l.Parts[Slots];
+  float bottom = l.Horizontal ? 32.0F : 120.0F;
+  for (unsigned slot = 0; slot < 4U; ++slot)
+    bottom = std::max(bottom, SlotCenter(slot, l)[1] - 120.0F + (slot == 1U || slot == 2U ? 26.0F : 28.0F) * l.SlotContentScale);
+  return std::max(0.0F, 138.0F + slots.Y + kScale * slots.Scale * (bottom + ShadowReach(l.SlotsShadow)));
+}
+inline float BottomTravel(const Layout &l) {
+  float distance = 0.0F;
+  for (unsigned i = Back; i <= ItemsTab; ++i) {
+    const auto part = static_cast<Part>(i);
+    auto p = Move(kAnchors[i][0], 198.0F, part, l.Parts[i]);
+    p = Move(p[0], p[1], Tabs, l.Parts[Tabs]);
+    distance = std::max(distance, 240.0F - kOffsetY - kScale * p[1]);
+  }
+  return distance + 1.0F;
+}
+inline Travels SlideTravels(const Layout &l) { return {PanelTravel(l), SlotsTravel(l), BottomTravel(l)}; }
+
+// The offsets at `progress` (0 out, 1 at rest), upper-screen units.
+struct Motion {
+  float X = 0.0F, Slots = 0.0F, Bottom = 0.0F, Title = 0.0F;
+};
+inline float Remaining(float progress) {
+  const float p = std::clamp(progress, 0.0F, 1.0F);
+  return 1.0F - p * p * (3.0F - 2.0F * p);
+}
+// `title`: the header's own offset (the titles and the dungeon banner).
+inline Motion SlideMotion(const Travels &t, float progress, bool mapPage, bool dungeonPage, float title) {
+  const float rest = Remaining(progress);
+  return {mapPage ? 0.0F : -t.Panels * rest, -t.Slots * rest, dungeonPage ? 0.0F : t.Bottom * rest, title};
+}
+inline std::array<float, 2> PartMotion(Part p, const Motion &m) {
+  const bool x = p == Items || p == Map || p == WorldLocationPanel || p == Background || IsDungeon(p) || IsGearOverlay(p);
+  return {x ? m.X : 0.0F, p == Slots                         ? m.Slots
+                          : p == Titles || p == DungeonBanner ? m.Title
+                          : IsTab(p)                          ? m.Bottom
+                                                              : 0.0F};
+}
+// Move, then the slide (pause_menu.h AnimatedMove).
+inline std::array<float, 2> AnimatedMove(float x, float y, Part part, const Pose &p, const Motion &m) {
+  const auto v = Move(x, y, part, p);
+  const auto d = PartMotion(part, m);
+  return {v[0] + d[0] / kScale, v[1] + d[1] / kScale};
 }
 
 } // namespace Oot3dNativeGame::SariaPause

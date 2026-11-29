@@ -1,11 +1,14 @@
 // SariaUI pause pages (oot3d_saria_pause.h): the route through the upper
 // pass, a page's quad moved in its upload slot, the routed view, the slot
-// row's cursor steps, the gear panels and the authored layout.
+// row's cursor steps, the gear panels, the authored layout, the shared
+// slide and the close that waits for it, the shadows, the cards' pressed
+// looks, the arrow chooser's dim, the closing preview and the description.
 #include "oot3d_saria_pause_prompts.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <thread>
 
 namespace {
 
@@ -125,10 +128,14 @@ void TestItemsQuad() {
   Require(!pause.Execute(kSariaPausePositionsPc, state, m, true), "the upload continues natively");
   Require(state.r[1] == 0U, "its tail copy copies nothing");
   const auto layout = SariaPause::DefaultLayout();
+  // Before any routed frame the slide is out: the parts sit off to the left.
+  const auto motion = pause.CurrentMotion(m);
+  Require(motion.X < -400.0F && motion.Slots < 0.0F && motion.Bottom > 0.0F, "the slide starts out of view");
   for (unsigned v = 0; v < 4U; ++v) {
-    const auto p = SariaPause::Move(quad[v * 3U], quad[v * 3U + 1U], SariaPause::Items, layout.Parts[SariaPause::Items]);
+    const auto p = SariaPause::AnimatedMove(quad[v * 3U], quad[v * 3U + 1U], SariaPause::Items,
+                                            layout.Parts[SariaPause::Items], motion);
     Require(Near(m.Float(kBuffer + v * 12U), p[0]) && Near(m.Float(kBuffer + v * 12U + 4U), p[1]),
-            "the grid quad moved with the Items pose into the slot");
+            "the grid quad moved with the Items pose and the slide into the slot");
   }
   // A slot icon (right column) to its place in the slot row.
   const std::array<float, 12> slot{271, 7, 0, 313, 7, 0, 271, 49, 0, 313, 49, 0};
@@ -136,9 +143,10 @@ void TestItemsQuad() {
   state.r[1] = 48U;
   (void)pause.Execute(kSariaPausePositionsPc, state, m, true);
   const auto point = SariaPause::SlotPoint(271, 7, 0, layout);
-  const auto expected = SariaPause::Move(point[0], point[1], SariaPause::Slots, layout.Parts[SariaPause::Slots]);
+  const auto expected =
+      SariaPause::AnimatedMove(point[0], point[1], SariaPause::Slots, layout.Parts[SariaPause::Slots], motion);
   Require(Near(m.Float(kBuffer), expected[0]) && Near(m.Float(kBuffer + 4U), expected[1]),
-          "the slot icon moved into the slot row");
+          "the slot icon moved into the slot row, from above");
   // Larger than the slot: native.
   m.PutFloat(kBuffer, 0.0F);
   state.r[1] = 96U;
@@ -206,6 +214,213 @@ void TestNavigationAndPanels() {
   points[1] = {10.0F, 0.0F};
   Require(GearNeighbor(points, 0U, 0x10U) == 1U, "right to the nearest target");
   Require(GearNeighbor(points, 0U, 0x20U) == 0xFFFFFFFFU, "an outer edge keeps the selection");
+}
+
+// pause_header.h's shared slide: travels past the parts' edges, eased.
+void TestSlide() {
+  using namespace SariaPause;
+  const auto layout = DefaultLayout();
+  const auto t = SlideTravels(layout);
+  // SariaUI's defaults: the dungeon's right stone reaches farthest (494.2,
+  // past the 16:9 view's edge at -13.3), the slot row 72, the cards 50.8.
+  Require(std::abs(t.Panels - (494.235F + 40.0F / 3.0F + 1.0F)) < 0.01F, "the panels' travel");
+  Require(std::abs(t.Slots - 71.98F) < 0.01F && std::abs(t.Bottom - 50.776F) < 0.01F,
+          "the slot row's and cards' travels");
+  const auto out = SlideMotion(t, 0.0F, false, false, -40.0F), rest = SlideMotion(t, 1.0F, false, false, 0.0F);
+  Require(Near(out.X, -t.Panels) && Near(out.Slots, -t.Slots) && Near(out.Bottom, t.Bottom), "out of view at 0");
+  Require(rest.X == 0.0F && rest.Slots == 0.0F && rest.Bottom == 0.0F, "at rest at 1");
+  Require(Near(Remaining(0.5F), 0.5F) && SlideMotion(t, 0.0F, true, true, 0.0F).X == 0.0F &&
+              SlideMotion(t, 0.0F, true, true, 0.0F).Bottom == 0.0F,
+          "smoothstep; the map pages' art stays");
+  Require(PartMotion(Items, out)[0] == out.X && PartMotion(GearLeft, out)[0] == out.X &&
+              PartMotion(Slots, out)[1] == out.Slots && PartMotion(ItemsTab, out)[1] == out.Bottom &&
+              PartMotion(Titles, out)[1] == -40.0F && PartMotion(Preview, out)[0] == 0.0F,
+          "each part's share");
+}
+
+// pause_shadow.h: the texture, the pieces and their clipping.
+void TestShadowGeometry() {
+  namespace S = SariaPauseShadow;
+  Require(S::kTexture[0] == 255U && S::kTexture[7U * 64U + 63U] == 0U, "opaque at x 0, clear at x 63");
+  Require(S::kTexture[1] < 255U && S::kTexture[2] == 255U, "the falloff across, uniform down");
+  GuestUi::QuadGeometry<16> g;
+  S::Perimeter(g, {100, 100, 200, 150}, 8.0F, 0.45F);
+  Require(g.Count == 8U, "four edges and four corners");
+  Require(Near(g.Positions[1], 158.0F) && Near(g.Positions[4], 150.0F) && Near(g.Colors[3], 0.45F), "the bottom edge");
+  GuestUi::QuadGeometry<1> band;
+  S::Add(band, {0, 0, 100, 10}, 0.5F, false, true);
+  GuestUi::QuadGeometry<4> cut;
+  S::ClipShadow(cut, band, 0U, {40, -5, 60, 20});
+  Require(cut.Count == 2U && Near(cut.Positions[6], 40.0F) && Near(cut.Positions[12], 60.0F), "cut around the panel");
+  const auto header = S::HeaderShadow(SariaPause::DefaultLayout(), 29.0F, -120.0F, 520.0F);
+  Require(header.Count == 1U && Near(header.Positions[4], S::ToPage(0.0F, 29.0F)[1]) &&
+              Near(header.Positions[1], S::ToPage(0.0F, 37.0F)[1]),
+          "the header's shadow, eight deep, in page units");
+  GuestUi::QuadGeometry<S::kPanelQuads> gear;
+  S::GearPanels(gear, SariaPause::DefaultLayout(), 1.0F, 0.0F);
+  // Each ring's edge over the other panel keeps its gap's strip only.
+  Require(gear.Count == 16U, "the gear rings, cut where the panels meet");
+  GuestUi::QuadGeometry<S::kTabQuads> tabs;
+  std::array<float, 16> color{};
+  color.fill(1.0F);
+  S::TabCopies(tabs, {0, 0, 0, 10, 0, 0, 0, 10, 0, 10, 10, 0}, {}, color, {});
+  Require(tabs.Count == 16U && tabs.Colors[0] == 0.0F && tabs.Colors[3] > 0.0F && tabs.Colors[3] < 0.05F,
+          "sixteen faint black copies a stone");
+}
+
+// The Items page's panel shadows from its brown background.
+void TestPanelShadows() {
+  auto m = PauseMemory();
+  constexpr std::uint32_t kBg = 0x08700000U, kBgMesh = 0x08710000U, kBgDesc = 0x08720000U, kLive = 0x08730000U;
+  m.Words[kUi + 0x10U] = kBg;
+  m.Words[kBg + 4U] = kBgMesh;
+  const std::array<float, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kBg + 0xCU + 4U * i, identity[i]);
+  m.Words[kBgMesh] = kBgDesc;
+  m.Words[kBgDesc + 0xCU] = 4U;
+  m.Words[kBgMesh + 0x124U] = 0U;
+  m.Words[kBgMesh + 0x1A0U] = kLive;
+  const std::array<float, 12> screen{0, 0, 0, 320, 0, 0, 0, 240, 0, 320, 240, 0};
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kLive + 4U * i, screen[i]);
+  const auto layout = SariaPause::DefaultLayout();
+  const auto g = SariaPauseDetail::PanelShadows(m, layout, {}, 1.0F);
+  // The gradient's pieces either side of the panel, the panel's edge and shade.
+  Require(g.Count == 4U, "gradient, edge and shade");
+  const auto bg = layout.Parts[SariaPause::Background];
+  const auto brown = SariaPauseShadow::ToTop({0, 0, 320, 240}, bg);
+  const auto shade = SariaPauseShadow::ToPage(brown.Right, brown.Bottom);
+  Require(Near(g.Positions[3U * 12U + 6U], shade[0]) && Near(g.Positions[3U * 12U + 7U], shade[1]) &&
+              Near(g.Colors[3U * 16U + 3U], layout.BackgroundDarkness),
+          "the brown panel's shade in page units");
+  // The map page: the two backgrounds' shades only.
+  m.Words[kItems + 0x34U] = 0U;
+  Require(SariaPauseDetail::PanelShadows(m, layout, {}, 1.0F).Count == 2U, "the map backgrounds' shades");
+}
+
+// The accepted close waits for the slide; the cards' pressed looks rest;
+// the arrow chooser keeps the page's colours.
+void TestCloseAndCards() {
+  auto m = PauseMemory();
+  SariaPauseRuntime pause;
+  oot3d::recomp::a32::GuestState state{};
+  oot3d::recomp::a32::ExecutionResult result{};
+  m.Words[SariaPauseGuest::kMenuCounter] = 0x01000000U; // open
+  pause.ObserveTarget(0x400U, true);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  pause.EndRoute();
+  Require(pause.HeaderProgress() > 0.0F, "the slide came in");
+  Require(!pause.Execute(kSariaPauseItemsClosePc, state, m, true), "no hold while open");
+  m.Words[SariaPauseGuest::kMenuCounter] = 0U; // the accepted close
+  state.r[0] = 7U;
+  Require(pause.Execute(kSariaPauseItemsClosePc, state, m, true) == std::optional<std::uint32_t>{0x00433E64U} &&
+              state.r[0] == 0U,
+          "the exit waits while the slide is in");
+  for (int i = 0; i < 20 && pause.HeaderProgress() > 0.0F; ++i) {
+    // The slide runs on the clock.
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    pause.ObserveTarget(0x400U, true);
+    (void)pause.ExecuteRoute(m, state, &result, nullptr);
+    (void)pause.ExecuteRoute(m, state, &result, nullptr);
+    pause.EndRoute();
+  }
+  Require(pause.HeaderProgress() == 0.0F, "the slide left");
+  Require(result.pc == kSariaPauseRouteResumePc && state.r[15] == kSariaPauseRouteResumePc,
+          "then the pages are no longer drawn");
+  Require(pause.Execute(kSariaPauseGearClosePc, state, m, true) == std::optional<std::uint32_t>{0x00424A24U} &&
+              state.r[0] == 1U,
+          "then the exit is done");
+  // The cards.
+  auto open = PauseMemory();
+  state.r[5] = kItems, state.r[1] = 5U;
+  Require(pause.Execute(kSariaPauseItemsTabPressPcs[1], state, open, true) == std::optional<std::uint32_t>{0x00445438U} &&
+              state.r[1] == 2U,
+          "a pressed Items card rests");
+  state.r[5] = SariaPauseGuest::kGear;
+  Require(!pause.Execute(kSariaPauseItemsTabPressPcs[0], state, open, true), "another controller's is left alone");
+  Require(pause.Execute(kSariaPauseGearTabPressPcs[2], state, open, true) == std::optional<std::uint32_t>{0x00438CB0U},
+          "a pressed Gear card rests");
+  // The arrow chooser's dim.
+  open.Words[kItems + 0x34U] = 12U;
+  open.Words[kItems + 0x38U] = 1U;
+  open.Words[kItems + 0x24U] = 0x08800000U;
+  state.r = {};
+  state.r[0] = 0x08800000U, state.r[1] = 37U, state.r[8] = kItems, state.r[14] = 0x004459ECU;
+  Require(pause.Execute(kSariaPauseDimPc, state, open, true) == std::optional<std::uint32_t>{0x004459ECU},
+          "the chooser's dim returns at once");
+  state.r[14] = 0x00400000U;
+  Require(!pause.Execute(kSariaPauseDimPc, state, open, true), "other callers dim");
+}
+
+// pause_menu.h sites 15/16: the item preview leaves with the close.
+void TestClosingPreview() {
+  auto m = PauseMemory();
+  SariaPauseRuntime pause;
+  oot3d::recomp::a32::GuestState state{};
+  oot3d::recomp::a32::ExecutionResult result{};
+  constexpr std::uint32_t kOwner = 0x08900000U, kPreview = 0x08910000U, kEntries = 0x08920000U;
+  m.Words[SariaPauseGuest::kAction + 0x34U] = kOwner;
+  m.Words[kOwner + 0xFCU] = kPreview;
+  m.Words[kPreview] = SariaPauseGuest::kPreviewVtable;
+  m.Words[kEntries + 8U] = kPreview;
+  state.r[8] = kEntries, state.r[4] = 1U;
+  Require(!pause.Execute(kSariaPauseOpaqueQueuePc, state, m, true), "drawn while open");
+  m.Words[SariaPauseGuest::kMenuCounter] = 0U;
+  pause.ObserveTarget(0x400U, true);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  pause.EndRoute();
+  state.r[8] = kEntries, state.r[4] = 1U;
+  Require(pause.Execute(kSariaPauseTranslucentQueuePc, state, m, true) == std::optional<std::uint32_t>{0x002FAD9CU} &&
+              state.r[5] == 0U && state.r[0] == kEntries + 8U,
+          "skipped as an empty entry while closing");
+  state.r[4] = 0U;
+  Require(!pause.Execute(kSariaPauseOpaqueQueuePc, state, m, true), "other models are drawn");
+}
+
+// pause_description.h: built and revealed in one update.
+void TestDescription() {
+  using SariaPauseGuest::kMessage;
+  auto m = PauseMemory();
+  m.Words[kMessage] = 0x004ED0A0U;
+  m.Words[kMessage + 0xCU] = 1U;
+  m.Words[kMessage + 0xF40U] = 0x705U;
+  m.Words[kMessage + 0xF38U] = 3U;
+  m.Words[kMessage + 0xEB4U] = 0U;
+  m.Words[kMessage + 0xFA4U] = 3U;
+  m.Words[kMessage + 0xFC8U] = 0x0101U;
+  m.Words[kMessage + 0xFCCU] = 5U;
+  SariaPauseRuntime pause;
+  oot3d::recomp::a32::GuestState state{};
+  state.r[0] = kMessage, state.r[13] = 0x0FFFF000U;
+  Require(!pause.Execute(kSariaDescriptionUpdatePc, state, m, true), "the update runs natively");
+  state.r[4] = kMessage, state.r[13] -= 24U;
+  state.r[0] = kMessage + 0xEACU, state.r[1] = 2U;
+  (void)pause.Execute(kSariaDescriptionRevealPc, state, m, true);
+  Require(state.r[1] == 4096U, "the whole text a reveal tick");
+  Require(pause.Execute(kSariaDescriptionEpiloguePc, state, m, true) ==
+              std::optional<std::uint32_t>{kSariaDescriptionDispatchPc},
+          "preparation runs again in this update");
+  m.Words[kMessage + 0xF38U] = 13U;
+  (void)pause.Execute(kSariaDescriptionDispatchPc, state, m, true);
+  Require(m.Words[kMessage + 0xFA4U] == 1U, "the replacement wait cut to one update");
+  Require(pause.Execute(kSariaDescriptionCleanupPc, state, m, true) ==
+                  std::optional<std::uint32_t>{kSariaDescriptionCleanupCall} &&
+              state.r[14] == kSariaDescriptionEpiloguePc && state.r[0] == kMessage + 0x44U &&
+              m.Words[kMessage + 0xFC8U] == 0x0100U && m.Words[kMessage + 0xFCCU] == 0U,
+          "the cleanup called with the frame kept");
+  m.Words[kMessage + 0xF38U] = 5U;
+  Require(!pause.Execute(kSariaDescriptionEpiloguePc, state, m, true), "a waiting text returns");
+  state.r[0] = kMessage + 0xEACU, state.r[1] = 2U;
+  (void)pause.Execute(kSariaDescriptionRevealPc, state, m, true);
+  Require(state.r[1] == 2U, "the next update's reveal is its own");
+  // Dialogue keeps its pace.
+  m.Words[kMessage + 0xF40U] = 0x1000U;
+  state.r[0] = kMessage, state.r[13] = 0x0FFFF000U;
+  (void)pause.Execute(kSariaDescriptionUpdatePc, state, m, true);
+  state.r[0] = kMessage + 0xEACU, state.r[1] = 2U;
+  (void)pause.Execute(kSariaDescriptionRevealPc, state, m, true);
+  Require(state.r[1] == 2U, "other messages type out");
 }
 
 } // namespace
@@ -294,6 +509,12 @@ int main() {
   TestMenuInput();
   TestHeader();
   TestPrompts();
+  TestSlide();
+  TestShadowGeometry();
+  TestPanelShadows();
+  TestCloseAndCards();
+  TestClosingPreview();
+  TestDescription();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }

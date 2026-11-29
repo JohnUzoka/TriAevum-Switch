@@ -1706,8 +1706,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     page suppression, wide Items page, dungeon icon shift, System redraw or page hints; its pause
     layout patches (`IsTopScreenPausePageLayoutPatch`) and page texture overrides are not applied
     under SariaUI. With the interface off nothing changes.
-  - **Hooks:** 13 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
-    423): no observed site or program change.
+  - **Hooks:** 29 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
+    439): no observed site or program change.
   - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): L/R step Gear <-> Items <-> Map without
     wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the map).
     With our default bindings (3DS L/R on ZL/ZR, the slots' ZR (I) / ZL (II) on R/L) the open pages
@@ -1724,10 +1724,41 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **Kept:** the dungeon floor stones (SariaUI hides them behind its floor line, the maps' step);
     Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's heart pieces
     and counters stay on the page as drawn, which matches SariaUI's Gear shot).
-  - **Not yet:** shadows (`pause_shadow.h`), the panels' slides, instant description text
-    (`pause_description.h`), tab press states, arrow chooser dim, closing preview, quit fade (their
-    sites are mid-block), the save menu's layout, the map pages' art.
-  - **Tests:** `oot3d_saria_pause_tests`, hook lists, census, guards.
+  - **Slide** (`pause_header.h`'s shared one, `SlideMotion` in `oot3d_saria_pause_layout.h`): on
+    opening the panels come in from the left, the slot row from above and the page cards from below
+    over transition_seconds (0.108 s, smoothstep), and leave the same way on the accepted close; a
+    page change shows them at rest, the map pages' art stays. The travels reach past every part's
+    edge in the 16:9 view (panels 508, slot row 72, cards 51 units). The motion is added in the
+    parts' uploads (SariaUI re-animates them at its tick; ours uses the last routed frame's, one
+    frame), the background's pose and the gear panels. On the accepted close the Items and Gear
+    exits' native helpers (0x00433E5C / 0x00424A1C, `nop; bl`) report done only when the slide has
+    left (at most 60 updates), then the routed draw stops (an open map's art stays to the end).
+  - **Shadows** (`oot3d_saria_pause_shadow.h`, its `pause_shadow.h` and `assets/panel_shadow.h`, the
+    64x8 procedural falloff texture, no game art): after the background (0x0041EE54) one guest mesh
+    with the bottom gradient (cut around the brown panel), the panel's shade and right edge, the gear
+    panels' rings (each cut where the other panel covers it) or the Items plate's ring and the slot
+    row's bottom shadow; the map pages get their backgrounds' shades. The header's shadow before the
+    header (0x0041EECC). The page cards' stones as 16 soft black copies from the live buffer, before
+    the Items draw (0x0041EE68) or after the gear panels (0x0041EE78). Not ported: the arrow
+    chooser's shadow (SariaUI draws it at the model draw just before the chooser's panel, inside the
+    Items draw; no hook there), the dungeon pages' (the maps' step), the gradient's cut around the
+    description plate (drawn over it anyway).
+  - **Description** (`SariaPauseDescription`, its `pause_description.h`): Items/Gear descriptions
+    (0x700..0x7FF) built and revealed in the selecting update: entry 0x00480818 marks it, the
+    replacement wait (state 13) is cut to one update at the dispatch 0x00480830, the retired text's
+    cleanup (0x00480BA0) is called keeping the frame, returning to the epilogue 0x00480BBC, which
+    runs preparation and reveal again (8 passes at most), and the reveal loop (0x0048B5D8) gets a
+    4096-character budget. Dialogue keeps its pace.
+  - **Mid-block sites done at block starts:** the tab press states (its 17/18): the jump-table
+    cases of the pressed states (Items 0x004454D8/0x004455F8/0x00445598, Gear 0x00438D50/0x00438E10/
+    0x00438E70) continue as the resting case with r1 = 2; the arrow chooser's dim (its 20, the call
+    at 0x004459E8): the batch colour helper's entry 0x002F8B80 returns at once for that caller; the
+    closing preview (its 15/16): the model queues' loop heads 0x002FAE28 / 0x002FAD44 skip the
+    preview's entry while closing.
+  - **Not yet:** the quit fade (its 21, `save_quit_backdrop.h`, with the save menu), the save menu's
+    layout, the map pages' art.
+  - **Tests:** `oot3d_saria_pause_tests` (slide, shadows, close hold, cards, dim, closing preview,
+    description), hook lists, census, guards.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
