@@ -4,6 +4,49 @@
 #include <iostream>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
+#if defined(__SWITCH__)
+#include <mutex>
+#include <spdlog/details/file_helper.h>
+#include <spdlog/sinks/base_sink.h>
+
+namespace {
+// The game log on Horizon. fflush hands the bytes to the FS service but the
+// file's size is only committed by fsFileFlush (fsync): without it the file
+// read as 0 bytes from other processes (sys-autopilot, sphaira) for the whole
+// session, and a crash could lose the lines. Each flush (every line: flush_on
+// info, the logger is at warning) therefore syncs too; it runs on the
+// logger's own service thread. No rename-based rotation (rename over an
+// existing file fails there, and the sink left behind by a failed rotation
+// corrupted reads of other SD files, 2026-10-22): the file is appended to and
+// restarted at open once it exceeds kMaxSize.
+class SyncedFileSink final : public spdlog::sinks::base_sink<std::mutex> {
+  public:
+    static constexpr size_t kMaxSize = 1024 * 1024 * 10;
+
+    explicit SyncedFileSink(const spdlog::filename_t& path) {
+        mFile.open(path, false);
+        if (mFile.size() > kMaxSize) {
+            mFile.reopen(true);
+        }
+    }
+
+  protected:
+    void sink_it_(const spdlog::details::log_msg& msg) override {
+        spdlog::memory_buf_t formatted;
+        formatter_->format(msg, formatted);
+        mFile.write(formatted);
+    }
+
+    void flush_() override {
+        mFile.flush();
+        mFile.sync();
+    }
+
+  private:
+    spdlog::details::file_helper mFile;
+};
+} // namespace
+#endif
 #include "ship/install_config.h"
 #include "ship/config/ConsoleVariable.h"
 #include "ship/controller/controldeck/ControlDeck.h"
@@ -172,17 +215,12 @@ bool Context::InitLogging(spdlog::level::level_enum debugBuildLogLevel,
 
         // The short name: the display name may hold spaces and non-ASCII text.
         auto logPath = GetPathRelativeToAppDirectory(("logs/" + GetShortName() + ".log"));
-        // Each launch starts a fresh file; earlier launches stay as .1, .2, ...
 #if defined(__SWITCH__)
-        // Not on Horizon: rename over an existing file fails there, and the
-        // sink left behind by a failed rotation corrupted reads of other SD
-        // files (atlas_overrides.o3tu "payload hash mismatch", 2026-10-22).
-        constexpr bool kRotateOnOpen = false;
+        auto fileSink = std::make_shared<SyncedFileSink>(logPath);
 #else
-        constexpr bool kRotateOnOpen = true;
+        // Each launch starts a fresh file; earlier launches stay as .1, .2, ...
+        auto fileSink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(logPath, 1024 * 1024 * 10, 10, true);
 #endif
-        auto fileSink = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(logPath, 1024 * 1024 * 10, 10,
-                                                                               kRotateOnOpen);
         sinks.push_back(fileSink);
 #ifdef _DEBUG
         mLogger = std::make_shared<spdlog::logger>("multi_sink", sinks.begin(), sinks.end());
