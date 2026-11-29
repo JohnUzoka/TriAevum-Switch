@@ -7,6 +7,7 @@
 //   oot3d_lan_peer_tool <host[:port]> [options]
 //   options: [--name N] [--seconds S] [--mirror DX]
 //            [--give SLOT:ITEM@T] [--set OFFSET:BIT@T] [--clear OFFSET:BIT@T]
+//            [--commands FILE]
 //
 // find         searches as the game's Multiplayer panel does (beacons, probes
 //              and the subnet sweep; --known adds a remembered host) and
@@ -17,6 +18,9 @@
 //              Link followed by a ghost through the whole network path.
 // --give       at second T, a shared-progress ItemSlot event (oot3d_lan_progress.h).
 // --set/clear  at second T, a BitSet/BitClear event on save byte OFFSET (hex).
+// --commands   lines appended to FILE while it runs: "scene chest|switch|collect
+//              set|clear" (all 32 flags of that field in the scene another
+//              player is in) or "set|clear OFFSET BIT".
 // Prints the session events and each progress message it receives.
 #include "oot3d_lan_lobby.h"
 #include "oot3d_lan_progress.h"
@@ -85,6 +89,10 @@ int main(int argc, char **argv) {
   float mirrorDx = 0.0F;
   std::vector<Timed> timed;
   std::vector<std::uint32_t> known;
+  std::string commandsPath;
+  std::size_t commandsRead = 0U;
+  double lastCommandCheck = 0.0;
+  int lastScene = -1;
   for (int index = 2; index + 1 < argc; index += 2) {
     const std::string flag = argv[index], value = argv[index + 1];
     if (flag == "--name") {
@@ -98,6 +106,8 @@ int main(int argc, char **argv) {
       listOnly = value != "0";
     } else if (flag == "--known") {
       if (const auto address = Lan::ParseAddress(value, Lan::kDefaultGamePort)) known.push_back(address->Ip);
+    } else if (flag == "--commands") {
+      commandsPath = value;
     } else if (flag == "--give" || flag == "--set" || flag == "--clear") {
       unsigned a = 0, b = 0;
       double at = 0.0;
@@ -171,6 +181,7 @@ int main(int argc, char **argv) {
           const int place = scene * 256 + event.Bytes[5];
           if (place != lastPlace[event.Player & 3U]) {
             lastPlace[event.Player & 3U] = place;
+            lastScene = scene;
             std::printf("[%6.2f] player %u is in scene 0x%02X room %d (%s)\n", now, event.Player, scene,
                         static_cast<std::int8_t>(event.Bytes[5]), event.Bytes[6] == 0U ? "adult" : "child");
           }
@@ -200,6 +211,44 @@ int main(int argc, char **argv) {
                     Lan::FormatAddress(host).c_str());
         session.StopBrowsing();
         session.Join(host, name);
+      }
+    }
+    // Commands appended to --commands FILE while running, one per line:
+    //   scene chest|switch|collect set|clear   all 32 flags of that field of
+    //                                          the scene another player is in
+    //   set|clear OFFSET(hex) BIT              one save bit
+    if (!commandsPath.empty() && now - lastCommandCheck >= 0.25) {
+      lastCommandCheck = now;
+      if (std::FILE *file = std::fopen(commandsPath.c_str(), "rb")) {
+        std::fseek(file, static_cast<long>(commandsRead), SEEK_SET);
+        char line[128];
+        while (std::fgets(line, sizeof(line), file) != nullptr) {
+          commandsRead += std::strlen(line);
+          char word[16] = {}, field[16] = {}, mode[16] = {};
+          unsigned offset = 0, bit = 0;
+          std::vector<LanProgress::Event> events;
+          if (std::sscanf(line, "scene %15s %15s", field, mode) == 2 && lastScene >= 0) {
+            const std::string which = field;
+            const unsigned index = which == "chest" ? 0U : which == "switch" ? 1U : which == "collect" ? 3U : 9U;
+            const auto type = std::string(mode) == "set" ? LanProgress::EventType::BitSet
+                                                         : LanProgress::EventType::BitClear;
+            for (unsigned byte = 0; index < 4U && byte < 4U; ++byte)
+              for (unsigned b = 0; b < 8U; ++b)
+                events.push_back({type,
+                                  static_cast<std::uint16_t>(LanProgress::kSceneFlagsOffset +
+                                                             LanProgress::kSceneFlagsStride * lastScene +
+                                                             4U * index + byte),
+                                  static_cast<std::uint8_t>(b), 0U});
+          } else if (std::sscanf(line, "%15s %x %u", word, &offset, &bit) == 3) {
+            events.push_back({std::string(word) == "set" ? LanProgress::EventType::BitSet
+                                                         : LanProgress::EventType::BitClear,
+                              static_cast<std::uint16_t>(offset), static_cast<std::uint8_t>(bit), 0U});
+          }
+          const bool sent = !events.empty() &&
+                            session.Send(Lan::kAllPlayers, Lan::Channel::Reliable, LanProgress::EncodeEvents(events));
+          std::printf("[%6.2f] command %s -> %zu events %s\n", now, line, events.size(), sent ? "sent" : "not sent");
+        }
+        std::fclose(file);
       }
     }
     if ((session.State() == Lan::SessionState::Client || session.State() == Lan::SessionState::Host) &&
