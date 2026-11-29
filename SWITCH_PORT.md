@@ -1803,11 +1803,22 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   archive's list is put back once when a colour is turned off). Local Link: Player +0x2704
   (`tunicTexAnim`), also in the title demo; ghosts: their skeleton's material animation.
 - **Child Link** (the Kokiri colour): the renderer takes a flagged channel's texture from the
-  material's list whatever the material, so his tunic materials (found by texture name in his
-  model's cmb file, the file at cmbMan +0, textures read in place in the linear heap) get a list of
-  one (count 1, a key 0, index +0xD0 = 0) pointing at the recoloured texture, flagged each frame.
-  Turned off: the list points at the game's texture for a frame (rebound), then count, lists and
-  flag go back to 0. The cloth there is what is greener than red and blue (16 to 48).
+  material's list whatever the material (0x00452B40: key `keys[s16 at +0xD0 + 0x18 * channel]`,
+  looked up in the list by 0x0046B9C0), so his tunic materials (found by texture name in his
+  model's cmb file, the file at cmbMan +0) get a list of one (count 1, a key 0, index +0xD0 = 0)
+  pointing at the recoloured texture, flagged each frame. The GL draws a copy of each cmb texture
+  (0x0031FF64: glTexImage2D, then glGetTexParameteriv 0x6790 into cmbMan +0x28); the file's data
+  stays where the archive was loaded. On the console (tunic.3d): the data in the heap
+  (`0x089956B0`), the copy in VRAM (`0x1F46C680`); tunic.2 required the data in the linear heap,
+  never found the tunic, so it stayed green. The recolouring reads the file's data; turned off,
+  the list points at the GL's copy (cmbMan +0x28) for a frame (rebound), then count, lists and
+  flag go back to 0. The cloth there is what is greener than red and blue (16 to 48). The
+  `link_ghost:` log line ends with `child_tunic=found materials=N source=… bound=…` (or why not:
+  `no_cmb`, `no_textures`, `no_materials`) once the local child was looked at.
+- **Console (11/29, tunic.3d, dev tools, Kokiri = 953080, better_link_v3 and the HD pack on):**
+  child Link purple in Link's house; adult purple in Hyrule Field (dev warp); the PC peer
+  (`--mirror 60 --tunic E07940`) an orange ghost next to the purple Link, adult and child; Kokiri
+  back to Default in the menu: the child's green at once, `config/tunic_colors` removed.
 - **Recolouring** (`RecolorTunicTexture`): from the three textures the game loaded (so a Link
   model mod is recoloured too), per ETC1 block: texels whose three tunics differ are cloth
   (blended from a difference of 16 to 48), shaded by brightness over the cloth's mean, whose mean
