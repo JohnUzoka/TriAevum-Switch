@@ -10,15 +10,16 @@
 #include <spdlog/sinks/base_sink.h>
 
 namespace {
-// The game log on Horizon. fflush hands the bytes to the FS service but the
-// file's size is only committed by fsFileFlush (fsync): without it the file
-// read as 0 bytes from other processes (sys-autopilot, sphaira) for the whole
-// session, and a crash could lose the lines. Each flush (every line: flush_on
-// info, the logger is at warning) therefore syncs too; it runs on the
-// logger's own service thread. No rename-based rotation (rename over an
-// existing file fails there, and the sink left behind by a failed rotation
-// corrupted reads of other SD files, 2026-10-22): the file is appended to and
-// restarted at open once it exceeds kMaxSize.
+// The game log on Horizon. While a process holds a file open for writing,
+// others cannot open it ("no such file or directory" from sys-autopilot on
+// 2026-11-28) and its directory entry reads 0 bytes, so the log could only be
+// read after the game exited, and a crash could lose its lines. Each flush
+// (every line: flush_on info, the logger is at warning, a few lines a
+// minute) therefore closes the file, which commits it; the next line reopens
+// it to append. Both run on the logger's own service thread. No rename-based
+// rotation (rename over an existing file fails there, and the sink left
+// behind by a failed rotation corrupted reads of other SD files,
+// 2026-10-22): the file restarts at open once it exceeds kMaxSize.
 class SyncedFileSink final : public spdlog::sinks::base_sink<std::mutex> {
   public:
     static constexpr size_t kMaxSize = 1024 * 1024 * 10;
@@ -28,22 +29,30 @@ class SyncedFileSink final : public spdlog::sinks::base_sink<std::mutex> {
         if (mFile.size() > kMaxSize) {
             mFile.reopen(true);
         }
+        mFile.close();
     }
 
   protected:
     void sink_it_(const spdlog::details::log_msg& msg) override {
         spdlog::memory_buf_t formatted;
         formatter_->format(msg, formatted);
+        if (!mOpen) {
+            mFile.reopen(false);
+            mOpen = true;
+        }
         mFile.write(formatted);
     }
 
     void flush_() override {
-        mFile.flush();
-        mFile.sync();
+        if (mOpen) {
+            mFile.close();
+            mOpen = false;
+        }
     }
 
   private:
     spdlog::details::file_helper mFile;
+    bool mOpen = false;
 };
 } // namespace
 #endif
