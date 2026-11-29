@@ -7782,6 +7782,15 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     view shares the DRS scale of player 1's 400x240 targets.
   - perf.txt `split_view: frames= repeats= rt_ms= failures=`; the probe's window line adds
     `view: frames= frame_hz= draws= plan_ms= copies= dropped= drains=`.
+  - **Console (11/29, 0.2.8-split.5, Link's house, both games idle):** both halves drawn
+    (`runs/splitscreen/render/v60-04-both.jpg`). At 60 Hz: 60.00 fps, GPU busy 11.9 ms per frame
+    (player 1 alone 7.6; instance 2's ~30 frames/s add ~8.4 ms each, in `tail_ms`), busy_max
+    22.7 ms in a window, render thread 19.5% (16.8% alone), `split_view rt_ms` 0.56, player 1
+    guest 6.45 ms, instance 2's thread 37% of core 1 (23% headless). At 30 Hz: 30.00 fps, busy
+    15.3 ms per presented frame. The probe's 73-100 ms refreshes every 6.0 s (360 refreshes) are
+    in the clock phase with 8 ms of CPU and no RomFS: blocked, not working. `input=menu` walks
+    instance 2 into the pause menu's Save page (screenshot) and its save safety wrote backups in
+    `savedata-p2-backups`: the synchronous save write (fsync) on its thread [INFERENCE].
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
