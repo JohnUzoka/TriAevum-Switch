@@ -532,6 +532,7 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   // SariaUI's guest meshes and pending native calls belong to the old memory.
   sariaHud.Reset();
   sariaPause.Forget();
+  sariaFiles.Forget();
   sariaPauseMenuInput = {};
   // Link ghosts: host state goes; the next Player_Update adopts or kills the
   // loaded ghost actors (UpdateRollDash below takes its log line).

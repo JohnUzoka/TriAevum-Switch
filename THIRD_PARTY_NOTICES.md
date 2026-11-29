@@ -121,7 +121,14 @@ the pause parts of `atlas_seams.h` and `screen_model_hooks.h`;
 `oot3d_saria_pause_shadow.h` adapts its `pause_shadow.h` and
 `assets/panel_shadow.h` (SariaUI's own procedural shadow texture, no game
 art); `oot3d_saria_pause_prompts.h` adapts its `pause_prompts.h` and
-`pause_prompt_layout.h`. All keep the SPDX notice.
+`pause_prompt_layout.h`. `oot3d_saria_file_select.h`,
+`oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h` and
+`oot3d_saria_file_select_assets.h` adapt its `file_select.h`,
+`file_select_timing.h` (the page exchanges), `stone_focus.h`,
+`file_particles.h`, `file_particle_settings.h` and
+`file_background_assets.h`, with its [FileSelect] presentation defaults; the
+backdrop and mote art are read from the player's own RomFS at start. All keep
+the SPDX notice.
 Addresses were translated from the USA Rev 1 code with
 `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
 SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is

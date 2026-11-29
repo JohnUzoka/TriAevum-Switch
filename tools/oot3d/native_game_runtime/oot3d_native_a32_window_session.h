@@ -7,6 +7,7 @@
 #include "three_ds_sdl_controller.h"
 #include "oot3d_prebackend_budget.h"
 #include "oot3d_cpu_phase_probe.h"
+#include "oot3d_saria_pause_prompts.h"
 #include "fast/renderer/frame_time_distribution.h"
 #include "fast/renderer/slow_frame_samples.h"
 #include "fast/renderer3ds/pica_program_preparation.h"
@@ -346,6 +347,8 @@ private:
   // foreground list, between StartDraw and EndDraw.
   void DrawLanOverlay();
   void DrawSariaPausePrompts();
+  void DrawSariaFilesPrompts();
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -546,6 +549,8 @@ private:
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
+  // Its file select and name entry (oot3d_saria_file_select.h).
+  Oot3dNativeGame::SariaFilesRuntime sariaFiles;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
   Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;

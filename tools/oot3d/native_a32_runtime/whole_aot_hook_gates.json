@@ -375,6 +375,8 @@
     "0x0045ACCC",
     "0x0045C25C",
     "0x0045D3E8",
+    "0x0045DA60",
+    "0x0045DB0C",
     "0x0045DC34",
     "0x0045FE28",
     "0x0045FEB0",
@@ -909,7 +911,8 @@
       "saria_pause"
     ],
     "0x002F9934": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x002FAD44": [
       "saria_pause"
@@ -966,7 +969,8 @@
       "pica_composition"
     ],
     "0x00300520": [
-      "top_screen_source_port"
+      "top_screen_source_port",
+      "saria_files"
     ],
     "0x00300524": [
       "pica_composition"
@@ -1036,7 +1040,8 @@
       "ui_lifecycle"
     ],
     "0x00317D1C": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x00322054": [
       "typed_gameplay_exits"
@@ -1145,7 +1150,8 @@
       "saria_rumble"
     ],
     "0x0036759C": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x0036F59C": [
       "saria_rumble"
@@ -1184,7 +1190,8 @@
       "pica_composition"
     ],
     "0x003FB910": [
-      "saria_hud"
+      "saria_hud",
+      "saria_files"
     ],
     "0x003FB984": [
       "pica_composition"
@@ -1581,6 +1588,12 @@
     ],
     "0x0045D3E8": [
       "pica_composition"
+    ],
+    "0x0045DA60": [
+      "saria_files"
+    ],
+    "0x0045DB0C": [
+      "saria_files"
     ],
     "0x0045DC34": [
       "actor_profile"
