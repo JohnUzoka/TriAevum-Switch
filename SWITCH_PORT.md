@@ -1759,6 +1759,36 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     layout, the map pages' art.
   - **Tests:** `oot3d_saria_pause_tests` (slide, shadows, close hold, cards, dim, closing preview,
     description), hook lists, census, guards.
+- **File select and name entry** (branch `saria-files`; `oot3d_saria_file_select.h`,
+  `oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h`,
+  `oot3d_saria_file_select_assets.h`; from SariaUI's `file_select.h`, the exchanges of
+  `file_select_timing.h`, `stone_focus.h`, `file_particles.h`, presentation.ini [FileSelect]).
+  - **Design:** not SariaUI's route. Single Screen's frontend swap already shows the lower menu
+    centred on the upper screen; the menu is laid out there in place. The board (184 quads:
+    stones grouped 0.78 and spaced 1.22 about the middle one, prompt box 0.7, actions 0.76,
+    confirmation stones 0.73, focused part +5%) is written in its fresh upload (the pause pages'
+    upload hooks; written slot, native copy of 0 bytes), Back's red tab left out. Its text and
+    cursor models get the part's pose at the model view 0x003FB910; the prompt box is widened to
+    its text. Name entry's two atlases (keyboard, box/keys) are posed per part with the slide in,
+    its letters placed in their name slots, its cursor on its part.
+  - **Upper pass:** at the scene-7 call 0x00300520 (Single Screen's; skipped there in the file
+    select) guest meshes returning to it: SariaUI's backdrop (the player's
+    `menu/02_EU_ENGLISH/common_bg01.ctxb`, two stacks, 40% bright), corner vignette, motes
+    (`tex/acto_huyuchu1.ctxb` from `actor/zelda_keep.zar`, read from the RomFS at start; a
+    transparent cover quad keeps the draw stretched over 16:9) and the stones' or keyboard's soft
+    shadows. The menu's CommonBackground00 is then omitted from the relocated canvas. The title
+    scene's logo and caption are queued after that call: their blocks 0x0045DA60 / 0x0045DB0C
+    continue at their call's return while the menu shows (new gates, existing block starts;
+    census 441, no observed site).
+  - **Exchanges:** actions out / erase confirmation in, copy rows, overwrite, the actions' entrance
+    and the other files' exit, eased on a 60 Hz presentation clock from the observed state changes.
+  - **Prompts:** host UI as the pause pages': "Select A / Back B", typing "Choose A / Clear B".
+  - **Not ported:** SariaUI's alphabetical name keyboard (own key grid in the game font, navigation
+    and cursor at eight input sites, most mid-block) - the native keyboard is posed instead, without
+    the box's edge fade; its 60 Hz menu timing and skipped second erase confirmation (behaviour);
+    the Master Quest choice cards; the save-return entrance; touch remapped to moved parts.
+  - **Tests:** `oot3d_saria_file_select_tests`, hook lists, census, guards.
+
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;

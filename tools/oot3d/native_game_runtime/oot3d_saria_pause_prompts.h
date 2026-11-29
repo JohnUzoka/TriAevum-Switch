@@ -13,9 +13,12 @@
 //    SariaPauseMenuInput gives the pages);
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
 //  - the page arrows: Items "R > Map" at the right edge, Map "< L Items" at
-//    the left.
+//    the left;
+//  - the file select (file_select.h Prompts): "Select A" and "Back B"
+//    stacked at the bottom right, name entry "Choose A" and "Clear B".
 // Positions are fractions of the game image (16:9 upper screen).
 
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
 
 #include <array>
@@ -89,6 +92,23 @@ inline Layout LayoutFor(Page page) {
   case Page::None:
     break;
   }
+  return l;
+}
+
+// The file select's (or name entry's) prompts: stacked at the bottom right,
+// the text before its button as in SariaUI's shot.
+inline constexpr std::array<Prompt, 2> kFilesColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Select", true},
+    {{{{Glyph::Round, "B"}, {}}}, "Back", true},
+}};
+inline constexpr std::array<Prompt, 2> kNameColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Choose", true},
+    {{{{Glyph::Round, "B"}, {}}}, "Clear", true},
+}};
+inline Layout LayoutFor(SariaFilesPrompts prompts) {
+  Layout l;
+  if (prompts == SariaFilesPrompts::Files) l.Column = kFilesColumn.data(), l.ColumnCount = 2U;
+  if (prompts == SariaFilesPrompts::Name) l.Column = kNameColumn.data(), l.ColumnCount = 2U;
   return l;
 }
 

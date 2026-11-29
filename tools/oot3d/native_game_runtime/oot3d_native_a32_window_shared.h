@@ -76,6 +76,7 @@
 #include "oot3d_link_ghost.h"
 #include "oot3d_lan_multiplayer.h"
 #include "oot3d_lan_panel.h"
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
 #include "oot3d_saria_pause.h"
@@ -429,6 +430,9 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::SariaRumble::Runtime *SariaRumble = nullptr;
   // Its pause pages (oot3d_saria_pause.h).
   Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
+  // Its file select and name entry (oot3d_saria_file_select.h): uploads,
+  // model views and the title scene's logo and caption.
+  Oot3dNativeGame::SariaFilesRuntime *SariaFiles = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).
@@ -516,6 +520,8 @@ struct NativeCandidateDispatchState {
   // SariaUI's pause pages (oot3d_saria_pause.h): their route at the System
   // page's boundary 0x0030055C.
   Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
+  // Its file select's backdrop, motes and shadows at the scene-7 call.
+  Oot3dNativeGame::SariaFilesRuntime *SariaFiles = nullptr;
   Oot3dNativeGame::TopScreenItemDescriptionRuntime *ItemDescription = nullptr;
   Oot3dNativeGame::TopScreenWideItemsRuntime *WideItems = nullptr;
   // Sorted TopScreen entries the product hook owns (product builds only).

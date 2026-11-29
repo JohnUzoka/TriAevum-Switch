@@ -335,6 +335,14 @@ bool ExecuteTopScreenUiSourcePortBlock(
     return branchFromCallsite(kGlViewportEntry, pc + 4U);
   }
   if (pc == kPauseSceneSevenDrawCall) {
+    // SariaUI's file select (oot3d_saria_file_select.h): its backdrop,
+    // vignette, motes and shadows first, each native call returning here.
+    if (dispatch.SariaFiles != nullptr)
+      if (const auto next = dispatch.SariaFiles->ExecuteTop(memory, state, std::chrono::steady_clock::now())) {
+        *result = {oot3d::recomp::a32::ExitKind::Branch, *next, oot3d::recomp::a32::FallbackReason::None, pc};
+        if (blocksConsumed != nullptr) *blocksConsumed = 1U;
+        return true;
+      }
     Oot3dNativeGame::TopScreenPauseDrawInputs inputs;
     if (!Oot3dNativeGame::ReadTopScreenPauseDrawInputs(memory, &inputs)) {
       return false;

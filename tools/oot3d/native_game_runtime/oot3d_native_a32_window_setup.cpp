@@ -2,6 +2,7 @@
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_gameplay_settings_panel.h"
+#include "oot3d_saria_file_select_assets.h"
 #include "oot3d_tunic_colors_panel.h"
 #include "oot3d_draw_distance_config.h"
 #include "oot3d_landing_roll.h"
@@ -253,6 +254,16 @@ void NativeA32WindowSession::Setup() {
     Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
                                   " (L3+R3 > HUD > Interface, config/interface_saria)" +
                                   (Oot3dNativeGame::SariaRumbleEnabled().load() ? ", rumble on" : ""));
+  }
+  // SariaUI's file select (oot3d_saria_file_select.h): its backdrop and
+  // motes from the player's RomFS, read once.
+  if (sariaInterface) {
+    auto assets = Oot3dNativeGame::SariaFilesAssets::Load(manifest->RomFsImagePath, manifest->RomFsImageOffset,
+                                                          manifest->RomFsImageSize);
+    Oot3dNativeGame::WriteGameLog(std::string("saria_files: backdrop ") +
+                                  (assets.Background.empty() ? "missing" : "common_bg01") + ", motes " +
+                                  (assets.Particles.empty() ? "missing" : "acto_huyuchu1"));
+    sariaFiles.SetAssets(std::move(assets.Background), std::move(assets.Particles));
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -507,6 +518,7 @@ void NativeA32WindowSession::Setup() {
     widescreenProjection.SariaHud = &sariaHud;
     widescreenProjection.SariaRumble = &sariaRumble;
     widescreenProjection.SariaPause = &sariaPause;
+    widescreenProjection.SariaFiles = &sariaFiles;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -808,6 +820,8 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::SariaRumble::kHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
                       Oot3dNativeGame::kSariaPauseHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaFilesHookPcs.begin(),
+                      Oot3dNativeGame::kSariaFilesHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1399,6 +1413,8 @@ void NativeA32WindowSession::Setup() {
   widescreenProjection.SystemPage = &systemPage;
   // SariaUI's pause pages route at the System page's boundary.
   nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
+  // Its file select's upper-pass layers at the scene-7 call.
+  nativeCandidateDispatch.SariaFiles = sariaInterface ? &sariaFiles : nullptr;
   auto &itemDescription = itemDescriptionStorage.emplace(process.Memory());
   nativeCandidateDispatch.ItemDescription = &itemDescription;
   widescreenProjection.ItemDescription = &itemDescription;

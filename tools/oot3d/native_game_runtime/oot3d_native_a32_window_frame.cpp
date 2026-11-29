@@ -1522,6 +1522,7 @@ bool NativeA32WindowSession::RunFrame() {
   if (!preparationScreen.CoversFrame()) {
     DrawLanOverlay();
     DrawSariaPausePrompts();
+    DrawSariaFilesPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -3660,6 +3661,10 @@ void NativeA32WindowSession::RunGuestRefresh() {
         Oot3dNativeGame::ShouldSuppressTopScreenFrontendBackdrop(
             launch.UiProfile,
             uiLifecycleBridge.NativeFrontendPresentationActive());
+    // SariaUI's file select drew its backdrop in the upper pass
+    // (oot3d_saria_file_select.h): the menu's own is left out.
+    const bool menuBackdropEnabled = Oot3dNativeGame::TopScreenMenuBackdropEnabled() &&
+                                     !(sariaInterface && sariaFiles.ReplacesBackdrop());
     // The native menu backdrops TopScreen removes: the shared
     // CommonBackground00 of File Select and Name Entry, and the version
     // choice's own background.
@@ -3873,13 +3878,14 @@ void NativeA32WindowSession::RunGuestRefresh() {
                       });
       const bool isOpaqueTargetInitialization =
           IsNativeFrontendOpaqueTargetInitializationDraw(draw);
-      // The menu's own backdrop stays (config/topscreen_menu_backdrop); only
-      // its canvas clear is removed so the upper sky stays beside the menu.
+      // The menu's own backdrop stays (config/topscreen_menu_backdrop) unless
+      // SariaUI's file select drew its own; the canvas clear is always
+      // removed so the upper sky stays beside the menu.
       const bool suppressNativeFrontendBackdropDraw =
           Oot3dNativeGame::OmitTopScreenFrontendMenuDraw(
               suppressTopScreenFrontendBackdrop, targetsFrontendBackdrop,
               usesCommonBackground, isOpaqueTargetInitialization,
-              Oot3dNativeGame::TopScreenMenuBackdropEnabled());
+              menuBackdropEnabled);
       if (deferredPlans != nullptr && offload.Plan) {
         // config/offload_plan: the placeholder is written where the
         // accumulator keeps it; no plan is built, moved or copied here.
@@ -5585,12 +5591,24 @@ void NativeA32WindowSession::DrawLanOverlay() {
 void NativeA32WindowSession::DrawSariaPausePrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
-  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
+  DrawSariaPrompts(Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory())));
+}
+
+// SariaUI's file select and name entry prompts (oot3d_saria_file_select.h),
+// drawn as the pause pages' are.
+void NativeA32WindowSession::DrawSariaFilesPrompts() {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())));
+}
+
+void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout) {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  // The routed pages are presented over the 16:9 view.
+  // The routed pages (and the file select's backdrop) span the 16:9 view.
   const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
   const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
