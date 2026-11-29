@@ -18,6 +18,9 @@ namespace oot3d::ui {
 enum class N64UiCanvasMode : std::uint8_t {
     Widescreen16x9,
     NativeTopScreen400x240,
+    // Split screen's fill=tall/zoom: the 16:9 canvas's width over a half,
+    // with the rows its shape gives (PlaceSariaHudOnTallCanvas).
+    Widescreen16x9FullHeight,
 };
 
 struct N64UiRendererStats {

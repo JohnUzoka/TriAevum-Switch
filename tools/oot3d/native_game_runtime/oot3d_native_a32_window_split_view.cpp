@@ -1,12 +1,21 @@
 // Native A32 window session: split screen, slice 1 (config/splitscreen_probe
 // mode=view). Player 1's picture fills the left half of the window and the
-// second instance's (oot3d_native_guest_pica_view.h) the right half, each
-// fitted and centred in its half: both keep their whole frame with bars
-// above and below (a 640x720 half shows player 1's widened 16:9 image at
-// 640x360 and instance 2's 5:3 image at 640x384: its game has no widening
-// projection hook, so its targets keep the 3DS aspect), so the HUD at the
-// screen's edges stays whole instead of cropped away. Player 1's HUD and its
-// touch targets take the left half's canvas once the renderer placed the
+// second instance's (oot3d_native_guest_pica_view.h) the right half. fill=
+// says how each picture fills its 640x720 half:
+// - letterbox (default): fitted and centred, whole, with bars above and
+//   below (player 1's widened 16:9 image at 640x360, instance 2's 5:3 image
+//   at 640x384: its game has no widening hook, so its targets keep the 3DS
+//   aspect);
+// - tall: both games' top-screen targets take the half's 8:9 shape and both
+//   frustums get taller to match (Vert+: the 3DS's horizontal view, more
+//   above and below; instance 2 gets player 1's frustum hook with its own
+//   state);
+// - zoom: both draw the 3DS's 5:3 picture (the middle of the 16:9 one) and
+//   the half shows its middle 8:9, cut at the sides.
+// In tall and zoom the games' placed UI is drawn on a native canvas scaled
+// whole into the half's width (gfx_deko3d_pica_pipeline.h PlanPicaCanvas)
+// and player 1's SariaUI HUD takes the corners of the whole half. Player 1's
+// HUD and its touch targets take the left half once the renderer placed the
 // halves. The renderer singletons (grass colliders, player shadow,
 // texture-pack scene, scene environment, emission follow set, dynamic
 // resolution request, vsync clock) stay player 1's: the view's replay
@@ -25,9 +34,13 @@ namespace Oot3dA32Window {
 void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t height) {
   auto &api = *apiPointer;
   using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
+  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+  const auto mode = splitFill == SplitFill::Tall   ? Region::Fill::Tall
+                    : splitFill == SplitFill::Zoom ? Region::Fill::Crop
+                                                   : Region::Fill::Fit;
   const uint32_t left = width / 2U;
-  const Region playerOne{0U, 0U, left, height};
-  const Region playerTwo{left, 0U, width - left, height, false};
+  const Region playerOne{0U, 0U, left, height, true, mode};
+  const Region playerTwo{left, 0U, width - left, height, false, mode};
   const bool placed =
       api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, playerOne) &&
       api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, playerOne) &&
@@ -39,6 +52,12 @@ void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t he
     Oot3dNativeGame::WriteGameLog(
         "splitscreen_probe: this renderer has no scanout regions; both pictures fill the window");
   }
+}
+
+Fast::Oot3d::ScenePresentationPolicy NativeA32WindowSession::SplitHalfPresentation() {
+  auto &window = *windowPointer;
+  return Fast::Oot3d::ResolveScenePresentationPolicy(std::max<uint32_t>(1U, window.GetWidth() / 2U),
+                                                     std::max<uint32_t>(1U, window.GetHeight()));
 }
 
 void NativeA32WindowSession::PresentSplitView() {

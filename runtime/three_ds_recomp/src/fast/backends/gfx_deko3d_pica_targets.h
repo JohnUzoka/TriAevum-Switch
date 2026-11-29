@@ -147,9 +147,16 @@ class PicaTargets {
 
     [[nodiscard]] float Scale() const noexcept { return mScale; }
     [[nodiscard]] float WidescreenFactor() const noexcept { return mWidescreenFactor; }
-    // Split screen: a namespace whose game draws without the widening
-    // projection hook keeps the 3DS aspect in its targets created from now on.
-    void SetWidened(uint64_t targetNamespace, bool widened);
+    // Split screen: the top-screen target shape of a namespace's targets
+    // created from now on: its presented-width factor (1 = the 3DS aspect,
+    // e.g. a game without the widening projection hook; < 1 = narrower than
+    // 5:3, fill=tall) and its placed-UI canvas factor
+    // (PicaTargetExtent::CanvasFactor). Nothing: the backend's widescreen.
+    struct TopShape {
+        float WidthFactor = 1.0F;
+        float CanvasFactor = 1.0F;
+    };
+    void SetTopShape(uint64_t targetNamespace, std::optional<TopShape> shape);
     [[nodiscard]] const PicaTargetStats& Stats() const noexcept { return mStats; }
 
   private:
@@ -164,7 +171,7 @@ class PicaTargets {
     PicaResources* mResources = nullptr;
     float mScale = 1.0F;
     float mWidescreenFactor = 1.0F;
-    std::vector<uint64_t> mUnwidenedNamespaces;
+    std::vector<std::pair<uint64_t, TopShape>> mTopShapes;
     TopScreenLineSamples mLines = TopScreenLineSamples::One;
     uint64_t mNextId = 1;
     uint64_t mFrame = 0;

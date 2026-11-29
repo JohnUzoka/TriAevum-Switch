@@ -664,6 +664,30 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
                                     scale);
         scissor = PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
                                   scaleX, scale, target.Extent.Width, target.Extent.Height);
+    } else if (target.Extent.CanvasFactor < 1.0F) {
+        // Split screen's fill=tall/zoom: the scene stretches over the target
+        // (tall: the half's shape, which the game's taller frustum matches;
+        // zoom: the 3DS's, of which only the middle band is shown, so the
+        // rest is not drawn); placed UI (the game's HUD and menus) goes on a
+        // native canvas scaled whole into the shown width, centred.
+        const auto placement = ResolveWidescreenPlacement(draw, 1.0F);
+        if (placement.Canvas && !placement.FillTarget) {
+            PlanPicaCanvasDraw(PlanPicaCanvas(target.Extent, draw.FramebufferWidth, draw.FramebufferHeight),
+                               draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
+                               draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
+                               viewport, scissor);
+        } else {
+            viewport = PlanPicaViewport(draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
+                                        scaleX, target.Extent.ScaleY);
+            scissor = PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2,
+                                      draw.ScissorY2, scaleX, target.Extent.ScaleY, target.Extent.Width,
+                                      target.Extent.Height);
+            const auto [shownBegin, shownEnd] = PicaShownBandY(target.Extent);
+            const int32_t begin = std::max(scissor.Y, shownBegin);
+            const int32_t end = std::min(scissor.Y + scissor.Height, shownEnd);
+            scissor.Y = begin;
+            scissor.Height = std::max(0, end - begin);
+        }
     } else {
         // Widescreen top target (GL: PicaGlTarget::Wide): the scene stretches
         // over the widened axis, placed UI keeps a centred native canvas.
@@ -1192,7 +1216,27 @@ bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
     } else {
         mPicaScanoutRegions.emplace_back(renderTargetNamespace, *region);
     }
-    mTargets.SetWidened(renderTargetNamespace, !region.has_value() || region->Widened);
+    // The top-screen shape of its targets: the backend's widescreen (no
+    // region, or a widened Fit), the 3DS aspect (unwidened Fit), the
+    // region's shape (Tall) or the 3DS aspect cropped (Crop); under Tall and
+    // Crop the placed UI fits the region's width.
+    std::optional<PicaTargets::TopShape> shape;
+    if (region.has_value() && region->Width != 0U && region->Height != 0U) {
+        const float aspect = static_cast<float>(region->Width) / static_cast<float>(region->Height) /
+                             Oot3d::kNativeTopScreenAspect;
+        switch (region->Mode) {
+        case PicaScanoutRegion::Fill::Fit:
+            if (!region->Widened) shape = PicaTargets::TopShape{};
+            break;
+        case PicaScanoutRegion::Fill::Tall:
+            shape = PicaTargets::TopShape{aspect, std::min(aspect, 1.0F)};
+            break;
+        case PicaScanoutRegion::Fill::Crop:
+            shape = PicaTargets::TopShape{1.0F, std::min(aspect, 1.0F)};
+            break;
+        }
+    }
+    mTargets.SetTopShape(renderTargetNamespace, shape);
     return true;
 }
 
@@ -1208,6 +1252,7 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
     const uint32_t windowHeight = mDevice.Height();
     // The window, or the namespace's part of it (split screen), clamped to it.
     DkScissor area = {0, 0, windowWidth, windowHeight};
+    bool cover = false;
     for (const auto& [ns, region] : mPicaScanoutRegions) {
         if (ns != transfer.RenderTargetNamespace) {
             continue;
@@ -1216,10 +1261,11 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
         area.y = std::min(region.Y, windowHeight);
         area.width = std::max(1U, std::min(region.Width, windowWidth - area.x));
         area.height = std::max(1U, std::min(region.Height, windowHeight - area.y));
+        cover = region.Mode == PicaScanoutRegion::Fill::Crop;
         break;
     }
-    PicaScanoutPlacement placement =
-        PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight, allocScale, area.width, area.height);
+    PicaScanoutPlacement placement = PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight,
+                                                     allocScale, area.width, area.height, cover);
     placement.Viewport.X += static_cast<int>(area.x);
     placement.Viewport.Y += static_cast<int>(area.y);
     const bool overlay = transfer.PresentationMode == GfxNativePicaPresentationMode::AlphaOverlay;

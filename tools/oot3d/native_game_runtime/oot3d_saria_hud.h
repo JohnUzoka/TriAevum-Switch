@@ -479,6 +479,16 @@ inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitiv
   }
 }
 
+// Split screen's fill=tall/zoom: the 16:9 HUD (after PlaceSariaHudOnWideCanvas)
+// on a half's taller canvas of the same width
+// (N64UiCanvasMode::Widescreen16x9FullHeight, 240 + extraHeight rows): what
+// sits in the lower half of the 240 rows moves down by extraHeight, so the
+// hearts, magic and buttons keep the top corners and the rupees the bottom.
+inline void PlaceSariaHudOnTallCanvas(std::span<oot3d::ui::UiPrimitive> primitives, float extraHeight) noexcept {
+  for (auto &p : primitives)
+    if (p.destination.y + p.destination.height * 0.5F >= 120.0F) p.destination.y += extraHeight;
+}
+
 // hud_fade.h: the HUD follows the A button's opacity at a fixed rate.
 struct SariaHudFade {
   float Progress = 0.0F, Opacity = 0.0F;

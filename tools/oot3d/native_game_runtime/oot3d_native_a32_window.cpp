@@ -214,7 +214,10 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                      " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
                      (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View
                           ? " mode=view"
-                          : " mode=headless");
+                          : " mode=headless") +
+                     (options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall   ? " fill=tall"
+                      : options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? " fill=zoom"
+                                                                                               : " fill=letterbox");
   for (const auto &word : rejected) line += " rejected=" + word;
   // Its kernel lock and world stops are process-wide: the instance would
   // run in turns with this one (split-screen audit, SecondCore).
@@ -230,6 +233,19 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   instance.SystemLanguage = languageSettings->SystemId();
   instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
   instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
+  if (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View)
+    splitFill = options.Layout;
+  if (splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall) {
+    // Its game gets player 1's frustum hook with its own state: the taller
+    // frustum of the half's 8:9 shape (only the frustum PC; its actor culling
+    // stays the game's own).
+    splitViewProjection = std::make_unique<NativeWidescreenProjectionState>();
+    splitViewProjection->Projection.Presentation = SplitHalfPresentation();
+    splitViewProjection->Projection.FovMultiplier =
+        Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
+    instance.BlockEntry = {&ApplyNativeWidescreenProjectionPolicy, splitViewProjection.get(),
+                           {kMtx4x4BuildFrustum}};
+  }
 #if defined(__SWITCH__)
   const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
 #else

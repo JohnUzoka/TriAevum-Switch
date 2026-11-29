@@ -491,9 +491,24 @@ GUARDS = [
           test="oot3d_native_pica_submission_tests (second instance's completion base)"),
     Guard("split screen view: a deko3d scanout clears and fills only its namespace's region",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
-          r'PlanPicaScanout\(plan\.OutputWidth, plan\.OutputHeight, display\.AllocHeight, allocScale, area\.width, area\.height\);.*?'
+          r'PlanPicaScanout\(plan\.OutputWidth, plan\.OutputHeight, display\.AllocHeight,\s+allocScale, area\.width, area\.height, cover\);.*?'
           r'dkCmdBufSetScissors\(cmd, 0, &area, 1\);\s+if \(!overlay',
           forbid=r'const DkScissor whole = \{0, 0, windowWidth, windowHeight\};'),
+    Guard("split screen fill=tall/zoom: placed UI goes on the shrunk native canvas, the zoomed scene only in its shown band",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'else if \(target\.Extent\.CanvasFactor < 1\.0F\) \{.*?'
+          r'if \(placement\.Canvas && !placement\.FillTarget\) \{\s+PlanPicaCanvasDraw\(PlanPicaCanvas\(target\.Extent.*?'
+          r'PicaShownBandY\(target\.Extent\)',
+          test="oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen probe: input=menu stops in gameplay (it walked into the pause menu's Save page and saved every 6 s)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'\(script == SplitScreenProbeOptions::Input::Menu && inGameplay\)\)\s+return state;',
+          test="oot3d_splitscreen_probe_tests (TestInput)"),
+    Guard("save writes off the guest's thread: the game and instance 2 post Write/SetSize/Flush/Close and ControlArchive's commit",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
+          r'if \(event\.Detail != kFsControlArchiveRequest\) DrainSaveWrites\(\);.*?'
+          r'writer->Post\(\[journal = mSaveJournal\] \{\s+const bool committed = journal->CommitAll\(\);',
+          test="oot3d_native_a32_ctr_host_tests (save writer on)"),
     Guard("split screen view: the second instance's images live in their own render-target namespace",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'splitViewScheduler\.Execute\(\s+api, splitViewSample, kSplitViewRenderTargetNamespace,'),
@@ -1201,7 +1216,7 @@ GUARDS = [
           test="oot3d_deko3d_backend_tests (TestTopScreenLineSamples)"),
     Guard("deko3d top screen at one sample per line: targets and dynamic resolution keep the allocation's sampling",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_targets.cpp",
-          r'PicaTargetSamplingX\(key\.Width, key\.Height, mScale, mLines\)\);.*?'
+          r'PicaTargetSamplingX\(key\.Width, key\.Height, mScale, mLines\),.*?'
           r'target\.Extent = PlanPicaDynamicExtent\(key\.Width, key\.Height, desired, target\.Alloc\);',
           test="oot3d_deko3d_backend_tests (TestTopScreenLineSamples)"),
     Guard("deko3d top screen at one sample per line: viewport, scissor and widened X edges use ScaleX",
@@ -2895,7 +2910,7 @@ GUARDS = [
     # committed on Close/Flush of ANY handle, even a read-only one (S3).
     Guard("in-place save write (a crash midway truncated the save): journal .triaevum-tmp/.triaevum-new, per-handle commit",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
-          r'journal->BeginWrite\(file\.FilePath, file\.SaveJournalWriter\).*?'
+          r'journal->BeginWrite\(file, writer\).*?'
           r'journal->Flush\(file\.FilePath, file\.SaveJournalWriter\).*?'
           r'journal->Close\(file\.FilePath, file\.SaveJournalWriter\)',
           "oot3d_native_a32_ctr_fs_tests (TestSaveWriteIsAtomic, TestReadOnlyCloseDoesNotCommit)",
@@ -2911,8 +2926,8 @@ GUARDS = [
                  r'(std::filesystem::rename|RenamePath)\(source, destination'),
     Guard("failed save Write/SetSize (SD full) was committed on Close (S2)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
-          r'if \(!success && journal != nullptr\) journal->MarkFailed\(file\.FilePath\);.*?'
-          r'if \(!resized && journal != nullptr\) journal->MarkFailed\(file\.FilePath\);',
+          r'if \(journal != nullptr\) journal->MarkFailed\(file\);.*?'
+          r'if \(error && journal != nullptr\) journal->MarkFailed\(file\);',
           "oot3d_native_a32_ctr_fs_tests (TestFailedWriteIsNotCommitted)"),
     Guard("svcCloseHandle of the last writer handle commits the save transaction (S3)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host.cpp",

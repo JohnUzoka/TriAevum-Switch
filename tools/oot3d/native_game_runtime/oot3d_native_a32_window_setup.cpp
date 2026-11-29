@@ -325,6 +325,9 @@ void NativeA32WindowSession::Setup() {
   const Oot3dNativeGame::NativeKernelOptions kernelOptions =
       Oot3dNativeGame::ReadNativeKernelOptions();
   hostConfig.FastSvc = kernelOptions.Svc;
+  // Save writes on the writer thread, not the game's (a save on the SD took
+  // 70-110 ms there; oot3d_native_a32_ctr_save_writer.h).
+  hostConfig.AsyncSaveWrites = true;
   Oot3dNativeGame::SecondCore::gQuietWakes = kernelOptions.Wake;
   uiSubmitHoldsKernel = kernelOptions.UiLock;
   dspMixReleasesKernel = kernelOptions.Retake;
@@ -2190,8 +2193,19 @@ void NativeA32WindowSession::UpdateScenePresentation() {
                 static_cast<float>(sceneHeight) *
                 Fast::Oot3d::kNativeTopScreenAspect * factor)));
   }
-  widescreenProjection.Projection.Presentation =
-      Fast::Oot3d::ResolveScenePresentationPolicy(sceneWidth, sceneHeight);
+  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+  if (splitFill != SplitFill::Letterbox && splitRegionsPlaced.load(std::memory_order_relaxed)) {
+    // Split screen: fill=tall draws the half's 8:9 shape (a taller
+    // frustum), fill=zoom the 3DS's 5:3 the half crops.
+    widescreenProjection.Projection.Presentation =
+        splitFill == SplitFill::Tall
+            ? SplitHalfPresentation()
+            : Fast::Oot3d::ResolveScenePresentationPolicy(Fast::Oot3d::kNativeTopScreenLogicalWidth,
+                                                          Fast::Oot3d::kNativeTopScreenLogicalHeight);
+  } else {
+    widescreenProjection.Projection.Presentation =
+        Fast::Oot3d::ResolveScenePresentationPolicy(sceneWidth, sceneHeight);
+  }
   const auto graphics = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot();
   widescreenProjection.Projection.FovMultiplier = graphics.FovMultiplier;
   auto &visibility = widescreenProjection.ActorVisibility;

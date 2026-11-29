@@ -377,18 +377,24 @@ class PicaRenderBackend {
         return false;
     }
     // Split screen: the part of the window a namespace's scanout fills
-    // (window pixels, origin top-left; fitted and centred inside it, cleared
-    // only there). Without a region a scanout fills the window. Widened:
-    // the namespace's top-screen targets take the backend's widescreen
-    // factor (its game widens its projection); false keeps the 3DS aspect,
-    // for targets created afterwards. False: the backend always fills the
-    // window.
+    // (window pixels, origin top-left; cleared only there). Without a region
+    // a scanout fills the window. Widened: the namespace's top-screen targets
+    // take the backend's widescreen factor (its game widens its projection);
+    // false keeps the 3DS aspect. Fill: Fit fits and centres the whole
+    // frame; Tall gives the top-screen targets the region's shape (its game
+    // makes its frustum taller or wider to match) and fits; Crop keeps the
+    // 3DS aspect and covers the region, cut at the sides. Under Tall and
+    // Crop the placed UI (HUD, menus) keeps its shape, scaled whole into the
+    // region's middle. Targets created afterwards take the shape. False: the
+    // backend always fills the window.
     struct PicaScanoutRegion {
+        enum class Fill : uint8_t { Fit, Tall, Crop };
         uint32_t X = 0U;
         uint32_t Y = 0U;
         uint32_t Width = 0U;
         uint32_t Height = 0U;
         bool Widened = true;
+        Fill Mode = Fill::Fit;
     };
     virtual bool SetPicaScanoutRegion(uint64_t renderTargetNamespace,
                                       std::optional<PicaScanoutRegion> region) {

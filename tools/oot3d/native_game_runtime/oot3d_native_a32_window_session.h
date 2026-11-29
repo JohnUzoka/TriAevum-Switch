@@ -312,6 +312,9 @@ private:
   // begin, and the second instance's frames replayed into the right half.
   void ApplySplitScreenRegions(uint32_t width, uint32_t height);
   void PresentSplitView();
+  // fill=tall: the scene presentation of a half's shape (the 3DS's
+  // horizontal view, a taller frustum), for both games' frustum hooks.
+  Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
   // Between two yielded Run() calls of the game thread: one deferred DSP
   // frame, once the work the previous one woke is done (the second core on
   // without the host audio stream).
@@ -1050,6 +1053,14 @@ private:
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;
   uint64_t splitViewPerfNanoseconds = 0U;
+  // fill= of mode=view: how both pictures fill their halves (letterbox,
+  // tall, zoom); set before the instance starts, read by every thread after.
+  Oot3dNativeGame::SplitScreenProbeOptions::Fill splitFill =
+      Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
+  // fill=tall: instance 2's own widening projection hook state (its frustum
+  // made taller like player 1's); only its thread touches it. Before
+  // splitScreenProbe, so it outlives the instance's thread.
+  std::unique_ptr<NativeWidescreenProjectionState> splitViewProjection;
   // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second game
   // instance on its own host thread. Last: it goes first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;

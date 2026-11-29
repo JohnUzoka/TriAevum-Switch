@@ -166,12 +166,15 @@ void PicaTargets::BeginFrame(uint64_t frame) {
     mRetired.erase(keep, mRetired.end());
 }
 
-void PicaTargets::SetWidened(uint64_t targetNamespace, bool widened) {
-    const auto found = std::find(mUnwidenedNamespaces.begin(), mUnwidenedNamespaces.end(), targetNamespace);
-    if (widened && found != mUnwidenedNamespaces.end()) {
-        mUnwidenedNamespaces.erase(found);
-    } else if (!widened && found == mUnwidenedNamespaces.end()) {
-        mUnwidenedNamespaces.push_back(targetNamespace);
+void PicaTargets::SetTopShape(uint64_t targetNamespace, std::optional<TopShape> shape) {
+    const auto found = std::find_if(mTopShapes.begin(), mTopShapes.end(),
+                                    [&](const auto& entry) { return entry.first == targetNamespace; });
+    if (!shape.has_value()) {
+        if (found != mTopShapes.end()) mTopShapes.erase(found);
+    } else if (found != mTopShapes.end()) {
+        found->second = *shape;
+    } else {
+        mTopShapes.emplace_back(targetNamespace, *shape);
     }
 }
 
@@ -183,12 +186,14 @@ PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
         return &found->second;
     }
     PicaTarget target;
-    const bool widened = std::find(mUnwidenedNamespaces.begin(), mUnwidenedNamespaces.end(), key.Namespace) ==
-                         mUnwidenedNamespaces.end();
-    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale, widened ? mWidescreenFactor : 1.0F,
-                                         kTopScreenPhysicalWidth,
-                                         kTopScreenPhysicalHeight,
-                                         PicaTargetSamplingX(key.Width, key.Height, mScale, mLines));
+    const auto shape = std::find_if(mTopShapes.begin(), mTopShapes.end(),
+                                    [&](const auto& entry) { return entry.first == key.Namespace; });
+    const bool shaped = shape != mTopShapes.end();
+    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale,
+                                         shaped ? shape->second.WidthFactor : mWidescreenFactor,
+                                         kTopScreenPhysicalWidth, kTopScreenPhysicalHeight,
+                                         PicaTargetSamplingX(key.Width, key.Height, mScale, mLines),
+                                         shaped ? shape->second.CanvasFactor : 1.0F);
     ImagePlacement color{MakeLayout(mDevice->Handle(), DkImageFormat_RGBA8_Unorm, ColorFlags(*mDevice), target.Extent.Width,
                                     target.Extent.Height)};
     ImagePlacement depth{MakeLayout(mDevice->Handle(), DkImageFormat_Z24S8, kDepthFlags, target.Extent.Width,
@@ -227,10 +232,11 @@ PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
     dkCmdBufClearDepthStencil(cmd, true, 1.0F, 0xFF, 0);
     ++stored.Version;
     if (mStats.TargetsCreated <= 32U) {
-        Log("targets: %ux%u (native %ux%u, ns %llu, colour %08x, depth %08x%s), %llu KiB", stored.Extent.Width,
-            stored.Extent.Height, key.Width, key.Height, static_cast<unsigned long long>(key.Namespace),
-            key.ColorAddress, key.DepthAddress, stored.Extent.Wide ? ", wide" : "",
-            static_cast<unsigned long long>(bytes >> 10));
+        Log("targets: %ux%u (native %ux%u, ns %llu, colour %08x, depth %08x%s, width x%.3f canvas x%.3f), %llu KiB",
+            stored.Extent.Width, stored.Extent.Height, key.Width, key.Height,
+            static_cast<unsigned long long>(key.Namespace), key.ColorAddress, key.DepthAddress,
+            stored.Extent.Wide ? ", wide" : "", static_cast<double>(stored.Extent.WideFactor),
+            static_cast<double>(stored.Extent.CanvasFactor), static_cast<unsigned long long>(bytes >> 10));
     }
     if (created != nullptr) {
         *created = true;

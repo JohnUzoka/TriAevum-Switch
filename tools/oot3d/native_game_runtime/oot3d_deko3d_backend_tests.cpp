@@ -1073,6 +1073,41 @@ void TestRawTextureCopy() {
           "a deferred guest read keeps its version after the pin set released it");
 }
 
+// Split screen's fill=tall and fill=zoom (a 640x720 half, scale 3, one
+// sample per line): the top target's shape, the placed-UI canvas, the shown
+// band and the scanout.
+static void TestSplitScreenFill() {
+  using namespace Fast::Deko3d;
+  const float half = (640.0F / 720.0F) / Fast::Oot3d::kNativeTopScreenAspect;
+  // tall: 640x720 (stored 720x640), the canvas 384 rows centred, full width.
+  const auto tall = PlanPicaTargetExtent(480, 400, 3.0F, half, 480, 400, 0.5F, half);
+  Require(tall.Wide && tall.Width == 720 && tall.Height == 640 && std::abs(tall.ScaleY - 1.6F) < 1e-4F &&
+              tall.CanvasFactor == half,
+          "tall: the half's 8:9 target");
+  const auto tallCanvas = PlanPicaCanvas(tall, 480, 400);
+  Require(tallCanvas.Area == PicaRect{168, 0, 384, 640}, "tall: canvas whole across, centred vertically");
+  PicaRect viewport, scissor;
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0, viewport, scissor);
+  Require(viewport == PicaRect{168, 0, 384, 640} && scissor == tallCanvas.Area, "tall: full-screen UI on the canvas");
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199, viewport, scissor);
+  Require(scissor == PicaRect{168, 0, 192, 320}, "tall: the game's scissor mapped onto the canvas");
+  Require(PicaShownBandY(tall) == std::pair<int32_t, int32_t>{0, 640}, "tall: every row shown");
+  const auto tallScanout = PlanPicaScanout(240, 400, 640, 3.0F, 640, 720);
+  Require(tallScanout.Viewport == PicaRect{0, 0, 640, 720} && tallScanout.CoversWindow, "tall: fills the half");
+  // zoom: the 3DS's 5:3 target, the middle 640 of its 1200 rows shown.
+  const auto zoom = PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F, half);
+  Require(zoom.Wide && zoom.Width == 720 && zoom.Height == 1200 && zoom.ScaleY == 3.0F, "zoom: the 5:3 target");
+  Require(PicaShownBandY(zoom) == std::pair<int32_t, int32_t>{280, 920}, "zoom: the middle 8:9 shown");
+  Require(PlanPicaCanvas(zoom, 480, 400).Area == PicaRect{168, 280, 384, 640}, "zoom: canvas inside the band");
+  const auto zoomScanout = PlanPicaScanout(240, 400, 1200, 3.0F, 640, 720, true);
+  Require(zoomScanout.Viewport == PicaRect{-280, 0, 1200, 720} && zoomScanout.CoversWindow,
+          "zoom: covers the half, cut at the sides");
+  // letterbox: unchanged.
+  Require(!PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).Wide &&
+              PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).CanvasFactor == 1.0F,
+          "letterbox: the 3DS target as before");
+}
+
 int main() {
   TestRendererConfigSelection();
   TestRawTextureCopy();
@@ -1091,6 +1126,7 @@ int main() {
   TestFills();
   TestTransferAndScanout();
   TestTopScreenLineSamples();
+  TestSplitScreenFill();
   TestLogSchedule();
   TestUiPlan();
   TestSavestateDepthWords();
