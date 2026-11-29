@@ -479,11 +479,13 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   // when one opens.
   const bool hudTouchEligible =
       topScreenUiProfile && !nativeFrontendTouchEnabled && !hostGuiVisible;
+  // Split screen: the HUD is drawn on the left half's canvas.
   const auto hudTargets =
       hudTouchEligible
-          ? ResolveTopScreenHudTouchTargets(topScreenHudPrimitives,
-                                            window.GetWidth(),
-                                            window.GetHeight())
+          ? ResolveTopScreenHudTouchTargets(
+                topScreenHudPrimitives,
+                pollingState.HudOnLeftHalf ? window.GetWidth() / 2U : window.GetWidth(),
+                window.GetHeight())
           : TopScreenHudTouchTargets{};
   auto &touchScreen = SwitchTouch();
   ObserveSwitchTouchScreen(touchScreen);

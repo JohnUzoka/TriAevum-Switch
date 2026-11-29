@@ -1029,6 +1029,10 @@ private:
   // config/splitscreen_probe mode=view: the second instance's GPU work
   // (splitScreenProbe's), drawn in the right half.
   Oot3dNativeGame::NativeGuestPicaView *splitView = nullptr;
+  // The renderer placed the two pictures in their halves (render thread
+  // writes, game thread reads): only then does player 1's HUD, and its
+  // touch targets, take the left half.
+  std::atomic<bool> splitRegionsPlaced{false};
   // Render thread only: the replay of its frames in their own namespace,
   // the last one shown (repeated until the next), the copy versions its
   // draws may still sample (pinned with player 1's) and the sample scratch.

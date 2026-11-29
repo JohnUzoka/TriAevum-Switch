@@ -2,15 +2,15 @@
 // mode=view). Player 1's picture fills the left half of the window and the
 // second instance's (oot3d_native_guest_pica_view.h) the right half, each
 // fitted and centred in its half: both keep their whole frame with bars
-// above and below (a 640x720 half shows each 16:9 top-screen image at
-// 640x360; instance 2's target is widened like player 1's but its game has
-// no widening projection hook, so its picture is ~6.7% wider than drawn),
-// so the HUD at the screen's edges stays whole instead of cropped away.
-// Player 1's HUD is laid out on the left half's canvas. The renderer
-// singletons (grass colliders, player
-// shadow, texture-pack scene, scene environment, emission follow set,
-// dynamic resolution request, vsync clock) stay player 1's: the view's
-// replay publishes none of them.
+// above and below (a 640x720 half shows player 1's widened 16:9 image at
+// 640x360 and instance 2's 5:3 image at 640x384: its game has no widening
+// projection hook, so its targets keep the 3DS aspect), so the HUD at the
+// screen's edges stays whole instead of cropped away. Player 1's HUD and its
+// touch targets take the left half's canvas once the renderer placed the
+// halves. The renderer singletons (grass colliders, player shadow,
+// texture-pack scene, scene environment, emission follow set, dynamic
+// resolution request, vsync clock) stay player 1's: the view's replay
+// publishes none of them.
 #include "oot3d_native_a32_window_session.h"
 
 #include "oot3d_game_log.h"
@@ -27,11 +27,12 @@ void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t he
   using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
   const uint32_t left = width / 2U;
   const Region playerOne{0U, 0U, left, height};
-  const Region playerTwo{left, 0U, width - left, height};
+  const Region playerTwo{left, 0U, width - left, height, false};
   const bool placed =
       api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, playerOne) &&
       api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, playerOne) &&
       api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, playerTwo);
+  splitRegionsPlaced.store(placed, std::memory_order_relaxed);
   static bool reported = false;
   if (!placed && !reported) {
     reported = true;

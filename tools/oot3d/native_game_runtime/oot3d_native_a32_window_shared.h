@@ -595,6 +595,9 @@ struct NativeControlPollingState {
   ThreeDsRecomp::Input::VirtualMotionState VirtualMotion;
   uint32_t PreviousControllerButtons = 0;
   uint32_t PendingControllerButtons = 0;
+  // Split screen (config/splitscreen_probe mode=view): player 1's HUD is
+  // drawn on the left half's canvas, so its touch targets map there too.
+  bool HudOnLeftHalf = false;
 #if defined(__SWITCH__)
   Fast::Oot3d::DebugMenuCombo DebugMenuCombo;
 #endif

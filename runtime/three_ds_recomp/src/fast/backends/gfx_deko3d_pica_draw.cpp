@@ -1192,6 +1192,7 @@ bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
     } else {
         mPicaScanoutRegions.emplace_back(renderTargetNamespace, *region);
     }
+    mTargets.SetWidened(renderTargetNamespace, !region.has_value() || region->Widened);
     return true;
 }
 

@@ -147,6 +147,9 @@ class PicaTargets {
 
     [[nodiscard]] float Scale() const noexcept { return mScale; }
     [[nodiscard]] float WidescreenFactor() const noexcept { return mWidescreenFactor; }
+    // Split screen: a namespace whose game draws without the widening
+    // projection hook keeps the 3DS aspect in its targets created from now on.
+    void SetWidened(uint64_t targetNamespace, bool widened);
     [[nodiscard]] const PicaTargetStats& Stats() const noexcept { return mStats; }
 
   private:
@@ -161,6 +164,7 @@ class PicaTargets {
     PicaResources* mResources = nullptr;
     float mScale = 1.0F;
     float mWidescreenFactor = 1.0F;
+    std::vector<uint64_t> mUnwidenedNamespaces;
     TopScreenLineSamples mLines = TopScreenLineSamples::One;
     uint64_t mNextId = 1;
     uint64_t mFrame = 0;

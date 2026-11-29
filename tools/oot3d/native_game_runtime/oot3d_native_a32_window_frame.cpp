@@ -1131,6 +1131,8 @@ bool NativeA32WindowSession::RunFrame() {
   }
   const bool hostGuiVisible =
       gui->GetMenuOrMenubarVisible() || gui->GetAnyGuiWindowVisible();
+  nativeControlPollingState.HudOnLeftHalf =
+      splitRegionsPlaced.load(std::memory_order_relaxed);
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,
@@ -1439,7 +1441,9 @@ bool NativeA32WindowSession::RunFrame() {
     uiSplit(untimed.UiPrepare);
     // Split screen: player 1's HUD on the left half's canvas.
     renderStream.Submit([&, primitives = std::move(primitives),
-                         width = splitView != nullptr ? width / 2U : width,
+                         width = splitRegionsPlaced.load(std::memory_order_relaxed)
+                                     ? width / 2U
+                                     : width,
                          height, canvasMode,
                          prepared = std::move(preparedTextures)]() mutable {
       if (rendererFrameSkipped) {

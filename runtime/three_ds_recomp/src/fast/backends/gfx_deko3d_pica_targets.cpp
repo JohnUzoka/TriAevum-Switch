@@ -166,6 +166,15 @@ void PicaTargets::BeginFrame(uint64_t frame) {
     mRetired.erase(keep, mRetired.end());
 }
 
+void PicaTargets::SetWidened(uint64_t targetNamespace, bool widened) {
+    const auto found = std::find(mUnwidenedNamespaces.begin(), mUnwidenedNamespaces.end(), targetNamespace);
+    if (widened && found != mUnwidenedNamespaces.end()) {
+        mUnwidenedNamespaces.erase(found);
+    } else if (!widened && found == mUnwidenedNamespaces.end()) {
+        mUnwidenedNamespaces.push_back(targetNamespace);
+    }
+}
+
 PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
     if (created != nullptr) {
         *created = false;
@@ -174,7 +183,10 @@ PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
         return &found->second;
     }
     PicaTarget target;
-    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale, mWidescreenFactor, kTopScreenPhysicalWidth,
+    const bool widened = std::find(mUnwidenedNamespaces.begin(), mUnwidenedNamespaces.end(), key.Namespace) ==
+                         mUnwidenedNamespaces.end();
+    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale, widened ? mWidescreenFactor : 1.0F,
+                                         kTopScreenPhysicalWidth,
                                          kTopScreenPhysicalHeight,
                                          PicaTargetSamplingX(key.Width, key.Height, mScale, mLines));
     ImagePlacement color{MakeLayout(mDevice->Handle(), DkImageFormat_RGBA8_Unorm, ColorFlags(*mDevice), target.Extent.Width,
