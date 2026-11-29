@@ -10,6 +10,7 @@
 #include "oot3d_native_guest_overrides.h"
 #include "oot3d_native_a32_memory_peek.h"
 #include "oot3d_native_kernel_options.h"
+#include "oot3d_native_guest_pica_view.h"
 #include "oot3d_switch_threads.h"
 #include "oot3d_switch_guest_window.h"
 #if defined(__SWITCH__)
@@ -45,20 +46,6 @@
 namespace Oot3dA32Window {
 
 namespace {
-
-std::vector<Oot3dNativeGame::Oot3dPicaPhysicalMemoryRegion>
-BuildPicaMemoryRegions(
-    const Oot3dNativeGame::NativeA32ProcessImageManifest &manifest) {
-  std::vector<Oot3dNativeGame::Oot3dPicaPhysicalMemoryRegion> regions{
-      {0x20000000U, manifest.LinearHeapBaseAddress, manifest.LinearHeapSize}};
-  for (const auto &region : manifest.SystemRegions) {
-    if (region.Name == "ctr_vram") {
-      regions.push_back({0x18000000U, region.Address, region.MappedSize});
-      break;
-    }
-  }
-  return regions;
-}
 
 #if defined(__SWITCH__)
 constexpr const char *kSwitchAudioSampleRatePath =
@@ -901,7 +888,7 @@ void NativeA32WindowSession::Setup() {
   WriteSwitchBootStage("process_image_mounted");
 #endif
 
-  picaMemoryRegions = BuildPicaMemoryRegions(*manifest);
+  picaMemoryRegions = Oot3dNativeGame::BuildOot3dPicaMemoryRegions(*manifest);
   const auto &picaMemoryView = picaMemoryViewStorage.emplace(
       process.Memory(), picaMemoryRegions);
   if (topScreenTextureOverridePackPointer != nullptr) {

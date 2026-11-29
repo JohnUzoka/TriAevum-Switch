@@ -16,6 +16,9 @@ namespace {
 constexpr uint32_t kPicaIrqRequest = 0x010U;
 constexpr uint32_t kPicaIrqCompare = 0x020U;
 constexpr uint32_t kPicaIrqAutoStop = 0x034U;
+// Drain passes per guest run before a completion chain counts as runaway
+// (the session's kMaximumPicaDrainPassesPerRefresh).
+constexpr uint32_t kMaximumPicaDrainPasses = 64U;
 constexpr uint64_t kArm11TicksPerSecond = 268111856ULL;
 constexpr uint64_t kDisplayRefreshRate = 60ULL;
 // Yielded runs in a row before the instance counts as stuck in guest code.
@@ -149,7 +152,11 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     host.RomFsImageOffset = manifest.RomFsImageOffset;
     host.RomFsImageSize = manifest.RomFsImageSize;
     host.RomFsOverlay = config.RomFsOverlay;
-    host.PicaBridge = &pica;
+    if (config.PicaView != nullptr) {
+        host.PicaFrontend = &config.PicaView->Frontend();
+    } else {
+        host.PicaBridge = &pica;
+    }
     host.SaveDataDirectory = config.SaveDataDirectory;
     host.SystemLanguage = config.SystemLanguage;
     host.FastSvc = config.FastSvc;
@@ -163,18 +170,39 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
 NativeHeadlessInstance::NativeHeadlessInstance(NativeHeadlessInstanceConfig config)
     : mManifest(std::move(config.Manifest)),
       mBlockBudget(config.WholeAotBlockBudget),
+      mPicaView(config.PicaView),
       mHostServices(BuildHeadlessHostConfig(mManifest, config, mPica)),
       mProcess(Oot3dNativeA32Registry(), mHostServices, NativeA32GuestWindowClaim::SecondInstance),
       mDsp(BuildNativeA32DspPhysicalRegions(mManifest)) {}
 
 bool NativeHeadlessInstance::Start(std::string* error) {
     if (!MountNativeA32ProcessImage(mProcess, mManifest, std::filesystem::path{}, error)) return false;
+    if (mPicaView != nullptr) mPicaView->Attach(mProcess.Memory(), mManifest);
     mNextVblankTick = mHostServices.SystemTicks();
     mStopped = false;
     return RunUntilWait(error);
 }
 
 bool NativeHeadlessInstance::RunUntilWait(std::string* error) {
+    if (!RunGuestUntilWait(error)) return false;
+    if (mPicaView == nullptr) return true;
+    // As the session's drain (RunGuestRefresh): a completion the guest
+    // waited for runs it again, and it may submit more.
+    for (uint32_t pass = 0U; pass < kMaximumPicaDrainPasses; ++pass) {
+        bool signaled = false;
+        if (!mPicaView->Drain(mHostServices, mProcess.Memory(), &signaled, error)) {
+            mStopped = true;
+            return false;
+        }
+        if (!signaled) return true;
+        if (!RunGuestUntilWait(error)) return false;
+    }
+    mStopped = true;
+    SetError(error, "the PICA completion chain exceeded the drain limit");
+    return false;
+}
+
+bool NativeHeadlessInstance::RunGuestUntilWait(std::string* error) {
     for (uint32_t run = 0U; run < kMaximumYieldedRuns; ++run) {
         mLastRun = mProcess.Run(mBlockBudget);
         switch (mLastRun.Kind) {
@@ -268,6 +296,8 @@ bool NativeHeadlessInstance::RunRefresh(const NativeA32HidState& input, std::str
                                        romFsBefore) / 1.0e6,
                    dspFrames};
     ++mRefreshes;
+    // The frame the guest put on its top screen at this vblank, if new.
+    if (mPicaView != nullptr) mPicaView->CloseFrames(mHostServices);
     return true;
 }
 

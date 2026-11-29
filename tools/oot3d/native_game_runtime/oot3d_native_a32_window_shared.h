@@ -164,6 +164,10 @@ inline constexpr uint64_t kVisualInterpolationRenderTargetNamespace = 2ULL;
 // Reduced-resolution in-between frames (config/interp_scale): images of
 // their own, at the lower scale, so the full-scale ones stay intact.
 inline constexpr uint64_t kReducedVisualRenderTargetNamespace = 3ULL;
+// Split screen (config/splitscreen_probe mode=view): the second instance's
+// images. The two games use the same PICA addresses; the namespace keeps
+// their targets and display images apart in the one renderer.
+inline constexpr uint64_t kSplitViewRenderTargetNamespace = 0x100ULL;
 inline constexpr size_t kMaximumPicaDrainPassesPerRefresh = 64U;
 inline constexpr size_t kMaximumA32BlockTraceRecords = 65'536U;
 

@@ -1179,6 +1179,22 @@ bool GfxRenderingAPIDeko3d::SetPinnedPicaTextureCopies(std::span<const Renderer3
     return true;
 }
 
+bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
+                                                 std::optional<PicaScanoutRegion> region) {
+    const auto found = std::find_if(mPicaScanoutRegions.begin(), mPicaScanoutRegions.end(),
+                                    [&](const auto& entry) { return entry.first == renderTargetNamespace; });
+    if (!region.has_value()) {
+        if (found != mPicaScanoutRegions.end()) {
+            mPicaScanoutRegions.erase(found);
+        }
+    } else if (found != mPicaScanoutRegions.end()) {
+        found->second = *region;
+    } else {
+        mPicaScanoutRegions.emplace_back(renderTargetNamespace, *region);
+    }
+    return true;
+}
+
 void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferView& transfer,
                                             const PicaDisplay& display, const PicaTransferPlan& plan,
                                             float allocScale) {
@@ -1189,11 +1205,24 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
     DkCmdBuf cmd = mDevice.Cmd();
     const uint32_t windowWidth = mDevice.Width();
     const uint32_t windowHeight = mDevice.Height();
-    const PicaScanoutPlacement placement =
-        PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight, allocScale, windowWidth, windowHeight);
+    // The window, or the namespace's part of it (split screen), clamped to it.
+    DkScissor area = {0, 0, windowWidth, windowHeight};
+    for (const auto& [ns, region] : mPicaScanoutRegions) {
+        if (ns != transfer.RenderTargetNamespace) {
+            continue;
+        }
+        area.x = std::min(region.X, windowWidth);
+        area.y = std::min(region.Y, windowHeight);
+        area.width = std::max(1U, std::min(region.Width, windowWidth - area.x));
+        area.height = std::max(1U, std::min(region.Height, windowHeight - area.y));
+        break;
+    }
+    PicaScanoutPlacement placement =
+        PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight, allocScale, area.width, area.height);
+    placement.Viewport.X += static_cast<int>(area.x);
+    placement.Viewport.Y += static_cast<int>(area.y);
     const bool overlay = transfer.PresentationMode == GfxNativePicaPresentationMode::AlphaOverlay;
-    const DkScissor whole = {0, 0, windowWidth, windowHeight};
-    dkCmdBufSetScissors(cmd, 0, &whole, 1);
+    dkCmdBufSetScissors(cmd, 0, &area, 1);
     if (!overlay && !(mPicaLean && placement.CoversWindow)) {
         dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, mClearColor[0], mClearColor[1], mClearColor[2],
                                 mClearColor[3]);

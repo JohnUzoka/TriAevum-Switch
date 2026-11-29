@@ -376,6 +376,21 @@ class PicaRenderBackend {
         }
         return false;
     }
+    // Split screen: the part of the window a namespace's scanout fills
+    // (window pixels, origin top-left; fitted and centred inside it, cleared
+    // only there). Without a region a scanout fills the window. False: the
+    // backend always fills the window.
+    struct PicaScanoutRegion {
+        uint32_t X = 0U;
+        uint32_t Y = 0U;
+        uint32_t Width = 0U;
+        uint32_t Height = 0U;
+    };
+    virtual bool SetPicaScanoutRegion(uint64_t renderTargetNamespace,
+                                      std::optional<PicaScanoutRegion> region) {
+        static_cast<void>(renderTargetNamespace);
+        return !region.has_value();
+    }
     virtual bool CapturePicaTextureCache(
         std::vector<PicaTextureCacheEntrySnapshot>& snapshots,
         std::string* error = nullptr) {

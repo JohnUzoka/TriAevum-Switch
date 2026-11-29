@@ -264,6 +264,10 @@ class Oot3dNativePicaSubmissionQueue final : public Oot3dPicaPacketSink {
     explicit Oot3dNativePicaSubmissionQueue(
         Oot3dPicaPhysicalMemoryView memory,
         bool deferGpuBackedDisplayTransfers = false);
+    // A second game instance drawn by the same renderer (split screen) numbers
+    // its completions from here, so the renderer's copy versions, keyed by
+    // completion, never meet the first instance's. Before the first submission.
+    void SetFirstCompletionId(uint64_t first) noexcept { mNextCompletionId = first; }
     void SetRuntimeProfilingEnabled(bool enabled);
     // config/offload_capture: texture hashes in one pass over the bytes,
     // geometry content hashes only when a savestate needs them, index

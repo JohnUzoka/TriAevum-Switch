@@ -1213,6 +1213,7 @@ bool NativeA32WindowSession::RunFrame() {
     api.ClearFramebuffer(true, true);
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
+    if (splitView != nullptr) ApplySplitScreenRegions(width, height);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
   // guest memory) after a resize or a graphics settings change, may apply
@@ -1341,6 +1342,9 @@ bool NativeA32WindowSession::RunFrame() {
     Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::GuestRefresh);
     DeliverDspAudioFrames(std::exchange(deferredDspAudioFrames, 0U));
   }
+  // Split screen: the second instance's picture after player 1's, before
+  // the HUD.
+  if (splitView != nullptr) PresentSplitView();
   if (perfOverlayEnabled) {
     // Game speed: refreshes run out of those owed this frame (the planned
     // ones plus the ones the scheduler dropped because the game fell behind).
@@ -1433,7 +1437,9 @@ bool NativeA32WindowSession::RunFrame() {
     // only uploads them.
     auto preparedTextures = n64UiRenderer.PrepareTextures(primitives);
     uiSplit(untimed.UiPrepare);
-    renderStream.Submit([&, primitives = std::move(primitives), width,
+    // Split screen: player 1's HUD on the left half's canvas.
+    renderStream.Submit([&, primitives = std::move(primitives),
+                         width = splitView != nullptr ? width / 2U : width,
                          height, canvasMode,
                          prepared = std::move(preparedTextures)]() mutable {
       if (rendererFrameSkipped) {
@@ -1659,6 +1665,20 @@ bool NativeA32WindowSession::RunFrame() {
       }
       if (hostAudioStream != nullptr) {
         perf << ' ' << hostAudioStream->PerfSummary();
+      }
+      // Split screen: the second instance's frames replayed and repeated
+      // in this window, and the render thread's ms for them per host frame.
+      if (splitView != nullptr) {
+        const uint64_t frames = splitViewStats.Frames.load(std::memory_order_relaxed);
+        const uint64_t repeats = splitViewStats.Repeats.load(std::memory_order_relaxed);
+        const uint64_t nanoseconds = splitViewStats.Nanoseconds.load(std::memory_order_relaxed);
+        perf << " split_view: frames=" << (frames - splitViewPerfFrames)
+             << " repeats=" << (repeats - splitViewPerfRepeats) << " rt_ms="
+             << (static_cast<double>(nanoseconds - splitViewPerfNanoseconds) / 1.0e6 / hostFrames)
+             << " failures=" << splitViewStats.Failures.load(std::memory_order_relaxed);
+        splitViewPerfFrames = frames;
+        splitViewPerfRepeats = repeats;
+        splitViewPerfNanoseconds = nanoseconds;
       }
       // Plan builds off the guest thread (deferred planning): ms per host
       // frame on the plan worker and on the render thread / dependency
@@ -5365,6 +5385,9 @@ void NativeA32WindowSession::PinGpuCopyResources(const Oot3dNativeGame::Oot3dPic
   Fast::GlPerf::SectionScope perfPin(Fast::GlPerf::Section::PinCopy);
   auto &api = *apiPointer;
   pinnedCopyReferences = guestCopyReferences;
+  // Split screen: the second instance's copy versions share the store.
+  pinnedCopyReferences.insert(pinnedCopyReferences.end(), splitViewCopyReferences.begin(),
+                              splitViewCopyReferences.end());
   if (previousVisualFrame) {
     Oot3dNativeGame::CollectOot3dPicaFrameCopyReferences(
         *previousVisualFrame, pinnedCopyReferences);

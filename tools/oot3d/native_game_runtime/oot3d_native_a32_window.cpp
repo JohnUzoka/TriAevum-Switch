@@ -211,7 +211,10 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   std::vector<std::string> rejected;
   auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(*text, &rejected);
   std::string line = "splitscreen_probe: minutes=" + std::to_string(options.Minutes) +
-                     " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder;
+                     " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
+                     (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View
+                          ? " mode=view"
+                          : " mode=headless");
   for (const auto &word : rejected) line += " rejected=" + word;
   // Its kernel lock and world stops are process-wide: the instance would
   // run in turns with this one (split-screen audit, SecondCore).
@@ -234,6 +237,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
 #endif
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
       std::move(options), std::move(instance), logPath);
+  splitView = splitScreenProbe->View();
 }
 
 // Second core: the deferred DSP frames of the host frame go out while the

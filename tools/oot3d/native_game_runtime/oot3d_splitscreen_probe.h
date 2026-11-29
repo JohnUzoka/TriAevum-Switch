@@ -2,9 +2,11 @@
 
 // config/splitscreen_probe (developer only; SWITCH_PORT.md "Split-screen
 // probe"): a second game instance (oot3d_native_headless_instance.h) boots
-// beside the game and runs headless on its own host thread at the 3DS's
-// 60 Hz refresh, with its own save folder (savedata-p2), no picture, no
-// sound and scripted input. It measures what a second instance costs:
+// beside the game and runs on its own host thread at the 3DS's 60 Hz
+// refresh, with its own save folder (savedata-p2), no sound and scripted
+// input; headless (no picture), or drawn by the game's renderer in the
+// right half of the screen (mode=view, split screen slice 1: player 1 in
+// the left half). It measures what a second instance costs:
 // logs/splitscreen_probe.txt gets one line per window (guest ms per refresh,
 // pacing, heap, where its game is), the game log the start, every change of
 // its game state and the end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE holds the
@@ -18,6 +20,9 @@
 //                 walk the title and file select into the first file
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
 //   save=NAME     its save folder beside savedata (default savedata-p2)
+//   mode=headless|view  no picture (default), or its GPU work through its
+//                 own PICA frontend and queue into the right half
+//                 (oot3d_native_guest_pica_view.h)
 //
 // Refused while config/second_core is on: its kernel lock and world stops
 // are process-wide (oot3d_native_a32_second_core.h), so the instance would
@@ -29,6 +34,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,11 +46,13 @@ namespace Oot3dNativeGame {
 struct SplitScreenProbeOptions {
     enum class Cores : uint8_t { Any, Core1, Core2 };
     enum class Input : uint8_t { Idle, Menu };
+    enum class Mode : uint8_t { Headless, View };
     uint32_t Minutes = 5U;
     Cores HostCores = Cores::Core1;
     Input Script = Input::Idle;
     uint32_t LogSeconds = 5U;
     std::string SaveFolder = "savedata-p2";
+    Mode Presentation = Mode::Headless;
 };
 
 // Unknown or malformed words are left at their default and named in
@@ -86,10 +94,16 @@ class SplitScreenProbeRunner {
     SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
     SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;
 
+    // mode=view: the instance's GPU work for the session's renderer (alive
+    // as long as the runner); null when headless.
+    [[nodiscard]] NativeGuestPicaView* View() noexcept { return mView.get(); }
+
   private:
     void Run();
 
     SplitScreenProbeOptions mOptions;
+    // Before the thread: the instance it runs draws through it.
+    std::unique_ptr<NativeGuestPicaView> mView;
     NativeHeadlessInstanceConfig mInstanceConfig;
     std::filesystem::path mLogPath;
     std::atomic<bool> mStop{false};

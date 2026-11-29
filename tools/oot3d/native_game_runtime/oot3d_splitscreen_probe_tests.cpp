@@ -107,20 +107,23 @@ void TestOptions() {
     Require(defaults.Minutes == 5U && defaults.LogSeconds == 5U &&
                 defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
                 defaults.Script == SplitScreenProbeOptions::Input::Idle &&
-                defaults.SaveFolder == "savedata-p2",
+                defaults.SaveFolder == "savedata-p2" &&
+                defaults.Presentation == SplitScreenProbeOptions::Mode::Headless,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
-        " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3\n", &rejected);
+        " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view\n", &rejected);
     Require(rejected.empty() && options.Minutes == 12U && options.LogSeconds == 10U &&
                 options.HostCores == SplitScreenProbeOptions::Cores::Core2 &&
                 options.Script == SplitScreenProbeOptions::Input::Menu &&
-                options.SaveFolder == "savedata-p3",
+                options.SaveFolder == "savedata-p3" &&
+                options.Presentation == SplitScreenProbeOptions::Mode::View,
             "every option");
     rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
-        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud", &rejected);
-    Require(rejected.size() == 7U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2"),
+        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split", &rejected);
+    Require(rejected.size() == 8U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+                bad.Presentation == SplitScreenProbeOptions::Mode::Headless,
             "malformed words keep the defaults and are named");
 }
 

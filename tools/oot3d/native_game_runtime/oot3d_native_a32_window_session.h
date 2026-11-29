@@ -307,6 +307,11 @@ private:
   void StartSecondCore();
   void StopSecondCore() noexcept;
   void StartSplitScreenProbe();
+  // Split screen slice 1 (config/splitscreen_probe mode=view,
+  // oot3d_native_a32_window_split_view.cpp): the scanout halves at a frame's
+  // begin, and the second instance's frames replayed into the right half.
+  void ApplySplitScreenRegions(uint32_t width, uint32_t height);
+  void PresentSplitView();
   // Between two yielded Run() calls of the game thread: one deferred DSP
   // frame, once the work the previous one woke is done (the second core on
   // without the host audio stream).
@@ -1021,8 +1026,28 @@ private:
   bool parallelPresentation{};
   Fast::Fast3dGui *fast3dGui{};
   std::optional<GuiRendererRoutingReset> guiRendererRoutingReset;
-  // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second, headless
-  // game instance on its own host thread. Last: it goes first.
+  // config/splitscreen_probe mode=view: the second instance's GPU work
+  // (splitScreenProbe's), drawn in the right half.
+  Oot3dNativeGame::NativeGuestPicaView *splitView = nullptr;
+  // Render thread only: the replay of its frames in their own namespace,
+  // the last one shown (repeated until the next), the copy versions its
+  // draws may still sample (pinned with player 1's) and the sample scratch.
+  Oot3dNativeGame::Oot3dPicaPresentationScheduler splitViewScheduler;
+  std::optional<Oot3dNativeGame::Oot3dPicaDisplayTransferSubmission> splitViewShown;
+  std::vector<Fast::Renderer3ds::PicaTextureCopyReference> splitViewCopyReferences;
+  Oot3dNativeGame::Oot3dPicaVisualFrameViewSample splitViewSample;
+  // perf.txt split_view: (written by the render thread, read per window).
+  struct SplitViewRenderStats {
+    std::atomic<uint64_t> Frames{0U};
+    std::atomic<uint64_t> Repeats{0U};
+    std::atomic<uint64_t> Failures{0U};
+    std::atomic<uint64_t> Nanoseconds{0U};
+  } splitViewStats;
+  uint64_t splitViewPerfFrames = 0U;
+  uint64_t splitViewPerfRepeats = 0U;
+  uint64_t splitViewPerfNanoseconds = 0U;
+  // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second game
+  // instance on its own host thread. Last: it goes first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
 };
 

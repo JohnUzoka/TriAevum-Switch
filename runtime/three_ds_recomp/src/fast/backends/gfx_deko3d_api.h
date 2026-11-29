@@ -151,6 +151,8 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // (gfx_deko3d_pica_copies.h): the set says which versions draws may still sample.
     bool SetPinnedPicaTextureCopies(std::span<const Renderer3ds::PicaTextureCopyReference> copies,
                                     std::string* error = nullptr) override;
+    bool SetPicaScanoutRegion(uint64_t renderTargetNamespace,
+                              std::optional<PicaScanoutRegion> region) override;
     bool ClearPicaRenderTarget(uint64_t renderTargetNamespace, uint32_t colorPhysicalAddress,
                                std::string* error = nullptr) override;
     bool SubmitPicaMemoryFill(const GfxNativePicaMemoryFillView& fill, std::string* error = nullptr) override;
@@ -295,6 +297,9 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // What dkCmdBufBindRenderTargets holds: a PICA target, the window, or
     // nothing known (frame start, after a target was created).
     const void* mBoundTarget = nullptr;
+    // Split screen (SetPicaScanoutRegion): the window part of each namespace
+    // with one; a handful at most.
+    std::vector<std::pair<uint64_t, PicaScanoutRegion>> mPicaScanoutRegions;
     const DkShader* mScanoutVertex = nullptr;
     const DkShader* mScanoutFragment = nullptr;
     uint32_t mLinearClampSampler = 0;

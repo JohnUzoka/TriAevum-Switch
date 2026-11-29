@@ -1,12 +1,13 @@
 #pragma once
 
-// A further game instance in the same host process, without presentation
-// (split-screen, step 1: SWITCH_PORT.md "Split-screen probe"). It owns
-// everything one guest needs and nothing of the window session: its guest
-// memory and kernel (NativeA32Process, in the second fastmem window, with
-// its own exclusive monitor), the CTR host services with their own save
-// folder, the DSP HLE (frames mixed and dropped) and HeadlessPicaBridge,
-// which completes the GPU's work at once without drawing.
+// A further game instance in the same host process (split screen: SWITCH_PORT.md
+// "Split-screen probe"). It owns everything one guest needs and nothing of
+// the window session: its guest memory and kernel (NativeA32Process, in the
+// second fastmem window, with its own exclusive monitor), the CTR host
+// services with their own save folder, the DSP HLE (frames mixed and
+// dropped) and its GPU: HeadlessPicaBridge, which completes the GPU's work at
+// once without drawing, or a NativeGuestPicaView (oot3d_native_guest_pica_view.h)
+// whose frames the session's renderer draws.
 //
 // RunRefresh is one 3DS display refresh (60 Hz): the guest clock to the
 // next vblank (sleeping threads woken on the way), one HID sample, the DSP
@@ -18,6 +19,7 @@
 #include "oot3d_native_a32_ctr_host.h"
 #include "oot3d_native_a32_ctr_pica_bridge.h"
 #include "oot3d_native_a32_dsp_hle.h"
+#include "oot3d_native_guest_pica_view.h"
 #include "oot3d_native_a32_input.h"
 #include "oot3d_native_a32_process.h"
 #include "oot3d_native_a32_process_image.h"
@@ -79,6 +81,9 @@ struct NativeHeadlessInstanceConfig {
     uint32_t WholeAotBlockBudget = 1'000'000U;
     // config/kernel_svc, as the game's session (oot3d_native_kernel_options.h).
     bool FastSvc = false;
+    // Draw through this view (owned by the caller, outliving the instance)
+    // instead of HeadlessPicaBridge.
+    NativeGuestPicaView* PicaView = nullptr;
 };
 
 // What the instance's game is doing, read from its guest memory
@@ -119,6 +124,7 @@ class NativeHeadlessInstance {
     [[nodiscard]] NativeA32ProcessRunKind LastRunKind() const noexcept { return mLastRun.Kind; }
     [[nodiscard]] uint64_t Refreshes() const noexcept { return mRefreshes; }
     [[nodiscard]] uint64_t DspFrames() const noexcept { return mDspFrames; }
+    // HeadlessPicaBridge's counters (all zero when drawing through a view).
     [[nodiscard]] const HeadlessPicaBridge& Pica() const noexcept { return mPica; }
     [[nodiscard]] const NativeHeadlessRefreshPhases& LastPhases() const noexcept { return mLastPhases; }
     [[nodiscard]] NativeA32CtrRuntimeProfile HostProfile() const noexcept {
@@ -127,12 +133,16 @@ class NativeHeadlessInstance {
     [[nodiscard]] NativeA32Process& Process() noexcept { return mProcess; }
 
   private:
+    // Runs the guest to its next wait and, with a view, drains the GPU work
+    // it submitted (again while completions wake it).
     bool RunUntilWait(std::string* error);
+    bool RunGuestUntilWait(std::string* error);
     bool AdvanceClockTo(uint64_t deadline, std::string* error);
 
     NativeA32ProcessImageManifest mManifest;
     uint32_t mBlockBudget;
     HeadlessPicaBridge mPica;
+    NativeGuestPicaView* mPicaView;
     NativeA32CtrHostServices mHostServices;
     NativeA32Process mProcess;
     NativeA32DspHle mDsp;

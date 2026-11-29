@@ -99,12 +99,26 @@ bool SameView(const NativeHeadlessGuestView& a, const NativeHeadlessGuestView& b
            a.Scene == b.Scene && a.Room == b.Room;
 }
 
+// The instance's completions are numbered from here in mode=view: far above
+// any player 1 reaches, so the renderer's copy versions never mix.
+constexpr uint64_t kViewFirstCompletionId = 1ULL << 40U;
+
+NativeHeadlessInstanceConfig DrawingThrough(NativeHeadlessInstanceConfig instance,
+                                            NativeGuestPicaView* view) {
+    instance.PicaView = view;
+    return instance;
+}
+
 } // namespace
 
 SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
                                                NativeHeadlessInstanceConfig instance,
                                                std::filesystem::path logPath)
-    : mOptions(std::move(options)), mInstanceConfig(std::move(instance)),
+    : mOptions(std::move(options)),
+      mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
+                ? std::make_unique<NativeGuestPicaView>(kViewFirstCompletionId)
+                : nullptr),
+      mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
       mLogPath(std::move(logPath)), mThread([this] {
           // The game goes on whatever happens to the probe.
           try {
@@ -183,6 +197,8 @@ void SplitScreenProbeRunner::Run() {
     std::array<uint64_t, 3> cores{};
     // RomFS reads of the instance up to the last window line.
     NativeA32CtrRuntimeProfile romFsSeen = instance->HostProfile();
+    // mode=view: its drawn work up to the last window line.
+    NativeGuestPicaView::Stats viewSeen = mView != nullptr ? mView->ReadStats() : NativeGuestPicaView::Stats{};
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
         const auto begin = Clock::now();
@@ -251,10 +267,32 @@ void SplitScreenProbeRunner::Run() {
                           static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb);
             romFsSeen = romFs;
             cores = {};
+            std::string drawn;
+            if (mView != nullptr) {
+                // Frames it closed (its game's own rate), draws and plan
+                // time on this thread per window.
+                const auto stats = mView->ReadStats();
+                const double windowSeconds = MillisecondsBetween(windowStart, finished) / 1000.0;
+                char viewText[256];
+                std::snprintf(viewText, sizeof(viewText),
+                              "view: frames=%llu frame_hz=%.2f draws=%llu plan_ms=%.1f copies=%llu "
+                              "dropped=%llu drains=%llu ",
+                              static_cast<unsigned long long>(stats.FramesClosed - viewSeen.FramesClosed),
+                              windowSeconds > 0.0
+                                  ? static_cast<double>(stats.FramesClosed - viewSeen.FramesClosed) / windowSeconds
+                                  : 0.0,
+                              static_cast<unsigned long long>(stats.Draws - viewSeen.Draws),
+                              stats.PlanMs - viewSeen.PlanMs,
+                              static_cast<unsigned long long>(stats.TextureCopies - viewSeen.TextureCopies),
+                              static_cast<unsigned long long>(stats.FramesDropped),
+                              static_cast<unsigned long long>(stats.DrainPasses - viewSeen.DrainPasses));
+                drawn = viewText;
+                viewSeen = stats;
+            }
             char head[48];
             std::snprintf(head, sizeof(head), "splitscreen_probe: t=%.1f ", seconds());
             write(head + window.TakeLine(MillisecondsBetween(windowStart, finished) / 1000.0) + text +
-                  DescribeView(view));
+                  drawn + DescribeView(view));
             windowStart = finished;
         }
 

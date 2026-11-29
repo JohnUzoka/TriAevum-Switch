@@ -69,6 +69,10 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
         } else if (key == "save") {
             accepted = ValidFolderName(value);
             if (accepted) options.SaveFolder = std::string(value);
+        } else if (key == "mode") {
+            if (value == "headless") options.Presentation = SplitScreenProbeOptions::Mode::Headless;
+            else if (value == "view") options.Presentation = SplitScreenProbeOptions::Mode::View;
+            else accepted = false;
         } else {
             accepted = false;
         }
