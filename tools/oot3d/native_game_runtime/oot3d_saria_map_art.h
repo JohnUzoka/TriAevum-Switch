@@ -252,6 +252,46 @@ inline constexpr std::array<U32, 64> kBlack8x8 = [] {
   return p;
 }();
 
+// The maps' shadows (SariaPauseShadow::Add quads) as solid black bands with
+// the panel texture's quadratic falloff in their vertex alphas: each quad cut
+// in kShadowBands along the axis its U runs on. The 64x8 shadow texture,
+// verified byte for byte in guest memory, drew as white and teal stripes in
+// the dungeon page's blocks and top shadow on the console (smaps.3x); the
+// solid 8x8 texture the top fade and floor line use draws right there.
+inline constexpr unsigned kShadowBands = 16U;
+// The texture's alpha (0..1) at `u` (oot3d_saria_pause_shadow.h kTexture).
+inline float ShadowFalloff(float u) {
+  const float x = std::clamp(u * 64.0F - 0.5F, 0.0F, 63.0F);
+  return (63.0F - x) * (63.0F - x) / 3969.0F;
+}
+template <unsigned N> GuestUi::QuadGeometry<N * kShadowBands> SolidShadow(const GuestUi::QuadGeometry<N> &g) {
+  GuestUi::QuadGeometry<N * kShadowBands> out;
+  // Add's vertices: (left, bottom), (left, top), (right, bottom), (right,
+  // top); s runs left to right, r bottom to top.
+  const auto at = [](const float *a, unsigned stride, unsigned c, float s, float r) {
+    return std::lerp(std::lerp(a[c], a[stride + c], r), std::lerp(a[2U * stride + c], a[3U * stride + c], r), s);
+  };
+  for (unsigned q = 0; q < g.Count; ++q) {
+    const float *p = g.Positions.data() + q * 12U, *uv = g.Uvs.data() + q * 8U, *c = g.Colors.data() + q * 16U;
+    const bool vertical = uv[0] != uv[2];
+    for (unsigned b = 0; b < kShadowBands; ++b) {
+      const float t0 = float(b) / float(kShadowBands), t1 = float(b + 1U) / float(kShadowBands);
+      const std::array<std::array<float, 2>, 4> corners =
+          vertical ? std::array<std::array<float, 2>, 4>{{{0.0F, t0}, {0.0F, t1}, {1.0F, t0}, {1.0F, t1}}}
+                   : std::array<std::array<float, 2>, 4>{{{t0, 0.0F}, {t0, 1.0F}, {t1, 0.0F}, {t1, 1.0F}}};
+      const unsigned d = out.Count++;
+      for (unsigned v = 0; v < 4U; ++v) {
+        const float s = corners[v][0], r = corners[v][1];
+        for (unsigned k = 0; k < 3U; ++k) out.Positions[d * 12U + v * 3U + k] = at(p, 3U, k, s, r);
+        out.Uvs[d * 8U + v * 2U] = out.Uvs[d * 8U + v * 2U + 1U] = 0.5F;
+        for (unsigned k = 0; k < 3U; ++k) out.Colors[d * 16U + v * 4U + k] = 1.0F;
+        out.Colors[d * 16U + v * 4U + 3U] = at(c, 4U, 3U, s, r) * ShadowFalloff(at(uv, 2U, 0U, s, r));
+      }
+    }
+  }
+  return out;
+}
+
 // pause_menu.h FloorGrowthAnimation: five floor rows, then boss key,
 // compass and map. `seconds` the time since the last update; a negative
 // step (SariaUI: the clock going back) resets.

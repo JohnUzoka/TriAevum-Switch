@@ -186,6 +186,33 @@ void TestFloorGrowth() {
   Require(growth.Progress[1] == 0.0F, "clock going back resets");
 }
 
+// The shadows as solid bands: the texture's falloff in the vertex alphas,
+// cut along the axis the U runs on.
+void TestSolidShadow() {
+  GuestUi::QuadGeometry<2> g;
+  SariaPauseShadow::Add(g, {0.0F, 0.0F, 16.0F, 4.0F}, 0.5F, true); // fades to the right
+  SariaPauseShadow::Add(g, {0.0F, 10.0F, 2.0F, 26.0F}, 1.0F);      // fades downward
+  const auto s = SolidShadow(g);
+  Require(s.Count == 2U * kShadowBands, "solid shadow: bands per quad");
+  const auto alpha = [&](unsigned q, unsigned v) { return s.Colors[q * 16U + v * 4U + 3U]; };
+  const auto x = [&](unsigned q, unsigned v) { return s.Positions[q * 12U + v * 3U]; };
+  const auto y = [&](unsigned q, unsigned v) { return s.Positions[q * 12U + v * 3U + 1U]; };
+  Require(std::abs(x(0, 0)) < 1e-4F && std::abs(x(0, 2) - 1.0F) < 1e-4F && std::abs(y(0, 1)) < 1e-4F &&
+              std::abs(y(0, 0) - 4.0F) < 1e-4F,
+          "solid shadow: horizontal band corners");
+  Require(std::abs(alpha(0, 0) - 0.5F) < 1e-4F && alpha(0, 2) < 0.5F && alpha(0, 2) == alpha(0, 3),
+          "solid shadow: opaque end and falloff across");
+  Require(alpha(kShadowBands - 1U, 2) < 1e-4F, "solid shadow: transparent end");
+  const unsigned d = kShadowBands;
+  Require(std::abs(y(d, 0) - 26.0F) < 1e-4F && std::abs(y(d, 1) - 25.0F) < 1e-4F && std::abs(x(d, 2) - 2.0F) < 1e-4F,
+          "solid shadow: vertical bands from the bottom");
+  Require(alpha(2U * d - 1U, 1) > 0.99F && alpha(d, 0) < 1e-4F, "solid shadow: downward fade from the top edge");
+  for (unsigned i = 0; i < s.Count * 16U; ++i)
+    if (i % 4U != 3U) Require(s.Colors[i] == 1.0F, "solid shadow: colour from the black texture");
+  Require(std::abs(ShadowFalloff(0.5F / 64.0F) - 1.0F) < 1e-6F && ShadowFalloff(63.5F / 64.0F) < 1e-6F,
+          "solid shadow: the texture's ends");
+}
+
 } // namespace
 
 int main() {
@@ -198,6 +225,7 @@ int main() {
   TestTintAndFade();
   TestGeometry();
   TestFloorGrowth();
+  TestSolidShadow();
   std::puts("oot3d_saria_map_art_tests: ok");
   return 0;
 }

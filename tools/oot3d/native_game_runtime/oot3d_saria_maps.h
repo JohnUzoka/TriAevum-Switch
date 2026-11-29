@@ -521,14 +521,10 @@ public:
 private:
   using Image = GuestUi::Mesh<GuestUi::QuadGeometry<1>, SariaMapArt::kWidth, SariaMapArt::kHeight>;
   using Layer = GuestUi::Mesh<GuestUi::QuadGeometry<50>, 1U, 1U, 0U, true, true>;
-  using ShadowMesh4 = GuestUi::Mesh<GuestUi::QuadGeometry<4>, SariaPauseShadow::kTextureWidth,
-                                    SariaPauseShadow::kTextureHeight, 0U, false, true, false>;
-  using ShadowMesh1 = GuestUi::Mesh<GuestUi::QuadGeometry<1>, SariaPauseShadow::kTextureWidth,
-                                    SariaPauseShadow::kTextureHeight, 0U, false, true, false>;
-  using ShadowMesh6 = GuestUi::Mesh<GuestUi::QuadGeometry<6>, SariaPauseShadow::kTextureWidth,
-                                    SariaPauseShadow::kTextureHeight, 0U, false, true, false>;
-  using SolidMesh33 = GuestUi::Mesh<GuestUi::QuadGeometry<33>, 8U, 8U, 0U, false, true, false>;
-  using SolidMesh144 = GuestUi::Mesh<GuestUi::QuadGeometry<144>, 8U, 8U, 0U, false, true, false>;
+  // The shadows as solid bands (SariaMapArt::SolidShadow) and the fades,
+  // line and corner shade: one 8x8 solid texture each.
+  template <unsigned N> using SolidMesh = GuestUi::Mesh<GuestUi::QuadGeometry<N>, 8U, 8U, 0U, false, true, false>;
+  static constexpr unsigned kBands = SariaMapArt::kShadowBands;
   using Lighting = SariaMapArt::LightingCache;
   using Applied = decltype(std::declval<Lighting &>().Apply(std::array<float, 3>{}));
 
@@ -1096,8 +1092,9 @@ private:
       std::optional<U32> first;
       if (step == 0U) {
         if (dungeon && mBackgrounds)
-          first = StartAt(state, m, Piece::Blocks, mBlocks, ToPage(SariaMapArt::DungeonBlocksGeometry(l, *mBackgrounds, mAlpha)),
-                          SariaPauseShadow::kTexture, items);
+          first = StartAt(state, m, Piece::Blocks, mBlocks,
+                          SariaMapArt::SolidShadow(ToPage(SariaMapArt::DungeonBlocksGeometry(l, *mBackgrounds, mAlpha))),
+                          SariaMapArt::kBlack8x8, items);
       } else if (step == 1U) {
         if (dungeon && mPaperBounds)
           first = StartAt(state, m, Piece::TopFade, mTopFade,
@@ -1106,8 +1103,8 @@ private:
       } else if (step == 2U) {
         if (dungeon && mPaperBounds)
           first = StartAt(state, m, Piece::TopShadow, mTopShadow,
-                          ToPage(SariaMapArt::DungeonTopShadowGeometry(l, *mPaperBounds, mAlpha)),
-                          SariaPauseShadow::kTexture, items);
+                          SariaMapArt::SolidShadow(ToPage(SariaMapArt::DungeonTopShadowGeometry(l, *mPaperBounds, mAlpha))),
+                          SariaMapArt::kBlack8x8, items);
       } else if (step == 3U) {
         if (dungeon && mUsed != 0U)
           first = StartAt(state, m, Piece::FloorLine, mFloorLine,
@@ -1119,9 +1116,9 @@ private:
       } else if (step == 4U + mFronts.size()) {
         if (dungeon && l.DungeonEdgeShadows)
           first = StartAt(state, m, Piece::Edges, mEdgeShadows,
-                          ToPage(SariaMapArt::DungeonEdgeShadowGeometry(l, mEdges.Paper, mEdges.MapAlpha, mEdges.Stones,
-                                                                        mEdges.StoneAlpha)),
-                          SariaPauseShadow::kTexture, items);
+                          SariaMapArt::SolidShadow(ToPage(SariaMapArt::DungeonEdgeShadowGeometry(
+                              l, mEdges.Paper, mEdges.MapAlpha, mEdges.Stones, mEdges.StoneAlpha))),
+                          SariaMapArt::kBlack8x8, items);
       } else {
         mPhase = Phase::Idle;
         return std::nullopt;
@@ -1265,11 +1262,11 @@ private:
   std::optional<SariaPauseShadow::Rect> mPaperBounds;
   float mAlpha = 0.0F;
   Edges mEdges{};
-  ShadowMesh4 mBlocks;
-  SolidMesh33 mTopFade, mFloorLine;
-  ShadowMesh1 mTopShadow;
-  ShadowMesh6 mEdgeShadows;
-  SolidMesh144 mCorner;
+  SolidMesh<4U * kBands> mBlocks;
+  SolidMesh<33U> mTopFade, mFloorLine;
+  SolidMesh<kBands> mTopShadow;
+  SolidMesh<6U * kBands> mEdgeShadows;
+  SolidMesh<144U> mCorner;
   Piece mPiece = Piece::None;
   unsigned mPieceIndex = 0U;
 };

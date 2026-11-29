@@ -1774,7 +1774,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
     stones' and paper's edge shadows; after the title the held-back models and the map prompts'
-    corner shade.
+    corner shade. The blocks' and the shadows' falloff is in the vertex alphas of 16 solid black
+    bands per quad (`SolidShadow`): with the 64x8 shadow texture (bytes checked in guest memory) the
+    console drew white and teal stripes along the paper's sides and under the header (smaps.3x).
+  - **Hook cost** (smaps.3x, a timer round the whole block-entry handler at 0x003F9680): ~630
+    calls/s in gameplay with the pause closed, ~1.3 us each, 0.84 ms/s (Dodongo's Cavern 1.02 ms/s),
+    i.e. ~0.03 ms per 30 Hz frame.
   - **Location banner:** held back from the upper UI queue (the routed page covered it) and drawn
     after the header at SariaUI's pose, tinted by half the clock's tint, rising and fading with the
     slide on a direct opening; the world map's location panel rises and fades with it; created during
