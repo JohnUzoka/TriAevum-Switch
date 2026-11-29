@@ -45,14 +45,26 @@ TopScreenVerifiedLayoutPatches() noexcept {
   return kVerifiedLayoutPatches;
 }
 
+bool IsTopScreenPausePageLayoutPatch(const TopScreenLayoutPatch &patch) noexcept {
+  constexpr std::array<std::string_view, 9> kPrefixes{
+      "items_page_", "pause_items_page_", "gear_", "dungeon_map_", "map_page_",
+      "system_",     "pause_overlay_",    "pause_projection_", "items_main"};
+  return std::any_of(kPrefixes.begin(), kPrefixes.end(),
+                     [&](std::string_view prefix) { return patch.Semantic.starts_with(prefix); });
+}
+
 bool ApplyTopScreenVerifiedLayout(NativeA32Memory &memory,
                                   TopScreenLayoutApplyStats *stats,
-                                  std::string *error) {
+                                  std::string *error, bool pausePages) {
   TopScreenLayoutApplyStats result;
+  const auto applies = [&](const TopScreenLayoutPatch &patch) {
+    return pausePages || !IsTopScreenPausePageLayoutPatch(patch);
+  };
 
   // Complete validation precedes the first write. Already-applied values are
   // accepted so savestate resets and host reinitialization are idempotent.
   for (const auto &patch : kVerifiedLayoutPatches) {
+    if (!applies(patch)) continue;
     ++result.ContractsChecked;
     for (std::uint8_t word = 0; word < patch.WordCount; ++word) {
       std::uint32_t actual = 0;
@@ -79,6 +91,7 @@ bool ApplyTopScreenVerifiedLayout(NativeA32Memory &memory,
   }
 
   for (const auto &patch : kVerifiedLayoutPatches) {
+    if (!applies(patch)) continue;
     for (std::uint8_t word = 0; word < patch.WordCount; ++word) {
       const std::uint32_t address =
           patch.Address + static_cast<std::uint32_t>(word) * 4U;

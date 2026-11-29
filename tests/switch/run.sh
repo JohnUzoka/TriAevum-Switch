@@ -45,7 +45,9 @@ UNIT_TESTS=(
     oot3d_player_shadow_tests
     oot3d_saria_title_tests
     oot3d_saria_hud_tests
+    oot3d_saria_pause_tests
     oot3d_link_ghost_tests
+    oot3d_tunic_colors_tests
     oot3d_lan_session_tests
     oot3d_lan_progress_tests
     oot3d_native_a32_ctr_fs_tests
@@ -86,6 +88,7 @@ UNIT_TESTS=(
     oot3d_switch_code_pages_tests
     oot3d_switch_guest_window_tests
     oot3d_switch_motion_tests
+    oot3d_switch_sticks_tests
     oot3d_switch_performance_tests
     oot3d_switch_thread_layout_tests
     oot3d_splitscreen_probe_tests

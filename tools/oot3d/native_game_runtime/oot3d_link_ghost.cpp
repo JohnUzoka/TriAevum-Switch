@@ -60,6 +60,80 @@ constexpr std::uint32_t kCallFrame = 0x20U;
 // The arenas' blocks (0x00477D30): s16 magic, u16 free, u32 size, next.
 constexpr std::uint16_t kArenaMagic = 0x7373U;
 constexpr std::uint32_t kArenaWalkLimit = 65536U;
+// Tunic palettes (oot3d_tunic_colors.h; MaterialAnimation_Init 0x00372D94).
+// MaterialAnimation: subSAM10 +0x00 (its +0x04 the instance's materials,
+// 0x124 bytes each), cmabMan +0x04. cmabMan: the cmab file +0x00, its texture
+// list's count +0x10, keys +0x14 and addresses +0x18. The cmab file: +0x14
+// its table; the table's +0x0C its tracks (mads), +0x10 its textures (txpt),
+// both relative to the table; a track ('mmad') +0x04 its type (2 a texture
+// palette), +0x08 the material, +0x0C the texture channel; a texture entry
+// (0x18 bytes) +0x00 its bytes, +0x0C its format.
+constexpr std::uint32_t kAnimationCmab = 0x04U;
+constexpr std::uint32_t kSubModelMaterials = 0x04U;
+constexpr std::uint32_t kMaterialSize = 0x124U;
+constexpr std::uint32_t kMaterialChannelFlags = 0x07U;
+constexpr std::uint32_t kMaterialListCount = 0x118U;
+constexpr std::uint32_t kMaterialListKeys = 0x11CU;
+constexpr std::uint32_t kMaterialListValues = 0x120U;
+constexpr std::uint32_t kCmabListCount = 0x10U;
+constexpr std::uint32_t kCmabListKeys = 0x14U;
+constexpr std::uint32_t kCmabListValues = 0x18U;
+constexpr std::uint32_t kMagicMads = 0x7364616DU; // "mads"
+constexpr std::uint32_t kMagicTxpt = 0x74707874U; // "txpt"
+constexpr std::uint8_t kTrackTexturePalette = 2U;
+constexpr std::uint32_t kTrackLimit = 16U;
+constexpr std::uint32_t kMaterialLimit = 64U;
+constexpr std::uint32_t kTextureEntrySize = 0x18U;
+constexpr std::uint32_t kFormatEtc1 = 0x675AU;
+constexpr std::uint32_t kFormatEtc1A4 = 0x675BU;
+constexpr std::uint32_t kTunicTextureLimit = 0x20000U;
+// A palette block (SDK linear heap): "TUN1", its own address, the textures'
+// bytes and format (1 ETC1A4), the material's address list (3 words), the
+// colour each texture was made for and the game texture it was made from,
+// then the three textures, each on a 128-byte boundary.
+constexpr std::uint32_t kPaletteMagic = 0x314E5554U;
+constexpr std::uint32_t kPaletteSelf = 0x04U;
+constexpr std::uint32_t kPaletteBytes = 0x08U;
+constexpr std::uint32_t kPaletteAlpha = 0x0CU;
+constexpr std::uint32_t kPaletteList = 0x10U;
+constexpr std::uint32_t kPaletteMade = 0x20U;
+constexpr std::uint32_t kPaletteSource = 0x30U;
+constexpr std::uint32_t kPaletteTextures = 0x80U;
+constexpr std::uint32_t kPaletteAlign = 0x80U;
+constexpr std::uint32_t PaletteStride(std::uint32_t textureBytes) noexcept {
+  return (textureBytes + kPaletteAlign - 1U) & ~(kPaletteAlign - 1U);
+}
+constexpr std::uint32_t PaletteBlockBytes(std::uint32_t textureBytes) noexcept {
+  return kPaletteTextures + static_cast<std::uint32_t>(kTunicCount) * PaletteStride(textureBytes);
+}
+// Child Link's tunic (oot3d_tunic_colors.h). SkeletonAnimationModel +0x10
+// its cmbMan (+0x00, the cmb file at its +0x00) and materials (+0x04). The
+// cmb file: +0x28 its materials (mats: count +0x08, 0x15C bytes each from
+// +0x0C, the first texture's index an s16 at +0x10), +0x2C its textures
+// (tex: count +0x08, 0x24 bytes each from +0x0C: bytes +0x00, format +0x0C,
+// data +0x10 from the file's +0x40, name +0x14), offsets from the file. The
+// GL draws a copy of each texture: cmbMan +0x28 lists the address each is
+// bound at (glGetTexParameteriv 0x6790 after its upload, 0x0031FF64), the
+// file's data stays where the archive was loaded (the heap). A material's
+// texture list index for channel 0 is the u16 at +0xD0.
+constexpr std::uint32_t kModelSub = 0x10U;
+constexpr std::uint32_t kCmbManagerBound = 0x28U;
+constexpr std::uint32_t kMagicCmb = 0x20626D63U;  // "cmb "
+constexpr std::uint32_t kMagicTex = 0x20786574U;  // "tex "
+constexpr std::uint32_t kMagicMats = 0x7374616DU; // "mats"
+constexpr std::uint32_t kCmbMats = 0x28U;
+constexpr std::uint32_t kCmbTextures = 0x2CU;
+constexpr std::uint32_t kCmbTextureData = 0x40U;
+constexpr std::uint32_t kCmbTextureSize = 0x24U;
+constexpr std::uint32_t kCmbTextureName = 0x14U;
+constexpr std::uint32_t kCmbMaterialSize = 0x15CU;
+constexpr std::uint32_t kCmbMaterialTexture = 0x10U;
+constexpr std::uint32_t kCmbTextureLimit = 256U;
+constexpr std::uint32_t kMaterialListIndex = 0xD0U;
+// The child's list in a palette block: one key (0), then an address per
+// material (4 at most).
+constexpr std::uint32_t kPaletteChildKeys = 0x40U;
+constexpr std::uint32_t kPaletteChildList = 0x44U;
 
 std::uint32_t Bits(float value) noexcept { return std::bit_cast<std::uint32_t>(value); }
 
@@ -91,6 +165,12 @@ void LinkGhostRuntime::Write32(std::uint32_t address, std::uint32_t value) {
   if (!mMemory.Write32(address, value)) throw std::runtime_error("Link ghost cannot write guest memory");
 }
 
+std::optional<std::uint32_t> LinkGhostRuntime::Peek(std::uint32_t address) const {
+  std::uint32_t value = 0U;
+  if (address == 0U || !mMemory.Read32(address, &value)) return std::nullopt;
+  return value;
+}
+
 void LinkGhostRuntime::SetEchoEnabled(bool enabled) {
   if (enabled == mEcho) return;
   mEcho = enabled;
@@ -113,12 +193,18 @@ std::uint32_t LinkGhostRuntime::GhostActor(std::uint8_t player) const noexcept {
   return 0U;
 }
 
+bool LinkGhostRuntime::GhostShown(std::uint8_t player) const noexcept {
+  for (const Slot &slot : mSlots)
+    if (slot.Used && slot.Player == player) return !slot.Killed && slot.Posed && slot.Visible;
+  return false;
+}
+
 bool LinkGhostRuntime::ShouldObserve(std::uint32_t pc) const noexcept {
   if (mStep != Step::None) return pc == mCallerPc;
   const bool ghosts = Ghosts() != 0U;
   switch (pc) {
   case kLinkGhostPlayerUpdate:
-    return mEcho || !mRemotes.empty() || ghosts || mScanPending;
+    return mEcho || !mRemotes.empty() || ghosts || mScanPending || LocalTunicPending();
   case kLinkGhostDrawReturn:
     return ghosts;
   case kLinkGhostActorDestroy:
@@ -142,6 +228,13 @@ void LinkGhostRuntime::Reset() noexcept {
   mInitDataRefused = false;
   mEchoBuffer.clear();
   mEchoRemote.clear();
+  // The blocks stay (each checked before use: the loaded memory may not
+  // hold them); a refused allocation may be asked again.
+  mPaletteRequest.reset();
+  for (TunicPalette &palette : mPalettes) {
+    palette.Refused = false;
+    palette.Applied = false;
+  }
 }
 
 LinkGhostRuntime::Slot *LinkGhostRuntime::FindSlot(std::uint32_t actor) noexcept {
@@ -266,7 +359,9 @@ void LinkGhostRuntime::WritePose(const Slot &slot, const LinkGhostPose &pose) {
 }
 
 void LinkGhostRuntime::PushEcho() {
-  mEchoBuffer.push_back(CaptureLinkGhostPose(mMemory));
+  auto pose = CaptureLinkGhostPose(mMemory);
+  if (pose) pose->Color = PoseTunicColor(mLocalColors, pose->Tunic, pose->Age);
+  mEchoBuffer.push_back(std::move(pose));
   std::optional<LinkGhostPose> delayed;
   if (mEchoBuffer.size() > kLinkGhostEchoDelay) {
     delayed = std::move(mEchoBuffer.front());
@@ -343,6 +438,329 @@ const char *LinkGhostRuntime::CheckSkeleton(std::uint32_t actor) const {
   return nullptr;
 }
 
+std::uint32_t LinkGhostRuntime::TunicAnimation(std::uint32_t zarInfo) const {
+  if (zarInfo == 0U) return 0U;
+  const std::uint32_t group = Read32(zarInfo + 0x30U);
+  const std::uint32_t count = group == 0xFFFFFFFFU ? 0U : Read32(Read32(zarInfo + 0x0CU) + group * 0x10U);
+  return count > kTunicAnimation ? Read32(Read32(zarInfo + 0x58U) + kTunicAnimation * 4U) : 0U;
+}
+
+std::optional<LinkGhostRuntime::TunicSite> LinkGhostRuntime::FindTunicSite(std::uint32_t animation) const {
+  const auto peek = [this](std::uint32_t address) { return Peek(address); };
+  const auto sub = peek(animation), cmab = peek(animation + kAnimationCmab);
+  if (!sub || !cmab || *sub == 0U || *cmab == 0U) return std::nullopt;
+  const auto materials = peek(*sub + kSubModelMaterials), file = peek(*cmab), count = peek(*cmab + kCmabListCount),
+             keys = peek(*cmab + kCmabListKeys), values = peek(*cmab + kCmabListValues);
+  if (!materials || !file || !count || !keys || !values || *count != kTunicCount || *values == 0U)
+    return std::nullopt;
+  const auto tableOffset = peek(*file + 0x14U);
+  if (!tableOffset) return std::nullopt;
+  const std::uint32_t table = *file + *tableOffset;
+  const auto madsOffset = peek(table + 0x0CU), txptOffset = peek(table + 0x10U);
+  if (!madsOffset || !txptOffset) return std::nullopt;
+  const std::uint32_t mads = table + *madsOffset, txpt = table + *txptOffset;
+  if (peek(mads) != kMagicMads || peek(txpt) != kMagicTxpt || peek(txpt + 4U) != kTunicCount) return std::nullopt;
+  TunicSite site;
+  std::uint32_t format = 0U;
+  for (std::uint32_t texture = 0; texture < kTunicCount; ++texture) {
+    const auto bytes = peek(txpt + 8U + texture * kTextureEntrySize);
+    const auto entryFormat = peek(txpt + 8U + texture * kTextureEntrySize + 0x0CU);
+    if (!bytes || !entryFormat || (texture != 0U && (*bytes != site.TextureBytes || *entryFormat != format)))
+      return std::nullopt;
+    site.TextureBytes = *bytes;
+    format = *entryFormat;
+  }
+  site.Alpha = format == kFormatEtc1A4;
+  if ((format != kFormatEtc1 && format != kFormatEtc1A4) || site.TextureBytes == 0U ||
+      site.TextureBytes > kTunicTextureLimit || site.TextureBytes % (site.Alpha ? 16U : 8U) != 0U)
+    return std::nullopt;
+  const auto tracks = peek(mads + 4U);
+  if (!tracks) return std::nullopt;
+  std::optional<std::uint32_t> materialIndex;
+  for (std::uint32_t track = 0; track < std::min(*tracks, kTrackLimit) && !materialIndex; ++track) {
+    const auto offset = peek(mads + 8U + 4U * track);
+    std::uint8_t type = 0U;
+    if (!offset || !mMemory.Read8(mads + *offset + 4U, &type) || type != kTrackTexturePalette) continue;
+    const auto index = peek(mads + *offset + 8U), channel = peek(mads + *offset + 0x0CU);
+    if (!index || !channel || *index >= kMaterialLimit || *channel >= 3U) return std::nullopt;
+    materialIndex = *index;
+    site.Channel = *channel;
+  }
+  if (!materialIndex) return std::nullopt;
+  site.Material = *materials + *materialIndex * kMaterialSize;
+  site.Values = *values;
+  // His material lists the archive's textures, by its addresses or ours.
+  const auto list = peek(site.Material + kMaterialListValues);
+  if (peek(site.Material + kMaterialListCount) != kTunicCount || peek(site.Material + kMaterialListKeys) != *keys ||
+      !list)
+    return std::nullopt;
+  const bool ours = std::any_of(mPalettes.begin(), mPalettes.end(), [&](const TunicPalette &palette) {
+    return palette.Block != 0U && *list == palette.Block + kPaletteList;
+  });
+  if (*list != site.Values && !ours) return std::nullopt;
+  return site;
+}
+
+bool LinkGhostRuntime::PaletteOwned(const TunicPalette &palette, std::uint32_t textureBytes, bool alpha) const {
+  return palette.Block != 0U && Peek(palette.Block) == kPaletteMagic &&
+         Peek(palette.Block + kPaletteSelf) == palette.Block && Peek(palette.Block + kPaletteBytes) == textureBytes &&
+         Peek(palette.Block + kPaletteAlpha) == (alpha ? 1U : 0U);
+}
+
+void LinkGhostRuntime::ApplyTunicColors(std::size_t index, std::uint32_t animation, const TunicColors &wanted) {
+  TunicPalette &palette = mPalettes[index];
+  const bool custom = std::any_of(wanted.begin(), wanted.end(), TunicColorCustom);
+  // The game's colours on a material never given ours: nothing to look at.
+  if (!custom && !palette.Applied) return;
+  const auto site = FindTunicSite(animation);
+  if (!site) {
+    palette.Applied = false;
+    return;
+  }
+  const std::uint32_t current = Read32(site->Material + kMaterialListValues);
+  // The material's list, and its channel flagged so the renderer binds the
+  // texture again from it.
+  const auto point = [&](std::uint32_t list) {
+    if (current != list) Write32(site->Material + kMaterialListValues, list);
+    if (!mMemory.Write8(site->Material + kMaterialChannelFlags + site->Channel, 1U))
+      throw std::runtime_error("Link ghost cannot write the tunic material");
+  };
+  if (!custom || palette.Refused || !PaletteOwned(palette, site->TextureBytes, site->Alpha)) {
+    if (custom && !palette.Refused && !mPaletteRequest)
+      mPaletteRequest = PaletteRequest{index, site->TextureBytes, site->Alpha};
+    if (current != site->Values) point(site->Values);
+    palette.Applied = false;
+    return;
+  }
+  const std::uint32_t block = palette.Block, stride = PaletteStride(site->TextureBytes);
+  std::array<std::uint32_t, kTunicCount> sources{};
+  for (std::uint32_t tunic = 0; tunic < kTunicCount; ++tunic) sources[tunic] = Read32(site->Values + 4U * tunic);
+  std::array<std::vector<std::uint8_t>, kTunicCount> originals;
+  for (std::uint32_t tunic = 0; tunic < kTunicCount; ++tunic) {
+    std::uint32_t texture = sources[tunic];
+    if (TunicColorCustom(wanted[tunic])) {
+      texture = block + kPaletteTextures + tunic * stride;
+      if (Read32(block + kPaletteMade + 4U * tunic) != wanted[tunic] ||
+          Read32(block + kPaletteSource + 4U * tunic) != sources[tunic]) {
+        bool read = true;
+        if (originals[0].empty())
+          for (std::uint32_t source = 0; source < kTunicCount; ++source) {
+            originals[source].resize(site->TextureBytes);
+            read = read && mMemory.ReadBytes(sources[source], originals[source]);
+          }
+        std::vector<std::uint8_t> recoloured;
+        if (read)
+          recoloured = RecolorTunicTexture({originals[0], originals[1], originals[2]}, site->Alpha, tunic,
+                                           TunicColorRgb(wanted[tunic]));
+        if (recoloured.size() != site->TextureBytes || !mMemory.WriteBytes(texture, recoloured)) {
+          // Not tried again before a Reset: the game's colours meanwhile.
+          Fail("tunic_texture");
+          palette.Refused = true;
+          if (current != site->Values) point(site->Values);
+          palette.Applied = false;
+          return;
+        }
+        Write32(block + kPaletteMade + 4U * tunic, wanted[tunic]);
+        Write32(block + kPaletteSource + 4U * tunic, sources[tunic]);
+        ++mTunicTextures;
+      }
+    }
+    Write32(block + kPaletteList + 4U * tunic, texture);
+  }
+  point(block + kPaletteList);
+  palette.Applied = true;
+}
+
+std::optional<LinkGhostRuntime::ChildTunicSite> LinkGhostRuntime::FindChildTunicSite(std::uint32_t model,
+                                                                                     const char *&why) const {
+  const auto sub = Peek(model + kModelSub);
+  const auto cmbManager = sub ? Peek(*sub) : std::nullopt;
+  const auto materials = sub ? Peek(*sub + kSubModelMaterials) : std::nullopt;
+  const auto file = cmbManager ? Peek(*cmbManager) : std::nullopt;
+  const auto boundTable = cmbManager ? Peek(*cmbManager + kCmbManagerBound) : std::nullopt;
+  why = "no_cmb";
+  if (!materials || !file || Peek(*file) != kMagicCmb) return std::nullopt;
+  const auto texturesOffset = Peek(*file + kCmbTextures), matsOffset = Peek(*file + kCmbMats),
+             dataOffset = Peek(*file + kCmbTextureData);
+  if (!texturesOffset || !matsOffset || !dataOffset) return std::nullopt;
+  const std::uint32_t textures = *file + *texturesOffset, mats = *file + *matsOffset;
+  const auto textureCount = Peek(textures + 8U), materialCount = Peek(mats + 8U);
+  if (Peek(textures) != kMagicTex || Peek(mats) != kMagicMats || !textureCount || !materialCount ||
+      *textureCount > kCmbTextureLimit || *materialCount > kMaterialLimit)
+    return std::nullopt;
+  ChildTunicSite site;
+  std::array<std::optional<std::uint32_t>, kChildTunicTextures.size()> indices{};
+  for (std::uint32_t texture = 0; texture < *textureCount; ++texture) {
+    const std::uint32_t entry = textures + 0x0CU + texture * kCmbTextureSize;
+    std::array<std::uint8_t, 16> name{};
+    if (!mMemory.ReadBytes(entry + kCmbTextureName, name)) return std::nullopt;
+    const std::string_view text(reinterpret_cast<const char *>(name.data()),
+                                std::find(name.begin(), name.end(), std::uint8_t{0}) - name.begin());
+    for (std::size_t slot = 0; slot < kChildTunicTextures.size(); ++slot) {
+      if (text != kChildTunicTextures[slot] || indices[slot]) continue;
+      const auto bytes = Peek(entry), format = Peek(entry + 0x0CU), data = Peek(entry + 0x10U);
+      const auto bound = boundTable && *boundTable != 0U ? Peek(*boundTable + 4U * texture) : std::nullopt;
+      if (!bytes || !format || !data || !bound || *bound == 0U) continue;
+      const bool alpha = (*format & 0xFFFFU) == kFormatEtc1A4;
+      if (((*format & 0xFFFFU) != kFormatEtc1 && !alpha) || *bytes == 0U || *bytes > kTunicTextureLimit ||
+          *bytes % (alpha ? 16U : 8U) != 0U)
+        continue;
+      // Both of one size and format (one palette block holds them).
+      if (site.TextureBytes != 0U && (*bytes != site.TextureBytes || alpha != site.Alpha)) continue;
+      // The file's data, read whole when recoloured.
+      const std::uint32_t source = *file + *dataOffset + *data;
+      if (!Peek(source) || !Peek(source + *bytes - 4U)) continue;
+      site.TextureBytes = *bytes;
+      site.Alpha = alpha;
+      site.Sources[slot] = source;
+      site.Bound[slot] = *bound;
+      indices[slot] = texture;
+    }
+  }
+  why = "no_textures";
+  if (std::none_of(indices.begin(), indices.end(), [](const auto &index) { return index.has_value(); }))
+    return std::nullopt;
+  for (std::uint32_t material = 0; material < *materialCount && site.Count < site.Materials.size(); ++material) {
+    std::uint16_t texture = 0xFFFFU;
+    if (!mMemory.Read16(mats + 0x0CU + material * kCmbMaterialSize + kCmbMaterialTexture, &texture))
+      return std::nullopt;
+    for (std::size_t slot = 0; slot < kChildTunicTextures.size(); ++slot) {
+      if (!indices[slot] || *indices[slot] != texture) continue;
+      site.Materials[site.Count] = *materials + material * kMaterialSize;
+      site.Slots[site.Count] = static_cast<std::uint8_t>(slot);
+      ++site.Count;
+      break;
+    }
+  }
+  why = "no_materials";
+  if (site.Count == 0U) return std::nullopt;
+  why = nullptr;
+  return site;
+}
+
+void LinkGhostRuntime::ApplyChildTunicColor(std::size_t index, std::uint32_t model, TunicColor color) {
+  TunicPalette &palette = mPalettes[index];
+  const bool custom = TunicColorCustom(color);
+  if (!custom && !palette.Applied) return;
+  const char *why = nullptr;
+  const auto site = FindChildTunicSite(model, why);
+  // The local Link's look, for the log line.
+  if (index == kLocalTunicPalette)
+    mChildTunic = site ? ChildTunicStatus{"found", static_cast<std::uint32_t>(site->Count), site->Sources[0],
+                                          site->Bound[0]}
+                       : ChildTunicStatus{why};
+  if (!site) {
+    palette.Applied = false;
+    return;
+  }
+  const std::uint32_t block = palette.Block, keys = block + kPaletteChildKeys;
+  const bool owned = PaletteOwned(palette, site->TextureBytes, site->Alpha);
+  const auto ours = [&](std::uint32_t material) {
+    return block != 0U && Peek(material + kMaterialListCount) == 1U && Peek(material + kMaterialListKeys) == keys;
+  };
+  const auto flag = [&](std::uint32_t material, std::uint8_t value) {
+    if (!mMemory.Write8(material + kMaterialChannelFlags, value))
+      throw std::runtime_error("Link ghost cannot write the tunic material");
+  };
+  if (!custom || palette.Refused || !owned) {
+    if (custom && !palette.Refused && !owned && !mPaletteRequest)
+      mPaletteRequest = PaletteRequest{index, site->TextureBytes, site->Alpha};
+    // Undone in two frames: the game's textures bound again from our list,
+    // then the material's (empty) lists back and its channel unflagged.
+    bool undoing = false;
+    for (std::size_t at = 0; at < site->Count; ++at) {
+      const std::uint32_t material = site->Materials[at];
+      if (!ours(material)) continue;
+      const std::uint32_t entry = block + kPaletteChildList + 4U * static_cast<std::uint32_t>(at);
+      const std::uint32_t original = site->Bound[site->Slots[at]];
+      if (owned && Peek(entry) != original) {
+        Write32(entry, original);
+        flag(material, 1U);
+        undoing = true;
+        continue;
+      }
+      flag(material, 0U);
+      Write32(material + kMaterialListCount, 0U);
+      Write32(material + kMaterialListKeys, 0U);
+      Write32(material + kMaterialListValues, 0U);
+    }
+    palette.Applied = undoing;
+    return;
+  }
+  const std::uint32_t stride = PaletteStride(site->TextureBytes);
+  for (std::uint32_t slot = 0; slot < kChildTunicTextures.size(); ++slot) {
+    const std::uint32_t source = site->Sources[slot];
+    if (source == 0U || (Read32(block + kPaletteMade + 4U * slot) == color &&
+                         Read32(block + kPaletteSource + 4U * slot) == source))
+      continue;
+    std::vector<std::uint8_t> original(site->TextureBytes), recoloured;
+    if (mMemory.ReadBytes(source, original)) recoloured = RecolorGreenCloth(original, site->Alpha, TunicColorRgb(color));
+    if (recoloured.size() != site->TextureBytes ||
+        !mMemory.WriteBytes(block + kPaletteTextures + slot * stride, recoloured)) {
+      // The game's colour from the next frame, until a Reset.
+      Fail("tunic_texture");
+      palette.Refused = true;
+      return;
+    }
+    Write32(block + kPaletteMade + 4U * slot, color);
+    Write32(block + kPaletteSource + 4U * slot, source);
+    ++mTunicTextures;
+  }
+  Write32(keys, 0U);
+  bool applied = false;
+  for (std::size_t at = 0; at < site->Count; ++at) {
+    const std::uint32_t material = site->Materials[at];
+    // A material with a list of its own (an animation) is not taken.
+    if (!ours(material) && Peek(material + kMaterialListCount) != 0U) continue;
+    const std::uint32_t entry = block + kPaletteChildList + 4U * static_cast<std::uint32_t>(at);
+    Write32(entry, block + kPaletteTextures + site->Slots[at] * stride);
+    Write32(material + kMaterialListKeys, keys);
+    Write32(material + kMaterialListValues, entry);
+    if (!mMemory.Write16(material + kMaterialListIndex, 0U))
+      throw std::runtime_error("Link ghost cannot write the tunic material");
+    Write32(material + kMaterialListCount, 1U);
+    flag(material, 1U);
+    applied = true;
+  }
+  palette.Applied = applied;
+}
+
+bool LinkGhostRuntime::LocalTunicPending() const noexcept {
+  return mPalettes[kLocalTunicPalette].Applied || std::any_of(mLocalColors.begin(), mLocalColors.end(), TunicColorCustom);
+}
+
+std::optional<std::uint32_t> LinkGhostRuntime::CallPaletteAllocate(GuestState &state) {
+  mCaller = state;
+  mCallerPc = kLinkGhostPlayerUpdate;
+  state.r[0] = 0x10000U;
+  state.r[1] = 0x101U;
+  state.r[2] = 0U;
+  state.r[3] = PaletteBlockBytes(mPaletteRequest->TextureBytes);
+  return Call(state, Step::Palette, kLinkGhostLinearAllocate, {});
+}
+
+void LinkGhostRuntime::FinishPaletteAllocate(std::uint32_t block) {
+  const PaletteRequest request = *mPaletteRequest;
+  mPaletteRequest.reset();
+  TunicPalette &palette = mPalettes[request.Index];
+  const std::uint32_t bytes = PaletteBlockBytes(request.TextureBytes);
+  if (block < kLinkGhostLinearHeapBase || block > kLinkGhostLinearHeapEnd - bytes || block % kPaletteAlign != 0U) {
+    Fail("tunic_allocate");
+    palette.Refused = true;
+    return;
+  }
+  Write32(block, kPaletteMagic);
+  Write32(block + kPaletteSelf, block);
+  Write32(block + kPaletteBytes, request.TextureBytes);
+  Write32(block + kPaletteAlpha, request.Alpha ? 1U : 0U);
+  for (std::uint32_t tunic = 0; tunic < kTunicCount; ++tunic) {
+    Write32(block + kPaletteList + 4U * tunic, 0U);
+    Write32(block + kPaletteMade + 4U * tunic, kTunicDefault);
+    Write32(block + kPaletteSource + 4U * tunic, 0U);
+  }
+  palette.Block = block;
+}
+
 void LinkGhostRuntime::FinishInit() {
   Slot &slot = mSlots[mStepSlot];
   const std::uint32_t model = Read32(slot.Actor + kLinkGhostSkel + kSkelModel);
@@ -399,14 +817,7 @@ std::optional<std::uint32_t> LinkGhostRuntime::Return(GuestState &state) {
     const auto *remote = FindRemote(slot.Player);
     const bool adult = remote != nullptr && remote->Pose ? remote->Pose->Age == 0U
                                                          : Read32(kLinkGhostSaveAge) == 0U;
-    std::uint32_t tunic = 0U;
-    if (adult && material != 0U) {
-      // ZAR_GetCMABByIndex (0x00372F0C) on the local Link's archive.
-      const std::uint32_t zarInfo = Read32(mStepPlayer + kPlayerZarInfo);
-      const std::uint32_t group = Read32(zarInfo + 0x30U);
-      const std::uint32_t count = group == 0xFFFFFFFFU ? 0U : Read32(Read32(zarInfo + 0x0CU) + group * 0x10U);
-      if (count > kTunicAnimation) tunic = Read32(Read32(zarInfo + 0x58U) + kTunicAnimation * 4U);
-    }
+    const std::uint32_t tunic = adult && material != 0U ? TunicAnimation(Read32(mStepPlayer + kPlayerZarInfo)) : 0U;
     if (tunic != 0U) {
       state = mCaller;
       state.r[0] = material;
@@ -421,6 +832,9 @@ std::optional<std::uint32_t> LinkGhostRuntime::Return(GuestState &state) {
     break;
   case Step::Draw:
     ++mDraws;
+    break;
+  case Step::Palette:
+    FinishPaletteAllocate(state.r[0]);
     break;
   case Step::Free:
     ++mFrees;
@@ -453,6 +867,17 @@ std::optional<std::uint32_t> LinkGhostRuntime::PlayerUpdate(GuestState &state, b
     mScanPending = false;
     Scan(play);
   }
+  // The local Link's tunic colours: an adult's palette, a child's textures.
+  if (LocalTunicPending()) {
+    const std::uint32_t animation = player + kLinkGhostPlayerTunicAnimation;
+    const std::uint32_t age = Read32(kLinkGhostSaveAge);
+    if (age == 0U && Read32(animation + kAnimationCmab) == TunicAnimation(Read32(player + kPlayerZarInfo)))
+      ApplyTunicColors(kLocalTunicPalette, animation, mLocalColors);
+    else if (age == 1U)
+      ApplyChildTunicColor(kLocalTunicPalette, Peek(player + 0x254U + kSkelModel).value_or(0U), mLocalColors[0]);
+    else
+      mPalettes[kLocalTunicPalette].Applied = false;
+  }
   std::uint16_t scene = 0U;
   if (!mMemory.Read16(play + kNativePlaySceneOffset, &scene))
     throw std::runtime_error("Link ghost cannot read the scene");
@@ -482,9 +907,24 @@ std::optional<std::uint32_t> LinkGhostRuntime::PlayerUpdate(GuestState &state, b
     if (pose != nullptr && initialized) {
       WritePose(slot, *pose);
       slot.Posed = true;
+      // The colour its pose carries for the tunic it wears (a child's the
+      // Kokiri one).
+      const auto index = static_cast<std::size_t>(&slot - mSlots.data());
+      const TunicColor color = TunicColorCustom(pose->Color) ? pose->Color : kTunicDefault;
+      const std::uint32_t model = Read32(slot.Actor + kLinkGhostSkel + kSkelModel);
+      if (pose->Age == 0U) {
+        TunicColors wanted{};
+        if (pose->Tunic >= 0 && static_cast<std::size_t>(pose->Tunic) < kTunicCount)
+          wanted[static_cast<std::size_t>(pose->Tunic)] = color;
+        ApplyTunicColors(index, Read32(model + kModelMaterial), wanted);
+      } else {
+        ApplyChildTunicColor(index, model, color);
+      }
     }
     slot.Visible = pose != nullptr && initialized && !cutscene;
   }
+  // A tunic palette's block, before the ghosts' calls (it is asked once).
+  if (compiled && mPaletteRequest) return CallPaletteAllocate(state);
   if (!compiled || !gameplay) return std::nullopt;
   // At most one native sequence a frame: a skeleton, else a spawn.
   for (std::size_t index = 0; index < mSlots.size(); ++index) {
@@ -575,21 +1015,28 @@ std::optional<std::uint32_t> LinkGhostRuntime::Execute(std::uint32_t pc, GuestSt
 std::optional<std::string> LinkGhostRuntime::TakeLogLine() {
   // A repeated failure logs only when its reason changes (a retry each frame
   // would otherwise write a line each frame).
-  const std::array<std::uint64_t, 10> now{mEcho ? 1U : 0U, Ghosts(), mSpawns, mInits, mFrees, mKills, mAdopted,
+  const std::array<std::uint64_t, 11> now{mEcho ? 1U : 0U, Ghosts(), mSpawns, mInits, mFrees, mKills, mAdopted,
                                           reinterpret_cast<std::uintptr_t>(mLastFailure), mMissedFrees,
-                                          mInitDataRefused ? 1U : 0U};
-  if (mLogged == now) return std::nullopt;
+                                          mInitDataRefused ? 1U : 0U, mTunicTextures};
+  if (mLogged == now && mChildTunicLogged == mChildTunic) return std::nullopt;
   mLogged = now;
+  mChildTunicLogged = mChildTunic;
+  // Where the local child's tunic was looked for, once it was.
+  char child[96] = "";
+  if (mChildTunic.Reason != nullptr)
+    std::snprintf(child, sizeof(child), " child_tunic=%s materials=%u source=0x%08X bound=0x%08X", mChildTunic.Reason,
+                  static_cast<unsigned>(mChildTunic.Materials), static_cast<unsigned>(mChildTunic.Source),
+                  static_cast<unsigned>(mChildTunic.Bound));
   const auto number = [](std::optional<std::uint64_t> value) {
     return value ? std::to_string(*value) : std::string("?");
   };
   std::uint32_t skeletons = 0U;
   const bool skeletonsRead = mMemory.Read32(kLinkGhostSkeletonCounter, &skeletons);
-  char line[384];
+  char line[640];
   std::snprintf(line, sizeof(line),
                 "link_ghost: echo=%s remotes=%zu ghosts=%zu spawns=%llu inits=%llu draws=%llu frees=%llu "
                 "kills=%llu adopted=%llu failures=%llu missed_frees=%llu link_skeletons=%s zelda_free=%s "
-                "system_free=%s%s%s",
+                "system_free=%s tunic_textures=%llu tunic_block=0x%08X%s%s%s",
                 mEcho ? "on" : "off", (mEcho ? mEchoRemote : mRemotes).size(), Ghosts(),
                 static_cast<unsigned long long>(mSpawns), static_cast<unsigned long long>(mInits),
                 static_cast<unsigned long long>(mDraws), static_cast<unsigned long long>(mFrees),
@@ -598,7 +1045,9 @@ std::optional<std::string> LinkGhostRuntime::TakeLogLine() {
                 skeletonsRead ? std::to_string(static_cast<std::int32_t>(skeletons)).c_str() : "?",
                 number(ArenaFreeBytes(mMemory, kLinkGhostZeldaArena)).c_str(),
                 number(ArenaFreeBytes(mMemory, kLinkGhostSystemArena)).c_str(),
-                mLastFailure != nullptr ? " last_failure=" : "", mLastFailure != nullptr ? mLastFailure : "");
+                static_cast<unsigned long long>(mTunicTextures),
+                static_cast<unsigned>(mPalettes[kLocalTunicPalette].Block),
+                mLastFailure != nullptr ? " last_failure=" : "", mLastFailure != nullptr ? mLastFailure : "", child);
   return std::string(line);
 }
 

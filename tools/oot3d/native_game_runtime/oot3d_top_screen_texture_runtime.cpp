@@ -24,12 +24,19 @@ TopScreenTextureOverrideRuntime::TopScreenTextureOverrideRuntime(
     : mPack(pack), mMemory(memory) {}
 
 void TopScreenTextureOverrideRuntime::Observe(
-    const Oot3dNativeUiLifecycleBridge& bridge) {
+    const Oot3dNativeUiLifecycleBridge& bridge, bool pausePages) {
+    using Slot = oot3d::ui::UiPauseSharedTextureSlot;
     ++mStats.observe_calls;
     for (std::size_t index = 0;
          index < oot3d::ui::kOot3dPauseSharedTextureCount; ++index) {
         const auto slot =
             static_cast<oot3d::ui::UiPauseSharedTextureSlot>(index);
+        if (!pausePages &&
+            (slot == Slot::CommonBackground00 || slot == Slot::ItemPage || slot == Slot::EquipmentPage ||
+             slot == Slot::MapPage00 || slot == Slot::MapPage01 || slot == Slot::FieldMapClouds ||
+             slot == Slot::HudMenuTitle || slot == Slot::Cursor || slot == Slot::ItemPageAux)) {
+            continue;
+        }
         const auto identity = bridge.NativePauseSharedTextureIdentity(slot);
         if (!identity.has_value()) {
             continue;

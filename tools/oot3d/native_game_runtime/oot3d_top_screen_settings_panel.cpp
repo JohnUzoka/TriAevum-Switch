@@ -1,5 +1,6 @@
 #include "oot3d_top_screen_settings_panel.h"
 #include "oot3d_saria_interface.h"
+#include "oot3d_saria_rumble.h"
 
 #include <imgui.h>
 
@@ -122,12 +123,22 @@ private:
       mInterfaceError = !SaveSariaInterface(mConfig, mSaria);
     }
     ImGui::TextWrapped("SariaUI is being ported one screen at a time; so far, the title's PRESS START and "
-                       "the gameplay HUD's layout (your own offsets: config/saria_hud.ini, SariaUI's UserHUD "
-                       "keys). Its other screens stay as in Single Screen; with SariaUI the HUD scale, margins "
-                       "and magic bar Y below apply to Single Screen only. Applies at the next start.");
+                       "the gameplay HUD (its layout, styling, HD numbers and own button bubbles; your own "
+                       "offsets: config/saria_hud.ini, SariaUI's UserHUD keys). Its other screens stay as in "
+                       "Single Screen; with SariaUI the HUD scale, margins and magic bar Y below apply to "
+                       "Single Screen only. Applies at the next start.");
     if (mSaria != mBootSaria) ImGui::TextUnformatted("Restart required.");
     if (mInterfaceError)
       ImGui::TextWrapped("Could not write config/%s.", kSariaInterfaceConfigName);
+    // SariaUI's rumble (oot3d_saria_rumble.h): live once SariaUI is running.
+    bool rumble = ReadSariaRumble(mConfig);
+    if (ImGui::Checkbox("Rumble (SariaUI)", &rumble)) {
+      mRumbleError = !SaveSariaRumble(mConfig, rumble);
+      if (mBootSaria) SariaRumbleEnabled().store(rumble);
+    }
+    ImGui::TextWrapped("Bonks, hits, landings, the Shard of Agony (its icon and sound then stay off), bombs and "
+                       "fishing, on a Pro Controller or Joy-Con (a Switch Lite has no motor).");
+    if (mRumbleError) ImGui::TextWrapped("Could not write config/%s.", kSariaRumbleConfigName);
   }
   void DrawHud() {
     ImGui::SeparatorText("HUD");
@@ -174,6 +185,7 @@ private:
   bool mBootSaria = false;
   bool mSaria = false;
   bool mInterfaceError = false;
+  bool mRumbleError = false;
   TopScreenUiConfig mDraft;
   std::uint64_t mObservedRevision = 0U;
   bool mInitialized = false;

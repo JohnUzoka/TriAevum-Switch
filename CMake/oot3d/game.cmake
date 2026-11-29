@@ -184,28 +184,54 @@ target_include_directories(oot3d_saria_title_tests PRIVATE
 target_compile_features(oot3d_saria_title_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_title_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
-# SariaUI interface: the HUD layout, hooks and placement (oot3d_saria_hud.h;
-# header-only).
+# SariaUI interface: the HUD layout, hooks, placement and styling
+# (oot3d_saria_hud.h; the styling's textures in oot3d_saria_hud_textures.cpp).
 add_executable(oot3d_saria_hud_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_saria_hud_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp
 )
 target_include_directories(oot3d_saria_hud_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
-    tools/oot3d/ui_contract)
+    tools/oot3d/native_game_runtime
+    tools/oot3d/ui_contract
+    tools/oot3d/ui_n64
+    runtime/three_ds_recomp/include)
 target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a
+# moved upload, the routed view, the cursor steps and the layout.
+add_executable(oot3d_saria_pause_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_pause_tests.cpp
+)
+target_include_directories(oot3d_saria_pause_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime)
+target_compile_features(oot3d_saria_pause_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_pause_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
 add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
     tools/oot3d/native_game_runtime/oot3d_link_ghost_tests.cpp
 )
 target_link_libraries(oot3d_link_ghost_tests PRIVATE oot3d_native_a32_process)
 oot3d_target_defaults(oot3d_link_ghost_tests FOLDER Tests)
 
+# Tunic colours (oot3d_tunic_colors.h): the config file, the ETC1 block codec
+# and the recolouring of the tunic palette, on synthetic textures.
+add_executable(oot3d_tunic_colors_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors_tests.cpp
+)
+target_compile_features(oot3d_tunic_colors_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_tunic_colors_tests FOLDER Tests)
+
 # LAN multiplayer shared progress (oot3d_lan_progress.h): save diff, merge
-# rules and apply gates over a fake guest memory.
+# rules and apply gates over a fake guest memory; the chests and floor items
+# another player took refreshed in the current room (oot3d_lan_actors.h).
 add_executable(oot3d_lan_progress_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_progress_tests.cpp
@@ -213,30 +239,41 @@ add_executable(oot3d_lan_progress_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_lan_progress_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_lan_progress_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
-# LAN multiplayer session layer (oot3d_lan_session.h): fake-network and
-# 127.0.0.1 loopback tests; game-agnostic, no game runtime.
+# LAN multiplayer on screen (oot3d_lan_overlay.h): the activity feed's item
+# names and timing, the name tags' projection with the game's camera.
+add_executable(oot3d_lan_overlay_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_overlay_tests.cpp
+)
+target_compile_features(oot3d_lan_overlay_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_lan_overlay_tests FOLDER Tests)
+
+# LAN multiplayer session layer (oot3d_lan_session.h) and the panel's lobby
+# (oot3d_lan_lobby.h): fake-network tests (discovery with broadcasts dropped
+# included) and 127.0.0.1 loopback; game-agnostic, no game runtime.
 add_executable(oot3d_lan_session_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_session_tests.cpp
 )
 target_compile_features(oot3d_lan_session_tests PRIVATE cxx_std_20)
 if (WIN32)
-    target_link_libraries(oot3d_lan_session_tests PRIVATE ws2_32)
+    target_link_libraries(oot3d_lan_session_tests PRIVATE ws2_32 iphlpapi)
 endif()
 oot3d_target_defaults(oot3d_lan_session_tests FOLDER Tests)
 
-# LAN multiplayer test peer (developer tool): joins a hosted game as a second
-# player without the game, mirrors the host's poses and sends progress events.
+# LAN multiplayer test peer (developer tool): finds, joins or hosts a game as
+# a player without the game, mirrors poses and sends progress events.
 add_executable(oot3d_lan_peer_tool EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_peer_tool.cpp
 )
 target_compile_features(oot3d_lan_peer_tool PRIVATE cxx_std_20)
 if (WIN32)
-    target_link_libraries(oot3d_lan_peer_tool PRIVATE ws2_32)
+    target_link_libraries(oot3d_lan_peer_tool PRIVATE ws2_32 iphlpapi)
 endif()
 oot3d_target_defaults(oot3d_lan_peer_tool FOLDER Tools)
 
@@ -662,8 +699,8 @@ target_link_libraries(oot3d_native_game PRIVATE
     oot3d_ui_topscreen)
 target_sources(oot3d_native_game PRIVATE tools/oot3d/native_game_runtime/oot3d_game_language.cpp)
 if (WIN32)
-    # LAN multiplayer sockets (oot3d_lan_socket.cpp).
-    target_link_libraries(oot3d_native_game PRIVATE ws2_32)
+    # LAN multiplayer sockets and adapters (oot3d_lan_socket.cpp).
+    target_link_libraries(oot3d_native_game PRIVATE ws2_32 iphlpapi)
 endif()
 if (OOT3D_WHOLE_AOT_GCOV_GENERATE)
     # GCC profile-generate build of the whole-AOT shards (native_runtime.cmake):
@@ -697,15 +734,20 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_hang_watchdog.cpp
         tools/oot3d/native_game_runtime/oot3d_heap_bin_check.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.cpp
+        tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_item_description_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_roll_dash_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+        # Tunic colours (L3+R3 > Game > Tunic colours).
+        tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+        tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp
         # LAN multiplayer (L3+R3 > Game > Multiplayer).
         tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
+        tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_panel.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_link_ext.cpp

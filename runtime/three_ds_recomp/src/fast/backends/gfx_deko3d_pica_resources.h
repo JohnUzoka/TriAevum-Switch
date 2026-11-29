@@ -154,9 +154,12 @@ class PicaResources {
     // commands and releases what the policy no longer keeps.
     void BeginFrame(uint64_t frame);
 
-    // Everything a draw reads, recorded into the frame (uploads included).
-    // False with an error on a draw the GL backend rejects too.
-    bool Prepare(const GfxNativePicaDrawView& draw, PicaDrawResources& out, std::string* error);
+    // Everything a draw reads, recorded into the frame (uploads included);
+    // its vertex uniforms are `vertexUniforms` (the draw's, or a copy with a
+    // changed projection). False with an error on a draw the GL backend
+    // rejects too.
+    bool Prepare(const GfxNativePicaDrawView& draw, std::span<const uint8_t> vertexUniforms, PicaDrawResources& out,
+                 std::string* error);
     // The per-pixel lighting block of the draw Prepare just made ready
     // (config/lighting perpixel), deduplicated like the PICA uniforms.
     bool PrepareSurfaceLighting(std::span<const uint8_t> bytes, PicaDrawResources& out);

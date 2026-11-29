@@ -90,10 +90,10 @@ GUARDS = [
           r'state\.r\[1\] = beforeDraw \? kTopScreenCentredPageX : 0U;\s*state\.r\[2\] = 480U;\s*'
           r'state\.r\[3\] = beforeDraw \? kTopScreenPageWidthPixels : kTopScreenPresentedWidthPixels;',
           "oot3d_top_screen_pause_transaction_tests"),
-    Guard("a piece of a button showed left of the Save/Quit prompt: the System draw keeps the page's own "
-          "projection (the wide one would squeeze the page into the centred viewport)",
+    Guard("a piece of a button showed left of the Save/Quit prompt: the System draw (and SariaUI's routed "
+          "pages) keep the page's own projection (the wide one would squeeze the page into the centred viewport)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_candidate_dispatch.cpp",
-          r'if \(dispatch\.SystemPage != nullptr && dispatch\.SystemPage->Drawing\(\)\)\s*'
+          r'if \(\(dispatch\.SystemPage != nullptr && dispatch\.SystemPage->Drawing\(\)\) \|\| sariaPause\)\s*'
           r'return dispatch\.WideItems->ExecutePageProjection\(state, false\);',
           "oot3d_top_screen_wide_items_runtime_tests"),
     # --- 11/09 (issue #5): a forwarder closed the game without a word, and nothing recorded how it started ---
@@ -1850,7 +1850,7 @@ GUARDS = [
           "oot3d_native_cadence_governor_tests"),
     Guard("Log rotated on open (upstream #72) broke reading the .o3tu on the SD",
           "runtime/three_ds_recomp/src/ship/Context.cpp",
-          r'__SWITCH__.*?kRotateOnOpen = false',
+          r'__SWITCH__\)\s+auto fileSink = std::make_shared<SyncedFileSink>\(logPath\);',
           "tests/switch/eden_smoke.sh (status=failed + SD md5)"),
     Guard("FPS counter (and all ImGui) invisible on Switch: ImGui without a GL context on the game thread",
           "runtime/three_ds_recomp/src/fast/Fast3dGui.cpp",
@@ -2730,6 +2730,27 @@ GUARDS = [
           r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
+    # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
+    Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
+          "counters and animations run once a frame), ahead of Single Screen's page suppression",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'\} else if \(pc == kPauseUiDraw && state\.r\[14\] == kPauseUiDrawReturn &&\s+'
+          r'runtime\.SariaPause != nullptr && runtime\.SariaPause->TakeRoutedDraw\(\)\) \{.*?'
+          r'Oot3dWholeAotExitAt\(kPauseUiDrawReturn, state\);.*?'
+          r'\} else if \(pc == kPauseUiDraw && state\.r\[14\] == kPauseUiDrawReturn &&\s+'
+          r'!runtime\.PendingTopScreenPauseChildRestore\.has_value\(\)\) \{',
+          "oot3d_saria_pause_tests (TestRoute)"),
+    Guard("SariaUI pause: its pages draw over the gameplay in the upper pass, so Single Screen's target plan "
+          "(the passes swapped, the page viewport) stands down while they are routable",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'runtime\.SariaPause->ObserveTarget\(state\.r\[1\], sariaPause\);.*?'
+          r'auto plan = sariaPause \? Oot3dNativeGame::TopScreenPauseTargetPlan\{\}.*?'
+          r'\} else if \(!sariaPause\) \{\s+Oot3dNativeGame::TopScreenWidePageState page;',
+          "oot3d_saria_pause_tests (TestRoute)"),
+    Guard("SariaUI pause: the product title module must start a block at each of its hooks",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a
@@ -3254,6 +3275,16 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
           r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon\);',
           "oot3d_switch_motion_tests (TestSourceSelector)"),
+    Guard("sys-autopilot's virtual Pro Controller (npad No1) pressed buttons but its stick never moved Link "
+          "(11/28, LAN/HUD/rando sessions): SDL pad 0 is libnx's handheld + No1 pad, whose padUpdate takes "
+          "each stick from the handheld unless it rests at exactly (0, 0). Player 1's sticks are the "
+          "largest deflection over both devices",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
+          r'const std::array<Oot3dNativeGame::SwitchSticks, 2> sources\{read\(pads\.Handheld\), read\(pads\.PlayerOne\)\};'
+          r'.*?if \(selectedController\.InstanceId == 0\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
+          r'if \(playerOneSticks && config\.ControllerEnabled && !hostGuiVisible\) \{\s+'
+          r'host\.LeftStickX = playerOneSticks->Left\.X;',
+          "oot3d_switch_sticks_tests (TestControllerStickBeatsRestingHandheld)"),
     # --- 11/14: settings reset by copying a release zip over an install ---
     Guard("players had to set their settings again after every update (user, 11/13: 'turn off grass on every "
           "update'): release zips up to 0.2.6-test.2 shipped config/, so a zip copied over an install replaced "

@@ -292,6 +292,11 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     Deko3d::PicaResources mResources;
     uint64_t mResourcesFrame = ~0ULL;
     Deko3d::PicaDrawResources mDrawResources;
+    // SariaUI's HUD view over the widened width (Fast::Oot3d::GlWideHudView):
+    // the current draw is one, and its vertex uniforms with the narrowed
+    // projection (reused across draws).
+    bool mDrawWideHud = false;
+    std::vector<uint8_t> mWideHudUniforms;
     Deko3d::PicaTargets mTargets;
     std::vector<GfxNativePicaMemoryFillView> mPendingFills;
     // What dkCmdBufBindRenderTargets holds: a PICA target, the window, or

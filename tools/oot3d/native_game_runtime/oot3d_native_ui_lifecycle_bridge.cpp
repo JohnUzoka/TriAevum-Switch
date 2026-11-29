@@ -506,7 +506,8 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       }
     }
     // SariaUI's HUD is clipped to its wider canvas instead
-    // (PlaceSariaHudOnWideCanvas, at its submission).
+    // (PlaceSariaHudOnWideCanvas, at its submission with deko3d; elsewhere
+    // the 400-unit canvas's viewport clips it).
     if (!saria) ApplyTopScreenGameplayCanvas(output);
     std::uint64_t visibleNativeTouchCopies = 0U;
     std::uint64_t visibleHorseStamina = 0U;
@@ -528,7 +529,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       mStats.topscreen_horse_stamina_visible_primitives += visibleHorseStamina;
     }
   } else if (saria) {
-    // Hidden: the next HUD fades in from nothing.
+    // Hidden: hud_return.h's envelope takes the HUD back in afterwards.
     (void)mSariaHud->AdvanceFade(mMemory, true, SariaHudNowUs());
   }
   // The Single Screen screens after the HUD keep the 400-unit canvas under
@@ -542,7 +543,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
                               : (mTopScreenPauseEdgeGeometry.has_value()
                                      ? &*mTopScreenPauseEdgeGeometry
                                      : nullptr);
-  if (!systemActive && pauseEdge != nullptr) {
+  if (!systemActive && !mSariaPausePresentation && pauseEdge != nullptr) {
     if (const auto itemPage = NativePauseSharedTextureIdentity(
             oot3d::ui::UiPauseSharedTextureSlot::ItemPage);
         itemPage.has_value()) {
@@ -551,7 +552,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   }
   // 3.0 0x005E0E6C -> 0x005D4A0C: the tab hints follow the redrawn page,
   // from custom_ui01.
-  if (!systemActive && mTopScreenUiAtlasAvailable &&
+  if (!systemActive && !mSariaPausePresentation && mTopScreenUiAtlasAvailable &&
       mTopScreenPausePageRedrawEdgeGeometry.has_value()) {
     TopScreenTabHintInputs tabHints;
     oot3d::ui::UiTextureIdentity uiAtlas;
@@ -563,10 +564,11 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   oot3d::ui::UiTextureIdentity itemsHintAtlas;
   if (mTopScreenUiAtlasAvailable)
     itemsHintAtlas.semantic_name = kTopScreen30UiAtlasSemantic;
-  (void)AppendTopScreenItemsHintPresentation(
-      BuildTopScreenItemsHintGeometry(mTopScreenItemsHint,
-                                      mTopScreenConfig.RenderItemsHint),
-      itemsHintAtlas, output);
+  if (!mSariaPausePresentation)
+    (void)AppendTopScreenItemsHintPresentation(
+        BuildTopScreenItemsHintGeometry(mTopScreenItemsHint,
+                                        mTopScreenConfig.RenderItemsHint),
+        itemsHintAtlas, output);
   bool fileSelectStripActive = false;
   std::string fileSelectStripError;
   if (ReadTopScreenFileSelectStripActive(mMemory, &fileSelectStripActive,
@@ -623,11 +625,17 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       primitive.color.alpha *= naviPulse;
     primitive.color.alpha *= opacity;
   }
-  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory));
-  const SariaHudTextures textures{
+  // The game draws SariaUI's own bubbles, letters and sword when its pass
+  // draw did last frame (oot3d_saria_hud_buttons.h): ours then keep only
+  // the item icons and counts, in its HD numbers.
+  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory), mSariaHud->Buttons().Drawn());
+  (void)SariaHudStyle::StyleAmmoCounts(output, 0U, mSariaHud->Layout().Hud.Style);
+  const SariaHudAtlases textures{
       hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)
                     .value_or(oot3d::ui::UiTextureIdentity{})};
-  (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output);
+  (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output, nowUs);
+  // The game's own number draws (timer, scores) take its HD digits too.
+  mSariaHud->PublishHdNumbers(mMemory, textures.NumberGlyphs.guest_surface_address);
 }
 
 void Oot3dNativeUiLifecycleBridge::SetTopScreenPauseEdgePresentation(

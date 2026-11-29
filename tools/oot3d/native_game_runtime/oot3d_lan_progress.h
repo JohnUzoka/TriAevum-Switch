@@ -31,6 +31,7 @@
 #include <deque>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame::LanProgress {
@@ -40,6 +41,12 @@ inline constexpr std::uint32_t kSaveSize = 0x14DCU;
 inline constexpr std::uint32_t kPlayPointer = 0x005043E0U;
 inline constexpr std::uint32_t kPlaySceneOffset = 0x104U;
 inline constexpr std::uint32_t kItemGive = 0x00376A78U; // Item_Give(play, item)
+// The lower screen's page state (0x0050AF68): 2 on the gameplay page (in
+// every interface, Single Screen and SariaUI included), 0 before its first
+// page; the pause pages, Navi, the ocarina and the item popups set others.
+// Items, upgrades and room refreshes wait for an idle page.
+inline constexpr std::uint32_t kLowerScreenPageState = 0x0050AF68U;
+inline constexpr bool LowerScreenPageIdle(std::uint32_t state) noexcept { return state == 0U || state == 2U; }
 
 inline constexpr std::uint16_t kItemsOffset = 0x8CU;
 inline constexpr std::uint8_t kSharedItemSlots = 18U;
@@ -58,13 +65,17 @@ using Save = std::array<std::uint8_t, kSaveSize>;
 
 enum class EventType : std::uint8_t { BitSet = 1, BitClear = 2, Upgrade = 3, ItemSlot = 4 };
 
+// The player a remote event or give came from, when the caller named none.
+inline constexpr std::uint8_t kNoSender = 0xFFU;
+
 // BitSet/BitClear: save byte Offset, bit A. Upgrade: field A, level B.
-// ItemSlot: slot A, item B.
+// ItemSlot: slot A, item B. From: the sender (not encoded).
 struct Event {
   EventType Type = EventType::BitSet;
   std::uint16_t Offset = 0U;
   std::uint8_t A = 0U;
   std::uint8_t B = 0U;
+  std::uint8_t From = kNoSender;
   bool operator==(const Event &) const = default;
 };
 
@@ -79,7 +90,19 @@ struct SceneView {
 struct ItemGive {
   std::uint8_t Slot = 0U;
   std::uint8_t Item = 0U;
+  std::uint8_t From = kNoSender; // the player whose progress gave it
   bool operator==(const ItemGive &) const = default;
+};
+
+// Another player's chest, switch or collectible flag set in the scene this
+// player is in: the actor showing it (a closed chest, a door locked with that
+// switch flag, a heart piece or key on the floor) is still as it was until
+// refreshed (oot3d_lan_actors.h).
+enum class LiveFlagField : std::uint8_t { Chest, Switch, Collectible };
+struct LiveFlagSet {
+  LiveFlagField Field = LiveFlagField::Chest;
+  std::uint8_t Flag = 0U; // 0..31
+  bool operator==(const LiveFlagSet &) const = default;
 };
 
 enum class ByteRule : std::uint8_t { Ignore, Grow, Toggle };
@@ -117,8 +140,8 @@ public:
     }
     return DetectFrom(current, view);
   }
-  // An events or snapshot message from another player; false if malformed.
-  bool QueueRemote(std::span<const std::uint8_t> message);
+  // An events or snapshot message from player `from`; false if malformed.
+  bool QueueRemote(std::span<const std::uint8_t> message, std::uint8_t from = kNoSender);
   // Writes what can be applied now (scene flags in any gameplay frame, the
   // rest only while `idle`), keeps the rest queued, and returns the items the
   // caller gives with Item_Give.
@@ -145,6 +168,10 @@ public:
   // the queue.
   void Reset() noexcept;
   std::size_t Queued() const noexcept { return mQueue.size(); }
+  // The current scene's chest and collectible flags Apply set since the last
+  // call (forgotten on a scene change or Reset).
+  std::vector<LiveFlagSet> TakeLiveSets() { return std::exchange(mLiveSets, {}); }
+  std::size_t LiveSetsPending() const noexcept { return mLiveSets.size(); }
 
   // Testing seam: the diff of a view built by the caller.
   std::vector<std::uint8_t> DetectFrom(const Save &current, const SceneView &view);
@@ -194,6 +221,11 @@ private:
         std::uint8_t value = 0U;
         if (memory.Read8(*live, &value))
           memory.Write8(*live, set ? static_cast<std::uint8_t>(value | bit) : static_cast<std::uint8_t>(value & ~bit));
+        const std::uint32_t field = (event.Offset - kSceneFlagsOffset) % kSceneFlagsStride;
+        const auto flag = static_cast<std::uint8_t>((field % 4U) * 8U + event.A);
+        if (set && field / 4U == 0U) mLiveSets.push_back({LiveFlagField::Chest, flag});
+        if (set && field / 4U == 1U) mLiveSets.push_back({LiveFlagField::Switch, flag});
+        if (set && field / 4U == 3U) mLiveSets.push_back({LiveFlagField::Collectible, flag});
       }
       mBaseline[event.Offset] = after;
       if (set && event.Offset >= kGsFlagsOffset && event.Offset < kGsFlagsOffset + kGsFlagsSize) {
@@ -229,7 +261,7 @@ private:
       std::uint8_t local = 0xFFU;
       if (!memory.Read8(kSaveContext + kItemsOffset + event.A, &local)) return false;
       if (!ItemBetter(event.A, local, event.B)) return true;
-      gives.push_back({event.A, event.B});
+      gives.push_back({event.A, event.B, event.From});
       mBaseline[kItemsOffset + event.A] = event.B;
       return true;
     }
@@ -243,8 +275,9 @@ private:
   bool mSnapshotDue = false;
   std::deque<Event> mQueue;
   // Snapshots that arrived before this player's own baseline (title, file
-  // select): merged at the first gameplay frame.
-  std::vector<Save> mPendingSnapshots;
+  // select), with their senders: merged at the first gameplay frame.
+  std::vector<std::pair<Save, std::uint8_t>> mPendingSnapshots;
+  std::vector<LiveFlagSet> mLiveSets;
 };
 
 } // namespace Oot3dNativeGame::LanProgress

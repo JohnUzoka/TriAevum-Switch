@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -443,6 +444,42 @@ struct GlWidescreenPresentedAxis {
     axis.ScissorEnd = std::max(axis.ScissorEnd, axis.ScissorBegin);
     axis.ViewportEnd = std::max(axis.ViewportEnd, axis.ViewportBegin);
     return axis;
+}
+
+// SariaUI interface (config/interface_saria): its HUD layout reaches past the
+// native 400 units on both sides (II, the D-pad, the minimap corner). SariaUI
+// shows that by presenting the top screen over the whole 16:9 width with the
+// presented horizontal clip coordinate scaled by native/16:9 (its
+// vk_rasterizer clip_scale_y). Here only the HUD draw's UI view does
+// (kGlWideHudViewSourcePc, its composition source pc), and its pause pages,
+// which it draws with PauseUi_Draw in the upper pass returning to
+// kGlWidePauseViewReturnPc (the span's native value; Single Screen's page
+// draws return elsewhere and keep their placed canvas): they are stretched
+// over the target like the scene (no Canvas) and their projection's row 1
+// (clip y) is divided by the widescreen factor, so they keep their native
+// proportions and centre while what lies past the 400 units shows at the sides.
+inline constexpr std::uint32_t kGlWideHudViewSourcePc = 0x0042B9F4U;
+inline constexpr std::uint32_t kGlWidePauseViewSourcePc = 0x0041EC50U;
+inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
+[[nodiscard]] constexpr bool IsGlWideHudView(std::uint32_t sourcePc, std::uint32_t nativeValue) noexcept {
+    return sourcePc == kGlWideHudViewSourcePc ||
+           (sourcePc == kGlWidePauseViewSourcePc && nativeValue == kGlWidePauseViewReturnPc);
+}
+
+// Set by the game at window setup (the interface is fixed for a start).
+[[nodiscard]] inline std::atomic<bool>& GlWideHudView() noexcept {
+    static std::atomic<bool> enabled{false};
+    return enabled;
+}
+
+// The c0-c3 rows with row 1 divided by `factor`; false (rows unchanged) when
+// they are no projection DecodeGlProjection recognises or nothing widened.
+[[nodiscard]] inline bool NarrowGlWideHudProjection(std::array<float, 16>& rows, float factor) noexcept {
+    if (!std::isfinite(factor) || !(factor > 1.0F) ||
+        DecodeGlProjection(rows).Shape == GlProjectionShape::Unknown)
+        return false;
+    for (std::size_t index = 4; index < 8; ++index) rows[index] /= factor;
+    return true;
 }
 
 // One pass of a draw in the widened target: the presented-axis viewport

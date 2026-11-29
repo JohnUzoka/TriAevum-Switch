@@ -658,10 +658,312 @@ void TestSkeletonRefused() {
           "a skeleton was made without a model context");
 }
 
+// Tunic colours (oot3d_tunic_colors.h): the archive's palette at kCmab (the
+// fixture's cmabMan) with three 64-block ETC1 textures in the linear heap,
+// and a Link instance's materials listing it.
+constexpr std::uint32_t kLinear = 0x14000000U;
+constexpr std::uint32_t kCmabFile = kModels + 0x2000U;
+constexpr std::uint32_t kPaletteKeys = kModels + 0x2100U;
+constexpr std::uint32_t kPaletteValues = kModels + 0x2110U;
+constexpr std::uint32_t kTunicTextures = kLinear + 0x8000U;
+constexpr std::uint32_t kTunicBytes = 0x200U;
+constexpr std::uint32_t kPaletteBlockBytes = 0x80U + 3U * kTunicBytes;
+
+void TunicArchive(Fixture &f) {
+  std::string error;
+  Require(f.Memory.MapRegion({"linear", kLinear, 0x10000U, true, false, {}}, &error), "cannot map the linear heap");
+  f.W32(kCmab, kCmabFile);
+  f.W32(kCmab + 0x10U, 3U);
+  f.W32(kCmab + 0x14U, kPaletteKeys);
+  f.W32(kCmab + 0x18U, kPaletteValues);
+  // link_body.cmab's layout: the table at +0x20, its tracks at +0x34 and
+  // textures at +0x7C; one texture-palette track on material 1, channel 0.
+  f.W32(kCmabFile + 0x14U, 0x20U);
+  f.W32(kCmabFile + 0x20U + 0x0CU, 0x14U);
+  f.W32(kCmabFile + 0x20U + 0x10U, 0x5CU);
+  const std::uint32_t mads = kCmabFile + 0x34U, txpt = kCmabFile + 0x7CU;
+  f.W32(mads, 0x7364616DU);
+  f.W32(mads + 4U, 1U);
+  f.W32(mads + 8U, 0x0CU);
+  f.W8(mads + 0x0CU + 4U, 2U);
+  f.W32(mads + 0x0CU + 8U, 1U);
+  f.W32(mads + 0x0CU + 0x0CU, 0U);
+  f.W32(txpt, 0x74707874U);
+  f.W32(txpt + 4U, 3U);
+  for (std::uint32_t tunic = 0; tunic < 3U; ++tunic) {
+    f.W32(txpt + 8U + tunic * 0x18U, kTunicBytes);
+    f.W32(txpt + 8U + tunic * 0x18U + 0x0CU, 0x675AU);
+    f.W32(kPaletteKeys + 4U * tunic, tunic);
+    f.W32(kPaletteValues + 4U * tunic, kTunicTextures + tunic * kTunicBytes);
+    // Each tunic's cloth in its hue, the last 16 blocks a belt alike in all.
+    for (std::uint32_t block = 0; block < kTunicBytes / 8U; ++block) {
+      Etc1Texels texels{};
+      for (auto &texel : texels)
+        texel = block >= 48U ? Etc1Texel{120, 60, 30}
+                : tunic == 0U ? Etc1Texel{10, 105, 15}
+                : tunic == 1U ? Etc1Texel{112, 3, 5}
+                              : Etc1Texel{5, 26, 110};
+      const std::uint64_t encoded = EncodeEtc1Block(texels);
+      f.W32(kTunicTextures + tunic * kTunicBytes + 8U * block, static_cast<std::uint32_t>(encoded));
+      f.W32(kTunicTextures + tunic * kTunicBytes + 8U * block + 4U, static_cast<std::uint32_t>(encoded >> 32U));
+    }
+  }
+}
+
+// A Link instance listing the palette: `animation` (a MaterialAnimation)
+// with its model's materials at `materials`; material 1's address.
+std::uint32_t TunicInstance(Fixture &f, std::uint32_t animation, std::uint32_t sub, std::uint32_t materials) {
+  f.W32(animation, sub);
+  f.W32(animation + 4U, kCmab);
+  f.W32(sub + 4U, materials);
+  const std::uint32_t material = materials + 0x124U;
+  f.W32(material + 0x118U, 3U);
+  f.W32(material + 0x11CU, kPaletteKeys);
+  f.W32(material + 0x120U, kPaletteValues);
+  return material;
+}
+
+// One Player_Update that asks the linear heap for a palette block, given
+// `block`; the title's registers back after it.
+void AllocatePalette(Fixture &f, std::uint32_t block) {
+  GuestState state = f.Title();
+  const GuestState title = state;
+  Require(f.Execute(kLinkGhostPlayerUpdate, state) == 0x002A8BDCU && state.r[0] == 0x10000U &&
+              state.r[1] == 0x101U && state.r[2] == 0U && state.r[3] == kPaletteBlockBytes &&
+              state.r[14] == kLinkGhostPlayerUpdate && state.r[13] == kStack - 0x20U && f.Runtime.Pending(),
+          "the linear allocator's registers");
+  state = Fixture::Returned(state, kLinkGhostPlayerUpdate, block);
+  Require(!f.Execute(kLinkGhostPlayerUpdate, state) && SameRegisters(state, title) && !f.Runtime.Pending(),
+          "the title's registers after the allocation");
+}
+
+double MeanChannel(Fixture &f, std::uint32_t texture, std::size_t channel) {
+  double sum = 0.0;
+  for (std::uint32_t block = 0; block < 48U; ++block) {
+    const std::uint64_t raw = f.R32(texture + 8U * block) | std::uint64_t{f.R32(texture + 8U * block + 4U)} << 32U;
+    for (const Etc1Texel &texel : DecodeEtc1Block(raw)) sum += texel[channel];
+  }
+  return sum / (48.0 * 16.0);
+}
+
+void TestLocalTunicColors() {
+  Fixture f;
+  TunicArchive(f);
+  const std::uint32_t material =
+      TunicInstance(f, kPlayer + kLinkGhostPlayerTunicAnimation, kModels + 0x2800U, kModels + 0x3000U);
+  // The game's colours: nothing observed after the first scan, nothing written.
+  f.Update(false);
+  Require(!f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate) && f.R32(material + 0x120U) == kPaletteValues &&
+              f.R8(material + 7U) == 0U,
+          "the game's colours touched the material");
+  // Kokiri purple: a block first (the archive's textures meanwhile), then
+  // the material lists it with the Kokiri texture recoloured.
+  constexpr std::uint32_t kBlock = kLinear + 0x1000U;
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  AllocatePalette(f, kBlock);
+  Require(f.R32(material + 0x120U) == kPaletteValues && f.R32(kBlock) == 0x314E5554U && f.R32(kBlock + 4U) == kBlock,
+          "the block's header");
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kBlock + 0x10U && f.R32(kBlock + 0x10U) == kBlock + 0x80U &&
+              f.R32(kBlock + 0x14U) == kTunicTextures + kTunicBytes &&
+              f.R32(kBlock + 0x18U) == kTunicTextures + 2U * kTunicBytes && f.R8(material + 7U) == 1U &&
+              f.Runtime.TunicTextures() == 1U,
+          "the material's own list");
+  Require(std::fabs(MeanChannel(f, kBlock + 0x80U, 0) - 0x95) < 12.0 &&
+              std::fabs(MeanChannel(f, kBlock + 0x80U, 1) - 0x30) < 12.0 &&
+              std::fabs(MeanChannel(f, kBlock + 0x80U, 2) - 0x80) < 12.0,
+          "the Kokiri texture is not purple");
+  Require(std::fabs(MeanChannel(f, kTunicTextures, 1) - 105.0) < 12.0, "the archive's texture changed");
+  // Each frame flags the channel again; the texture is made once.
+  f.W8(material + 7U, 0U);
+  f.Update(false);
+  Require(f.R8(material + 7U) == 1U && f.Runtime.TunicTextures() == 1U, "the texture was made again");
+  // Goron too: its texture made, Kokiri's kept.
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), MakeTunicColor(0xE0D860U), kTunicDefault});
+  f.Update(false);
+  Require(f.R32(kBlock + 0x14U) == kBlock + 0x80U + kTunicBytes && f.Runtime.TunicTextures() == 2U,
+          "the Goron texture");
+  // The Player made again (a scene change): his material lists the archive.
+  f.W32(material + 0x120U, kPaletteValues);
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kBlock + 0x10U && f.Runtime.TunicTextures() == 2U, "the list after a reload");
+  // A state load that lost the block: another one.
+  f.W32(kBlock, 0U);
+  f.Runtime.Reset();
+  AllocatePalette(f, kLinear + 0x3000U);
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kLinear + 0x3010U && f.Runtime.TunicTextures() == 4U,
+          "the new block after a state load");
+  // The game's colours again: the archive's list, then nothing observed.
+  f.Runtime.SetLocalTunicColors({});
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kPaletteValues, "the archive's list was not put back");
+  Require(!f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "observed with the game's colours");
+  // A child: no palette, nothing written.
+  f.W32(0x00587958U + 4U, 1U);
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kPaletteValues, "a child's material was written");
+  // An archive that is not the tunic's (no palette track): left alone.
+  f.W32(0x00587958U + 4U, 0U);
+  f.W8(kCmabFile + 0x34U + 0x0CU + 4U, 1U);
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kPaletteValues, "a material without a palette track was written");
+}
+
+void TestRefusedPalette() {
+  Fixture f;
+  TunicArchive(f);
+  const std::uint32_t material =
+      TunicInstance(f, kPlayer + kLinkGhostPlayerTunicAnimation, kModels + 0x2800U, kModels + 0x3000U);
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  AllocatePalette(f, 0U);
+  Require(std::string(f.Runtime.LastFailure()) == "tunic_allocate", "the refusal is not logged");
+  for (int frame = 0; frame < 3; ++frame) f.Update(false);
+  Require(f.R32(material + 0x120U) == kPaletteValues, "a refused palette was used");
+}
+
+// The echo ghost carries the local colours: its own block, the tunic worn
+// (the fixture's Link wears the Goron tunic) recoloured, the local Link's
+// material and block untouched by it.
+void TestGhostTunicColors() {
+  Fixture f;
+  TunicArchive(f);
+  const std::uint32_t local =
+      TunicInstance(f, kPlayer + kLinkGhostPlayerTunicAnimation, kModels + 0x2800U, kModels + 0x3000U);
+  f.Runtime.SetLocalTunicColors({kTunicDefault, MakeTunicColor(0xE0D860U), kTunicDefault});
+  f.Runtime.SetEchoEnabled(true);
+  AllocatePalette(f, kLinear + 0x1000U);
+  for (std::uint32_t frame = 1; frame < kLinkGhostEchoDelay; ++frame) {
+    f.SetLink(frame);
+    f.Update(false);
+  }
+  Require(f.R32(local + 0x120U) == kLinear + 0x1010U && f.Runtime.TunicTextures() == 1U, "the local Link's list");
+  f.SetLink(kLinkGhostEchoDelay);
+  const std::uint32_t ghost = f.Update(true, 0U, 0.0F, -80.0F);
+  // MaterialAnimation_Init as the game runs it: the ghost's materials list
+  // the palette.
+  const std::uint32_t model = f.R32(ghost + 0x1A4U + 0x28U);
+  const std::uint32_t material = TunicInstance(f, model + 0x100U, model + 0x180U, kModels + 0x3400U);
+  AllocatePalette(f, kLinear + 0x5000U);
+  f.Update(false);
+  Require(f.R32(material + 0x120U) == kLinear + 0x5010U && f.R32(kLinear + 0x5010U) == kTunicTextures &&
+              f.R32(kLinear + 0x5014U) == kLinear + 0x5080U + kTunicBytes &&
+              f.R32(kLinear + 0x5018U) == kTunicTextures + 2U * kTunicBytes && f.R8(material + 7U) == 1U &&
+              f.Runtime.TunicTextures() == 2U,
+          "the ghost's own list for the Goron tunic");
+  Require(f.R32(local + 0x120U) == kLinear + 0x1010U, "the ghost moved the local Link's list");
+  // The local colour back to the game's: the ghost (whose poses are a second
+  // behind) still has it, the local Link no longer.
+  f.Runtime.SetLocalTunicColors({});
+  f.Update(false);
+  Require(f.R32(local + 0x120U) == kPaletteValues && f.R32(material + 0x120U) == kLinear + 0x5010U,
+          "each Link's colour is its own");
+}
+
+// Child Link: his model's cmb file (in the heap, as the game loads it) names
+// childlink_01 and childlink_00; materials 1 and 2 use them; the GL drew its
+// own copies (cmbMan +0x28, in the linear heap).
+void TestChildTunicColor() {
+  Fixture f;
+  TunicArchive(f);
+  std::string error;
+  Require(f.Memory.MapRegion({"heap", 0x08000000U, 0x4000U, true, false, {}}, &error), "cannot map the heap");
+  constexpr std::uint32_t kCmbFile = 0x08000000U, kData = kCmbFile + 0x1000U;
+  constexpr std::uint32_t kSub = kModels + 0x2800U, kManager = kModels + 0x2900U, kMaterials = kModels + 0x3000U;
+  constexpr std::uint32_t kBoundTable = kModels + 0x2A00U, kBound = kLinear + 0xC000U;
+  f.W32(0x00587958U + 4U, 1U); // a child
+  f.W32(kPlayerModel + 0x10U, kSub);
+  f.W32(kSub, kManager);
+  f.W32(kSub + 4U, kMaterials);
+  f.W32(kManager, kCmbFile);
+  f.W32(kManager + 0x28U, kBoundTable);
+  for (std::uint32_t texture = 0; texture < 3U; ++texture) f.W32(kBoundTable + 4U * texture, kBound + texture * 0x400U);
+  f.W32(kCmbFile, 0x20626D63U);
+  f.W32(kCmbFile + 0x28U, 0x200U);
+  f.W32(kCmbFile + 0x2CU, 0x100U);
+  f.W32(kCmbFile + 0x40U, 0x1000U);
+  const std::uint32_t tex = kCmbFile + 0x100U, mats = kCmbFile + 0x200U;
+  f.W32(tex, 0x20786574U);
+  f.W32(tex + 8U, 3U);
+  const std::array<const char *, 3> names{"p_tex20", "childlink_01", "childlink_00"};
+  for (std::uint32_t texture = 0; texture < 3U; ++texture) {
+    const std::uint32_t entry = tex + 0x0CU + texture * 0x24U;
+    f.W32(entry, kTunicBytes);
+    f.W32(entry + 0x0CU, 0x675AU);
+    f.W32(entry + 0x10U, texture == 0U ? 0x400U : (texture - 1U) * kTunicBytes);
+    for (std::uint32_t at = 0; names[texture][at] != '\0'; ++at)
+      f.W8(entry + 0x14U + at, static_cast<std::uint8_t>(names[texture][at]));
+  }
+  f.W32(mats, 0x7374616DU);
+  f.W32(mats + 8U, 3U);
+  for (std::uint32_t material = 0; material < 3U; ++material)
+    f.W16(mats + 0x0CU + material * 0x15CU + 0x10U, static_cast<std::uint16_t>(material));
+  // childlink_01 all cloth; childlink_00 half skin, half cloth.
+  for (std::uint32_t block = 0; block < 2U * kTunicBytes / 8U; ++block) {
+    Etc1Texels texels{};
+    for (auto &texel : texels)
+      texel = block >= 64U && block < 96U ? Etc1Texel{230, 180, 140} : Etc1Texel{12, 100, 18};
+    const std::uint64_t encoded = EncodeEtc1Block(texels);
+    f.W32(kData + 8U * block, static_cast<std::uint32_t>(encoded));
+    f.W32(kData + 8U * block + 4U, static_cast<std::uint32_t>(encoded >> 32U));
+  }
+  constexpr std::uint32_t kBlock = kLinear + 0x1000U;
+  const std::uint32_t first = kMaterials, tunic = kMaterials + 0x124U, collar = kMaterials + 0x248U;
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  AllocatePalette(f, kBlock);
+  f.Update(false);
+  for (const std::uint32_t material : {tunic, collar})
+    Require(f.R32(material + 0x118U) == 1U && f.R32(material + 0x11CU) == kBlock + 0x40U &&
+                f.R16(material + 0xD0U) == 0U && f.R8(material + 7U) == 1U,
+            "a child tunic material's list of one");
+  Require(f.R32(tunic + 0x120U) == kBlock + 0x44U && f.R32(collar + 0x120U) == kBlock + 0x48U &&
+              f.R32(kBlock + 0x40U) == 0U && f.R32(kBlock + 0x44U) == kBlock + 0x80U &&
+              f.R32(kBlock + 0x48U) == kBlock + 0x80U + kTunicBytes && f.Runtime.TunicTextures() == 2U,
+          "the child's textures");
+  Require(f.R32(first + 0x118U) == 0U && f.R8(first + 7U) == 0U, "another material was taken");
+  const auto found = f.Runtime.TakeLogLine();
+  Require(found && found->ends_with(" child_tunic=found materials=2 source=0x08001000 bound=0x1400C400"),
+          "the child's tunic is not logged");
+  Require(std::fabs(MeanChannel(f, kBlock + 0x80U, 0) - 0x95) < 12.0 &&
+              std::fabs(MeanChannel(f, kBlock + 0x80U, 2) - 0x80) < 12.0,
+          "childlink_01 is not purple");
+  // childlink_00's first 32 blocks are skin.
+  for (std::uint32_t word = 0; word < 64U; ++word)
+    Require(f.R32(kBlock + 0x80U + kTunicBytes + 4U * word) == f.R32(kData + kTunicBytes + 4U * word),
+            "the skin changed");
+  // The game's colour: his textures bound again from the list (the GL's
+  // copies, not the file), then the materials' lists emptied and unflagged.
+  f.Runtime.SetLocalTunicColors({});
+  f.Update(false);
+  Require(f.R32(kBlock + 0x44U) == kBound + 0x400U && f.R32(kBlock + 0x48U) == kBound + 0x800U &&
+              f.R8(tunic + 7U) == 1U && f.R32(tunic + 0x118U) == 1U,
+          "the game's textures were not bound again first");
+  Require(f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "the undo stopped half way");
+  f.Update(false);
+  for (const std::uint32_t material : {tunic, collar})
+    Require(f.R32(material + 0x118U) == 0U && f.R32(material + 0x11CU) == 0U && f.R32(material + 0x120U) == 0U &&
+                f.R8(material + 7U) == 0U,
+            "a child material's lists were not given back");
+  Require(!f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "observed after the undo");
+  // A model whose textures the GL never listed: nothing taken, and why.
+  f.W32(kManager + 0x28U, 0U);
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  f.Update(false);
+  Require(f.R32(tunic + 0x118U) == 0U && f.R8(tunic + 7U) == 0U, "a material was taken without its bound texture");
+  const auto missing = f.Runtime.TakeLogLine();
+  Require(missing && missing->ends_with(" child_tunic=no_textures materials=0 source=0x00000000 bound=0x00000000"),
+          "the missing textures are not logged");
+}
+
 } // namespace
 
 int main() {
   TestCaptureAndWire();
+  TestLocalTunicColors();
+  TestRefusedPalette();
+  TestGhostTunicColors();
+  TestChildTunicColor();
   TestInertWhenOff();
   TestEchoDelayDrawAndFree();
   TestRemoteGates();

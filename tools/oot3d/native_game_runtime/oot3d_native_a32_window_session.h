@@ -362,6 +362,11 @@ private:
   // Link ghosts (oot3d_link_ghost.h), with UpdateRollDash: the echo option
   // of the frame and the "link_ghost:" game log line on a change.
   void UpdateLinkGhost();
+  // LAN multiplayer over the game image (oot3d_lan_overlay.h): the other
+  // players' names over their ghosts and the activity feed; ImGui's
+  // foreground list, between StartDraw and EndDraw.
+  void DrawLanOverlay();
+  void DrawSariaPausePrompts();
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -556,15 +561,24 @@ private:
   // LAN multiplayer (L3+R3 > Game > Multiplayer, oot3d_lan_multiplayer.h):
   // shared with its panel; ticked once per guest refresh.
   std::shared_ptr<Oot3dNativeGame::LanMultiplayer> lanMultiplayer;
+  // The game image's width over its height (UpdateScenePresentation): the
+  // window's on Vulkan, 5:3 widened by the GL/deko3d widescreen factor.
+  float sceneAspect = 5.0F / 3.0F;
   Oot3dNativeGame::GameplayOptionsLog gameplayOptionsLog;
   // Simple shadow (oot3d_simple_shadow.h): its hook, and the shadow of each
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).
   Oot3dNativeGame::SimpleShadowRuntime simpleShadow;
   // SariaUI interface (oot3d_saria_interface.h), read once at setup, its
-  // title prompt hooks (oot3d_saria_title.h) and its HUD (oot3d_saria_hud.h).
+  // title prompt hooks (oot3d_saria_title.h), its HUD (oot3d_saria_hud.h)
+  // and the HUD styling's textures in front of the UI renderer's provider.
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  Oot3dNativeGame::SariaPauseRuntime sariaPause;
+  Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
+  Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
+  Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
+  std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
   std::optional<oot3d::ui::Fast3dUiRenderBackend> uiRenderBackendStorage;
   std::optional<oot3d::ui::N64UiFast3dRenderer> n64UiRendererStorage;
   // The UI texture revision at which every HUD texture was asked for ahead

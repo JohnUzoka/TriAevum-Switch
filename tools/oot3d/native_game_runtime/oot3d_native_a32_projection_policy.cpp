@@ -6,6 +6,8 @@
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 
+#include <chrono>
+
 namespace Oot3dA32Window {
 
 void ApplyNativeWidescreenProjectionPolicy(
@@ -96,6 +98,9 @@ void ApplyNativeWidescreenProjectionPolicy(
   if (pc == Oot3dNativeGame::kTopScreenSystemPageBoundary &&
       runtime.PicaCompositionTracker != nullptr)
     runtime.PicaCompositionTracker->ObserveBlockEntry(pc, state, memory);
+  // SariaUI's routed pause draw returned (oot3d_saria_pause.h).
+  if (pc == Oot3dNativeGame::kSariaPauseRouteResumePc && runtime.SariaPause != nullptr)
+    runtime.SariaPause->EndRoute();
   // The camera update entry resolves the FOV owner of 0x00478EB8, which
   // 2.1.1 scales and clamps at every percentage, so it is observed whenever
   // the TopScreen profile is active, not only for the free camera.
@@ -297,6 +302,11 @@ void ApplyNativeWidescreenProjectionPolicy(
           runtime.TraceMemory->Read8(state.r[0] + 0x75U, &halfHeight)) {
         Oot3dNativeGame::TopScreenPauseDrawInputs inputs;
         bool routeActive = false;
+        // SariaUI's pages (oot3d_saria_pause.h) are drawn in the upper
+        // pass over the gameplay: no swap, no System redraw, no page hints.
+        const bool sariaPause = runtime.SariaPause != nullptr &&
+                                runtime.SariaPause->Routable(*runtime.TraceMemory);
+        if (runtime.SariaPause != nullptr) runtime.SariaPause->ObserveTarget(state.r[1], sariaPause);
         if (state.r[1] == 0x400U && runtime.SystemPage != nullptr)
           runtime.SystemPage->Prepare(false);
         if (Oot3dNativeGame::ReadTopScreenPauseDrawInputs(*runtime.TraceMemory,
@@ -310,7 +320,7 @@ void ApplyNativeWidescreenProjectionPolicy(
           runtime.LastTopScreenPauseRouteActive = routeActive;
           Oot3dNativeGame::ObserveTopScreenPauseTargetCommand(
               inputs, state.r[1], &runtime.TopScreenPauseDrawRouting);
-          if (state.r[1] == 0x400U && runtime.SystemPage != nullptr) {
+          if (state.r[1] == 0x400U && runtime.SystemPage != nullptr && !sariaPause) {
             bool redraw = false;
             if (enabled != 0U && inputs.ChildStates[3] != 0U && !routeActive) {
               Oot3dNativeGame::TopScreenPausePageRedrawInputs pageInputs;
@@ -328,14 +338,18 @@ void ApplyNativeWidescreenProjectionPolicy(
             runtime.SystemPage->Prepare(redraw);
           }
         }
-        if (state.r[1] == 0x400U && runtime.UiLifecycleBridge != nullptr)
-          runtime.UiLifecycleBridge->SetTopScreenSystemPagePresentation(inputs.ChildStates[3] != 0U);
+        if (state.r[1] == 0x400U && runtime.UiLifecycleBridge != nullptr) {
+          runtime.UiLifecycleBridge->SetTopScreenSystemPagePresentation(!sariaPause &&
+                                                                         inputs.ChildStates[3] != 0U);
+          runtime.UiLifecycleBridge->SetSariaPausePresentation(sariaPause);
+        }
         const Oot3dNativeGame::TopScreenPauseTargetCommand command{
             enabled != 0U, state.r[1], halfHeight != 0U};
-        auto plan = Oot3dNativeGame::ResolveTopScreenPauseCompositionTargetCommand(
-            command, routeActive,
-            runtime.TopScreenPausePageRedrawActive && inputs.AnyPageGateActive,
-            inputs.ChildStates[3] != 0U);
+        auto plan = sariaPause ? Oot3dNativeGame::TopScreenPauseTargetPlan{}
+                               : Oot3dNativeGame::ResolveTopScreenPauseCompositionTargetCommand(
+                                     command, routeActive,
+                                     runtime.TopScreenPausePageRedrawActive && inputs.AnyPageGateActive,
+                                     inputs.ChildStates[3] != 0U);
         const auto frontendPlan =
             Oot3dNativeGame::ResolveTopScreenFrontendTargetCommand(
                 command,
@@ -343,7 +357,7 @@ void ApplyNativeWidescreenProjectionPolicy(
                     runtime.UiLifecycleBridge->NativeFrontendPresentationActive());
         if (frontendPlan.Handled) {
           plan = frontendPlan;
-        } else {
+        } else if (!sariaPause) {
           Oot3dNativeGame::TopScreenWidePageState page;
           Oot3dNativeGame::WidenTopScreenPauseTargetForPage(
               plan, Oot3dNativeGame::ReadTopScreenWidePageState(
@@ -374,6 +388,22 @@ void ApplyNativeWidescreenProjectionPolicy(
       runtime.PendingTopScreenPauseTarget.reset();
       runtime.PendingTopScreenPauseRenderer = 0U;
       ++runtime.TopScreenPauseTargetRewrites;
+    } else if (pc == kPauseUiDraw && state.r[14] == kPauseUiDrawReturn &&
+               runtime.SariaPause != nullptr && runtime.SariaPause->TakeRoutedDraw()) {
+      // SariaUI drew the pages in the upper pass this frame: the lower
+      // pass's draw returns at once (its counters run once a frame).
+      runtime.TopScreenPausePageRedrawActive = false;
+      if (runtime.ItemDescription != nullptr) runtime.ItemDescription->DisarmPageDraw();
+      if (runtime.UiLifecycleBridge != nullptr)
+        runtime.UiLifecycleBridge->SetTopScreenPausePageRedrawEdgePresentation(std::nullopt);
+      if (wholeAotExecutionActive) {
+        state.r[0] = 0U;
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+        Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(kPauseUiDrawReturn, state);
+#else
+        Oot3dNativeGame::Oot3dWholeAotExitAt(kPauseUiDrawReturn, state);
+#endif
+      }
     } else if (pc == kPauseUiDraw && state.r[14] == kPauseUiDrawReturn &&
                !runtime.PendingTopScreenPauseChildRestore.has_value()) {
       Oot3dNativeGame::TopScreenPauseDrawInputs inputs;
@@ -656,10 +686,52 @@ void ApplyNativeWidescreenProjectionPolicy(
   // screen; register and memory edits only, the block then runs natively.
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
+  // Its pause pages (oot3d_saria_pause.h): at the model draw's view, the
+  // routed page's view, the page title and the description (the HUD's then
+  // not applied); the uploads, the stacked background, the gear panels, the
+  // preview and the cursor directions at their own entries.
+  bool sariaPauseView = false;
+  if (runtime.SariaPause != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc) {
+    uint32_t model = 0U;
+    sariaPauseView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                     runtime.SariaPause->TransformModelView(memory, state.r[13] + 0x20U, model);
+  }
+  if (runtime.SariaPause != nullptr && Oot3dNativeGame::IsSariaPauseHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaPause->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
-  // fresh view, and the loading icon's rectangle.
-  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc))
-    runtime.SariaHud->Execute(pc, state, memory);
+  // fresh view, the loading icon's rectangle, model material alphas, and at
+  // the HUD draw's entry (after the composition tracker opened its UI view)
+  // the outgoing map's and its bubbles' native calls, each returning there.
+  if (runtime.SariaHud != nullptr && Oot3dNativeGame::IsSariaHudHookPc(pc) && !sariaPauseView) {
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    if (const auto exitPc = runtime.SariaHud->Execute(pc, state, memory, wholeAotExecutionActive, now)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
+  // Its rumble (oot3d_saria_rumble.h): the cue of each event's block; the
+  // Shard of Agony's sound and icon skipped while rumble is on.
+  if (runtime.SariaRumble != nullptr && Oot3dNativeGame::SariaRumble::IsHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaRumble->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   if (runtime.CollectExtendedDiagnostics &&
       (pc == kGameStateUpdate || pc == kFileChooseInit ||
        pc == kPlayTransitionUpdate || pc == kFileSelectActivate)) {

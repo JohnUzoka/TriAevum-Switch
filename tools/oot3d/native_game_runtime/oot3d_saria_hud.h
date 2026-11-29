@@ -25,11 +25,31 @@
 //    the draw's fresh view matrix (its screen_model_hooks site, 0x003FB918,
 //    hooked at its block start 0x003FB910), and the loading icon's rectangle
 //    (its HUD site 5, EUR 0x0041F29C, hooked at its block start 0x0041F280).
-// Rumble (the Shard of Agony hidden while rumble is on) is dropped.
+// Also ported: the renderer styling (oot3d_saria_hud_style.h and
+// oot3d_saria_hud_textures.h: magic meter, heart and rupee contours, HD
+// numbers, ammo backdrops, carrot animation, the Lens pulse), its own
+// button bubbles and sword (oot3d_saria_hud_buttons.h, guest UI meshes),
+// hud_return.h (one return envelope after menus) and minimap_control.h's
+// instrument fade. Hooks, all existing block starts:
+//  - 0x0042B9F4 the HUD draw's entry: its own bubbles (SariaUI draws them
+//    at its HUD site 4, the pass draw), by native calls returning here;
+//  - 0x003FB9AC / 0x003FBA10 a UI model draw's entry and the return of its
+//    material upload (its site 8 at 0x003FBA04 writes the fresh stack copy):
+//    the model's material alpha is set for the upload and put back after;
+//  - 0x0042B9F4 the HUD draw's entry (its minimap fade site 2 at 0x0042B9F8),
+//    0x0042BB28 its map gate (fade site 0, the same pc) and 0x00441F28 the
+//    map submission's entry (fade site 1 at 0x00441F44 is past its loading
+//    gate, re-checked here): the map kept for the ocarina's exit fade.
+// SariaUI hides the Shard of Agony while rumble is on; that is
+// oot3d_saria_rumble.h's call.
 
+#include "oot3d_saria_hud_buttons.h"
 #include "oot3d_saria_hud_layout.h"
+#include "oot3d_saria_hud_style.h"
+#include "oot3d_saria_rumble.h"
 #include "oot3d_ui/ui_contract_types.h"
 #include "oot3d_ui/ui_primitives.h"
+#include "oot3d/renderer/texture_substitution.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -48,10 +68,19 @@ namespace Oot3dNativeGame {
 inline constexpr std::uint32_t kSariaHudModelViewPc = 0x003FB910U;   // ldr r0, [r4, #0x354]
 inline constexpr std::uint32_t kSariaHudLoadingIconPc = 0x0041F280U; // ldr r0, [r4, #0xc]
 inline constexpr std::uint32_t kSariaHudActionPc = 0x0042B884U;      // ldr r0, [r4, #0x18]
-inline constexpr std::array<std::uint32_t, 2> kSariaHudHookPcs{kSariaHudModelViewPc, kSariaHudLoadingIconPc};
+inline constexpr std::uint32_t kSariaHudMaterialPc = 0x003FB9ACU;    // push {r4-r9, lr}
+inline constexpr std::uint32_t kSariaHudMaterialEndPc = 0x003FBA10U; // mov r5, #0
+inline constexpr std::uint32_t kSariaHudEntryPc = 0x0042B9F4U;       // push {r4-r10, lr}
+inline constexpr std::uint32_t kSariaHudMapGatePc = 0x0042BB28U;     // ldr r6, [pc, #0x3e4]
+inline constexpr std::uint32_t kSariaHudMapGateSkipPc = 0x0042BBB8U;
+inline constexpr std::uint32_t kSariaHudMapGateLiteral = 0x0042BF14U;
+inline constexpr std::uint32_t kSariaHudMapSubmitPc = 0x00441F28U;   // push {r4, lr}
+inline constexpr std::array<std::uint32_t, 7> kSariaHudHookPcs{
+    kSariaHudModelViewPc, kSariaHudLoadingIconPc, kSariaHudMaterialPc,
+    kSariaHudMaterialEndPc, kSariaHudEntryPc, kSariaHudMapGatePc, kSariaHudMapSubmitPc};
 
 constexpr bool IsSariaHudHookPc(std::uint32_t pc) noexcept {
-  return pc == kSariaHudModelViewPc || pc == kSariaHudLoadingIconPc;
+  return std::find(kSariaHudHookPcs.begin(), kSariaHudHookPcs.end(), pc) != kSariaHudHookPcs.end();
 }
 
 namespace SariaHudGuest {
@@ -63,6 +92,9 @@ inline constexpr std::uint32_t kSave = 0x00587958U;
 inline constexpr std::uint32_t kMinimap = 0x004FDA6CU;
 inline constexpr std::uint32_t kModelVtable = 0x004EBD60U;
 inline constexpr std::uint32_t kLoadingVtable = 0x004ED274U;
+inline constexpr std::uint32_t kOcarina = 0x005093E4U;  // the ocarina/song controller (+0x14 state)
+inline constexpr std::uint32_t kSaveMenu = 0x0050A508U; // the save prompt (+0x28 state)
+inline constexpr std::uint32_t kDismountAction = 0x004C502CU;
 } // namespace SariaHudGuest
 
 struct SariaHudCodeWord {
@@ -70,9 +102,10 @@ struct SariaHudCodeWord {
   std::uint32_t Word;
 };
 
-// The EUR words the HUD assumes (SariaUI's HUD, ScreenModels, HUDFade and
-// HeartPulse CodeMatches, translated with tools/oot3d/sariaui/usa_to_eur_map.py).
-inline constexpr std::array<SariaHudCodeWord, 41> kSariaHudCode{{
+// The EUR words the HUD assumes (SariaUI's HUD, ScreenModels, HUDFade,
+// HeartPulse, HUDReturn, MinimapControl and CarrotAnimation CodeMatches,
+// translated with tools/oot3d/sariaui/usa_to_eur_map.py).
+inline constexpr std::array<SariaHudCodeWord, 60> kSariaHudCode{{
     {0x0042B884U, 0xE5940018U}, // A atlas: ldr r0, [r4, #0x18]
     {0x0042B888U, 0xE5900010U},
     {0x0041F280U, 0xE594000CU}, // loading icon: ldr r0, [r4, #0xc]
@@ -114,7 +147,29 @@ inline constexpr std::array<SariaHudCodeWord, 41> kSariaHudCode{{
     {0x004444FCU, 0xEBFA8AF4U}, // HeartPulse: the active heart's 12-unit rectangle
     {0x00444560U, 0x0050AF34U},
     {0x0044453CU, 0x41400000U},
+    {0x00425F14U, 0x005093E4U}, // HUDReturn: the ocarina controller,
+    {0x004267C0U, 0x005093E4U},
+    {0x002E9754U, 0x0050A508U}, // the save prompt
+    {0x0042BB28U, 0xE59F63E4U}, // minimap fade: the HUD's map gate,
+    {0x0042BB2CU, 0xE5D60F38U},
+    {0x0042BBB8U, 0xE1A00005U},
+    {0x00441F28U, 0xE92D4010U}, // the map submission,
+    {0x00441F2CU, 0xE59F405CU},
+    {0x00441F30U, 0xE5940060U},
+    {0x0042B9F4U, 0xE92D47F0U}, // the HUD draw's entry
+    {0x0042B9F8U, 0xE1A05000U},
+    {0x003FB9ACU, 0xE92D43F0U}, // material: the model draw's entry,
+    {0x003FB9B8U, 0xE5901354U},
+    {0x003FB9BCU, 0xE28100F0U}, // its colour from model+0xF0,
+    {0x003FBA0CU, 0xEBFC6392U}, // the upload and its return
+    {0x003FBA10U, 0xE3A05000U},
+    {0x004C502CU, 0xE92D41F0U}, // CarrotAnimation: the dismount action
+    {0x004C5114U, 0xE3C00502U},
+    {0x0042BF14U, 0x005C1878U},
 }};
+// Every entry written (a missing one would be {0, 0}, never matching).
+static_assert(std::none_of(kSariaHudCode.begin(), kSariaHudCode.end(),
+                           [](const SariaHudCodeWord &w) { return w.Address == 0U; }));
 
 namespace SariaHudDetail {
 
@@ -360,7 +415,7 @@ inline oot3d::ui::UiRect HostUv(const std::array<float, 8> &uv) {
 } // namespace SariaHudDetail
 
 // The textures of the copied native quads.
-struct SariaHudTextures {
+struct SariaHudAtlases {
   oot3d::ui::UiTextureIdentity HudAtlas;     // menu_top_parts00 (PauseTopPage)
   oot3d::ui::UiTextureIdentity NumberGlyphs; // the native digit atlas
 };
@@ -423,8 +478,13 @@ inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolv
 
 // Moves each Single Screen control primitive with the nearest anchor, keeping
 // its offset from the anchor's centre in proportion to the anchor's size.
+// `guestBubbles`: SariaUI's own bubbles, letters and sword are drawn by the
+// game (oot3d_saria_hud_buttons.h), so of the button lanes only the item
+// icons and ammo counts stay.
 inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitives,
-                                     const SariaHudControlAnchors &anchors) {
+                                     const SariaHudControlAnchors &anchors, bool guestBubbles = false) {
+  constexpr std::string_view kItemIcons = "oot3d/native/pause_shared/item_icons";
+  constexpr std::string_view kNumbers = "oot3d/native/pause_shared/number_glyphs";
   for (auto &p : primitives) {
     auto &d = p.destination;
     const float x = d.x + d.width * 0.5F, y = d.y + d.height * 0.5F;
@@ -435,7 +495,9 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
       if (distance < best) best = distance, nearest = &anchor;
     }
     if (nearest == nullptr) continue;
-    if (nearest->Hidden) {
+    const bool lane = nearest <= &anchors[SariaLaneB];
+    const std::string_view texture = p.texture.semantic_name;
+    if (nearest->Hidden || (guestBubbles && lane && texture != kItemIcons && texture != kNumbers)) {
       p.visible = false;
       continue;
     }
@@ -453,9 +515,10 @@ inline float SariaNaviOpacity(std::int64_t nowUs, float speed) {
 
 // SariaUI presents the upper screen at 16:9 with its 400-unit UI centred
 // (widescreen.h, on in its shipped settings), and its layout reaches 40/3
-// units past either side (the D-pad, the minimap corner). Its host HUD is
-// drawn on the 16:9 UI canvas (1280/3 x 240): moved right by that margin and
-// clipped to it.
+// units past either side (II, the D-pad, the minimap corner). The game's HUD
+// view is presented that way too (Fast::Oot3d::GlWideHudView); the host HUD
+// is drawn on the 16:9 UI canvas (1280/3 x 240): moved right by that margin
+// and clipped to it.
 inline constexpr float kSariaHudWideCanvasWidth = 1280.0F / 3.0F;
 inline constexpr float kSariaHudWideMargin = (kSariaHudWideCanvasWidth - 400.0F) * 0.5F;
 
@@ -497,6 +560,38 @@ struct SariaHudFade {
   std::int64_t LastUs = 0;
 };
 inline constexpr std::int64_t kSariaHudFadeUs = 150000;
+
+// hud_return.h State: one envelope for A and the whole HUD after a menu, the
+// ocarina or the save prompt (A alone may jump straight back to full).
+struct SariaHudReturn {
+  std::uint32_t Context = 0U;
+  std::int64_t LastUs = 0;
+  std::optional<std::int64_t> Started;
+  float Opacity = 0.0F;
+  bool Seen = false, Returning = false, Hidden = false;
+};
+
+// minimap_control.h InstrumentFade: the map kept (its submission forced)
+// while it fades out as the ocarina opens, faded back in on its return.
+struct SariaMinimapFade {
+  std::uint32_t Context = 0U, Scene = 0U, Model = 0U;
+  std::int64_t Last = 0, Submitted = -1000000;
+  float Opacity = 1.0F, ReturnFrom = 0.0F;
+  std::optional<std::int64_t> ReturnStarted;
+  bool Initialized = false, Hidden = false, Retain = false, Forced = false, RetainedDraw = false;
+  void Advance(bool instrument, std::int64_t now) {
+    const float step = Initialized ? std::clamp(float(now - Last) / float(kSariaHudFadeUs), 0.0F, 1.0F) : 0.0F;
+    if (instrument && !Hidden) Retain = Initialized && now >= Submitted && now - Submitted < 100000;
+    if (!instrument) Retain = false;
+    Hidden = instrument;
+    if (instrument) {
+      Opacity = std::max(0.0F, Opacity - step);
+      ReturnStarted.reset();
+    }
+    Last = now;
+    Initialized = true;
+  }
+};
 
 // Single Screen's dungeon key gate (its 2.1.1 0x005D8434): PlayState type 3,
 // subtype 2, scene 3..16 and a key count of 0 or more. The native draw
@@ -551,16 +646,71 @@ public:
   }
   bool CodeDiffers() const noexcept { return mCode.load(std::memory_order_acquire) == Code::Differs; }
 
-  // At one of kSariaHudHookPcs, before the block's first instruction.
-  template <typename M> void Execute(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, M &m) {
-    if (!CodeMatches(m)) return;
+  // At one of kSariaHudHookPcs, before the block's first instruction. The pc
+  // to leave the compiled graph at (a native call returning to this pc, or a
+  // skip), or nothing: the block runs natively with `state`. `compiled`: the
+  // hook runs in whole-AOT code (the only place the graph can be left).
+  template <typename M>
+  std::optional<std::uint32_t> Execute(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, M &m,
+                                       bool compiled = false, std::int64_t nowUs = 0) {
     using namespace SariaHudDetail;
+    // A sequence of native calls in flight finishes whatever happens: the
+    // outgoing map, then the bubbles, each returning to the HUD draw's entry.
+    if (pc == kSariaHudEntryPc && mMapForcedPending) {
+      mMapForcedPending = false;
+      state.r = mMapSaved;
+      return Bubbles(state, m, compiled);
+    }
+    if (pc == kSariaHudEntryPc && mButtons.Pending()) return Bubbles(state, m, compiled);
+    if (!CodeMatches(m)) return std::nullopt;
     if (pc == kSariaHudModelViewPc) {
       // The model is [r4+0x354]; the fresh view copy is sp+0x20.
       if (const auto model = Read(m, state.r[4] + 0x354U)) TransformModelView(m, state.r[13] + 0x20U, *model);
     } else if (pc == kSariaHudLoadingIconPc) {
       PlaceLoadingIcon(m, state.r[4], state.r[13] + 0x44U);
+    } else if (pc == kSariaHudMaterialPc) {
+      Material(state.r[0], m, nowUs);
+    } else if (pc == kSariaHudMaterialEndPc) {
+      // The upload is done: the model's own alpha back.
+      if (mMaterialSaved && Is(m, state.r[4] + 0x354U, mMaterialModel)) m.Write32(mMaterialModel + 0xFCU, mMaterialAlpha);
+      mMaterialSaved = false;
+    } else if (pc == kSariaHudEntryPc) {
+      // A's opacity is captured afresh for each frame's HUD.
+      mActionCapture.reset();
+      if (MapEntry(state, m, nowUs)) {
+        if (compiled) {
+          // Enter the map submission with the HUD draw's own frame; its
+          // return re-enters here, where the caller's registers come back.
+          mMapSaved = state.r;
+          mMapForcedPending = true;
+          state.r[14] = kSariaHudEntryPc;
+          return kSariaHudMapSubmitPc;
+        }
+        mMap.Forced = mMap.RetainedDraw = false;
+      }
+      return Bubbles(state, m, compiled);
+    } else if (pc == kSariaHudMapGatePc) {
+      // The entry already submitted the outgoing map: not twice.
+      if (mMap.RetainedDraw && compiled) {
+        state.r[6] = Read(m, kSariaHudMapGateLiteral).value_or(0U);
+        return kSariaHudMapGateSkipPc;
+      }
+    } else if (pc == kSariaHudMapSubmitPc) {
+      // Past the loading gate (owner+0x60): an actual submission starts the
+      // return fade.
+      if (Is(m, kMinimap + 0x60U, 0U)) {
+        if (!mMap.Forced && Read(m, kMinimap + 8U).value_or(0U) != 0U) {
+          mMap.Submitted = nowUs;
+          if (!mMap.Hidden && mMap.Opacity < 1.0F) {
+            if (!mMap.ReturnStarted) mMap.ReturnStarted = nowUs, mMap.ReturnFrom = mMap.Opacity;
+            mMap.Opacity = std::clamp(mMap.ReturnFrom + float(nowUs - *mMap.ReturnStarted) / float(kSariaHudFadeUs),
+                                      0.0F, 1.0F);
+          }
+        }
+        mMap.Forced = false;
+      }
     }
+    return std::nullopt;
   }
 
   // SariaUI HUD site 1, at the Single Screen hook 0x0042B884 (the A atlas
@@ -571,6 +721,8 @@ public:
     if (!CodeMatches(m)) return false;
     using namespace SariaHudDetail;
     using namespace SariaHud;
+    mPagesOpen = pagesOpen;
+    mMinimapShown = minimapShown;
     const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
     if (!Pointer(helper, 0x20U) || !Is(m, helper, 8U)) return true;
     const auto &hud = mLayout.Hud;
@@ -615,11 +767,15 @@ public:
   }
 
   // The native HUD's opacity for this host frame (hud_fade.h Update): A's
-  // vertex alpha, reached at 1/150 ms, times the fullscreen covers of pass 4.
+  // drawn opacity (its material alpha times its vertex alpha), reached at
+  // 1/150 ms, times the fullscreen covers of pass 4; after a menu, the
+  // return envelope (hud_return.h) instead of a fresh fade.
   template <typename M> float AdvanceFade(M &m, bool paused, std::int64_t nowUs) {
     using namespace SariaHudDetail;
     auto &s = mFade;
     if (!CodeMatches(m)) return 1.0F;
+    mPaused = paused;
+    TrackReturn(m, paused, nowUs);
     const U32 play = Read(m, kUi + 0xCU).value_or(0U);
     const bool reset = !s.Initialized || s.Context != play || nowUs < s.LastUs || nowUs - s.LastUs > 250000;
     const float step = reset ? 0.0F : static_cast<float>(nowUs - s.LastUs) / static_cast<float>(kSariaHudFadeUs);
@@ -628,35 +784,47 @@ public:
     s.Context = play;
     s.LastUs = nowUs;
     const float cover = CoverVisibility(m, 4U);
-    if (paused || !GameplayReady(m, play) || cover == 0.0F) {
+    if (paused || mReturn.Hidden || !GameplayReady(m, play) || cover == 0.0F) {
       s.Progress = s.Opacity = 0.0F;
       return 0.0F;
     }
-    const float target = ActionOpacity(m);
-    s.Progress += std::clamp(target - s.Progress, -step, step);
+    // A's draw this frame (the material hook; hud_fade.h CaptureAction), 0
+    // when the HUD draw left A out: on the console the host HUD came back a
+    // few frames before A and the bubbles after the pause menu.
+    const float target = mActionCapture.value_or(0.0F);
+    if (mReturn.Returning) s.Progress = target * std::clamp(mReturn.Opacity, 0.0F, 1.0F);
+    else s.Progress += std::clamp(target - s.Progress, -step, step);
     s.Opacity = s.Progress * cover * mLayout.Hud.OverallOpacity;
     return s.Opacity;
   }
+  const SariaHudReturn &Return() const noexcept { return mReturn; }
+  const SariaMinimapFade &MinimapFade() const noexcept { return mMap; }
 
   // The lower-screen HUD's hearts, magic, rupee and key icons, carrots and
-  // counters, copied from the native quads and placed as SariaUI places them.
-  // `keysShown`: the dungeon key gate (the native draw decides it, not the
-  // quads). Appends nothing when the code differs.
+  // counters, copied from the native quads and placed and styled as SariaUI
+  // does. `keysShown`: the dungeon key gate (the native draw decides it, not
+  // the quads). Appends nothing when the code differs.
   template <typename M>
-  std::size_t AppendNativeHud(M &m, const SariaHudTextures &textures, bool keysShown, float opacity,
-                              std::vector<oot3d::ui::UiPrimitive> &output) {
+  std::size_t AppendNativeHud(M &m, const SariaHudAtlases &textures, bool keysShown, float opacity,
+                              std::vector<oot3d::ui::UiPrimitive> &output, std::int64_t nowUs = 0) {
     using namespace SariaHudDetail;
     using namespace SariaHud;
     const std::size_t start = output.size();
-    if (!CodeMatches(m) || !(opacity > 0.0F) || MinigameActive(m)) return 0U;
+    if (!CodeMatches(m) || !(opacity > 0.0F) || MinigameActive(m)) {
+      mCarrots.Apply(output, start, {}, nowUs, mLayout.Hud.Style, mLayout.Hud.CarrotShadowY);
+      return 0U;
+    }
     const U32 state = Read(m, kMain + 0x34U).value_or(0U);
     if (state == 0U || state == 0x17U) return 0U;
     const auto &hud = mLayout.Hud;
+    const auto &style = hud.Style;
+    const bool returning = mReturn.Returning || mReturn.Hidden;
     if (!textures.HudAtlas.semantic_name.empty()) {
       const U32 renderer = Read(m, kMain + 4U).value_or(0U);
       if (Pointer(renderer, 0x20U) && Is(m, renderer, 92U)) {
-        // Mounted, the native slide offsets of hearts and magic are dropped.
-        const bool stationary = ActionMode(m) == 5U;
+        // Mounted or returning from a menu, the native slide offsets of
+        // hearts and magic are dropped (hud_return.h Stationary).
+        const bool stationary = ActionMode(m) == 5U || returning;
         const auto capacity = static_cast<std::int16_t>(Read(m, kSave + 0x40U).value_or(0U) >> 16);
         const float heartScale =
             hud[Hearts].Scale >= 0.1F && hud[Hearts].Scale <= 3.0F ? hud[Hearts].Scale : 1.0F;
@@ -669,7 +837,7 @@ public:
                   stationary, textures.HudAtlas, oot3d::ui::UiPrimitiveRole::Heart, 10U, opacity, output);
         CopyQuads(m, renderer, 59, 4, {TopPose(hud[Magic], Magic), 78.0F, 28.0F, 320.0F, 0.0F, {0.0F, rowOffset}},
                   stationary, textures.HudAtlas, oot3d::ui::UiPrimitiveRole::MagicFrame, 11U, opacity, output);
-        CopyQuads(m, renderer, 26, 1, {TopPose(hud[Rupees], Rupees), 2.0F, 111.0F, 320.0F}, false,
+        CopyQuads(m, renderer, 26, 1, {TopPose(hud[Rupees], Rupees), 2.0F, 111.0F, 320.0F}, mReturn.Returning,
                   textures.HudAtlas, oot3d::ui::UiPrimitiveRole::RupeeIcon, 13U, opacity, output);
         if (keysShown && state < 0xCU)
           CopyQuads(m, renderer, 27, 1, {TopPose(hud[Keys], Keys), 2.0F, 151.0F, 320.0F}, false, textures.HudAtlas,
@@ -680,10 +848,68 @@ public:
       }
     }
     if (!textures.NumberGlyphs.semantic_name.empty()) {
-      if (!(state >= 0xCU && state < 0x14U)) CopyCounter(m, false, textures.NumberGlyphs, opacity, output);
-      if (keysShown && state < 0xCU) CopyCounter(m, true, textures.NumberGlyphs, opacity, output);
+      if (mReturn.Returning || !(state >= 0xCU && state < 0x14U))
+        CopyCounter(m, false, textures.NumberGlyphs, opacity, mReturn.Returning, output);
+      if (keysShown && state < 0xCU) CopyCounter(m, true, textures.NumberGlyphs, opacity, false, output);
     }
+    // The renderer styling.
+    const auto copied = std::span<oot3d::ui::UiPrimitive>(output).subspan(start);
+    SariaHudStyle::StyleHearts(copied, style);
+    SariaHudStyle::StyleRupeeGem(copied, style);
+    const bool lens = !mPaused && (Read(m, kSave + 0x1580U).value_or(0U) & 0xFFFFU) == 7U && LensActive(m);
+    SariaHudStyle::StyleMagicMeter(output, start, style, SariaHudStyle::LensBrightness(mLens.Sample(lens, nowUs)));
+    mCarrots.Apply(output, start, CarrotInput(m), nowUs, style, hud.CarrotShadowY);
     return output.size() - start;
+  }
+
+  // SariaUI's HD numbers in the game's own number draws (the timer, scores,
+  // Skulltula tokens): num_all00's resident base level at `surface` (a guest
+  // address) and its HD image in the same layout, published to the renderer
+  // (oot3d/renderer/texture_substitution.h). Built again when the atlas
+  // moves or its sampled words change. SariaUI styles them per counter; one
+  // atlas serves all of them here, with the timer's look (thin, outlined).
+  template <typename M> void PublishHdNumbers(M &m, std::uint32_t surface) {
+    using namespace SariaHudDetail;
+    const auto &style = mLayout.Hud.Style;
+    if (!CodeMatches(m) || !style.HdNumbers || !style.Timer.Enabled || !Pointer(surface, 0x10000U)) return;
+    std::array<U32, 16> sample{};
+    for (U32 i = 0; i < sample.size(); ++i) sample[i] = Read(m, surface + i * 0x1000U).value_or(0U);
+    if (surface == mNumberSurface && sample == mNumberSample) return;
+    std::vector<std::uint8_t> bytes(0x10000U);
+    for (U32 i = 0; i < 0x4000U; ++i) {
+      const auto word = Read(m, surface + i * 4U);
+      if (!word) return;
+      std::memcpy(bytes.data() + i * 4U, &*word, 4U);
+    }
+    mNumberSurface = surface;
+    mNumberSample = sample;
+    oot3d::ui::UiTexturePixels native, hd;
+    if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
+        !SariaHudTextures::BuildNativeLayoutNumberAtlas(
+            native, SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style), style, hd))
+      return;
+    auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+    substitution->NativeFormat = 4U; // RGBA4
+    substitution->Width = SariaHudTextures::kNumberAtlasWidth;
+    substitution->Height = SariaHudTextures::kNumberAtlasHeight;
+    substitution->NativeBytes = std::move(bytes);
+    auto &r = substitution->Replacement;
+    r.Width = r.SourceWidth = hd.width;
+    r.Height = r.SourceHeight = hd.height;
+    r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+    substitution->Revision = ++mNumberRevision;
+    Oot3d::Renderer::PublishTextureSubstitution(std::move(substitution));
+  }
+  std::uint64_t HdNumberRevision() const noexcept { return mNumberRevision; }
+
+  // The bubbles' guest meshes (a state load or a new session: forgotten).
+  const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
+  void Reset() {
+    mButtons.Forget();
+    mMaterialSaved = mMapForcedPending = false;
+    mMap = {};
+    mReturn = {};
+    mActionCapture.reset();
   }
 
   // Exposed for tests: SariaUI's minimap placement for the current map.
@@ -696,6 +922,192 @@ public:
 
 private:
   enum class Code : std::uint8_t { Unchecked, Matches, Differs };
+
+  // ocarina_input.h State: the song/ocarina controller's state in gameplay.
+  template <typename M> static std::uint32_t OcarinaState(M &m) {
+    using namespace SariaHudDetail;
+    const U32 play = Read(m, kUi + 0xCU).value_or(0U);
+    if (!Pointer(play, 0x7F28U) || (Read(m, play + 0x100U).value_or(0U) & 0xFFFFU) != 0x0203U ||
+        (Read(m, play + 0x5C2CU).value_or(0U) & 0xFF00U) != 0U || (Read(m, play + 0x7F10U).value_or(0U) & 0xFF0000U) != 0U)
+      return 0U;
+    const U32 state = Read(m, kOcarina + 0x14U).value_or(0U);
+    return state <= 16U ? state : 0U;
+  }
+  // save_menu.h Active.
+  template <typename M> static bool SaveMenuActive(M &m) {
+    const std::uint32_t state = SariaHudDetail::Read(m, SariaHudGuest::kSaveMenu + 0x28U).value_or(0U);
+    return state >= 1U && state <= 3U;
+  }
+  template <typename M> static bool Zero(M &m, std::uint32_t at, std::uint32_t mask) {
+    const auto word = SariaHudDetail::Read(m, at);
+    return word && (*word & mask) == 0U;
+  }
+
+  // hud_return.h Track: hidden while a menu, the ocarina or the save prompt
+  // is up; the next return is one envelope from A's first draw.
+  template <typename M> void TrackReturn(M &m, bool paused, std::int64_t now) {
+    using namespace SariaHudDetail;
+    auto &r = mReturn;
+    const U32 play = Read(m, kUi + 0xCU).value_or(0U);
+    if (!Pointer(play, 0x7F28U) || (Read(m, play + 0x100U).value_or(0U) & 0xFFFFU) != 0x0203U ||
+        !Zero(m, play + 0x5C2CU, 0xFF00U) || !Zero(m, play + 0x7F10U, 0xFF0000U)) {
+      r = {};
+      return;
+    }
+    if (play != r.Context || now < r.LastUs) r = {};
+    r.Context = play;
+    r.LastUs = now;
+    r.Hidden = paused || SaveMenuActive(m) || OcarinaState(m) != 0U;
+    if (r.Hidden) {
+      r.Seen = true;
+      r.Returning = false;
+      r.Started.reset();
+      r.Opacity = 0.0F;
+      return;
+    }
+    if (r.Returning && Read(m, kMain + 0x34U) == 2U && r.Opacity == 1.0F) r.Seen = false;
+    r.Returning = r.Seen;
+    // hud_return.h Action: the envelope starts with A drawn again.
+    if (r.Returning && GameplayReady(m, play) && mActionCapture.value_or(0.0F) > 0.0F) {
+      if (!r.Started) r.Started = now;
+      r.Opacity = std::clamp(float(now - *r.Started) / float(kSariaHudFadeUs), 0.0F, 1.0F);
+    }
+  }
+
+  // minimap_control.h DungeonMarkerOpacity: a room map loading in
+  // (0x002F233C destroys, 0x00441AAC loads, 0x0042C0C8 fades it in) keeps the
+  // arrows and markers at its own alpha.
+  template <typename M> static float DungeonMarkerOpacity(M &m) {
+    using namespace SariaHudDetail;
+    if (!Is(m, kMinimap + 0x50U, 1U)) return 1.0F;
+    if (Read(m, kMinimap + 0x60U).value_or(1U) != 0U || Read(m, kMinimap + 0x58U).value_or(1U) != 0U) return 0.0F;
+    const U32 model = Read(m, kMinimap + 8U).value_or(0U), mesh = Read(m, kMinimap + 4U).value_or(0U);
+    const U32 helper = Read(m, kMinimap + 0x18U).value_or(0U);
+    if (!Pointer(model, 0x1E4U) || !Pointer(mesh, 0x1B8U) || !Pointer(helper, 0x20U) || !Is(m, model, kModelVtable) ||
+        !Is(m, model + 4U, mesh) || !Is(m, helper, 1U))
+      return 0.0F;
+    std::array<float, 16> colors{};
+    std::array<float, 1> material{};
+    if (!ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), colors) || !ReadFloats(m, model + 0xFCU, material))
+      return 0.0F;
+    float alpha = material[0];
+    if (alpha < 0.0F || alpha > 1.0F) return 0.0F;
+    for (unsigned v = 0; v < 4U; ++v) {
+      if (colors[v * 4U + 3U] < 0.0F || colors[v * 4U + 3U] > 1.0F) return 0.0F;
+      alpha = std::min(alpha, colors[v * 4U + 3U]);
+    }
+    return alpha;
+  }
+
+  // At a UI model draw's entry (r0: its renderer): its material alpha for
+  // the upload SariaUI's site 8 edits, put back at kSariaHudMaterialEndPc.
+  template <typename M> void Material(std::uint32_t renderer, M &m, std::int64_t) {
+    using namespace SariaHudDetail;
+    mMaterialSaved = false;
+    const U32 model = Read(m, renderer + 0x354U).value_or(0U);
+    if (!Pointer(model, 0x1E4U) || !Is(m, model, kModelVtable)) return;
+    const auto word = Read(m, model + 0xFCU);
+    if (!word) return;
+    const float native = std::bit_cast<float>(*word);
+    if (!std::isfinite(native) || native < 0.0F || native > 1.0F) return;
+    const float overall = mLayout.Hud.OverallOpacity;
+    const float envelope = mReturn.Hidden ? 0.0F : mReturn.Returning ? mReturn.Opacity : 1.0F;
+    std::optional<float> alpha;
+    const U32 timer = Read(m, kAction + 0x2CU).value_or(0U);
+    if (Is(m, kAction + 0x20U, model)) {
+      // hud_fade.h CaptureAction: A's drawn opacity, the HUD's target.
+      const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
+      std::array<float, 16> circle{};
+      if (Pointer(helper, 0x20U) && Is(m, helper, 8U) && ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle) &&
+          circle[3] >= 0.0F && circle[3] <= 1.0F && circle[7] == circle[3] && circle[11] == circle[3] &&
+          circle[15] == circle[3])
+        mActionCapture = native * circle[3];
+      // hud_return.h Action: A hidden while the HUD is, then the envelope.
+      if (mReturn.Hidden || mReturn.Returning)
+        alpha = mReturn.Hidden || !GameplayReady(m, mReturn.Context) || mActionCapture.value_or(0.0F) <= 0.0F
+                    ? 0.0F
+                    : native * mReturn.Opacity;
+      if (overall != 1.0F) alpha = alpha.value_or(native) * overall;
+    } else if (Pointer(timer, 0x14U) && Is(m, timer + 0x10U, model)) {
+      // The timer beside A's clock: A's opacity and the same envelope.
+      if (mActionCapture) alpha = *mActionCapture * envelope;
+    } else if (IsMinimapModel(m, model)) {
+      // minimap_control.h Material: the instrument fade, the player's map
+      // opacity and a loading room map's own alpha.
+      const float opacity = MinigameActive(m) || !mMinimapShown ? 0.0F
+                                                               : mMap.Opacity * mLayout.Hud.MinimapOpacity * overall;
+      const float mapAlpha = Is(m, kMinimap + 8U, model) ? 1.0F : DungeonMarkerOpacity(m);
+      if (opacity != 1.0F || mapAlpha != 1.0F) alpha = std::min(native, mapAlpha) * opacity;
+    } else if (SariaRumbleEnabled().load(std::memory_order_relaxed) &&
+               AuxiliaryModel(m, model) == SariaHud::ShardAgony) {
+      // hud_hooks.h: the Shard of Agony's icon stays off while it rumbles.
+      alpha = 0.0F;
+    } else if (overall != 1.0F && ExtraHudModel(m, model)) {
+      alpha = native * overall;
+    }
+    if (!alpha || *alpha == native) return;
+    mMaterialSaved = true;
+    mMaterialModel = model;
+    mMaterialAlpha = *word;
+    m.Write32(model + 0xFCU, std::bit_cast<U32>(std::clamp(*alpha, 0.0F, 1.0F)));
+  }
+
+  // minimap_control.h InstrumentFade at the HUD draw's entry (r0: the play
+  // state). True: submit the outgoing map now (the ocarina just opened).
+  template <typename M> bool MapEntry(const oot3d::recomp::a32::GuestState &state, M &m, std::int64_t now) {
+    using namespace SariaHudDetail;
+    auto &f = mMap;
+    f.RetainedDraw = false;
+    const U32 play = Read(m, kUi + 0xCU).value_or(0U);
+    const U32 scene = Read(m, play + 0x104U).value_or(0U), model = Read(m, kMinimap + 8U).value_or(0U);
+    if (mPaused || SaveMenuActive(m) || !Pointer(play, 0x7F28U) || state.r[0] != play ||
+        (Read(m, play + 0x100U).value_or(0U) & 0xFFFFU) != 0x0203U || !Zero(m, play + 0x5C2CU, 0xFF00U) ||
+        !Zero(m, play + 0x7F10U, 0xFF0000U)) {
+      f = {};
+      return false;
+    }
+    if (f.Context != play || f.Scene != scene || f.Model != model || now < f.Last ||
+        (f.Initialized && now - f.Last > 250000))
+      f = {};
+    f.Context = play, f.Scene = scene, f.Model = model;
+    f.Advance(OcarinaState(m) != 0U, now);
+    if (f.Hidden && f.Retain && f.Opacity > 0.0F && model != 0U && Is(m, kMinimap + 0x60U, 0U) &&
+        Is(m, kAction + 0x68U, 1U) && mMinimapShown) {
+      f.Forced = f.RetainedDraw = true;
+      return true;
+    }
+    return false;
+  }
+
+  template <typename M> static bool LensActive(M &m) {
+    using namespace SariaHudDetail;
+    const U32 play = Read(m, kUi + 0xCU).value_or(0U);
+    return Pointer(play, 0x2090U) && (Read(m, play + 0x208CU).value_or(0U) >> 24) != 0U;
+  }
+
+  // carrot_animation.h Publish: the riding HUD's carrots.
+  template <typename M> SariaHudStyle::CarrotInput CarrotInput(M &m) {
+    using namespace SariaHudDetail;
+    SariaHudStyle::CarrotInput in;
+    in.Play = Read(m, kUi + 0xCU).value_or(0U);
+    in.Player = Read(m, in.Play + 0x20ACU).value_or(0U);
+    in.Horse = Read(m, in.Player + 0x124U).value_or(0U);
+    in.Valid = !mPaused && GameplayReady(m, in.Play) && Pointer(in.Player, 0x1718U);
+    const auto count = Read(m, in.Play + 0x2BA4U + 0x274U);
+    in.Count = count ? (*count & 255U) : 0U;
+    in.Visible = in.Valid && ActionMode(m) == 5U && !Is(m, in.Player + 0x1708U, kDismountAction) &&
+                 Pointer(in.Horse, 0x278U) && count && in.Count <= 6U;
+    return in;
+  }
+
+  // The bubbles from the HUD draw's entry, while the HUD is up.
+  template <typename M>
+  std::optional<std::uint32_t> Bubbles(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    using namespace SariaHudDetail;
+    const bool allowed = !mPaused && !mPagesOpen && !mReturn.Hidden && !MinigameActive(m);
+    return mButtons.Execute(m, state, kSariaHudEntryPc, mLayout.Buttons, mFade.Opacity, allowed, UsesBLayout(m),
+                            compiled);
+  }
 
   // 0x0042C0C8 sets owner+0x50 to 1 for room/floor maps, 0 for field maps.
   template <typename M> SariaHud::Pose MapPose(M &m) const {
@@ -908,18 +1320,6 @@ private:
     return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
   }
 
-  // The A circle's vertex alpha (its material alpha is not reachable here).
-  template <typename M> static float ActionOpacity(M &m) {
-    using namespace SariaHudDetail;
-    const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
-    if (!Pointer(helper, 0x20U) || !Is(m, helper, 8U)) return 0.0F;
-    std::array<float, 16> circle{};
-    if (!ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle)) return 0.0F;
-    const float alpha = circle[3];
-    if (alpha < 0.0F || alpha > 1.0F || circle[7] != alpha || circle[11] != alpha || circle[15] != alpha) return 0.0F;
-    return alpha;
-  }
-
   // Copies `count` native quads from `first` of a renderer (+0x0C sources,
   // +0x14 UVs, +0x18 colours, +0x1C animation offsets), placed by `t`.
   template <typename M>
@@ -938,7 +1338,7 @@ private:
       if (!ReadFloats(m, positions + q * 48U, v) || !ReadFloats(m, uvs + q * 32U, uv) ||
           !ReadFloats(m, colors + q * 64U, color) || !ReadFloats(m, offsets + q * 8U, shift))
         continue;
-      if (!stationary || q < 59U || q > 82U)
+      if (!stationary)
         for (unsigned i = 0; i < 12U; i += 3U) v[i] += shift[0], v[i + 1] += shift[1];
       if (q >= 63U && q <= 82U) HalvePulse(v);
       if (q >= 59U && q <= 61U)
@@ -968,10 +1368,12 @@ private:
   }
 
   // The rupee (Main+0x1C) or small key (Main+0x20) counter: its live digits
-  // with the icon's group transform, then the authored icon-to-digit gap
-  // (hud_hooks.h CounterNumberLayout without its HD text offsets).
+  // with the icon's group transform, then hud_hooks.h CounterNumberLayout
+  // (the icon-to-digit gap and, with HD numbers, their text pose and
+  // spacing) and the HD digit cells. `returning`: hud_return.h RupeeDigits,
+  // the rupee number the menus parked at y=400 drawn where it returns to.
   template <typename M>
-  void CopyCounter(M &m, bool keys, const oot3d::ui::UiTextureIdentity &texture, float opacity,
+  void CopyCounter(M &m, bool keys, const oot3d::ui::UiTextureIdentity &texture, float opacity, bool returning,
                    std::vector<oot3d::ui::UiPrimitive> &output) {
     using namespace SariaHudDetail;
     using namespace SariaHud;
@@ -985,10 +1387,16 @@ private:
     const auto &group = mLayout.Hud[element];
     const QuadTransform t{TopPose(group, element), 2.0F, keys ? 151.0F : 111.0F, 320.0F};
     if (!UsablePose(t)) return;
-    const float gap = Valid(group) && std::isfinite(mLayout.Hud.RupeeNumberGap) &&
-                              std::abs(mLayout.Hud.RupeeNumberGap) <= 100.0F
-                          ? group.Scale * mLayout.Hud.RupeeNumberGap
-                          : 0.0F;
+    const auto &style = mLayout.Hud.Style;
+    const bool hd = style.HdNumbers && style.Rupees.Enabled;
+    const float gap = mLayout.Hud.RupeeNumberGap, spacing = hd ? style.Rupees.Spacing : 0.0F;
+    const Pose text = hd ? style.Rupees.Text : Pose{};
+    const bool layout = Valid(group) && Valid(text) && std::isfinite(gap) && std::abs(gap) <= 100.0F &&
+                        std::isfinite(spacing) && spacing >= -8.0F && spacing <= 24.0F &&
+                        (gap != 0.0F || text.X != 0.0F || text.Y != 0.0F || text.Scale != 1.0F || spacing != 0.0F);
+    const float ax = 2.0F + 18.0F * group.Scale + t.Pose.X;
+    const float ay = (keys ? 151.0F : 111.0F) - group.Scale + t.Pose.Y;
+    const U32 digits = Read(m, counter + 4U).value_or(0U);
     const U32 positions = Read(m, helper + 0x0CU).value_or(0U), uvs = Read(m, helper + 0x14U).value_or(0U),
               colors = Read(m, helper + 0x18U).value_or(0U), offsets = Read(m, helper + 0x1CU).value_or(0U);
     for (U32 q = 0; q < count; ++q) {
@@ -1003,10 +1411,23 @@ private:
       const auto [u0, u1] = std::minmax({uv[0], uv[2], uv[4], uv[6]});
       const auto [v0, v1] = std::minmax({uv[1], uv[3], uv[5], uv[7]});
       if (u1 <= u0 || v1 <= v0) continue;
-      for (unsigned i = 0; i < 12U; i += 3U) v[i] += shift[0], v[i + 1] += shift[1];
+      // 0x002EF9B4 parks the rupee number at (20,400) during menus.
+      const bool parked = !keys && returning && digits == count && v[0] == 20.0F + 10.0F * float(count - q - 1U) &&
+                          v[1] == 400.0F && v[3] - v[0] == 11.0F && v[4] == 400.0F;
+      for (unsigned i = 0; i < 12U; i += 3U) v[i] += shift[0], v[i + 1] += shift[1] - (parked ? 290.0F : 0.0F);
       if (MoveQuad(v, 0, t) != QuadFate::Moved) continue;
-      for (unsigned i = 0; i < 12U; i += 3U) v[i] += gap;
+      if (layout) {
+        // Keys can include parked leading cells: use the visible column.
+        const float column = keys ? std::clamp(std::round((v[0] - ax) / (10.0F * group.Scale)), 0.0F, float(count - 1U))
+                                  : float(count - q - 1U);
+        const float dx = group.Scale * (gap + text.X + spacing * column * text.Scale);
+        for (unsigned i = 0; i < 12U; i += 3U) {
+          v[i] = ax + (v[i] - ax) * text.Scale + dx;
+          v[i + 1] = ay + (v[i + 1] - ay) * text.Scale + group.Scale * text.Y;
+        }
+      }
       Emit(v, uv, color, texture, oot3d::ui::UiPrimitiveRole::CounterDigit, q, 14U, opacity, output);
+      if (hd) (void)SariaHudStyle::StyleDigit(output.back(), SariaHudTextures::NumberVariant::Rupees);
     }
   }
 
@@ -1041,6 +1462,20 @@ private:
   std::atomic<Code> mCode{Code::Unchecked};
   SariaHudFade mFade;
   MapTextureCache mMapCache;
+  SariaHudReturn mReturn;
+  SariaMinimapFade mMap;
+  std::array<std::uint32_t, 16> mMapSaved{};
+  bool mMapForcedPending = false;
+  bool mMaterialSaved = false;
+  std::uint32_t mMaterialModel = 0U, mMaterialAlpha = 0U;
+  std::optional<float> mActionCapture;
+  bool mPaused = false, mPagesOpen = false, mMinimapShown = true;
+  SariaHudButtons::Runtime mButtons;
+  SariaHudStyle::CarrotAnimation mCarrots;
+  SariaHudStyle::LensPulse mLens;
+  std::uint32_t mNumberSurface = 0U;
+  std::array<std::uint32_t, 16> mNumberSample{};
+  std::uint64_t mNumberRevision = 0U;
 };
 
 } // namespace Oot3dNativeGame

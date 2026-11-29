@@ -103,6 +103,9 @@ public:
   void SetTopScreenSystemPagePresentation(bool active) noexcept {
     mTopScreenSystemPagePresentation = active;
   }
+  // SariaUI's pause pages (oot3d_saria_pause.h) are drawn this frame: the
+  // Single Screen page edges, tab hints and Items hint are not.
+  void SetSariaPausePresentation(bool active) noexcept { mSariaPausePresentation = active; }
   void
   SetTopScreenInputFrame(const TopScreenExtendedInputFrame &input) noexcept;
   void SetTopScreenConfig(const TopScreenUiConfig &config) noexcept;
@@ -199,6 +202,7 @@ private:
   std::optional<TopScreenPauseEdgeGeometry>
       mTopScreenPausePageRedrawEdgeGeometry;
   bool mTopScreenSystemPagePresentation = false;
+  bool mSariaPausePresentation = false;
   TopScreenExtendedInputFrame mTopScreenInput;
   TopScreenOcarinaBrowser mTopScreenOcarina;
   TopScreenItemsHintRuntimeState mTopScreenItemsHint;

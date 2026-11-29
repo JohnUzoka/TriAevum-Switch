@@ -3,6 +3,7 @@
 #include "oot3d_native_gpu_frame_timer.h"
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_native_capture_clock.h"
+#include <cfloat>
 #include <fstream>
 #include <sstream>
 #include "fast/renderer3ds/pica_surface_debug.h"
@@ -18,8 +19,10 @@
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d/renderer/azahar_texture_pack.h"
 #endif
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/pica_texture_predecode.h"
 #include "oot3d_message_button_glyphs.h"
+#include "oot3d_saria_pause_prompts.h"
 #include "oot3d/renderer/azahar_texture_pack_settings.h"
 #include <imgui.h>
 #include "fast/backends/gl_frame_profiler.h"
@@ -1001,7 +1004,7 @@ bool NativeA32WindowSession::RunFrame() {
   uiLifecycleBridge.BeginHostFrame(
       static_cast<uint32_t>(presentationFrameCount));
   if (topScreenTextureOverrideRuntime.has_value()) {
-    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge);
+    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge, !sariaInterface);
   }
 
   const uint32_t width = std::max<uint32_t>(1, window.GetWidth());
@@ -1359,6 +1362,26 @@ bool NativeA32WindowSession::RunFrame() {
     inputConsumerDiagnostics.Observe(process.Memory(), frameCount);
   }
 
+  // SariaUI's rumble (oot3d_saria_rumble.h): this frame's amplitude to the
+  // motors, and its first events in the game log.
+  if (sariaInterface) {
+    const auto line = sariaRumbleOutput.Present(sariaRumble.Sample());
+    if (!line.empty()) Oot3dNativeGame::WriteGameLog(line);
+    if (const auto last = sariaRumble.TakeLast(); last && sariaRumble.Requests() <= 64U)
+      Oot3dNativeGame::WriteGameLog(std::string("rumble: ") + Oot3dNativeGame::SariaRumble::EventName(last->Kind) +
+                                    " amplitude " + std::to_string(last->Value.Amplitude) + " hold " +
+                                    std::to_string(last->Value.Hold) + " decay " +
+                                    std::to_string(last->Value.Decay) + (last->Override ? " (override)" : ""));
+    // Once a minute: whether its HUD runs and what it drew.
+    if (frameCount % 3600U == 600U)
+      Oot3dNativeGame::WriteGameLog(
+          std::string("saria hud: code ") + (sariaHud.CodeDiffers() ? "differs (Single Screen HUD)" : "matches") +
+          ", bubbles drawn " + std::to_string(sariaHud.Buttons().Frames()) + " frames, mesh failures " +
+          std::to_string(sariaHud.Buttons().Failures()) + ", hd numbers " +
+          std::to_string(sariaHud.HdNumberRevision()) + ", rumble requests " +
+          std::to_string(sariaRumble.Requests()) + (sariaRumble.CodeDiffers() ? " (rumble code differs)" : ""));
+  }
+
   // config/second_core: the UI submission and the presentation hand-off
   // read guest memory only (through paths that take the kernel lock) and
   // talk to the render thread: released as the frame start. With
@@ -1425,13 +1448,15 @@ bool NativeA32WindowSession::RunFrame() {
     if (topScreenPresentation) {
       lastTopScreenPrimitivesBySubsystem[subsystemIndex] = primitives;
     }
-    // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas; the HUD touch
-    // targets above keep the 400-unit canvas they map from. Split screen:
-    // player 1's HUD on the left half's canvas; with fill=tall/zoom over
-    // the whole half (the corners of its 8:9).
+    // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas, as its game HUD
+    // view is presented (GlWideHudView, deko3d); the HUD touch targets above
+    // keep the 400-unit canvas they map from. Split screen: player 1's HUD
+    // on the left half's canvas; with fill=tall/zoom over the whole half
+    // (the corners of its 8:9).
     const bool sariaWideHud = topScreenPresentation &&
                               subsystem == oot3d::ui::UiSubsystem::GameplayHud &&
-                              uiLifecycleBridge.SariaHudActive();
+                              uiLifecycleBridge.SariaHudActive() &&
+                              Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
     const uint32_t hudWidth =
         splitRegionsPlaced.load(std::memory_order_relaxed) ? width / 2U : width;
     const auto canvasMode =
@@ -1503,6 +1528,12 @@ bool NativeA32WindowSession::RunFrame() {
   phaseStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
+  // LAN multiplayer names and feed and SariaUI's pause prompts, under the
+  // preparation screen's cover.
+  if (!preparationScreen.CoversFrame()) {
+    DrawLanOverlay();
+    DrawSariaPausePrompts();
+  }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
   gui->EndDraw();
@@ -2880,6 +2911,31 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
           uiLifecycleBridge.NativeVersionChoicePrompting(),
           nativeCandidateDispatch.TopScreenVersionChoiceReveal)) {
     uiLifecycleBridge.RevealNativeVersionChoice();
+  }
+  if (sariaInterface) {
+    // SariaUI's pause pages: L/R step Gear <-> Items <-> Map by a tab touch,
+    // ZL/ZR the I/II slots (oot3d_saria_pause.h SariaPauseMenuInput).
+    using Oot3dNativeGame::NativeControlAction;
+    using Oot3dNativeGame::NativeGamepadButton;
+    const auto controls = controlConfigRuntime->Snapshot();
+    const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
+      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
+    };
+    // The buttons labelled ZL/ZR are SDL's shoulders on the Switch
+    // (oot3d_message_button_glyphs.h).
+    constexpr bool crossed = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    const auto zl = crossed ? NativeGamepadButton::LeftShoulder : NativeGamepadButton::LeftTrigger;
+    const auto zr = crossed ? NativeGamepadButton::RightShoulder : NativeGamepadButton::RightTrigger;
+    const auto l = crossed ? NativeGamepadButton::LeftTrigger : NativeGamepadButton::LeftShoulder;
+    const auto r = crossed ? NativeGamepadButton::RightTrigger : NativeGamepadButton::RightShoulder;
+    const bool remap = on(NativeControlAction::L, zl) && on(NativeControlAction::R, zr) &&
+                       on(NativeControlAction::Zl, l) && on(NativeControlAction::Zr, r);
+    if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
+                                                       !sariaPause.CodeDiffers(), remap)) {
+      inputFrame.Hid.TouchX = *touchX;
+      inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
+      inputFrame.Hid.TouchPressed = true;
+    }
   }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
@@ -5105,6 +5161,183 @@ void NativeA32WindowSession::ExecuteVisualSample(const Oot3dNativeGame::Oot3dPic
   }
   rendererTiming->PicaBackendSeconds += elapsed;
   rendererTiming->VisualReplaySeconds += elapsed;
+}
+
+void NativeA32WindowSession::DrawLanOverlay() {
+  // Not over the settings menu (L3+R3 / F1) or its dialogs: ImGui's
+  // foreground list would draw on top of them.
+  if (!lanMultiplayer || Fast::Oot3d::DebugMenuOpen()) return;
+  const auto overlay = lanMultiplayer->OverlaySnapshot();
+  if (overlay.Tags.empty() && overlay.Feed.empty()) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  const auto text = [&](float fontSize, ImVec2 at, float alpha, const std::string &line) {
+    const auto a = static_cast<int>(std::clamp(alpha, 0.0F, 1.0F) * 255.0F);
+    draw->AddText(font, fontSize, ImVec2(at.x + 2.0F, at.y + 2.0F), IM_COL32(0, 0, 0, a * 200 / 255), line.c_str());
+    draw->AddText(font, fontSize, at, IM_COL32(255, 255, 255, a), line.c_str());
+  };
+  // Names: the ghost's head projected with the game's camera, through the
+  // FOV and widescreen scales the rendered frustum got, onto the game image
+  // (centred, as wide as sceneAspect allows).
+  if (overlay.Camera && !overlay.Tags.empty()) {
+    const auto [scaleX, scaleY] = Oot3dNativeGame::LanOverlay::FrustumScales(overlay.ViewProjection);
+    const auto &visibility = widescreenProjection.ActorVisibility;
+    if (std::isfinite(scaleX) && std::isfinite(scaleY) && scaleX > 1.0e-6F && scaleY > 1.0e-6F) {
+      const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
+          {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
+          visibility.FovMultiplier,
+          visibility.Presentation,
+          true,
+      });
+      const float sceneWidth = std::min(size.x, size.y * sceneAspect);
+      const Oot3dNativeGame::LanOverlay::Rect scene{origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth,
+                                                    size.y};
+      const float fontSize = std::max(16.0F, size.y / 28.0F);
+      for (const auto &tag : overlay.Tags) {
+        const auto at = Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position,
+                                                             resolved.HorizontalScale, resolved.VerticalScale, scene);
+        if (!at) continue;
+        const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, tag.Name.c_str());
+        text(fontSize, ImVec2(at->X - extent.x * 0.5F, at->Y - extent.y), 1.0F, tag.Name);
+      }
+    }
+  }
+  // Feed: at the left, from a little above the middle down, oldest first.
+  const float fontSize = std::max(16.0F, size.y / 32.0F);
+  const float margin = fontSize * 0.6F;
+  float y = origin.y + size.y * 0.42F;
+  for (const auto &line : overlay.Feed) {
+    const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, line.Text.c_str());
+    const auto a = static_cast<int>(std::clamp(line.Alpha, 0.0F, 1.0F) * 110.0F);
+    draw->AddRectFilled(ImVec2(origin.x + margin * 0.5F, y - fontSize * 0.15F),
+                        ImVec2(origin.x + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
+                        IM_COL32(0, 0, 0, a), fontSize * 0.3F);
+    text(fontSize, ImVec2(origin.x + margin, y), line.Alpha, line.Text);
+    y += extent.y + fontSize * 0.45F;
+  }
+}
+
+// SariaUI's pause prompts (oot3d_saria_pause_prompts.h): host UI over the
+// routed pages, our font and Switch button glyphs.
+void NativeA32WindowSession::DrawSariaPausePrompts() {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
+  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
+  if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  // The routed pages are presented over the 16:9 view.
+  const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
+  const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
+  const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
+  const ImU32 white = IM_COL32(255, 255, 255, 255), shadow = IM_COL32(0, 0, 0, 170);
+  const ImU32 face = IM_COL32(232, 232, 232, 240), ink = IM_COL32(48, 48, 48, 255);
+  const auto textWidth = [&](std::string_view s, float fontSize) {
+    return font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, s.data(), s.data() + s.size()).x;
+  };
+  const auto text = [&](float x, float y, std::string_view s) {
+    draw->AddText(font, size, ImVec2(x + 1.5F, y + 1.5F), shadow, s.data(), s.data() + s.size());
+    draw->AddText(font, size, ImVec2(x, y), white, s.data(), s.data() + s.size());
+  };
+  const auto glyphWidth = [&](const Prompts::Button &b) {
+    switch (b.Shape) {
+    case Prompts::Glyph::Round:
+    case Prompts::Glyph::Stick: return size;
+    case Prompts::Glyph::Shoulder: return std::max(size * 0.95F, textWidth(b.Label, size * 0.72F) + size * 0.4F);
+    case Prompts::Glyph::None: return textWidth(b.Label, size);
+    }
+    return 0.0F;
+  };
+  // `y` the line's top; a glyph is centred on the line.
+  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
+    const float w = glyphWidth(b), cy = y + size * 0.55F;
+    const float labelSize = size * 0.72F;
+    const auto label = [&](float cx) {
+      const float lw = textWidth(b.Label, labelSize);
+      draw->AddText(font, labelSize, ImVec2(cx - lw * 0.5F, cy - labelSize * 0.55F), ink, b.Label.data(),
+                    b.Label.data() + b.Label.size());
+    };
+    switch (b.Shape) {
+    case Prompts::Glyph::Round:
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F + 1.5F, cy + 1.5F), size * 0.48F, shadow);
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.48F, face);
+      label(x + w * 0.5F);
+      break;
+    case Prompts::Glyph::Stick:
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F + 1.5F, cy + 1.5F), size * 0.48F, shadow);
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.48F, IM_COL32(150, 150, 150, 240));
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.34F, face);
+      break;
+    case Prompts::Glyph::Shoulder:
+      draw->AddRectFilled(ImVec2(x + 1.5F, cy - size * 0.42F + 1.5F), ImVec2(x + w + 1.5F, cy + size * 0.42F + 1.5F),
+                          shadow, size * 0.18F);
+      draw->AddRectFilled(ImVec2(x, cy - size * 0.42F), ImVec2(x + w, cy + size * 0.42F), face, size * 0.18F);
+      label(x + w * 0.5F);
+      break;
+    case Prompts::Glyph::None:
+      text(x, y, b.Label);
+      break;
+    }
+    return w;
+  };
+  const auto promptWidth = [&](const Prompts::Prompt &p) {
+    float w = textWidth(p.Text, size) + gap * 1.5F;
+    for (unsigned i = 0; i < p.Buttons.size(); ++i) {
+      if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
+      w += glyphWidth(p.Buttons[i]) + (i > 0U ? textWidth("/", size) + gap * 2.0F : 0.0F);
+    }
+    return w;
+  };
+  const auto prompt = [&](float x, float y, const Prompts::Prompt &p) {
+    if (p.TextFirst) {
+      text(x, y, p.Text);
+      x += textWidth(p.Text, size) + gap * 1.5F;
+    }
+    for (unsigned i = 0; i < p.Buttons.size(); ++i) {
+      if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
+      if (i > 0U) {
+        text(x + gap, y, "/");
+        x += textWidth("/", size) + gap * 2.0F;
+      }
+      x += glyph(x, y, p.Buttons[i]);
+    }
+    if (!p.TextFirst) text(x + gap * 1.5F, y, p.Text);
+  };
+  const float right = left + width - height * Prompts::kSideMargin;
+  const float bottom = top + height * (1.0F - Prompts::kBottomMargin) - size;
+  if (layout.RowCount != 0U) {
+    float total = 0.0F;
+    for (unsigned i = 0; i < layout.RowCount; ++i) total += promptWidth(layout.Row[i]);
+    float x = right - total - height * Prompts::kPromptGap * float(layout.RowCount - 1U);
+    for (unsigned i = 0; i < layout.RowCount; ++i) {
+      prompt(x, bottom, layout.Row[i]);
+      x += promptWidth(layout.Row[i]) + height * Prompts::kPromptGap;
+    }
+  }
+  for (unsigned i = 0; i < layout.ColumnCount; ++i) {
+    const auto &p = layout.Column[i];
+    prompt(right - promptWidth(p), bottom - float(layout.ColumnCount - 1U - i) * size * 1.6F, p);
+  }
+  if (layout.Arrow != 0) {
+    // The page arrow: an orange triangle beside the shoulder, the page below.
+    const Prompts::Button shoulder{Prompts::Glyph::Shoulder, layout.ArrowButton};
+    const float sw = glyphWidth(shoulder), tri = size * 0.8F, y = top + height * Prompts::kArrowY;
+    const float groupWidth = sw + gap + tri;
+    const float gx = layout.Arrow > 0 ? right - groupWidth : left + height * Prompts::kSideMargin;
+    const float cy = y + size * 0.55F;
+    const float sx = layout.Arrow > 0 ? gx : gx + tri + gap, tx = layout.Arrow > 0 ? gx + sw + gap : gx;
+    glyph(sx, y, shoulder);
+    const ImU32 orange = IM_COL32(255, 168, 40, 255);
+    if (layout.Arrow > 0)
+      draw->AddTriangleFilled(ImVec2(tx, cy - tri * 0.5F), ImVec2(tx + tri, cy), ImVec2(tx, cy + tri * 0.5F), orange);
+    else
+      draw->AddTriangleFilled(ImVec2(tx + tri, cy - tri * 0.5F), ImVec2(tx, cy), ImVec2(tx + tri, cy + tri * 0.5F),
+                              orange);
+    text(gx + groupWidth * 0.5F - textWidth(layout.ArrowText, size) * 0.5F, y + size * 1.3F, layout.ArrowText);
+  }
 }
 
 } // namespace Oot3dA32Window

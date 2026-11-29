@@ -164,9 +164,13 @@ const UiPrimitive *Find(const std::vector<UiPrimitive> &output, UiPrimitiveRole 
 
 void TestNativeHud() {
   auto m = HudMemory();
-  SariaHudRuntime hud;
+  // Placement only: the styling (TestStyle) off.
+  auto unstyled = SariaHud::Resolve();
+  unstyled.Hud.Style = SariaHud::Style{};
+  unstyled.Hud.Style.HdNumbers = false;
+  SariaHudRuntime hud(unstyled);
   const auto &l = hud.Layout().Hud;
-  SariaHudTextures textures;
+  SariaHudAtlases textures;
   textures.HudAtlas.semantic_name = "hud";
   textures.NumberGlyphs.semantic_name = "digits";
   std::vector<UiPrimitive> output;
@@ -422,6 +426,9 @@ void TestWideCanvas() {
   Require(Near(output[1].destination.x, 0.0F) && Near(output[1].destination.width, kSariaHudWideMargin - 5.0F) &&
               Near(output[1].uv.x, (5.0F - kSariaHudWideMargin + 10.0F) / 10.0F, 1e-3F) && output[1].visible,
           "past the 16:9 edge: clipped with its UVs");
+}
+
+void TestNaviPulse() {
   Require(Near(SariaNaviOpacity(0, 1.0F), 1.0F) && Near(SariaNaviOpacity(600000, 1.0F), 0.3F),
           "Navi's call pulse: full, then 30% half a cycle later");
 }
@@ -440,7 +447,7 @@ void TestCodeDiffers() {
   hud.Execute(kSariaHudModelViewPc, state, m);
   hud.Execute(kSariaHudLoadingIconPc, state, m);
   std::vector<UiPrimitive> output;
-  SariaHudTextures textures;
+  SariaHudAtlases textures;
   textures.HudAtlas.semantic_name = "hud";
   Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U && output.empty(), "no native HUD copies");
   Require(m.Words == before, "no guest memory written");
@@ -465,10 +472,209 @@ void TestFade() {
   m.Words[SariaHudGuest::kQueue + 0x14U + 16U] = 0U;
   m.Words[SariaHudGuest::kQueue + 8U] = 0U;
   SariaHudRuntime hud;
+  // The HUD draw's entry, then A's material (r0: its renderer).
+  constexpr std::uint32_t renderer = 0x08930000U, model = 0x08940000U;
+  m.Words[renderer + 0x354U] = model;
+  m.Words[model] = kVtable;
+  m.Words[kAction + 0x20U] = model;
+  m.PutFloats(model + 0xFCU, {1});
+  oot3d::recomp::a32::GuestState state;
+  state.r[13] = 0x0FFF0000U;
+  const auto hudDraw = [&](bool drawsA) {
+    (void)hud.Execute(kSariaHudEntryPc, state, m);
+    state.r[0] = state.r[4] = renderer;
+    if (!drawsA) return;
+    (void)hud.Execute(kSariaHudMaterialPc, state, m);
+    (void)hud.Execute(kSariaHudMaterialEndPc, state, m);
+  };
+  hudDraw(true);
   Require(hud.AdvanceFade(m, false, 1000000) == 0.0F, "the first frame starts from nothing");
   Require(Near(hud.AdvanceFade(m, false, 1075000), 0.5F), "half of A's opacity after 75 ms");
   Require(Near(hud.AdvanceFade(m, false, 1150000), 1.0F), "A's opacity after 150 ms");
   Require(hud.AdvanceFade(m, true, 1160000) == 0.0F, "hidden at once while paused");
+  // A left out of the HUD draw (the frames after the pause menu): the host
+  // HUD stays out with it instead of following A's vertex alpha.
+  hudDraw(false);
+  Require(hud.AdvanceFade(m, false, 1170000) == 0.0F && hud.AdvanceFade(m, false, 1245000) == 0.0F,
+          "no HUD while the HUD draw leaves A out");
+  // A back: the return envelope (hud_return.h) from A's first draw.
+  hudDraw(true);
+  Require(hud.AdvanceFade(m, false, 1250000) == 0.0F, "the return starts with A's first draw");
+  hudDraw(true);
+  Require(Near(hud.AdvanceFade(m, false, 1325000), 0.5F), "half way back after 75 ms");
+}
+
+// The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).
+void TestStyle() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  // HD number cells of num_all00.
+  const auto two = FindNumberCell(24.0F, 0.0F, 12.0F, 12.0F);
+  const auto red = FindNumberCell(128.0F + 36.0F, 60.0F, 12.0F, 21.0F);
+  const auto colon = FindNumberCell(120.0F, 0.0F, 8.0F, 12.0F);
+  Require(two && two->Row == 0U && two->Cell == 2U && red && red->Row == 4U && red->Cell == 14U && colon &&
+              colon->Cell == 10U && !FindNumberCell(5.0F, 0.0F, 12.0F, 12.0F),
+          "digit cells: rows, the colon and the red bank");
+  oot3d::ui::UiTexturePixels base;
+  base.width = 256U, base.height = 128U;
+  base.rgba8.assign(256U * 128U * 4U, 0U);
+  for (unsigned d = 0; d < 10U; ++d)
+    for (unsigned y = 1; y < 11U; ++y)
+      for (unsigned x = 3; x < 9U; ++x) {
+        auto *p = base.rgba8.data() + ((y * 256U) + d * 12U + x) * 4U;
+        p[0] = p[1] = p[2] = p[3] = 255U;
+      }
+  oot3d::ui::UiTexturePixels hd;
+  Require(BuildNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, hd) &&
+              hd.width == kNumberHdWidth * kNumberScale && hd.height == kNumberHdHeight * kNumberScale,
+          "HD numbers: the padded 4x atlas");
+  const auto pixel = [&](unsigned x, unsigned y) { return hd.rgba8.data() + (std::size_t(y) * hd.width + x) * 4U; };
+  unsigned ink = 0U, rim = 0U;
+  for (unsigned y = 0; y < (12U + 2U * kNumberPad) * kNumberScale; ++y)
+    for (unsigned x = kNumberCellWidth * kNumberScale; x < 2U * kNumberCellWidth * kNumberScale; ++x) {
+      const auto *p = pixel(x, y);
+      if (p[3] > 200U && p[0] > 200U) ++ink;
+      if (p[3] > 100U && p[0] < 40U) ++rim;
+    }
+  Require(ink > 100U && rim > 100U, "HD '1': white ink, black outline and shadow");
+  // The game's own number draws: the same layout at four times the size,
+  // published by its exact base level.
+  oot3d::ui::UiTexturePixels native;
+  Require(BuildNativeLayoutNumberAtlas(base, LookOf(NumberVariant::Timer, style), style, native) &&
+              native.width == 1024U && native.height == 512U &&
+              native.rgba8[((6U * 4U) * 1024U + 18U * 4U) * 4U + 3U] > 200U &&
+              native.rgba8[((60U * 4U) * 1024U + 18U * 4U) * 4U + 3U] == 0U,
+          "native-layout HD numbers: '1' in its own cell, an empty row stays empty");
+  std::vector<std::uint8_t> encoded(256U * 128U * 2U, 0U);
+  encoded[2] = 0x0F; // texel (1,0) of the first tile: alpha only
+  oot3d::ui::UiTexturePixels decoded;
+  Require(DecodeNumberAtlas(encoded, decoded) && decoded.rgba8[4U + 3U] == 255U && decoded.rgba8[3] == 0U,
+          "num_all00 RGBA4 Morton decode");
+  auto published = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+  published->NativeFormat = 4U, published->Width = 256U, published->Height = 128U;
+  published->NativeBytes = encoded;
+  Oot3d::Renderer::PublishTextureSubstitution(published);
+  auto other = encoded;
+  other[100] = 1U;
+  Require(Oot3d::Renderer::FindTextureSubstitution(4U, 256U, 128U, encoded) != nullptr &&
+              Oot3d::Renderer::FindTextureSubstitution(4U, 256U, 128U, other) == nullptr &&
+              Oot3d::Renderer::FindTextureSubstitution(0U, 256U, 128U, encoded) == nullptr,
+          "texture substitution: only the exact native bytes");
+  Oot3d::Renderer::PublishTextureSubstitution(nullptr);
+  // The rounded magic meter.
+  oot3d::ui::UiTexturePixels mask;
+  BuildMeterShape({MeterShape::Mask, 10.0F, 3.0F, 2.0F, 1.0F, 0.0F, 10.0F, 3.0F}, mask);
+  Require(mask.width == 160U && mask.height == 48U && mask.rgba8[(24U * 160U + 80U) * 4U + 3U] == 255U &&
+              mask.rgba8[3] == 0U,
+          "meter mask: solid inside, the rounded corner clear");
+  std::vector<UiPrimitive> meter(4);
+  const float f = 0.5F;
+  const std::array<oot3d::ui::UiRect, 4> rects{{{10.0F, 20.0F, 8.0F * f, 8.0F * f},
+                                                 {10.0F + 8.0F * f, 20.0F, 66.0F * f, 8.0F * f},
+                                                 {10.0F + 74.0F * f, 20.0F, 8.0F * f, 8.0F * f},
+                                                 {10.0F + 2.0F * f, 20.0F + 2.0F * f, 39.0F * f, 4.0F * f}}};
+  for (unsigned q = 0; q < 4U; ++q) {
+    meter[q].role = q == 3U ? UiPrimitiveRole::MagicFill : UiPrimitiveRole::MagicFrame;
+    meter[q].source_quad = 59U + q;
+    meter[q].destination = rects[q];
+    meter[q].color.alpha = 1.0F;
+    meter[q].texture.semantic_name = "top";
+  }
+  Require(SariaHudStyle::StyleMagicMeter(meter, 0U, style, 1.0F) && meter.size() == 4U, "meter: four layers");
+  bool shapes = true;
+  for (const auto &p : meter) shapes &= p.texture.semantic_name.starts_with("saria/meter/");
+  const float padding = 2.0F * style.MagicBorder * style.MagicPaddingRatio;
+  Require(shapes && Near(meter[3].destination.width, (82.0F - 2.0F * padding) * f * 0.5F, 1e-2F) &&
+              Near(meter[3].color.green, 1.0F) && Near(meter[2].color.alpha, style.MagicBackgroundOpacity),
+          "meter: half the fill, its colour, the backdrop's opacity");
+  // Heart contours: a styled, larger copy of the cell.
+  std::vector<UiPrimitive> hearts(1);
+  hearts[0].role = UiPrimitiveRole::Heart;
+  hearts[0].texture.semantic_name = "top";
+  hearts[0].uv = {240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F};
+  hearts[0].destination = {0.0F, 0.0F, 10.0F, 10.0F};
+  Require(SariaHudStyle::StyleHearts(hearts, style) == 1U &&
+              hearts[0].texture.semantic_name.starts_with("saria/sprite/") && hearts[0].destination.x < 0.0F &&
+              hearts[0].destination.width > 10.0F,
+          "hearts: the outlined copy, grown by its rim");
+  oot3d::ui::UiTexturePixels atlas, sprite;
+  atlas.width = 512U, atlas.height = 256U;
+  atlas.rgba8.assign(512U * 256U * 4U, 0U);
+  for (unsigned y = 104; y < 112U; ++y)
+    for (unsigned x = 244; x < 252U; ++x) {
+      auto *p = atlas.rgba8.data() + (y * 512U + x) * 4U;
+      p[0] = 255U, p[3] = 255U;
+    }
+  Require(BuildSprite(atlas, SpriteKind::Heart, {240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F},
+                      QuantizeUvPerUnit(1.6F / 512.0F), QuantizeUvPerUnit(1.6F / 256.0F), style, sprite),
+          "heart sprite built");
+  unsigned outline = 0U, face = 0U;
+  for (std::size_t i = 0; i < sprite.rgba8.size(); i += 4U) {
+    if (sprite.rgba8[i + 3U] > 128U && sprite.rgba8[i] > 200U) ++face;
+    if (sprite.rgba8[i + 3U] > 128U && sprite.rgba8[i] < 100U) ++outline;
+  }
+  Require(face > 0U && outline > 0U, "heart sprite: the tinted face and its dark outline");
+  // The bubbles: B, two halves for each of X/Y/I/II, and their letters.
+  const auto buttons = SariaHud::Resolve().Buttons;
+  const auto bubbles = SariaHudButtons::MakeGeometry(buttons, 0.5F, false);
+  const auto horseback = SariaHudButtons::MakeGeometry(buttons, 0.5F, true);
+  Require(bubbles.Circles.Count == 9U && bubbles.Letters.Count == 4U && horseback.Circles.Count == 8U &&
+              Near(bubbles.Circles.Colors[3], 0.5F),
+          "bubbles: nine quads (none for a native B), four letters, the fade in their alpha");
+}
+
+// Rumble (oot3d_saria_rumble.h): cues computed at each event's block start.
+void TestRumble() {
+  using namespace SariaRumble;
+  FakeMemory m;
+  for (const auto &site : kSites) m.Words[site.Pc] = site.Word, m.Words[site.Pc + 4U] = site.Following;
+  m.Words[0x0036F5D0U] = 0x0054AC24U;
+  m.Words[kBombLiteral] = kBombExplodeAction;
+  m.Words[kFishHookLiteral] = 0x42F00000U;
+  constexpr std::uint32_t link = 0x08100000U;
+  m.Words[link] = 0x00020000U; // category byte (+2) = 2: the player
+  Runtime rumble;
+  oot3d::recomp::a32::GuestState s{};
+  s.r[4] = link;
+  SariaRumbleEnabled().store(false);
+  (void)rumble.Execute(kSites[Bonk].Pc, s, m, true);
+  Require(rumble.Requests() == 0U, "rumble off: no request");
+  SariaRumbleEnabled().store(true);
+  Require(rumble.CodeMatches(m), "rumble: its EUR words");
+  (void)rumble.Execute(kSites[Bonk].Pc, s, m, true);
+  Require(rumble.Requests() == 1U && rumble.Sample() == 255, "bonk: full strength at once");
+  s.r[6] = 150U;
+  (void)rumble.Execute(kSites[Land].Pc, s, m, true);
+  Require(rumble.Requests() == 1U, "a short fall: no landing cue");
+  // The bomb's block stores r7 to +0x1C before the site.
+  constexpr std::uint32_t bomb = 0x08200000U;
+  m.Words[bomb] = 0x00030010U;
+  m.PutFloat(bomb + 0x98U, 500.0F);
+  s.r[4] = bomb, s.r[7] = 1U;
+  Require(EventCue(m, s, BombExplode) && EventCue(m, s, BombExplode)->Value.Amplitude == 255 - 500 * 255 / 1000,
+          "bomb: strength by distance");
+  s.r[7] = 2U;
+  Require(!EventCue(m, s, BombExplode), "bomb: not the exploding action");
+  // The fish hook's s0 from the block start's s20/s28 and the fish length.
+  constexpr std::uint32_t play = 0x08300000U, fish = 0x08400000U;
+  m.Words[kPlayPointer] = play;
+  m.Words[play + 0x104U] = 73U;
+  m.Words[fish] = 0xFEU;
+  m.PutFloat(fish + 0x204U, 50.0F);
+  m.Words[fish + 0x1A8U] = 1U;
+  m.Words[kFishingGlobals + 0x14U] = 0U;
+  s.r[4] = fish;
+  s.vfp[20] = std::bit_cast<std::uint32_t>(1.5F);
+  s.vfp[28] = std::bit_cast<std::uint32_t>(0.5F);
+  const auto hooked = EventCue(m, s, FishHook);
+  Require(hooked && hooked->Override && hooked->Value.Amplitude == 195 && hooked->Value.Hold == 120,
+          "fish hooked: 120 + 50 x 1.5");
+  // The Shard's sound and icon: skipped (compiled only).
+  Require(rumble.Execute(kSites[ShardSound].Pc, s, m, true) == kShardSoundSkipPc &&
+              !rumble.Execute(kSites[ShardSound].Pc, s, m, false),
+          "shard sound skipped while rumble is on");
+  SariaRumbleEnabled().store(false);
+  Require(rumble.Sample() == 0, "off: silent");
 }
 
 } // namespace
@@ -482,8 +688,11 @@ int main() {
   TestLoadingIcon();
   TestControls();
   TestWideCanvas();
+  TestNaviPulse();
   TestCodeDiffers();
   TestFade();
+  TestStyle();
+  TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;
 }

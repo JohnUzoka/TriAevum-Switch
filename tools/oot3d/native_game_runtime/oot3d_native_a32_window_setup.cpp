@@ -2,6 +2,7 @@
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_gameplay_settings_panel.h"
+#include "oot3d_tunic_colors_panel.h"
 #include "oot3d_draw_distance_config.h"
 #include "oot3d_landing_roll.h"
 #include "oot3d_roll_dash.h"
@@ -226,12 +227,19 @@ void NativeA32WindowSession::Setup() {
     sariaInterface = launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
                      Oot3dNativeGame::ReadSariaInterface(configDirectory);
     // Its HUD (oot3d_saria_hud.h): SariaUI's authored layout with the
-    // player's offsets from config/saria_hud.ini.
+    // player's offsets from config/saria_hud.ini. Its view is presented over
+    // the whole widened width as SariaUI does (GlWideHudView); only the
+    // deko3d backend does that, the others keep the 400-unit canvas.
     if (sariaInterface)
       sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(
           Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory)));
+    Fast::Oot3d::GlWideHudView().store(sariaInterface && Fast::Deko3dRendererSelected());
+    // Its rumble (oot3d_saria_rumble.h): L3+R3 > HUD > Interface > Rumble.
+    Oot3dNativeGame::SariaRumbleEnabled().store(sariaInterface &&
+                                                Oot3dNativeGame::ReadSariaRumble(configDirectory));
     Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
-                                  " (L3+R3 > HUD > Interface, config/interface_saria)");
+                                  " (L3+R3 > HUD > Interface, config/interface_saria)" +
+                                  (Oot3dNativeGame::SariaRumbleEnabled().load() ? ", rumble on" : ""));
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -487,6 +495,8 @@ void NativeA32WindowSession::Setup() {
   if (sariaInterface) {
     widescreenProjection.SariaTitle = &sariaTitle;
     widescreenProjection.SariaHud = &sariaHud;
+    widescreenProjection.SariaRumble = &sariaRumble;
+    widescreenProjection.SariaPause = &sariaPause;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -721,6 +731,10 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaTitleHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
                       Oot3dNativeGame::kSariaHudHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
+                      Oot3dNativeGame::SariaRumble::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
+                      Oot3dNativeGame::kSariaPauseHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1042,6 +1056,7 @@ void NativeA32WindowSession::Setup() {
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
 #endif
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameplaySettingsPanel(gameConfig));
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
 #if defined(__SWITCH__)
@@ -1323,6 +1338,8 @@ void NativeA32WindowSession::Setup() {
   auto &systemPage = systemPageStorage.emplace(process.Memory());
   nativeCandidateDispatch.SystemPage = &systemPage;
   widescreenProjection.SystemPage = &systemPage;
+  // SariaUI's pause pages route at the System page's boundary.
+  nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
   auto &itemDescription = itemDescriptionStorage.emplace(process.Memory());
   nativeCandidateDispatch.ItemDescription = &itemDescription;
   widescreenProjection.ItemDescription = &itemDescription;
@@ -1345,8 +1362,15 @@ void NativeA32WindowSession::Setup() {
   lanMultiplayer->AttachGhosts(&*linkGhostStorage);
   widescreenProjection.SimpleShadow = &simpleShadow;
   auto &uiRenderBackend = uiRenderBackendStorage.emplace(api);
-  auto &n64UiRenderer = n64UiRendererStorage.emplace(uiRenderBackend,
-                                               &ocarinaText);
+  // SariaUI's HUD styling (oot3d_saria_hud_textures.h): its textures, built
+  // from the game's own (through `ocarinaText`), in front.
+  const oot3d::ui::UiTextureProvider *uiTextures = &ocarinaText;
+  if (sariaInterface) {
+    auto &styled = sariaHudTextures.emplace(ocarinaText);
+    styled.SetStyle(sariaHud.Layout().Hud.Style);
+    uiTextures = &styled;
+  }
+  auto &n64UiRenderer = n64UiRendererStorage.emplace(uiRenderBackend, uiTextures);
   window.SetTextureFilter(Fast::FILTER_LINEAR);
   inputTimeline = Oot3dNativeGame::NativeA32InputTimeline::LoadFile(
       launch.Host.InputTimelinePath);
@@ -2102,8 +2126,9 @@ void NativeA32WindowSession::ApplySelectedUiProfile() {
     return;
   }
   Oot3dNativeGame::TopScreenLayoutApplyStats layoutStats;
+  // SariaUI's pause pages (oot3d_saria_pause.h) keep their native layout.
   if (!Oot3dNativeGame::ApplyTopScreenVerifiedLayout(process.Memory(),
-                                                     &layoutStats, &error)) {
+                                                     &layoutStats, &error, !sariaInterface)) {
     throw std::runtime_error(
         "TopScreen source-port layout rejected the process image: " + error);
   }
@@ -2143,6 +2168,7 @@ void NativeA32WindowSession::UpdateScenePresentation() {
                 static_cast<float>(sceneHeight) *
                 Fast::Oot3d::kNativeTopScreenAspect * factor)));
   }
+  sceneAspect = static_cast<float>(sceneWidth) / static_cast<float>(sceneHeight);
   using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
   if (splitFill != SplitFill::Letterbox && splitRegionsPlaced.load(std::memory_order_relaxed)) {
     // Split screen: fill=tall draws the half's 8:9 shape (a taller
@@ -2193,6 +2219,7 @@ void NativeA32WindowSession::UpdateLinkGhost() {
   if (!linkGhostStorage.has_value()) return;
   auto &ghosts = *linkGhostStorage;
   ghosts.SetEchoEnabled(Oot3dNativeGame::EchoGhostEnabled().load(std::memory_order_relaxed));
+  ghosts.SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings());
   // Game log: the ghost counts and the arenas at start and on each spawn,
   // init, free or kill.
   if (auto line = ghosts.TakeLogLine())
