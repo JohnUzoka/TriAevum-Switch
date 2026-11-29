@@ -551,6 +551,8 @@ private:
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
   // Its file select and name entry (oot3d_saria_file_select.h).
   Oot3dNativeGame::SariaFilesRuntime sariaFiles;
+  // Its dialogue: textbox layout and controller messages (oot3d_saria_text.h).
+  Oot3dNativeGame::SariaTextRuntime sariaText;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
   Oot3dNativeGame::SariaPauseControls sariaPauseControls;
