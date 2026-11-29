@@ -472,10 +472,36 @@ void TestFade() {
   m.Words[SariaHudGuest::kQueue + 0x14U + 16U] = 0U;
   m.Words[SariaHudGuest::kQueue + 8U] = 0U;
   SariaHudRuntime hud;
+  // The HUD draw's entry, then A's material (r0: its renderer).
+  constexpr std::uint32_t renderer = 0x08930000U, model = 0x08940000U;
+  m.Words[renderer + 0x354U] = model;
+  m.Words[model] = kVtable;
+  m.Words[kAction + 0x20U] = model;
+  m.PutFloats(model + 0xFCU, {1});
+  oot3d::recomp::a32::GuestState state;
+  state.r[13] = 0x0FFF0000U;
+  const auto hudDraw = [&](bool drawsA) {
+    (void)hud.Execute(kSariaHudEntryPc, state, m);
+    state.r[0] = state.r[4] = renderer;
+    if (!drawsA) return;
+    (void)hud.Execute(kSariaHudMaterialPc, state, m);
+    (void)hud.Execute(kSariaHudMaterialEndPc, state, m);
+  };
+  hudDraw(true);
   Require(hud.AdvanceFade(m, false, 1000000) == 0.0F, "the first frame starts from nothing");
   Require(Near(hud.AdvanceFade(m, false, 1075000), 0.5F), "half of A's opacity after 75 ms");
   Require(Near(hud.AdvanceFade(m, false, 1150000), 1.0F), "A's opacity after 150 ms");
   Require(hud.AdvanceFade(m, true, 1160000) == 0.0F, "hidden at once while paused");
+  // A left out of the HUD draw (the frames after the pause menu): the host
+  // HUD stays out with it instead of following A's vertex alpha.
+  hudDraw(false);
+  Require(hud.AdvanceFade(m, false, 1170000) == 0.0F && hud.AdvanceFade(m, false, 1245000) == 0.0F,
+          "no HUD while the HUD draw leaves A out");
+  // A back: the return envelope (hud_return.h) from A's first draw.
+  hudDraw(true);
+  Require(hud.AdvanceFade(m, false, 1250000) == 0.0F, "the return starts with A's first draw");
+  hudDraw(true);
+  Require(Near(hud.AdvanceFade(m, false, 1325000), 0.5F), "half way back after 75 ms");
 }
 
 // The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).

@@ -778,8 +778,10 @@ public:
       s.Progress = s.Opacity = 0.0F;
       return 0.0F;
     }
-    // A's draw this frame (the material hook), else its vertex alpha.
-    const float target = mActionCapture.value_or(ActionOpacity(m));
+    // A's draw this frame (the material hook; hud_fade.h CaptureAction), 0
+    // when the HUD draw left A out: on the console the host HUD came back a
+    // few frames before A and the bubbles after the pause menu.
+    const float target = mActionCapture.value_or(0.0F);
     if (mReturn.Returning) s.Progress = target * std::clamp(mReturn.Opacity, 0.0F, 1.0F);
     else s.Progress += std::clamp(target - s.Progress, -step, step);
     s.Opacity = s.Progress * cover * mLayout.Hud.OverallOpacity;
@@ -956,7 +958,7 @@ private:
     if (r.Returning && Read(m, kMain + 0x34U) == 2U && r.Opacity == 1.0F) r.Seen = false;
     r.Returning = r.Seen;
     // hud_return.h Action: the envelope starts with A drawn again.
-    if (r.Returning && GameplayReady(m, play) && mActionCapture.value_or(ActionOpacity(m)) > 0.0F) {
+    if (r.Returning && GameplayReady(m, play) && mActionCapture.value_or(0.0F) > 0.0F) {
       if (!r.Started) r.Started = now;
       r.Opacity = std::clamp(float(now - *r.Started) / float(kSariaHudFadeUs), 0.0F, 1.0F);
     }
@@ -1306,18 +1308,6 @@ private:
     const auto running = Read(m, play + 0x7F24U), state = Read(m, kMain + 0x34U);
     if (!running || (*running & 0xFF00U) == 0U || !state || *state == 0U || *state >= 0x17U) return false;
     return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
-  }
-
-  // The A circle's vertex alpha (its material alpha is not reachable here).
-  template <typename M> static float ActionOpacity(M &m) {
-    using namespace SariaHudDetail;
-    const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
-    if (!Pointer(helper, 0x20U) || !Is(m, helper, 8U)) return 0.0F;
-    std::array<float, 16> circle{};
-    if (!ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle)) return 0.0F;
-    const float alpha = circle[3];
-    if (alpha < 0.0F || alpha > 1.0F || circle[7] != alpha || circle[11] != alpha || circle[15] != alpha) return 0.0F;
-    return alpha;
   }
 
   // Copies `count` native quads from `first` of a renderer (+0x0C sources,

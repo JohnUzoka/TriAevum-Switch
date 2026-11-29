@@ -1612,8 +1612,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     400-unit canvas. Only deko3d presents the HUD view that way; with the GL renderer
     (`config/renderer`) the SariaUI HUD stays on the 400-unit canvas, and with Single Screen nothing
     changes.
-  - **Behaviour kept from SariaUI:** the HUD fades with A's vertex alpha at 1/150 ms and with
-    fullscreen covers (`hud_fade.h`; A's material alpha is not reachable from the host), half the
+  - **Behaviour kept from SariaUI:** the HUD fades with A's drawn opacity at 1/150 ms and with
+    fullscreen covers (`hud_fade.h`; A's material alpha is captured since the next slice), half the
     native heartbeat, the magic meter's seam UVs, Navi's call pulse on the D-pad (speed 1.66), no
     buttons, D-pad or native HUD in its minigame mode 4, the native special B (modes 1-5) instead of
     ours. Our input layer, minimap toggle (map hidden: arrows collapse, Single Screen's +3000 stays)
@@ -1666,8 +1666,11 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
-    stack copy at 0x003FBA04). The fade target is A's material x vertex alpha; hearts and magic do not
-    slide in; the parked rupee number shows where it returns to.
+    stack copy at 0x003FBA04). The fade target is A's material x vertex alpha as captured in that
+    frame's HUD draw, 0 when the draw leaves A out (as `hud_fade.h` Begin): with A's vertex alpha as a
+    fallback, the console showed our icons, hearts and magic for a few frames after the pause menu
+    before A and the bubbles came back. Hearts and magic do not slide in; the parked rupee number
+    shows where it returns to.
   - **Minimap ocarina fade** (`minimap_control.h` InstrumentFade): when the ocarina opens the map is
     submitted once more from the HUD draw's entry 0x0042B9F4 (its fade site 2 is 0x0042B9F8; the call
     returns there), the native gate's draw is skipped at 0x0042BB28 (to 0x0042BBB8), submissions are
