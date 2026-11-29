@@ -309,9 +309,12 @@ bool NativeHeadlessInstance::RunRefresh(const NativeA32HidState& input, std::str
 }
 
 NativeHeadlessGuestView NativeHeadlessInstance::ReadGuestView() {
+    return ReadNativeGuestView(mProcess.Memory());
+}
+
+NativeHeadlessGuestView ReadNativeGuestView(NativeA32Memory& memory) {
     using Oot3dA32Window::kNativeGameMode;
     NativeHeadlessGuestView view;
-    auto& memory = mProcess.Memory();
     if (!memory.Read32(kNativeGameMode, &view.GameMode) ||
         !memory.Read32(kNativeGameStatePointer, &view.GameState))
         return view;

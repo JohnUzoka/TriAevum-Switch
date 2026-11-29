@@ -685,10 +685,11 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_summary.cpp
-        # config/splitscreen_probe: the second instance's host thread, and
-        # its picture in the right half (mode=view).
+        # config/splitscreen_probe: the second instance's host thread, its
+        # picture in the right half (mode=view), and its HUD and pad.
         tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp
+        tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp
         tools/oot3d/native_game_runtime/oot3d_native_preparation_screen.cpp
         tools/oot3d/native_game_runtime/oot3d_native_render_command_stream.cpp
         tools/oot3d/native_game_runtime/oot3d_hang_watchdog.cpp

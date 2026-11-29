@@ -105,6 +105,13 @@ struct NativeHeadlessGuestView {
     bool Valid = false;            // every read succeeded
 };
 
+// Any game's (the session's player 1 too); its thread or with it stopped.
+NativeHeadlessGuestView ReadNativeGuestView(NativeA32Memory& memory);
+// In gameplay: the gameplay mode in a scene's PlayState.
+constexpr bool InNativeGameplay(const NativeHeadlessGuestView& view) noexcept {
+    return view.Valid && view.GameMode == 0U && view.GameStateType == 3U && view.Scene >= 0;
+}
+
 // Where one RunRefresh spent its host time (milliseconds).
 struct NativeHeadlessRefreshPhases {
     double ClockMs = 0.0;   // guest clock to the vblank, sleeping threads woken on the way

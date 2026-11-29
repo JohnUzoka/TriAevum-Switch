@@ -524,7 +524,7 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
     const auto viewport = Oot3d::Renderer::FitUiPresentationViewport(
         width, height, canvasWidth, canvasHeight);
     if (!rendering_api_.PrepareUiOverlay(
-            {viewport.X, viewport.Y, viewport.Width, viewport.Height},
+            {viewport.X + viewport_origin_x_, viewport.Y, viewport.Width, viewport.Height},
             error)) {
         return false;
     }

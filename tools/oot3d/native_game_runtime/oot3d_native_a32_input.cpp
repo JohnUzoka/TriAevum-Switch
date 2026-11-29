@@ -344,6 +344,77 @@ NativeA32InputFrame MapNativeControlInput(
     return frame;
 }
 
+namespace {
+
+// libnx HidNpadButton bit of each ThreeDsRecomp::Input::GamepadButton (the
+// Switch build's SDL reads labels: SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS);
+// Guide has none.
+constexpr std::array<int8_t, 17> kSwitchPadButtonBits{
+    0,  // A
+    1,  // B
+    2,  // X
+    3,  // Y
+    11, // Back: Minus
+    -1, // Guide
+    10, // Start: Plus
+    4,  // LeftStick
+    5,  // RightStick
+    6,  // LeftShoulder: L
+    7,  // RightShoulder: R
+    13, // DpadUp
+    15, // DpadDown
+    12, // DpadLeft
+    14, // DpadRight
+    8,  // LeftTrigger: ZL
+    9,  // RightTrigger: ZR
+};
+
+bool SwitchPadHeld(const NativeSwitchPadSample& pad, ThreeDsRecomp::Input::GamepadButton button) noexcept {
+    const auto index = static_cast<int>(button);
+    if (index < 0 || index >= static_cast<int>(kSwitchPadButtonBits.size())) return false;
+    const int bit = kSwitchPadButtonBits[static_cast<size_t>(index)];
+    return bit >= 0 && (pad.Buttons & (uint64_t{1} << bit)) != 0U;
+}
+
+} // namespace
+
+bool NativeSwitchPadButtonSource::IsGamepadButtonHeld(
+    ThreeDsRecomp::Input::GamepadButton button) const noexcept {
+    return SwitchPadHeld(mPad, button);
+}
+
+void SampleNativeSwitchPad(const NativeSwitchPadSample& pad,
+                           ThreeDsRecomp::Input::PhysicalInputState& state) noexcept {
+    using ThreeDsRecomp::Input::GamepadButton;
+    state.ControllerMotion = {};
+    state.ControllerTouch = {};
+    state.ControllerPressed = 0;
+    state.ControllerButtons = 0;
+    // SDL_GameControllerButton A..DPAD_RIGHT are GamepadButton A..DpadRight.
+    for (int button = 0; button <= static_cast<int>(GamepadButton::DpadRight); ++button)
+        if (SwitchPadHeld(pad, static_cast<GamepadButton>(button)))
+            state.ControllerButtons |= uint32_t{1} << button;
+    if (SwitchPadHeld(pad, GamepadButton::LeftTrigger)) state.ControllerButtons |= uint32_t{1} << 30;
+    if (SwitchPadHeld(pad, GamepadButton::RightTrigger)) state.ControllerButtons |= uint32_t{1} << 31;
+    state.LeftStickX = pad.LeftX;
+    state.LeftStickY = pad.LeftY;
+    state.RightStickX = pad.RightX;
+    state.RightStickY = pad.RightY;
+}
+
+NativeControlHostInputState MapNativeSwitchPadHostInput(
+    const NativeControlConfig& config, const NativeSwitchPadSample& pad) noexcept {
+    NativeControlHostInputState host;
+    if (!config.ControllerEnabled) return host;
+    const NativeSwitchPadButtonSource source(pad);
+    const ThreeDsRecomp::Input::HostDeviceEnablement controllerOnly{false, false, true};
+    for (size_t index = 0; index < kNativeControlActionCount; ++index)
+        host.Actions[index] =
+            ThreeDsRecomp::Input::IsHostBindingHeld(config.Bindings[index], controllerOnly, source);
+    SampleNativeSwitchPad(pad, host);
+    return host;
+}
+
 NativeA32TouchMapping MapHostPointerToNativeA32Touch(
     int32_t pointerX, int32_t pointerY, uint32_t hostWidth,
     uint32_t hostHeight, bool pointerPressed,

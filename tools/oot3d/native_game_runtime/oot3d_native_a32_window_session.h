@@ -156,6 +156,7 @@
 #endif
 
 #include "oot3d_native_a32_window_shared.h"
+#include "oot3d_native_a32_window_player_two.h"
 #include "oot3d_native_a32_window_stats.h"
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
 #include "oot3d_dev_tools_panel.h"
@@ -315,6 +316,16 @@ private:
   // fill=tall: the scene presentation of a half's shape (the 3DS's
   // horizontal view, a taller frustum), for both games' frustum hooks.
   Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
+  // A TopScreen HUD's primitives placed on its canvas (player 1's, and
+  // player 2's in split screen): SariaUI's (`saria`: its GameplayHud with
+  // that interface on) on the 16:9 canvas, over the whole half with
+  // fill=tall/zoom once the halves are placed; the others on the native
+  // 400x240. `width`: the HUD's (a half once the halves are placed).
+  oot3d::ui::N64UiCanvasMode PlaceTopScreenHud(std::vector<oot3d::ui::UiPrimitive> &primitives,
+                                               bool saria, uint32_t width, uint32_t height) const;
+  // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
+  // for this host frame's poll.
+  void UpdateSplitScreenPads();
   // Between two yielded Run() calls of the game thread: one deferred DSP
   // frame, once the work the previous one woke is done (the second core on
   // without the host audio stream).
@@ -530,6 +541,9 @@ private:
   Fast::Oot3d::TitleRenderBackend *titleRenderBackend{};
   std::shared_ptr<Ship::Gui> gui{};
   std::optional<Oot3dNativeGame::Oot3dNativeA32UiTextureProvider> nativeUiTextureProviderStorage;
+  // The HUD textures' replacements (texture pack, TopScreen HD art): player
+  // 1's provider and, in split screen, player 2's.
+  Oot3dNativeGame::Oot3dNativeUiCustomTextureSource uiCustomTextureSource;
   std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> ocarinaTextStorage;
   std::optional<Oot3dNativeGame::TopScreenPauseTransactionRuntime> pauseTransactionStorage;
   std::optional<Oot3dNativeGame::TopScreenSystemPageRuntime> systemPageStorage;
@@ -1049,6 +1063,7 @@ private:
     std::atomic<uint64_t> Repeats{0U};
     std::atomic<uint64_t> Failures{0U};
     std::atomic<uint64_t> Nanoseconds{0U};
+    std::atomic<uint64_t> HudFailures{0U};
   } splitViewStats;
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;
@@ -1057,10 +1072,17 @@ private:
   // tall, zoom); set before the instance starts, read by every thread after.
   Oot3dNativeGame::SplitScreenProbeOptions::Fill splitFill =
       Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
-  // fill=tall: instance 2's own widening projection hook state (its frustum
-  // made taller like player 1's); only its thread touches it. Before
-  // splitScreenProbe, so it outlives the instance's thread.
-  std::unique_ptr<NativeWidescreenProjectionState> splitViewProjection;
+  // Split screen: the second instance as player 2 (its HUD and pad,
+  // oot3d_native_a32_window_player_two.h). Before splitScreenProbe, so it
+  // outlives the instance's thread.
+  std::unique_ptr<SplitScreenPlayerTwo> splitPlayerTwo;
+  // Render thread only: player 2's newest HUD (drawn again until the next)
+  // and the renderer it was built for.
+  std::vector<oot3d::ui::UiPrimitive> splitHudGameplay;
+  std::vector<oot3d::ui::UiPrimitive> splitHudOcarina;
+  oot3d::ui::N64UiCanvasMode splitHudGameplayCanvas = oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+  // pad=1 after the hand-off: player 1's handheld controls this frame.
+  Oot3dNativeGame::NativeSwitchPadSample splitPlayerOneHandheld;
   // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second game
   // instance on its own host thread. Last: it goes first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;

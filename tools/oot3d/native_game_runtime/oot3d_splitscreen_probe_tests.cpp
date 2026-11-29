@@ -109,7 +109,7 @@ void TestOptions() {
                 defaults.Script == SplitScreenProbeOptions::Input::Idle &&
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
-                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox,
+                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
@@ -125,10 +125,16 @@ void TestOptions() {
                 ParseSplitScreenProbeOptions("fill=zoom input=save").Script == SplitScreenProbeOptions::Input::Save &&
                 ParseSplitScreenProbeOptions("fill=letterbox").Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "fill=zoom, fill=letterbox, input=save");
+    const auto pad = ParseSplitScreenProbeOptions("input=pad pad=1", &rejected);
+    Require(rejected.empty() && pad.Script == SplitScreenProbeOptions::Input::Pad && pad.Pad == 1U &&
+                ParseSplitScreenProbeOptions("pad=8").Pad == 8U,
+            "input=pad, pad=1 (sys-autopilot's controller) to 8");
     rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
-        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide", &rejected);
-    Require(rejected.size() == 9U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9",
+        &rejected);
+    Require(rejected.size() == 11U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+                bad.Pad == 2U &&
                 bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "malformed words keep the defaults and are named");
@@ -136,7 +142,9 @@ void TestOptions() {
 
 void TestInput() {
     using Input = SplitScreenProbeOptions::Input;
-    Require(SplitScreenProbeInput(Input::Idle, 700U).Buttons == 0U, "idle presses nothing");
+    Require(SplitScreenProbeInput(Input::Idle, 700U).Buttons == 0U &&
+                SplitScreenProbeInput(Input::Pad, 700U).Buttons == 0U,
+            "idle and pad (the client's) script nothing");
     Require(SplitScreenProbeInput(Input::Menu, 599U).Buttons == 0U, "nothing while booting");
     const uint32_t start = NativeA32HidButtonMask(NativeA32HidButton::Start);
     const uint32_t a = NativeA32HidButtonMask(NativeA32HidButton::A);

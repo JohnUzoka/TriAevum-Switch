@@ -1133,6 +1133,7 @@ bool NativeA32WindowSession::RunFrame() {
       gui->GetMenuOrMenubarVisible() || gui->GetAnyGuiWindowVisible();
   nativeControlPollingState.HudOnLeftHalf =
       splitRegionsPlaced.load(std::memory_order_relaxed);
+  UpdateSplitScreenPads();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,
@@ -1425,29 +1426,18 @@ bool NativeA32WindowSession::RunFrame() {
       lastTopScreenPrimitivesBySubsystem[subsystemIndex] = primitives;
     }
     // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas; the HUD touch
-    // targets above keep the 400-unit canvas they map from.
+    // targets above keep the 400-unit canvas they map from. Split screen:
+    // player 1's HUD on the left half's canvas; with fill=tall/zoom over
+    // the whole half (the corners of its 8:9).
     const bool sariaWideHud = topScreenPresentation &&
                               subsystem == oot3d::ui::UiSubsystem::GameplayHud &&
                               uiLifecycleBridge.SariaHudActive();
-    if (sariaWideHud) Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
-    // Split screen: player 1's HUD on the left half's canvas; with
-    // fill=tall/zoom over the whole half (the corners of its 8:9).
-    const bool splitPlaced = splitRegionsPlaced.load(std::memory_order_relaxed);
-    const uint32_t hudWidth = splitPlaced ? width / 2U : width;
-    const bool sariaTallHud =
-        sariaWideHud && splitPlaced && hudWidth != 0U &&
-        splitFill != Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
-    if (sariaTallHud)
-      Oot3dNativeGame::PlaceSariaHudOnTallCanvas(
-          primitives, Oot3dNativeGame::kSariaHudWideCanvasWidth * static_cast<float>(height) /
-                              static_cast<float>(hudWidth) -
-                          240.0F);
-    uiSplit(untimed.UiBuild);
+    const uint32_t hudWidth =
+        splitRegionsPlaced.load(std::memory_order_relaxed) ? width / 2U : width;
     const auto canvasMode =
-        sariaTallHud ? oot3d::ui::N64UiCanvasMode::Widescreen16x9FullHeight
-        : topScreenPresentation && !sariaWideHud
-            ? oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240
-            : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+        topScreenPresentation ? PlaceTopScreenHud(primitives, sariaWideHud, hudWidth, height)
+                              : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+    uiSplit(untimed.UiBuild);
     // Texture payloads are read from guest memory here; the renderer
     // only uploads them.
     auto preparedTextures = n64UiRenderer.PrepareTextures(primitives);
@@ -1688,7 +1678,8 @@ bool NativeA32WindowSession::RunFrame() {
         perf << " split_view: frames=" << (frames - splitViewPerfFrames)
              << " repeats=" << (repeats - splitViewPerfRepeats) << " rt_ms="
              << (static_cast<double>(nanoseconds - splitViewPerfNanoseconds) / 1.0e6 / hostFrames)
-             << " failures=" << splitViewStats.Failures.load(std::memory_order_relaxed);
+             << " failures=" << splitViewStats.Failures.load(std::memory_order_relaxed)
+             << " hud_failures=" << splitViewStats.HudFailures.load(std::memory_order_relaxed);
         splitViewPerfFrames = frames;
         splitViewPerfRepeats = repeats;
         splitViewPerfNanoseconds = nanoseconds;

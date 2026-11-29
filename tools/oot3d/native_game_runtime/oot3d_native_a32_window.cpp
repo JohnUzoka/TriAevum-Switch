@@ -217,7 +217,10 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           : " mode=headless") +
                      (options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall   ? " fill=tall"
                       : options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? " fill=zoom"
-                                                                                               : " fill=letterbox");
+                                                                                               : " fill=letterbox") +
+                     (options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad
+                          ? " input=pad pad=" + std::to_string(options.Pad)
+                          : std::string());
   for (const auto &word : rejected) line += " rejected=" + word;
   // Its kernel lock and world stops are process-wide: the instance would
   // run in turns with this one (split-screen audit, SecondCore).
@@ -233,18 +236,30 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   instance.SystemLanguage = languageSettings->SystemId();
   instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
   instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
-  if (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View)
-    splitFill = options.Layout;
-  if (splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall) {
-    // Its game gets player 1's frustum hook with its own state: the taller
-    // frustum of the half's 8:9 shape (only the frustum PC; its actor culling
-    // stays the game's own).
-    splitViewProjection = std::make_unique<NativeWidescreenProjectionState>();
-    splitViewProjection->Projection.Presentation = SplitHalfPresentation();
-    splitViewProjection->Projection.FovMultiplier =
-        Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
-    instance.BlockEntry = {&ApplyNativeWidescreenProjectionPolicy, splitViewProjection.get(),
-                           {kMtx4x4BuildFrustum}};
+  const bool view = options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
+  if (view) splitFill = options.Layout;
+  // Player 2: the HUD of its half (the TopScreen profile's, mode=view) and
+  // its pad (input=pad); fill=tall makes its frustum the half's shape.
+  SplitScreenPlayerTwo::Config playerTwo;
+  playerTwo.Hud = view && launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
+                  uiRenderBackendStorage.has_value();
+  playerTwo.TopScreen = activeTopScreenConfig;
+  playerTwo.UiAtlasAvailable =
+      topScreenTextureOverridePackPointer != nullptr &&
+      topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
+  if (sariaInterface) playerTwo.Saria = sariaHud.Layout();
+  playerTwo.TexturePack = topScreenTextureOverridePackPointer;
+  playerTwo.CustomTextures = uiCustomTextureSource;
+  playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;
+  if (splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall)
+    playerTwo.TallPresentation = SplitHalfPresentation();
+  playerTwo.FovMultiplier = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
+  playerTwo.Pad = options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  playerTwo.PadNumber = options.Pad;
+  playerTwo.Controls = controlConfigRuntime;
+  if (playerTwo.Hud || playerTwo.Pad || playerTwo.TallPresentation.has_value()) {
+    splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
+    instance.BlockEntry = splitPlayerTwo->BlockEntry();
   }
 #if defined(__SWITCH__)
   const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
@@ -252,7 +267,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   const std::filesystem::path logPath = "splitscreen_probe.txt";
 #endif
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
-      std::move(options), std::move(instance), logPath);
+      std::move(options), std::move(instance), logPath, splitPlayerTwo.get());
   splitView = splitScreenProbe->View();
 }
 

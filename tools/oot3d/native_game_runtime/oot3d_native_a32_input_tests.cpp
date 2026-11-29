@@ -183,6 +183,49 @@ ScreenPoint SwitchScreenPoint(const PageDraw& page, float pageX, float pageY) {
     return {static_cast<int32_t>(std::lround(screenX)), static_cast<int32_t>(std::lround(screenY))};
 }
 
+// Split screen's second pad (libnx bits, as devkitPro's SDL with button
+// labels reports them): A is the A action, Plus START, ZR the ZR item,
+// D-pad Up the D-pad, and the sticks keep SDL's up-positive Y.
+void TestSwitchPadSample() {
+    constexpr uint64_t kA = 1ULL << 0, kPlus = 1ULL << 10, kZr = 1ULL << 9, kUp = 1ULL << 13,
+                       kMinus = 1ULL << 11;
+    const auto config = NativeControlPreset(NativeControlProfile::Controller);
+    const auto mapped = [&](const NativeSwitchPadSample& pad) {
+        return MapNativeControlInput(config, MapNativeSwitchPadHostInput(config, pad));
+    };
+    const auto buttons = [&](uint64_t bits) {
+        NativeSwitchPadSample pad;
+        pad.Buttons = bits;
+        return mapped(pad).Hid.Buttons;
+    };
+    Require(buttons(kA) == NativeA32HidButtonMask(NativeA32HidButton::A), "pad A is not the A action");
+    Require(buttons(kPlus) == NativeA32HidButtonMask(NativeA32HidButton::Start), "pad Plus is not START");
+    Require(buttons(kMinus) == NativeA32HidButtonMask(NativeA32HidButton::Select), "pad Minus is not SELECT");
+    Require(buttons(kZr) == NativeA32HidButtonMask(NativeA32HidButton::Zr), "pad ZR is not the ZR item");
+    Require(buttons(kUp) == NativeA32HidButtonMask(NativeA32HidButton::DpadUp), "pad D-pad Up is not Up");
+    Require(buttons(0U) == 0U, "an idle pad pressed a button");
+    NativeSwitchPadSample stick;
+    stick.LeftY = 32767;
+    stick.RightX = 32767;
+    const auto moved = mapped(stick);
+    Require(moved.Hid.CirclePadY == 154 && moved.Hid.CirclePadX == 0 && moved.CStick.X == 154,
+            "pad sticks did not reach the circle pad (up) and the C-stick");
+    ThreeDsRecomp::Input::PhysicalInputState sampled;
+    NativeSwitchPadSample triggers;
+    triggers.Buttons = (1ULL << 8) | kZr | kA;
+    SampleNativeSwitchPad(triggers, sampled);
+    Require(sampled.ControllerButtons == ((1U << 30) | (1U << 31) | 1U),
+            "pad triggers are not SDL's trigger bits");
+    auto disabled = config;
+    disabled.ControllerEnabled = false;
+    NativeSwitchPadSample pressed;
+    pressed.Buttons = kA;
+    pressed.LeftX = 32767;
+    const auto none = MapNativeSwitchPadHostInput(disabled, pressed);
+    Require(none.LeftStickX == 0 && std::none_of(none.Actions.begin(), none.Actions.end(), [](bool held) { return held; }),
+            "a disabled controller still moved player 2");
+}
+
 // 05/11 console bug: on the TopScreen Items page a tap on an item selected
 // the one to its right (left side of the page). The touch mapping scaled
 // the 400-wide top screen down to the 320-wide touch screen, but the page is
@@ -403,6 +446,7 @@ int main(int argc, char** argv) {
     Require(argc == 1, "usage: [--emit-mouse-aim FILE pitch|yaw]");
     TestShoulderMappings();
     TestSwitchPageTouchLandsOnTheTappedElement();
+    TestSwitchPadSample();
     TestSwitchDungeonMapTapLandsOnTheDrawnColumns();
     TestQuickSwitchMapTapReachesEitherUpdatePhase();
     const auto mousePreset = NativeControlPreset(NativeControlProfile::KeyboardMouse);

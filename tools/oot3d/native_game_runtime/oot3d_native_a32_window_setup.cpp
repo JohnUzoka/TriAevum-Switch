@@ -1323,7 +1323,7 @@ void NativeA32WindowSession::Setup() {
   // texture and returned for the provider's identity cache: a texture
   // resolved again (a pack change, a poll) comes with both hashes and is
   // neither decoded nor hashed again here.
-  nativeUiTextureProvider.SetCustomTextureSource({
+  uiCustomTextureSource = {
       [uiHdAtlas, uiHdImages](const Oot3dNativeGame::Oot3dNativeUiCustomTextureRequest &request) {
         Oot3d::Renderer::AzaharTextureRequest identity{
             .Width = request.width,
@@ -1358,7 +1358,8 @@ void NativeA32WindowSession::Setup() {
       // Not bumped by a change of only "HD texture size" (HUD images are 3x
       // whatever it says): the HUD does nothing then.
       [] { return Oot3d::Renderer::AzaharTexturePackRuntime::Instance().UiRevision(); },
-  });
+  };
+  nativeUiTextureProvider.SetCustomTextureSource(uiCustomTextureSource);
   if (hdFontsLoaded) nativeUiTextureProvider.SetGeneratedTextureTransform(
       [&](const Oot3dNativeGame::Oot3dPicaTextureState& texture,
           Oot3dNativeGame::Oot3dPicaResourceSnapshot& resource) {

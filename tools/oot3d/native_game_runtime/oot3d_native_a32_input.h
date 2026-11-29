@@ -83,6 +83,48 @@ NativeA32InputFrame MapNativeControlInput(
     bool advanceRightStickState = true,
     ThreeDsRecomp::Input::VirtualMotionState* virtualMotion = nullptr) noexcept;
 
+// A Switch pad read straight from its npad (libnx), for a player SDL does
+// not tell apart: SDL's pad 0 is No.1 and the handheld together, so split
+// screen reads player 2's pad (and, in its test mode, player 1's handheld
+// controls) here. Buttons are libnx HidNpadButton bits; sticks -32767..32767
+// with Y up. Both report what devkitPro's SDL game controller would for
+// the same pad: its buttons by label, ZL/ZR as full triggers, Plus/Minus as
+// Start/Back.
+struct NativeSwitchPadSample {
+    uint64_t Buttons = 0U;
+    int16_t LeftX = 0;
+    int16_t LeftY = 0;
+    int16_t RightX = 0;
+    int16_t RightY = 0;
+};
+
+// The pad as a binding source (keyboard and mouse never held).
+class NativeSwitchPadButtonSource final
+    : public ThreeDsRecomp::Input::HostButtonSource {
+  public:
+    explicit NativeSwitchPadButtonSource(const NativeSwitchPadSample& pad) noexcept
+        : mPad(pad) {}
+    [[nodiscard]] bool IsKeyboardKeyHeld(
+        ThreeDsRecomp::Input::KeyboardKey) const noexcept override { return false; }
+    [[nodiscard]] bool IsMouseButtonHeld(
+        ThreeDsRecomp::Input::MouseButton) const noexcept override { return false; }
+    [[nodiscard]] bool IsGamepadButtonHeld(
+        ThreeDsRecomp::Input::GamepadButton button) const noexcept override;
+
+  private:
+    const NativeSwitchPadSample& mPad;
+};
+
+// SampleSdlController's buttons (SDL_GameControllerButton bits, ZL/ZR at
+// bits 30/31) and sticks for the pad; motion and touch cleared.
+void SampleNativeSwitchPad(const NativeSwitchPadSample& pad,
+                           ThreeDsRecomp::Input::PhysicalInputState& state) noexcept;
+
+// One guest refresh's host input from the pad alone, with `config`'s
+// bindings (controller only: keyboard and mouse belong to player 1).
+NativeControlHostInputState MapNativeSwitchPadHostInput(
+    const NativeControlConfig& config, const NativeSwitchPadSample& pad) noexcept;
+
 using NativeA32TouchMapping = ThreeDsRecomp::Input::TouchMapping;
 
 // Where the window shows the native touch screen. TopScreen draws the lower

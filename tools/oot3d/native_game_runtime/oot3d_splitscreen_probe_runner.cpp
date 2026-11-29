@@ -113,13 +113,14 @@ NativeHeadlessInstanceConfig DrawingThrough(NativeHeadlessInstanceConfig instanc
 
 SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
                                                NativeHeadlessInstanceConfig instance,
-                                               std::filesystem::path logPath)
+                                               std::filesystem::path logPath,
+                                               SplitScreenProbeClient* client)
     : mOptions(std::move(options)),
       mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
                 ? std::make_unique<NativeGuestPicaView>(kViewFirstCompletionId)
                 : nullptr),
       mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
-      mLogPath(std::move(logPath)), mThread([this] {
+      mLogPath(std::move(logPath)), mClient(client), mThread([this] {
           // The game goes on whatever happens to the probe.
           try {
               Run();
@@ -162,6 +163,7 @@ void SplitScreenProbeRunner::Run() {
     std::string error;
     std::optional<NativeHeadlessInstance> instance;
     instance.emplace(std::move(mInstanceConfig));
+    if (mClient != nullptr) mClient->Attach(*instance, mView.get());
     const bool started = instance->Start(&error);
     const double bootMs = MillisecondsBetween(sessionStart, Clock::now());
     const HeapSample heapBooted = SampleHeap(true);
@@ -207,11 +209,18 @@ void SplitScreenProbeRunner::Run() {
         const uint64_t cpuBefore = ThreadCpuTicks();
         const bool late = begin - scheduled > kRefreshPeriod;
         const NativeA32HidState input =
-            SplitScreenProbeInput(mOptions.Script, instance->Refreshes(), inGameplay);
+            mOptions.Script == SplitScreenProbeOptions::Input::Pad && mClient != nullptr
+                ? mClient->PadInput()
+                : SplitScreenProbeInput(mOptions.Script, instance->Refreshes(), inGameplay);
+        const uint64_t framesBefore = mView != nullptr ? mView->ReadStats().FramesClosed : 0U;
         if (!instance->RunRefresh(input, &error)) {
             failed = true;
             break;
         }
+        // Its HUD (the frame it closed) and anything else the game's side
+        // reads after a refresh: part of the refresh's time.
+        if (mClient != nullptr)
+            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore);
         const auto finished = Clock::now();
         const double ms = MillisecondsBetween(begin, finished);
         window.AddRefresh(ms, late);
@@ -252,7 +261,7 @@ void SplitScreenProbeRunner::Run() {
         }
         // input=menu stops once its game plays (gameplay mode, a play state
         // in a scene): it never walks into the pause menu's Save page.
-        if (!inGameplay && view.Valid && view.GameMode == 0U && view.GameStateType == 3U && view.Scene >= 0) {
+        if (!inGameplay && InNativeGameplay(view)) {
             inGameplay = true;
             char text[128];
             std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f in gameplay%s", seconds(),

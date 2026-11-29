@@ -60,6 +60,11 @@ class NativeGuestPicaView {
     // After the image is mounted, before the guest runs: the physical memory
     // view, the submission queue and the guest-write observation.
     void Attach(NativeA32Memory& memory, const NativeA32ProcessImageManifest& manifest);
+    // The physical memory view Attach made (null before): the instance's
+    // thread reads its HUD textures through it.
+    [[nodiscard]] const Oot3dPicaPhysicalMemoryView* MemoryView() const noexcept {
+        return mMemoryView.has_value() ? &*mMemoryView : nullptr;
+    }
     // One drain pass of the work submitted since the last: plans and fills
     // and transfers into the open frame in native order, completions to the
     // guest. `signaled`: an interrupt went out (the guest runs again).

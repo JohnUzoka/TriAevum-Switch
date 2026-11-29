@@ -66,7 +66,12 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             if (value == "idle") options.Script = SplitScreenProbeOptions::Input::Idle;
             else if (value == "menu") options.Script = SplitScreenProbeOptions::Input::Menu;
             else if (value == "save") options.Script = SplitScreenProbeOptions::Input::Save;
+            else if (value == "pad") options.Script = SplitScreenProbeOptions::Input::Pad;
             else accepted = false;
+        } else if (key == "pad") {
+            uint32_t pad = 0U;
+            accepted = ParseUnsigned(value, 8U, &pad) && pad != 0U;
+            if (accepted) options.Pad = pad;
         } else if (key == "save") {
             accepted = ValidFolderName(value);
             if (accepted) options.SaveFolder = std::string(value);
@@ -90,7 +95,7 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
 NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,
                                         bool inGameplay) {
     NativeA32HidState state;
-    if (script == SplitScreenProbeOptions::Input::Idle ||
+    if (script == SplitScreenProbeOptions::Input::Idle || script == SplitScreenProbeOptions::Input::Pad ||
         (script == SplitScreenProbeOptions::Input::Menu && inGameplay))
         return state;
     // A tap of 6 refreshes (0.1 s) every 90 (1.5 s), START and A in turn,

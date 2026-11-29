@@ -19,7 +19,8 @@
 // halves. The renderer singletons (grass colliders, player shadow,
 // texture-pack scene, scene environment, emission follow set, dynamic
 // resolution request, vsync clock) stay player 1's: the view's replay
-// publishes none of them.
+// publishes none of them. Player 2's HUD (oot3d_native_a32_window_player_two.h)
+// is drawn over its picture, placed as player 1's on its half.
 #include "oot3d_native_a32_window_session.h"
 
 #include "oot3d_game_log.h"
@@ -60,12 +61,72 @@ Fast::Oot3d::ScenePresentationPolicy NativeA32WindowSession::SplitHalfPresentati
                                                      std::max<uint32_t>(1U, window.GetHeight()));
 }
 
+oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
+    std::vector<oot3d::ui::UiPrimitive> &primitives, bool saria, uint32_t width,
+    uint32_t height) const {
+  if (!saria) return oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240;
+  Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
+  if (width == 0U || !splitRegionsPlaced.load(std::memory_order_relaxed) ||
+      splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox)
+    return oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+  Oot3dNativeGame::PlaceSariaHudOnTallCanvas(
+      primitives, Oot3dNativeGame::kSariaHudWideCanvasWidth * static_cast<float>(height) /
+                          static_cast<float>(width) -
+                      240.0F);
+  return oot3d::ui::N64UiCanvasMode::Widescreen16x9FullHeight;
+}
+
+void NativeA32WindowSession::UpdateSplitScreenPads() {
+  nativeControlPollingState.PadOverride = nullptr;
+#if defined(__SWITCH__)
+  if (splitPlayerTwo == nullptr || !splitPlayerTwo->PadTestMode()) return;
+  if (!splitPlayerTwo->HandedOff()) {
+    // pad=1: sys-autopilot's controller plays player 1 through the title
+    // and file select, then player 2 only.
+    if (!Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory())))
+      return;
+    splitPlayerTwo->HandOff();
+    Oot3dNativeGame::WriteGameLog("splitscreen_probe: pad=1: player 1 is in gameplay; controller 1 is "
+                                  "player 2's from now on, player 1 has the handheld controls");
+  }
+  splitPlayerOneHandheld = splitPlayerTwo->PlayerOneHandheld();
+  nativeControlPollingState.PadOverride = &splitPlayerOneHandheld;
+#endif
+}
+
 void NativeA32WindowSession::PresentSplitView() {
   // Shared, as player 1's frames: the command is never copied with them.
   auto frames = std::make_shared<Oot3dNativeGame::NativeGuestPicaView::Frames>(
       splitView->TakeFrames());
-  renderStream.Submit([&, frames, serial = presentationFrameCount] {
-    if (rendererFrameSkipped || renderStream.ShutdownRequested()) return;
+  // Player 2's HUD: the newest one placed on its half's canvas, and the
+  // textures prepared for it since the last frame.
+  std::shared_ptr<SplitScreenPlayerTwo::Hud> hud;
+  const uint32_t width = std::max<uint32_t>(1U, windowPointer->GetWidth());
+  const uint32_t height = std::max<uint32_t>(1U, windowPointer->GetHeight());
+  const uint32_t left = width / 2U;
+  auto gameplayCanvas = oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+  if (splitPlayerTwo != nullptr) {
+    auto taken = splitPlayerTwo->TakeHud();
+    if (taken.Renderer != nullptr) {
+      if (taken.Gameplay.has_value())
+        gameplayCanvas = PlaceTopScreenHud(*taken.Gameplay, taken.Saria, width - left, height);
+      hud = std::make_shared<SplitScreenPlayerTwo::Hud>(std::move(taken));
+    }
+  }
+  renderStream.Submit([&, frames, hud, gameplayCanvas, left, width, height,
+                       serial = presentationFrameCount] {
+    if (renderStream.ShutdownRequested()) return;
+    if (hud != nullptr) {
+      // Its textures are staged whether or not this frame draws (each is
+      // prepared once).
+      hud->Renderer->Stage(std::move(hud->Prepared));
+      if (hud->Gameplay.has_value()) {
+        splitHudGameplay = std::move(*hud->Gameplay);
+        splitHudGameplayCanvas = gameplayCanvas;
+      }
+      if (hud->Ocarina.has_value()) splitHudOcarina = std::move(*hud->Ocarina);
+    }
+    if (rendererFrameSkipped) return;
     const auto started = std::chrono::steady_clock::now();
     auto &api = *apiPointer;
     splitViewScheduler.BeginPresentation(serial);
@@ -99,6 +160,19 @@ void NativeA32WindowSession::PresentSplitView() {
         Oot3dNativeGame::WriteGameLog("splitscreen_probe: view replay failed: " + error);
       splitViewScheduler.Reset();
       splitViewShown.reset();
+    }
+    // Its HUD over its picture (scanned out above), in the right half.
+    if (hud != nullptr && splitViewShown.has_value() &&
+        splitRegionsPlaced.load(std::memory_order_relaxed)) {
+      auto &renderer = *hud->Renderer;
+      renderer.SetViewportOriginX(left);
+      std::string hudError;
+      const bool drawn =
+          renderer.Render(splitHudGameplay, width - left, height, splitHudGameplayCanvas, {}, &hudError) &&
+          renderer.Render(splitHudOcarina, width - left, height,
+                          oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240, {}, &hudError);
+      if (!drawn && splitViewStats.HudFailures.fetch_add(1U, std::memory_order_relaxed) < 8U)
+        Oot3dNativeGame::WriteGameLog("splitscreen_probe: player 2's HUD: " + hudError);
     }
     const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                  std::chrono::steady_clock::now() - started)

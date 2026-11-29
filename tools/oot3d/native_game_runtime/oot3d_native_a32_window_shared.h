@@ -598,6 +598,10 @@ struct NativeControlPollingState {
   // Split screen (config/splitscreen_probe mode=view): player 1's HUD is
   // drawn on the left half's canvas, so its touch targets map there too.
   bool HudOnLeftHalf = false;
+  // Split screen's pad=1 test mode after its hand-off: player 1's controls
+  // are this pad (the handheld) instead of SDL's pad 0, which also reads
+  // controller 1 (player 2's then). Null otherwise.
+  const Oot3dNativeGame::NativeSwitchPadSample *PadOverride = nullptr;
 #if defined(__SWITCH__)
   Fast::Oot3d::DebugMenuCombo DebugMenuCombo;
 #endif

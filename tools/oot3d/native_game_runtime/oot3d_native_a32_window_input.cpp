@@ -302,10 +302,11 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
                         bool keyboardCaptured,
                         bool mouseCaptured,
                         SDL_GameController *controller,
-                        int16_t triggerThreshold)
+                        int16_t triggerThreshold,
+                        const NativeSwitchPadSample *pad = nullptr)
         : mWindow(window), mKeyboardCaptured(keyboardCaptured),
           mMouseCaptured(mouseCaptured), mController(controller),
-          mTriggerThreshold(triggerThreshold) {}
+          mTriggerThreshold(triggerThreshold), mPad(pad) {}
 
     bool IsKeyboardKeyHeld(
         NativeKeyboardKey key) const noexcept override {
@@ -321,6 +322,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
 
     bool IsGamepadButtonHeld(
         NativeGamepadButton binding) const noexcept override {
+      if (mPad != nullptr) return NativeSwitchPadButtonSource(*mPad).IsGamepadButtonHeld(binding);
       return ThreeDsRecomp::Input::IsSdlControllerButtonHeld(mController, binding, mTriggerThreshold);
     }
 
@@ -330,6 +332,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
     bool mMouseCaptured = false;
     SDL_GameController *mController = nullptr;
     int16_t mTriggerThreshold = 0;
+    const NativeSwitchPadSample *mPad = nullptr;
   };
   // Remapping observes the same physical source, before gameplay's device and
   // UI filters. It works even for a currently disabled device.
@@ -344,10 +347,15 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
         phase != ThreeDsRecomp::Input::BindingCapturePhase::Cancelled)
       controls.CancelBindingCapture();
   }
+  // Split screen's pad=1: the handheld's buttons instead (none while host
+  // UI is visible, as SDL's).
+  static const NativeSwitchPadSample kNoPad{};
+  const NativeSwitchPadSample *padOverride =
+      pollingState.PadOverride == nullptr ? nullptr : hostGuiVisible ? &kNoPad : pollingState.PadOverride;
   LusHostButtonSource buttonSource(
       window, keyboardCaptured, mouseCaptured,
       !hostGuiVisible ? selectedController.Controller : nullptr,
-      triggerThreshold);
+      triggerThreshold, padOverride);
   const ThreeDsRecomp::Input::HostDeviceEnablement enabledDevices{
       config.KeyboardEnabled,
       config.MouseEnabled,
@@ -378,6 +386,8 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   ThreeDsRecomp::Input::SampleSdlController(
       config.ControllerEnabled ? selectedController.Controller : nullptr, host, !hostGuiVisible,
       config.ControllerTouchpadEnabled ? config.ControllerTouchpadIndex : -1, triggerThreshold);
+  if (padOverride != nullptr)
+    SampleNativeSwitchPad(config.ControllerEnabled ? *padOverride : kNoPad, host);
 #if defined(__SWITCH__)
   // devkitPro's SDL has no sensor support: the console's own six-axis sensor
   // (oot3d_switch_motion.h) fills the same observation for SDL pad 0. It

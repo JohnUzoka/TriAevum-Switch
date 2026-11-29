@@ -16,13 +16,21 @@
 //   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
 //   core=1|2|any  the host cores it may run on (default 1, as the
 //                 guest_instance thread role; any = 1 or 2)
-//   input=idle|menu|save  idle; menu: START and A taps in turn every 1.5 s,
-//                 which walk the title and file select into the first
-//                 file, and stop once its game is in gameplay (so it never
-//                 reaches the pause menu's Save page); save: the same taps
-//                 without the stop, which go on into the pause menu and save
-//                 into its own folder about every 6 s (a save-path test;
-//                 never on the player's folder)
+//   input=idle|menu|save|pad  idle; menu: START and A taps in turn every
+//                 1.5 s, which walk the title and file select into the
+//                 first file, and stop once its game is in gameplay (so it
+//                 never reaches the pause menu's Save page); save: the same
+//                 taps without the stop, which go on into the pause menu and
+//                 save into its own folder about every 6 s (a save-path
+//                 test; never on the player's folder); pad: player 2's own
+//                 controller (pad=), sticks included, with player 1's
+//                 button bindings
+//   pad=N         input=pad: the controller number of player 2 (default 2:
+//                 the second controller; player 1 keeps the handheld and
+//                 controller 1). 1 is a test mode for sys-autopilot's
+//                 virtual controller, which is controller 1: it plays player
+//                 1 until player 1 is in gameplay, then player 2 only, and
+//                 player 1 keeps the handheld controls alone
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
 //   save=NAME     its save folder beside savedata (default savedata-p2)
 //   mode=headless|view  no picture (default), or its GPU work through its
@@ -57,7 +65,7 @@ namespace Oot3dNativeGame {
 
 struct SplitScreenProbeOptions {
     enum class Cores : uint8_t { Any, Core1, Core2 };
-    enum class Input : uint8_t { Idle, Menu, Save };
+    enum class Input : uint8_t { Idle, Menu, Save, Pad };
     enum class Mode : uint8_t { Headless, View };
     enum class Fill : uint8_t { Letterbox, Tall, Zoom };
     uint32_t Minutes = 5U;
@@ -67,6 +75,8 @@ struct SplitScreenProbeOptions {
     std::string SaveFolder = "savedata-p2";
     Mode Presentation = Mode::Headless;
     Fill Layout = Fill::Letterbox;
+    // input=pad: player 2's controller number (1-8).
+    uint32_t Pad = 2U;
 };
 
 // Unknown or malformed words are left at their default and named in
@@ -99,13 +109,27 @@ class SplitScreenProbeWindow {
 // The file's text (or the variable's), or nothing when the probe is off.
 std::optional<std::string> ReadSplitScreenProbeConfig();
 
+// The game's side of the instance (the session, mode=view), called on the
+// probe's thread; it outlives the runner's thread.
+class SplitScreenProbeClient {
+  public:
+    virtual ~SplitScreenProbeClient() = default;
+    // The instance is made and not started yet: hooks on its memory.
+    virtual void Attach(NativeHeadlessInstance& instance, NativeGuestPicaView* view) = 0;
+    // input=pad: player 2's input for the next refresh.
+    virtual NativeA32HidState PadInput() = 0;
+    // After every refresh; `frameClosed`: its view closed a new frame.
+    virtual void AfterRefresh(NativeHeadlessInstance& instance, bool frameClosed) = 0;
+};
+
 // The probe's host thread (oot3d_splitscreen_probe_runner.cpp, game only):
 // boots the instance there, runs it until the minutes are over, it stops or
-// the runner is destroyed (which joins it), and writes `logPath`.
+// the runner is destroyed (which joins it), and writes `logPath`. `client`
+// may be null (headless, scripted input).
 class SplitScreenProbeRunner {
   public:
     SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
-                           std::filesystem::path logPath);
+                           std::filesystem::path logPath, SplitScreenProbeClient* client = nullptr);
     ~SplitScreenProbeRunner();
     SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
     SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;
@@ -122,6 +146,7 @@ class SplitScreenProbeRunner {
     std::unique_ptr<NativeGuestPicaView> mView;
     NativeHeadlessInstanceConfig mInstanceConfig;
     std::filesystem::path mLogPath;
+    SplitScreenProbeClient* mClient;
     std::atomic<bool> mStop{false};
     std::thread mThread;
 };

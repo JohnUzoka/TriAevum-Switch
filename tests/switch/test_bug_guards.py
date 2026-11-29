@@ -512,6 +512,18 @@ GUARDS = [
     Guard("split screen view: the second instance's images live in their own render-target namespace",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'splitViewScheduler\.Execute\(\s+api, splitViewSample, kSplitViewRenderTargetNamespace,'),
+    Guard("split screen: player 2's HUD textures are staged before a skipped renderer frame returns (each is prepared once)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);.*?if \(rendererFrameSkipped\) return;'),
+    Guard("split screen: player 2's HUD is built on its own thread from its own memory, after a refresh that closed a frame",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'if \(!mBridge\.has_value\(\) \|\| !frameClosed\) return;.*?'
+          r'auto& textures = mTextures\.emplace\(\*memory, mConfig\.TexturePack\);'),
+    Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay, then player 1 reads the handheld",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!Oot3dNativeGame::InNativeGameplay\(Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\)\)\s+'
+          r'return;\s+splitPlayerTwo->HandOff\(\);',
+          test="oot3d_native_a32_input_tests (TestSwitchPadSample)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',
