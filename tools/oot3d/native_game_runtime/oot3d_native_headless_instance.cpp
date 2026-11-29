@@ -187,14 +187,16 @@ bool NativeHeadlessInstance::RunUntilWait(std::string* error) {
     if (!RunGuestUntilWait(error)) return false;
     if (mPicaView == nullptr) return true;
     // As the session's drain (RunGuestRefresh): a completion the guest
-    // waited for runs it again, and it may submit more.
-    for (uint32_t pass = 0U; pass < kMaximumPicaDrainPasses; ++pass) {
+    // waited for runs it again, and it may submit more. Past the limit, only
+    // work still waking the guest is a runaway chain.
+    for (uint32_t pass = 0U;; ++pass) {
         bool signaled = false;
         if (!mPicaView->Drain(mHostServices, mProcess.Memory(), &signaled, error)) {
             mStopped = true;
             return false;
         }
         if (!signaled) return true;
+        if (pass == kMaximumPicaDrainPasses) break;
         if (!RunGuestUntilWait(error)) return false;
     }
     mStopped = true;

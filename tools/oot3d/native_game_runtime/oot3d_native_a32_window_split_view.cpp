@@ -2,10 +2,12 @@
 // mode=view). Player 1's picture fills the left half of the window and the
 // second instance's (oot3d_native_guest_pica_view.h) the right half, each
 // fitted and centred in its half: both keep their whole frame with bars
-// above and below (a 640x720 half shows player 1's widened 16:9 image at
-// 640x360 and the 5:3 3DS image at 640x384), so the HUD at the screen's
-// edges stays whole instead of cropped away. Player 1's HUD is laid out on
-// the left half's canvas. The renderer singletons (grass colliders, player
+// above and below (a 640x720 half shows each 16:9 top-screen image at
+// 640x360; instance 2's target is widened like player 1's but its game has
+// no widening projection hook, so its picture is ~6.7% wider than drawn),
+// so the HUD at the screen's edges stays whole instead of cropped away.
+// Player 1's HUD is laid out on the left half's canvas. The renderer
+// singletons (grass colliders, player
 // shadow, texture-pack scene, scene environment, emission follow set,
 // dynamic resolution request, vsync clock) stay player 1's: the view's
 // replay publishes none of them.

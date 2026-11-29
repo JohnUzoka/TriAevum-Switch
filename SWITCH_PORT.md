@@ -7758,8 +7758,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   6.46 ms against 6.50, game on core 0, render on core 2. Heap arena +143 MB. Open: one 73-84 ms
   refresh of instance 2 about every 5 s, and one 2.36 s stall while player 1 loaded a file.
 - **Split screen, slice 1: `mode=view` (11/29).** Instance 2's picture in the right half of the
-  screen, player 1's in the left, both letterboxed in their 640x720 half (player 1's 16:9 image at
-  640x360, instance 2's 5:3 image at 640x384): an 8:9 crop would cut off the hearts, rupees and
+  screen, player 1's in the left, both letterboxed in their 640x720 half (each 16:9 top-screen
+  image at 640x360; instance 2's is ~6.7% too wide, see below): an 8:9 crop would cut off the hearts, rupees and
   buttons at the image's sides, so each keeps its whole frame. Player 1's HUD is laid out on the
   left half's canvas.
   - Instance 2 draws through `NativeGuestPicaView` (`oot3d_native_guest_pica_view.h`) instead of
@@ -7777,7 +7777,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     its region (player 1's namespaces 2 and 3 left, 0x100 right), set at every frame begin.
   - Renderer singletons stay player 1's (grass colliders, player shadow, texture-pack scene, scene
     environment, emission follow set, DRS request, vsync clock): the view publishes none. The
-    view shares the widescreen factor and the DRS scale of player 1's 400x240 targets.
+    view shares the widescreen factor and the DRS scale of player 1's 400x240 targets; without
+    the frustum-widening hook in its game, its picture is stretched ~6.7% horizontally (open).
   - perf.txt `split_view: frames= repeats= rt_ms= failures=`; the probe's window line adds
     `view: frames= frame_hz= draws= plan_ms= copies= dropped= drains=`.
 
