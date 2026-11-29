@@ -448,6 +448,38 @@ void TestMaps() {
           "a stale banner on the Items page is not drawn");
   Require(!maps.BeginForeground(state, m, routed), "and not held");
 
+  // The dungeon's icon group (boss key, compass, map and the banner's
+  // Skulltula) is held back in the routed draw and drawn after the header
+  // in the page's own view, above the side blocks.
+  {
+    constexpr std::uint32_t kIcons = 0x08900000U, kIconModel = 0x08910000U, kIconMesh = 0x08920000U,
+                            kIconDesc = 0x08930000U;
+    auto d = WorldMapMemory();
+    d.Words[SariaPauseGuest::kMinimap + 0x50U] = 1U;
+    d.Words[SariaPauseGuest::kMap + 0x20U] = kIcons;
+    for (std::uint32_t at = 0; at < 0x228U; at += 4U) d.Words.try_emplace(kIcons + at, 0U);
+    d.Words[kIcons + 8U] = kIconModel;
+    d.Words[kIcons + 0x224U] = 4U;
+    for (std::uint32_t at = 0; at < 0x1E4U; at += 4U) d.Words.try_emplace(kIconModel + at, 0U);
+    d.Words[kIconModel] = SariaPauseGuest::kModelVtable;
+    d.Words[kIconModel + 4U] = kIconMesh;
+    for (std::uint32_t at = 0; at < 0x1A8U; at += 4U) d.Words.try_emplace(kIconMesh + at, 0U);
+    d.Words[kIconMesh] = kIconDesc;
+    d.Words[kIconDesc + 0xCU] = 16U;
+    SariaMaps icons;
+    icons.BeginFrame();
+    icons.BeginRoute();
+    state = {};
+    state.r[0] = kIconModel, state.r[14] = kCaller;
+    Require(icons.Execute(kSariaMapsModelDrawPc, state, d, routed) == std::optional<std::uint32_t>{kCaller},
+            "the icon group is held back in the routed draw");
+    state.r[14] = SariaMaps::kHeaderPc;
+    Require(icons.BeginForeground(state, d, routed) == std::optional<std::uint32_t>{kSariaMapsModelDrawPc} &&
+                state.r[0] == kIconModel,
+            "and drawn after the header");
+    Require(!icons.TransformModelView(d, kView, kIconModel, layout), "in the routed page's view");
+  }
+
   // The banner's setup during the world map's entrance (state 9).
   auto entry = WorldMapMemory();
   SariaPauseRuntime pause;

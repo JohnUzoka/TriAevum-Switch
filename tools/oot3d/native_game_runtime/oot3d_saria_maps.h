@@ -169,6 +169,13 @@ template <typename M> bool DungeonDescriptionOpen(M &m) {
   const U32 message = Read(m, kMessage + 0xF40U).value_or(0U);
   return DungeonPage(m) && message >= 0x774U && message <= 0x776U;
 }
+// pause_header.h DungeonIcons: the boss key, compass and map with the
+// banner's Skulltula, one 4-quad model.
+template <typename M> bool DungeonIconGroup(M &m, U32 model) {
+  const U32 icons = Read(m, kMap + 0x20U).value_or(0U);
+  return Pointer(icons, 0x228U) && Is(m, icons + 8U, model) &&
+         DungeonQuadPart(m, Read(m, model + 4U).value_or(0U), 3U, 4U) == DungeonSkulltula;
+}
 
 // pause_menu.h CopyWorldMapColors: the parchment quads by the map's
 // brightness and the clock's tint, the location panel (12..17) by its fade.
@@ -418,7 +425,8 @@ public:
   // routed span, whose projection spans 320 units over 400). True: handled.
   template <typename M> bool TransformModelView(M &m, U32 view, U32 model, const SariaPause::Layout &l) {
     using namespace SariaMapsDetail;
-    if (mPhase != Phase::Foreground || model != mForegroundModel) return false;
+    // The dungeon icons keep the routed page's view.
+    if (mPhase != Phase::Foreground || model != mForegroundModel || DungeonIconGroup(m, model)) return false;
     if (const auto part = LocationPart(m, model)) {
       // map_location.h Transform, the upper screen's model at 0.8 in X.
       const auto p = Valid(l.Parts[*part]) ? l.Parts[*part] : Pose{};
@@ -583,7 +591,10 @@ private:
     if (part && !locationVisible) return true; // a stale draw on another page or after the close
     const bool held = (part && locationVisible) ||
                       (!Closing(m) && DungeonDescriptionOpen(m) && MessageElement(m, model).has_value());
-    if (!held) return false;
+    return held && Hold(model);
+  }
+  // Kept for the foreground once a frame; false when full (drawn natively).
+  bool Hold(U32 model) {
     if (std::find(mDeferred.begin(), mDeferred.begin() + mDeferredCount, model) == mDeferred.begin() + mDeferredCount) {
       if (mDeferredCount == mDeferred.size()) return false;
       mDeferred[mDeferredCount++] = model;
@@ -917,8 +928,10 @@ private:
       return std::nullopt;
     const unsigned count = vertices / 4U;
     if (!DungeonQuadPart(m, mesh, 0U, count)) return std::nullopt;
-    // The icon group with the banner's Skulltula draws natively.
-    if (count == 4U && DungeonQuadPart(m, mesh, 3U, 4U) == DungeonSkulltula) return std::nullopt;
+    // The icon group with the banner's Skulltula: held back for after the
+    // header, above the side blocks (pause_header.h ForegroundModel).
+    if (count == 4U && DungeonQuadPart(m, mesh, 3U, 4U) == DungeonSkulltula)
+      return Hold(model) ? std::optional<U32>(state.r[14]) : std::nullopt;
     const auto panels = Backgrounds(m, l, f.Motion.X);
     if (!panels) return std::nullopt;
     const U32 live = Read(m, mesh + 0x1A0U + current * 4U).value_or(0U);
