@@ -1497,10 +1497,12 @@ struct SariaPauseDescription {
 // the native handlers cannot wrap. Select stays our input layer's.
 // SariaUI reads the 3DS L/R for the pages and ZL/ZR for the I/II slots, as
 // its prompts say (L / R Change tab, ZL - Equip to I, ZR - Equip to II).
-// Our Switch defaults put the 3DS L/R on ZL/ZR and the slots' ZR (I) / ZL
-// (II) on R/L; with those bindings (`remap`) the open pages get SariaUI's
-// controls: the controller's L/R the 3DS L/R, its ZL the 3DS ZR (I) and its
-// ZR the 3DS ZL (II).
+// Our Switch defaults put the 3DS L/R on ZL/ZR (the triggers change pages,
+// as in Single Screen) and the slots' ZR (I) / ZL (II) on R/L. `remap`
+// (oot3d_saria_pause_buttons.h, L3+R3 > Controls > "SariaUI pause buttons")
+// swaps the two pairs' roles on the open pages: with the defaults and
+// Bumpers the controller's L/R are the 3DS L/R, its ZL the 3DS ZR (I) and
+// its ZR the 3DS ZL (II).
 struct SariaPauseMenuInput {
   using U32 = std::uint32_t;
   enum class Target { None, Map, Items, Gear };
@@ -1512,8 +1514,7 @@ struct SariaPauseMenuInput {
   Target Pending = Target::None;
   bool Remapped = false;
 
-  // In: the default bindings' bits (L = controller ZL, Zl = controller L,
-  // R = controller ZR, Zr = controller R).
+  // The game's ZL/ZR become its L/R and its L/R its ZR (I) / ZL (II).
   static constexpr U32 Remap(U32 buttons) {
     return (buttons & ~kShoulders) | ((buttons & Zl) >> 5) | ((buttons & Zr) >> 7) | ((buttons & L) << 6) |
            ((buttons & R) << 6);
@@ -1544,7 +1545,8 @@ struct SariaPauseMenuInput {
     if ((Pending == Target::Map && (map || gear != 0U)) || (Pending == Target::Gear && (gear != 0U || map)) ||
         (Pending == Target::Items && items != 0U))
       Cancel();
-    const U32 shoulder = raw & (L | R);
+    // A shoulder held from before a changed mapping does not page.
+    const U32 shoulder = raw & ~Consumed & (L | R);
     if ((gear == 2U && items == 0U && shoulder == L) || (map && shoulder == R)) Consumed |= shoulder;
     if (Ticks == 0U) {
       if (items == 2U && gear == 0U && shoulder == R && (edges & R) != 0U) Pending = Target::Map, Consumed |= R;

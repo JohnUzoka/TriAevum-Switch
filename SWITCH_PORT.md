@@ -1708,19 +1708,26 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     under SariaUI. With the interface off nothing changes.
   - **Hooks:** 29 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
     439): no observed site or program change.
-  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): L/R step Gear <-> Items <-> Map without
-    wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the map).
-    With our default bindings (3DS L/R on ZL/ZR, the slots' ZR (I) / ZL (II) on R/L) the open pages
-    get SariaUI's controls: the controller's L/R change pages, ZL equips to I and ZR to II.
+  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): the game's L/R step Gear <-> Items <-> Map
+    without wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the
+    map); its ZR equips to I, its ZL to II. L3+R3 > Controls > Shortcuts > "SariaUI pause buttons"
+    (`oot3d_saria_pause_buttons.h`, `config/saria_pause_buttons` = `bumpers`, no file = triggers;
+    applied at once): **Triggers** (default, as in Single Screen) ZL/ZR change pages, R equips to I and
+    L to II (the slots the bumpers use in play); **Bumpers** (SariaUI's original) L/R change pages, ZL
+    equips to I and ZR to II. The choice swaps the open pages' roles of the game's L/R and ZL/ZR
+    (`Remap`) only while those sit on the controller's two shoulder pairs (the defaults or "Swap
+    shoulders / triggers"); with other bindings whatever is bound to the game's L/R changes pages.
+    A shoulder held across a changed mapping neither reaches the game nor pages until released.
   - **Header** (`pause_header.h`): after the page draws (0x0041EECC, inside the routed span) the green
     header (the Items atlas's crop, tiled across the 16:9 view, header_overlay tint) is a guest mesh,
     then the page title is drawn again over it; it slides in on opening and out on closing. The
     Items draw's entrance counter and icon delay (its sites 12/13, 0x00434CA4 / 0x00434CB0) no longer
     hide the routed page's contents.
   - **Prompts** (`oot3d_saria_pause_prompts.h`, its `pause_prompts.h`): host UI over the game image
-    with our font and drawn Switch glyphs: Items/Gear "L / R Change tab, A Choose, B Return, ZL - Equip
-    to I, ZR - Equip to II", Map "Move cursor, Return", the page arrows (Items "R > Map", Map
-    "< L Items").
+    with our font and drawn Switch glyphs, from the buttons in use: Items/Gear "ZL / ZR Change tab, A
+    Choose, B Return, R - Equip to I, L - Equip to II" by default (Bumpers: "L / R Change tab, ...,
+    ZL - Equip to I, ZR - Equip to II"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
+    Map "< ZL Items"; Bumpers R / L).
   - **Kept:** the dungeon floor stones (SariaUI hides them behind its floor line, the maps' step);
     Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's heart pieces
     and counters stay on the page as drawn, which matches SariaUI's Gear shot).

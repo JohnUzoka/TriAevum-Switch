@@ -8,15 +8,18 @@
 // image (oot3d_native_a32_window_frame.cpp DrawSariaPausePrompts) with our
 // font and Switch button glyphs. This header is the part tested on the host:
 // which prompts a page shows and where.
-//  - Items and Gear: a bottom row "L / R Change tab", "A Choose",
-//    "B Return", "ZL - Equip to I", "ZR - Equip to II" (the controls
-//    SariaPauseMenuInput gives the pages);
+//  - Items and Gear: a bottom row "<page buttons> Change tab", "A Choose",
+//    "B Return", "<I> - Equip to I", "<II> - Equip to II", the buttons
+//    SariaPauseMenuInput gives the pages (oot3d_saria_pause_buttons.h: by
+//    default "ZL / ZR Change tab", "R - Equip to I", "L - Equip to II";
+//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers);
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
-//  - the page arrows: Items "R > Map" at the right edge, Map "< L Items" at
-//    the left.
+//  - the page arrows: Items "<right> > Map" at the right edge, Map
+//    "< <left> Items" at the left.
 // Positions are fractions of the game image (16:9 upper screen).
 
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_pause_buttons.h"
 
 #include <array>
 #include <cstdint>
@@ -51,40 +54,61 @@ struct Prompt {
 };
 
 inline constexpr unsigned kRowCount = 5U;
-inline constexpr std::array<Prompt, kRowCount> kRow{{
-    {{{{Glyph::Shoulder, "L"}, {Glyph::Shoulder, "R"}}}, "Change tab"},
-    {{{{Glyph::Round, "A"}, {}}}, "Choose"},
-    {{{{Glyph::Round, "B"}, {}}}, "Return"},
-    {{{{Glyph::None, "ZL"}, {}}}, "- Equip to I"},
-    {{{{Glyph::None, "ZR"}, {}}}, "- Equip to II"},
-}};
 inline constexpr std::array<Prompt, 2> kMapColumn{{
     {{{{Glyph::Stick, ""}, {}}}, "Move cursor", true},
     {{{{Glyph::Round, "B"}, {}}}, "Return", true},
 }};
 
+// A controller button's glyph: a shoulder or trigger, a face button, else
+// its label as text.
+constexpr Button GlyphOf(ThreeDsRecomp::Input::GamepadButton button, bool shouldersAreZlZr) noexcept {
+  using B = ThreeDsRecomp::Input::GamepadButton;
+  const auto label = SwitchButtonLabel(button, shouldersAreZlZr);
+  switch (button) {
+  case B::LeftShoulder:
+  case B::RightShoulder:
+  case B::LeftTrigger:
+  case B::RightTrigger: return {Glyph::Shoulder, label};
+  case B::A:
+  case B::B:
+  case B::X:
+  case B::Y: return {Glyph::Round, label};
+  default: return {Glyph::None, label};
+  }
+}
+
 // The prompts of `page` (empty for None) and where they go.
 struct Layout {
-  const Prompt *Row = nullptr;  // the bottom row, right-aligned
+  std::array<Prompt, kRowCount> Row{};  // the bottom row, right-aligned
   unsigned RowCount = 0U;
-  const Prompt *Column = nullptr;  // stacked at the bottom right
+  std::array<Prompt, 2> Column{};  // stacked at the bottom right
   unsigned ColumnCount = 0U;
   // The page arrow: none, to the right (Items > Map) or left (Map < Items).
   int Arrow = 0;
-  std::string_view ArrowButton, ArrowText;
+  Button ArrowButton;
+  std::string_view ArrowText;
 };
-inline Layout LayoutFor(Page page) {
+inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
+  const bool crossed = controls.ShouldersAreZlZr;
   Layout l;
   switch (page) {
   case Page::Items:
-    l.Arrow = 1, l.ArrowButton = "R", l.ArrowText = "Map";
+    l.Arrow = 1, l.ArrowButton = GlyphOf(controls.PageRight, crossed), l.ArrowText = "Map";
     [[fallthrough]];
   case Page::Gear:
-    l.Row = kRow.data(), l.RowCount = kRowCount;
+    // SariaUI's row: the slots' buttons as text ("ZL - Equip to I").
+    l.Row = {{
+        {{GlyphOf(controls.PageLeft, crossed), GlyphOf(controls.PageRight, crossed)}, "Change tab"},
+        {{{{Glyph::Round, "A"}, {}}}, "Choose"},
+        {{{{Glyph::Round, "B"}, {}}}, "Return"},
+        {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, "- Equip to I"},
+        {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, "- Equip to II"},
+    }};
+    l.RowCount = kRowCount;
     break;
   case Page::Map:
-    l.Column = kMapColumn.data(), l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
-    l.Arrow = -1, l.ArrowButton = "L", l.ArrowText = "Items";
+    l.Column = kMapColumn, l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
+    l.Arrow = -1, l.ArrowButton = GlyphOf(controls.PageLeft, crossed), l.ArrowText = "Items";
     break;
   case Page::None:
     break;

@@ -2887,25 +2887,22 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
     uiLifecycleBridge.RevealNativeVersionChoice();
   }
   if (sariaInterface) {
-    // SariaUI's pause pages: L/R step Gear <-> Items <-> Map by a tab touch,
-    // ZL/ZR the I/II slots (oot3d_saria_pause.h SariaPauseMenuInput).
+    // SariaUI's pause pages: the game's L/R step Gear <-> Items <-> Map by a
+    // tab touch, its ZR/ZL the I/II slots; L3+R3 > Controls > "SariaUI pause
+    // buttons" picks the controller's pair for the pages
+    // (oot3d_saria_pause_buttons.h, oot3d_saria_pause.h SariaPauseMenuInput).
     using Oot3dNativeGame::NativeControlAction;
-    using Oot3dNativeGame::NativeGamepadButton;
     const auto controls = controlConfigRuntime->Snapshot();
-    const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
-      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
+    const auto gamepad = [&](NativeControlAction action) {
+      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad;
     };
-    // The buttons labelled ZL/ZR are SDL's shoulders on the Switch
-    // (oot3d_message_button_glyphs.h).
-    constexpr bool crossed = Oot3dNativeGame::kGamepadShouldersAreZlZr;
-    const auto zl = crossed ? NativeGamepadButton::LeftShoulder : NativeGamepadButton::LeftTrigger;
-    const auto zr = crossed ? NativeGamepadButton::RightShoulder : NativeGamepadButton::RightTrigger;
-    const auto l = crossed ? NativeGamepadButton::LeftTrigger : NativeGamepadButton::LeftShoulder;
-    const auto r = crossed ? NativeGamepadButton::RightTrigger : NativeGamepadButton::RightShoulder;
-    const bool remap = on(NativeControlAction::L, zl) && on(NativeControlAction::R, zr) &&
-                       on(NativeControlAction::Zl, l) && on(NativeControlAction::Zr, r);
+    sariaPauseControls = Oot3dNativeGame::ResolveSariaPauseControls(
+        {gamepad(NativeControlAction::L), gamepad(NativeControlAction::R), gamepad(NativeControlAction::Zl),
+         gamepad(NativeControlAction::Zr)},
+        Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
+        Oot3dNativeGame::kGamepadShouldersAreZlZr);
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
-                                                       !sariaPause.CodeDiffers(), remap)) {
+                                                       !sariaPause.CodeDiffers(), sariaPauseControls.Remap)) {
       inputFrame.Hid.TouchX = *touchX;
       inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
       inputFrame.Hid.TouchPressed = true;
@@ -5585,7 +5582,7 @@ void NativeA32WindowSession::DrawLanOverlay() {
 void NativeA32WindowSession::DrawSariaPausePrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
-  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
+  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()), sariaPauseControls);
   if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
@@ -5683,8 +5680,8 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
     prompt(right - promptWidth(p), bottom - float(layout.ColumnCount - 1U - i) * size * 1.6F, p);
   }
   if (layout.Arrow != 0) {
-    // The page arrow: an orange triangle beside the shoulder, the page below.
-    const Prompts::Button shoulder{Prompts::Glyph::Shoulder, layout.ArrowButton};
+    // The page arrow: an orange triangle beside the page button, the page below.
+    const Prompts::Button &shoulder = layout.ArrowButton;
     const float sw = glyphWidth(shoulder), tri = size * 0.8F, y = top + height * Prompts::kArrowY;
     const float groupWidth = sw + gap + tri;
     const float gx = layout.Arrow > 0 ? right - groupWidth : left + height * Prompts::kSideMargin;
