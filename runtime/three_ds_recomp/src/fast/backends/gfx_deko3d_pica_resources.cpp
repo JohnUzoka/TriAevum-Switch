@@ -1119,7 +1119,8 @@ DkResHandle PicaResources::LightingLutHandle(const Renderer3ds::PicaLightingLutV
     return dkMakeTextureHandle(inserted->second.ImageSlot, kNearestSampler);
 }
 
-bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, PicaDrawResources& out, std::string* error) {
+bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, std::span<const uint8_t> vertexUniforms,
+                            PicaDrawResources& out, std::string* error) {
     const auto fail = [&](const char* why) {
         if (error != nullptr) {
             *error = why;
@@ -1190,7 +1191,7 @@ bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, PicaDrawResources
     // bound again instead of copied (draws of one object share matrices).
     out.SurfaceLighting = DK_GPU_ADDR_INVALID;
     out.SurfaceLightingBytes = 0;
-    if (!StreamUniforms(draw.VertexUniformBytes, mLastVertexUniforms, out.VertexUniforms, out.VertexUniformBytes) ||
+    if (!StreamUniforms(vertexUniforms, mLastVertexUniforms, out.VertexUniforms, out.VertexUniformBytes) ||
         !StreamUniforms(draw.FragmentUniformBytes, mLastFragmentUniforms, out.FragmentUniforms,
                         out.FragmentUniformBytes)) {
         return fail("deko3d uniform stream memory");

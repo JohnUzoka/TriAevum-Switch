@@ -18,6 +18,7 @@
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d/renderer/azahar_texture_pack.h"
 #endif
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/pica_texture_predecode.h"
 #include "oot3d_message_button_glyphs.h"
 #include "oot3d/renderer/azahar_texture_pack_settings.h"
@@ -1436,12 +1437,17 @@ bool NativeA32WindowSession::RunFrame() {
     if (topScreenPresentation) {
       lastTopScreenPrimitivesBySubsystem[subsystemIndex] = primitives;
     }
+    // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas, as its game HUD
+    // view is presented (GlWideHudView, deko3d); the HUD touch targets above
+    // keep the 400-unit canvas they map from.
+    const bool sariaWideHud = topScreenPresentation &&
+                              subsystem == oot3d::ui::UiSubsystem::GameplayHud &&
+                              uiLifecycleBridge.SariaHudActive() &&
+                              Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
+    if (sariaWideHud) Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
     uiSplit(untimed.UiBuild);
-    // SariaUI's HUD (oot3d_saria_hud.h) shares this 400-unit canvas with the
-    // game's own top-screen UI (A, its bubbles, the minimap): one space for
-    // both.
     const auto canvasMode =
-        topScreenPresentation
+        topScreenPresentation && !sariaWideHud
             ? oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240
             : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
     // Texture payloads are read from guest memory here; the renderer

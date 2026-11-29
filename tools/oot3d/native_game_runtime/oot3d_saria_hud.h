@@ -513,6 +513,35 @@ inline float SariaNaviOpacity(std::int64_t nowUs, float speed) {
   return 0.3F + 0.7F * static_cast<float>(0.5 + 0.5 * std::cos(phase * 6.283185307179586));
 }
 
+// SariaUI presents the upper screen at 16:9 with its 400-unit UI centred
+// (widescreen.h, on in its shipped settings), and its layout reaches 40/3
+// units past either side (II, the D-pad, the minimap corner). The game's HUD
+// view is presented that way too (Fast::Oot3d::GlWideHudView); the host HUD
+// is drawn on the 16:9 UI canvas (1280/3 x 240): moved right by that margin
+// and clipped to it.
+inline constexpr float kSariaHudWideCanvasWidth = 1280.0F / 3.0F;
+inline constexpr float kSariaHudWideMargin = (kSariaHudWideCanvasWidth - 400.0F) * 0.5F;
+
+inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
+  const auto clip = [](float low, float high, float &position, float &extent, float &uvPosition, float &uvExtent) {
+    if (!(extent > 0.0F)) return false;
+    const float start = std::max(position, low), end = std::min(position + extent, high);
+    if (end <= start) return false;
+    uvPosition += uvExtent * (start - position) / extent;
+    uvExtent *= (end - start) / extent;
+    position = start;
+    extent = end - start;
+    return true;
+  };
+  for (auto &p : primitives) {
+    auto &d = p.destination;
+    d.x += kSariaHudWideMargin;
+    if (p.visible && (!clip(0.0F, kSariaHudWideCanvasWidth, d.x, d.width, p.uv.x, p.uv.width) ||
+                      !clip(0.0F, 240.0F, d.y, d.height, p.uv.y, p.uv.height)))
+      p.visible = false;
+  }
+}
+
 // hud_fade.h: the HUD follows the A button's opacity at a fixed rate.
 struct SariaHudFade {
   float Progress = 0.0F, Opacity = 0.0F;

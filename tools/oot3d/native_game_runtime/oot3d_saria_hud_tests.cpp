@@ -417,6 +417,17 @@ void TestControls() {
   Require(!b4[0].visible && !b4[1].visible && !b4[2].visible, "minigame: no buttons or D-pad");
 }
 
+void TestWideCanvas() {
+  std::vector<UiPrimitive> output{Control(0, 100, 10), Control(-10, 100, 10)};
+  output[1].uv = {0.0F, 0.0F, 1.0F, 1.0F};
+  PlaceSariaHudOnWideCanvas(output);
+  Require(Near(output[0].destination.x, -5.0F + kSariaHudWideMargin) && output[0].visible,
+          "left of 400-unit canvas: visible on the 16:9 canvas");
+  Require(Near(output[1].destination.x, 0.0F) && Near(output[1].destination.width, kSariaHudWideMargin - 5.0F) &&
+              Near(output[1].uv.x, (5.0F - kSariaHudWideMargin + 10.0F) / 10.0F, 1e-3F) && output[1].visible,
+          "past the 16:9 edge: clipped with its UVs");
+}
+
 void TestNaviPulse() {
   Require(Near(SariaNaviOpacity(0, 1.0F), 1.0F) && Near(SariaNaviOpacity(600000, 1.0F), 0.3F),
           "Navi's call pulse: full, then 30% half a cycle later");
@@ -650,6 +661,7 @@ int main() {
   TestModelView();
   TestLoadingIcon();
   TestControls();
+  TestWideCanvas();
   TestNaviPulse();
   TestCodeDiffers();
   TestFade();

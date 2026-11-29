@@ -471,8 +471,28 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         ++mCounters.PicaDrawsSkipped;
         return true;
     }
+    // SariaUI's HUD view (Oot3d::GlWideHudView): its projection narrowed by
+    // the widescreen factor, stretched over the target in RecordPicaDraw.
+    // Only draws placed on the centred canvas: a cover of the whole target
+    // (a fade) keeps stretching as it is.
+    std::span<const uint8_t> vertexUniforms = draw.VertexUniformBytes;
+    mDrawWideHud = false;
+    if (target->Extent.Wide && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Ui &&
+        draw.Composition.SourcePc == Oot3d::kGlWideHudViewSourcePc &&
+        Oot3d::GlWideHudView().load(std::memory_order_relaxed) &&
+        draw.VertexUniformBytes.size() >= Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
+        const float factor = target->Extent.ScaleY / target->Extent.Scale;
+        std::array<float, 16> rows{};
+        std::memcpy(rows.data(), draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexFloatOffset, sizeof(rows));
+        if (ResolveWidescreenPlacement(draw, factor).Canvas && Oot3d::NarrowGlWideHudProjection(rows, factor)) {
+            mWideHudUniforms.assign(draw.VertexUniformBytes.begin(), draw.VertexUniformBytes.end());
+            std::memcpy(mWideHudUniforms.data() + Oot3d::kPicaPackedVertexFloatOffset, rows.data(), sizeof(rows));
+            vertexUniforms = mWideHudUniforms;
+            mDrawWideHud = true;
+        }
+    }
     std::string why;
-    if (!mResources.Prepare(draw, mDrawResources, &why)) {
+    if (!mResources.Prepare(draw, vertexUniforms, mDrawResources, &why)) {
         if (mCounters.PicaDrawsRejected++ < 10U) {
             Deko3d::Log("draw rejected: %s", why.c_str());
         }
@@ -667,7 +687,10 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
     } else {
         // Widescreen top target (GL: PicaGlTarget::Wide): the scene stretches
         // over the widened axis, placed UI keeps a centred native canvas.
-        const auto placement = ResolveWidescreenPlacement(draw, target.Extent.ScaleY / scale);
+        // SariaUI's HUD view: stretched like the scene, its narrowed
+        // projection keeps it at native proportions (GlWideHudView).
+        const auto placement = mDrawWideHud ? Oot3d::GlWidescreenDrawPlacement{}
+                                            : ResolveWidescreenPlacement(draw, target.Extent.ScaleY / scale);
         Oot3d::GlWidescreenPresentedAxisInput axisInput;
         axisInput.ViewportY = draw.ViewportY;
         axisInput.ViewportHeight = draw.ViewportHeight;

@@ -222,6 +222,36 @@ TEST(GlWidescreenMenuPolicy, RelocatedMenuIgnoresTheAtmosphereLayer) {
     EXPECT_FALSE(ResolveGlWidescreenDrawPlacement(back, kFactor169, false).Canvas);
 }
 
+// SariaUI's HUD view (GlWideHudView): stretched over the widened target with
+// row 1 divided by the factor, native x 0..400 keeps its native width, centred,
+// and the target shows x from -40/3 to 400 + 40/3 at 16:9.
+TEST(GlWidescreenMenuPolicy, WideHudViewShowsPastTheNativeUnits) {
+    auto rows = RotatedOrtho(400.0F, 240.0F);
+    rows[7] = 1.0F; // clip y = 1 - 2x/400: x 0..400 over the whole viewport
+    const auto original = rows;
+    ASSERT_TRUE(NarrowGlWideHudProjection(rows, kFactor169));
+    const auto ndc = [&](float x) { return rows[4] * x + rows[7]; };
+    EXPECT_FLOAT_EQ(ndc(0.0F) * kFactor169, 1.0F);
+    EXPECT_FLOAT_EQ(ndc(400.0F) * kFactor169, -1.0F);
+    const float margin = 200.0F * (kFactor169 - 1.0F);
+    EXPECT_NEAR(margin, 40.0F / 3.0F, 1.0e-3F);
+    EXPECT_NEAR(ndc(-margin), 1.0F, 1.0e-5F);
+    EXPECT_NEAR(ndc(400.0F + margin), -1.0F, 1.0e-5F);
+    for (const std::size_t row : {0U, 2U, 3U})
+        for (std::size_t column = 0; column < 4; ++column)
+            EXPECT_EQ(rows[row * 4 + column], original[row * 4 + column]);
+
+    // Nothing widened, or no projection: unchanged.
+    rows = original;
+    EXPECT_FALSE(NarrowGlWideHudProjection(rows, 1.0F));
+    EXPECT_FALSE(NarrowGlWideHudProjection(rows, NAN));
+    EXPECT_EQ(rows, original);
+    std::array<float, 16> garbage{};
+    EXPECT_FALSE(NarrowGlWideHudProjection(garbage, kFactor169));
+    EXPECT_EQ(garbage, (std::array<float, 16>{}));
+    EXPECT_FALSE(GlWideHudView().load());
+}
+
 TEST(GlWidescreenMenuPolicy, CompensatesWidenedPerspectiveUi) {
     auto model = FullViewport();
     model.UiDomain = true;
