@@ -2895,10 +2895,15 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
     const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
       return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
     };
-    const bool remap = on(NativeControlAction::L, NativeGamepadButton::LeftTrigger) &&
-                       on(NativeControlAction::R, NativeGamepadButton::RightTrigger) &&
-                       on(NativeControlAction::Zl, NativeGamepadButton::LeftShoulder) &&
-                       on(NativeControlAction::Zr, NativeGamepadButton::RightShoulder);
+    // The buttons labelled ZL/ZR are SDL's shoulders on the Switch
+    // (oot3d_message_button_glyphs.h).
+    constexpr bool crossed = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    const auto zl = crossed ? NativeGamepadButton::LeftShoulder : NativeGamepadButton::LeftTrigger;
+    const auto zr = crossed ? NativeGamepadButton::RightShoulder : NativeGamepadButton::RightTrigger;
+    const auto l = crossed ? NativeGamepadButton::LeftTrigger : NativeGamepadButton::LeftShoulder;
+    const auto r = crossed ? NativeGamepadButton::RightTrigger : NativeGamepadButton::RightShoulder;
+    const bool remap = on(NativeControlAction::L, zl) && on(NativeControlAction::R, zr) &&
+                       on(NativeControlAction::Zl, l) && on(NativeControlAction::Zr, r);
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
                                                        !sariaPause.CodeDiffers(), remap)) {
       inputFrame.Hid.TouchX = *touchX;

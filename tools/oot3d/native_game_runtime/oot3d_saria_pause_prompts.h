@@ -92,9 +92,9 @@ inline Layout LayoutFor(Page page) {
   return l;
 }
 
-// Sizes as fractions of the image height (the reference's 1440p shots:
-// 25 px text, the row's baseline 2.5% above the bottom, the margins 3%).
-inline constexpr float kFontHeight = 0.034F, kBottomMargin = 0.022F, kSideMargin = 0.028F;
-inline constexpr float kPromptGap = 0.034F, kGlyphGap = 0.008F, kArrowY = 0.54F;
+// Sizes as fractions of the image height: the row ends where the reference
+// shots' does and starts right of the page tabs (about 39% of the width).
+inline constexpr float kFontHeight = 0.028F, kBottomMargin = 0.022F, kSideMargin = 0.028F;
+inline constexpr float kPromptGap = 0.026F, kGlyphGap = 0.007F, kArrowY = 0.54F;
 
 } // namespace Oot3dNativeGame::SariaPausePrompts
