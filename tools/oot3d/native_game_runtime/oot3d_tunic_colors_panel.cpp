@@ -52,7 +52,7 @@ public:
     }
     ImGui::Separator();
     ImGui::TextWrapped("Adult Link's tunic in the colour chosen, at once; the belt and buckle keep theirs. "
-                       "Child Link keeps his green tunic. In multiplayer the other players see your Link in your "
+                       "Child Link wears the Kokiri tunic's colour. In multiplayer the other players see your Link in your "
                        "colours and you see theirs (players on a version without tunic colours show the game's).");
     if (mError) ImGui::TextWrapped("Could not write config/%s.", kTunicColorsConfigName);
   }

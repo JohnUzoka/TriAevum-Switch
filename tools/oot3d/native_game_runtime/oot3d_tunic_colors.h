@@ -16,12 +16,17 @@
 // each Link that wears a custom colour its own address list in a block of
 // the SDK linear heap, with the recoloured textures made here from the three
 // the game loaded (so a Link model mod is recoloured too). Child Link has
-// no palette (his tunic is the model's own texture) and keeps the game's.
+// no palette: his tunic is the model's own textures (childlink_01, and the
+// collar band of childlink_00), bound when his model is made; the runtime
+// gives their materials a one-texture list of its own (the renderer takes a
+// flagged channel's texture from the list whatever the material) with the
+// Kokiri colour.
 //
 // The recolouring works on ETC1 blocks in place (any size, mip levels and
-// tile order alike): the cloth is what differs between the three tunics,
-// its shading the source's brightness, its mean the chosen colour; the belt
-// and buckle, the same in the three, stay as they are.
+// tile order alike): the cloth is what differs between the three tunics (a
+// child's: what is greener than red and blue), its shading the source's
+// brightness, its mean the chosen colour; the belt and buckle stay as they
+// are.
 
 #include <array>
 #include <atomic>
@@ -130,5 +135,11 @@ std::uint64_t EncodeEtc1Block(const Etc1Texels &texels) noexcept;
 // are kept. Empty if the sizes do not match whole blocks.
 std::vector<std::uint8_t> RecolorTunicTexture(const std::array<std::span<const std::uint8_t>, kTunicCount> &textures,
                                               bool alpha, std::size_t tunic, std::uint32_t rgb);
+// Child Link's tunic textures: the cloth is the green (green over the larger
+// of red and blue, from 16 to 48), recoloured as above. Empty if not whole
+// blocks.
+std::vector<std::uint8_t> RecolorGreenCloth(std::span<const std::uint8_t> texture, bool alpha, std::uint32_t rgb);
+// Child Link's model (childlink_v2.cmb): the textures of his tunic.
+inline constexpr std::array<const char *, 2> kChildTunicTextures{"childlink_01", "childlink_00"};
 
 } // namespace Oot3dNativeGame

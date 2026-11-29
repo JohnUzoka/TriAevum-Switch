@@ -39,15 +39,17 @@
 // after a state load the loaded actors with the ghost id and params are
 // adopted (or killed when there is no pose for them).
 //
-// Tunic colours (oot3d_tunic_colors.h), at the same Player_Update entry: an
-// adult Link (the local one in any play state, title demo included, and
-// each ghost with the colour its pose carries) whose tunic has a custom
-// colour draws it from an address list of his own: one block of the SDK
-// linear heap per Link (allocator 0x002A8BDC, called as the other steps,
-// kept for the session) holds the list and the recoloured textures, and his
-// material's list pointer (+0x120) and channel flag are written each frame;
-// the game's colours put the archive's list back. Nothing is allocated or
-// written while every colour is the game's.
+// Tunic colours (oot3d_tunic_colors.h), at the same Player_Update entry: a
+// Link (the local one in any play state, title demo included, and each
+// ghost with the colour its pose carries) whose tunic has a custom colour
+// draws it from an address list of his own: one block of the SDK linear
+// heap per Link (allocator 0x002A8BDC, called as the other steps, kept for
+// the session) holds the list and the recoloured textures. An adult's
+// material's list pointer (+0x120) and channel flag are written each frame
+// (the game's colours put the archive's list back); a child's tunic
+// materials get a list of one and the flag (the game's colour binds his
+// textures again from it, then empties it). Nothing is allocated or written
+// while every colour is the game's.
 
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_area.h"
@@ -421,6 +423,16 @@ private:
     std::uint32_t TextureBytes = 0U;
     bool Alpha = false; // ETC1A4, else ETC1
   };
+  // Child Link's tunic: the instance's materials whose first texture is one
+  // of kChildTunicTextures (which one each), and those textures' data.
+  struct ChildTunicSite {
+    std::array<std::uint32_t, 4> Materials{};
+    std::array<std::uint8_t, 4> Slots{};
+    std::size_t Count = 0U;
+    std::array<std::uint32_t, kChildTunicTextures.size()> Sources{}; // 0: not in his model
+    std::uint32_t TextureBytes = 0U;
+    bool Alpha = false;
+  };
   // A linear heap block per Link (oot3d_link_ghost.cpp: its layout).
   struct TunicPalette {
     std::uint32_t Block = 0U;
@@ -448,6 +460,8 @@ private:
   Slot *FindSlot(std::uint32_t actor) noexcept;
   std::uint32_t Read32(std::uint32_t address) const;
   void Write32(std::uint32_t address, std::uint32_t value);
+  // A word of guest memory, if mapped (0 is never read).
+  std::optional<std::uint32_t> Peek(std::uint32_t address) const;
   // A precondition failed: counted, the reason kept for the log line.
   void Fail(const char *reason) noexcept;
   // The skeleton the init left is the one the draw needs (its joint table
@@ -460,11 +474,18 @@ private:
   std::optional<TunicSite> FindTunicSite(std::uint32_t animation) const;
   // The palette's block, if it is still ours (a state load may have taken it)
   // for textures of this size and format.
-  bool PaletteOwned(const TunicPalette &palette, const TunicSite &site) const;
+  bool PaletteOwned(const TunicPalette &palette, std::uint32_t textureBytes, bool alpha) const;
   // Points `animation`'s material at the archive's list (every wanted colour
   // the game's) or at palette `index`'s, the textures of the wanted colours
   // made first; without a block, asks for one (mPaletteRequest).
   void ApplyTunicColors(std::size_t index, std::uint32_t animation, const TunicColors &wanted);
+  // His tunic's materials and textures, from the model (a
+  // SkeletonAnimationModel: +0x10 its cmbMan and materials) and its cmb file.
+  std::optional<ChildTunicSite> FindChildTunicSite(std::uint32_t model) const;
+  // Child Link: his tunic's materials listing palette `index`'s recoloured
+  // textures (a list of one, the channel flagged each frame); the game's
+  // colour binds his textures again from it, then gives the materials back.
+  void ApplyChildTunicColor(std::size_t index, std::uint32_t model, TunicColor color);
   // The local Link wants a colour, or still holds one to undo.
   bool LocalTunicPending() const noexcept;
   std::optional<std::uint32_t> CallPaletteAllocate(oot3d::recomp::a32::GuestState &state);

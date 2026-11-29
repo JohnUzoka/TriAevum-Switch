@@ -255,38 +255,25 @@ std::uint64_t EncodeEtc1Block(const Etc1Texels &texels) noexcept {
   return best;
 }
 
-std::vector<std::uint8_t> RecolorTunicTexture(const std::array<std::span<const std::uint8_t>, kTunicCount> &textures,
-                                              bool alpha, std::size_t tunic, std::uint32_t rgb) {
+namespace {
+
+using ClothWeights = std::array<double, 16>;
+
+// `source` with each block's cloth (`weights(at, texels)`: how much of each
+// texel is cloth, 0..1) taken to `rgb`: shaded by its brightness (the
+// largest channel) over the mean brightness of the texels all cloth, blended
+// in by its weight; blocks without cloth are kept bit for bit.
+template <typename Weights>
+std::vector<std::uint8_t> Recolor(std::span<const std::uint8_t> source, bool alpha, std::uint32_t rgb, Weights weights) {
   const std::size_t stride = alpha ? 16U : 8U, colorAt = alpha ? 8U : 0U;
-  const std::size_t size = textures[0].size();
-  if (tunic >= kTunicCount || size == 0U || size % stride != 0U ||
-      std::any_of(textures.begin(), textures.end(), [size](auto texture) { return texture.size() != size; }))
-    return {};
-  const std::span<const std::uint8_t> source = textures[tunic];
-  // How much of a texel is cloth (0..1) and its brightness (the largest
-  // channel), the cloth's mean brightness from the texels all cloth.
-  const auto cloth = [](const std::array<Etc1Texels, kTunicCount> &blocks, std::size_t texel) {
-    int difference = 0;
-    for (std::size_t a = 0; a < kTunicCount; ++a)
-      for (std::size_t b = a + 1U; b < kTunicCount; ++b)
-        for (std::size_t channel = 0; channel < 3U; ++channel)
-          difference = std::max(difference, std::abs(blocks[a][texel][channel] - blocks[b][texel][channel]));
-    return std::clamp(static_cast<double>(difference - kClothNone) / (kClothFull - kClothNone), 0.0, 1.0);
-  };
-  const auto decode = [&](std::size_t at) {
-    std::array<Etc1Texels, kTunicCount> blocks{};
-    for (std::size_t index = 0; index < kTunicCount; ++index)
-      blocks[index] = DecodeEtc1Block(ReadBlock(textures[index], at + colorAt));
-    return blocks;
-  };
   double brightness = 0.0;
   std::size_t clothTexels = 0U;
-  for (std::size_t at = 0; at < size; at += stride) {
-    const auto blocks = decode(at);
+  for (std::size_t at = 0; at < source.size(); at += stride) {
+    const Etc1Texels texels = DecodeEtc1Block(ReadBlock(source, at + colorAt));
+    const ClothWeights cloth = weights(at, texels);
     for (std::size_t texel = 0; texel < 16U; ++texel) {
-      if (cloth(blocks, texel) < 1.0) continue;
-      const Etc1Texel &value = blocks[tunic][texel];
-      brightness += std::max({value[0], value[1], value[2]});
+      if (cloth[texel] < 1.0) continue;
+      brightness += std::max({texels[texel][0], texels[texel][1], texels[texel][2]});
       ++clothTexels;
     }
   }
@@ -295,25 +282,66 @@ std::vector<std::uint8_t> RecolorTunicTexture(const std::array<std::span<const s
   const double mean = brightness / static_cast<double>(clothTexels);
   const std::array<double, 3> target{static_cast<double>(rgb >> 16U & 0xFFU), static_cast<double>(rgb >> 8U & 0xFFU),
                                      static_cast<double>(rgb & 0xFFU)};
-  for (std::size_t at = 0; at < size; at += stride) {
-    const auto blocks = decode(at);
-    Etc1Texels texels = blocks[tunic];
+  for (std::size_t at = 0; at < source.size(); at += stride) {
+    Etc1Texels texels = DecodeEtc1Block(ReadBlock(source, at + colorAt));
+    const ClothWeights cloth = weights(at, texels);
     bool changed = false;
     for (std::size_t texel = 0; texel < 16U; ++texel) {
-      const double weight = cloth(blocks, texel);
-      if (weight <= 0.0) continue;
+      if (cloth[texel] <= 0.0) continue;
       changed = true;
       Etc1Texel &value = texels[texel];
       const double shade = std::max({value[0], value[1], value[2]}) / mean;
       for (std::size_t channel = 0; channel < 3U; ++channel) {
         const double recoloured = std::min(target[channel] * shade, 255.0);
-        value[channel] = static_cast<std::uint8_t>(
-            std::lround(value[channel] + (recoloured - value[channel]) * weight));
+        value[channel] =
+            static_cast<std::uint8_t>(std::lround(value[channel] + (recoloured - value[channel]) * cloth[texel]));
       }
     }
     if (changed) WriteBlock(output, at + colorAt, EncodeEtc1Block(texels));
   }
   return output;
+}
+
+double ClothWeight(int measure) noexcept {
+  return std::clamp(static_cast<double>(measure - kClothNone) / (kClothFull - kClothNone), 0.0, 1.0);
+}
+
+} // namespace
+
+std::vector<std::uint8_t> RecolorTunicTexture(const std::array<std::span<const std::uint8_t>, kTunicCount> &textures,
+                                              bool alpha, std::size_t tunic, std::uint32_t rgb) {
+  const std::size_t stride = alpha ? 16U : 8U, colorAt = alpha ? 8U : 0U;
+  const std::size_t size = textures[0].size();
+  if (tunic >= kTunicCount || size == 0U || size % stride != 0U ||
+      std::any_of(textures.begin(), textures.end(), [size](auto texture) { return texture.size() != size; }))
+    return {};
+  // The cloth: the largest channel difference between the three tunics.
+  return Recolor(textures[tunic], alpha, rgb, [&](std::size_t at, const Etc1Texels &) {
+    std::array<Etc1Texels, kTunicCount> blocks{};
+    for (std::size_t index = 0; index < kTunicCount; ++index)
+      blocks[index] = DecodeEtc1Block(ReadBlock(textures[index], at + colorAt));
+    ClothWeights cloth{};
+    for (std::size_t texel = 0; texel < 16U; ++texel) {
+      int difference = 0;
+      for (std::size_t a = 0; a < kTunicCount; ++a)
+        for (std::size_t b = a + 1U; b < kTunicCount; ++b)
+          for (std::size_t channel = 0; channel < 3U; ++channel)
+            difference = std::max(difference, std::abs(blocks[a][texel][channel] - blocks[b][texel][channel]));
+      cloth[texel] = ClothWeight(difference);
+    }
+    return cloth;
+  });
+}
+
+std::vector<std::uint8_t> RecolorGreenCloth(std::span<const std::uint8_t> texture, bool alpha, std::uint32_t rgb) {
+  if (texture.empty() || texture.size() % (alpha ? 16U : 8U) != 0U) return {};
+  // The cloth: how much greener than red and blue.
+  return Recolor(texture, alpha, rgb, [](std::size_t, const Etc1Texels &texels) {
+    ClothWeights cloth{};
+    for (std::size_t texel = 0; texel < 16U; ++texel)
+      cloth[texel] = ClothWeight(texels[texel][1] - std::max(texels[texel][0], texels[texel][2]));
+    return cloth;
+  });
 }
 
 } // namespace Oot3dNativeGame

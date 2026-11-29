@@ -861,6 +861,84 @@ void TestGhostTunicColors() {
           "each Link's colour is its own");
 }
 
+// Child Link: his model's cmb file (in the linear heap, its textures read
+// in place) names childlink_01 and childlink_00; materials 1 and 2 use them.
+void TestChildTunicColor() {
+  Fixture f;
+  TunicArchive(f);
+  constexpr std::uint32_t kCmbFile = kLinear + 0xA000U, kData = kCmbFile + 0x1000U;
+  constexpr std::uint32_t kSub = kModels + 0x2800U, kManager = kModels + 0x2900U, kMaterials = kModels + 0x3000U;
+  f.W32(0x00587958U + 4U, 1U); // a child
+  f.W32(kPlayerModel + 0x10U, kSub);
+  f.W32(kSub, kManager);
+  f.W32(kSub + 4U, kMaterials);
+  f.W32(kManager, kCmbFile);
+  f.W32(kCmbFile, 0x20626D63U);
+  f.W32(kCmbFile + 0x28U, 0x200U);
+  f.W32(kCmbFile + 0x2CU, 0x100U);
+  f.W32(kCmbFile + 0x40U, 0x1000U);
+  const std::uint32_t tex = kCmbFile + 0x100U, mats = kCmbFile + 0x200U;
+  f.W32(tex, 0x20786574U);
+  f.W32(tex + 8U, 3U);
+  const std::array<const char *, 3> names{"p_tex20", "childlink_01", "childlink_00"};
+  for (std::uint32_t texture = 0; texture < 3U; ++texture) {
+    const std::uint32_t entry = tex + 0x0CU + texture * 0x24U;
+    f.W32(entry, kTunicBytes);
+    f.W32(entry + 0x0CU, 0x675AU);
+    f.W32(entry + 0x10U, texture == 0U ? 0x400U : (texture - 1U) * kTunicBytes);
+    for (std::uint32_t at = 0; names[texture][at] != '\0'; ++at)
+      f.W8(entry + 0x14U + at, static_cast<std::uint8_t>(names[texture][at]));
+  }
+  f.W32(mats, 0x7374616DU);
+  f.W32(mats + 8U, 3U);
+  for (std::uint32_t material = 0; material < 3U; ++material)
+    f.W16(mats + 0x0CU + material * 0x15CU + 0x10U, static_cast<std::uint16_t>(material));
+  // childlink_01 all cloth; childlink_00 half skin, half cloth.
+  for (std::uint32_t block = 0; block < 2U * kTunicBytes / 8U; ++block) {
+    Etc1Texels texels{};
+    for (auto &texel : texels)
+      texel = block >= 64U && block < 96U ? Etc1Texel{230, 180, 140} : Etc1Texel{12, 100, 18};
+    const std::uint64_t encoded = EncodeEtc1Block(texels);
+    f.W32(kData + 8U * block, static_cast<std::uint32_t>(encoded));
+    f.W32(kData + 8U * block + 4U, static_cast<std::uint32_t>(encoded >> 32U));
+  }
+  constexpr std::uint32_t kBlock = kLinear + 0x1000U;
+  const std::uint32_t first = kMaterials, tunic = kMaterials + 0x124U, collar = kMaterials + 0x248U;
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  AllocatePalette(f, kBlock);
+  f.Update(false);
+  for (const std::uint32_t material : {tunic, collar})
+    Require(f.R32(material + 0x118U) == 1U && f.R32(material + 0x11CU) == kBlock + 0x40U &&
+                f.R16(material + 0xD0U) == 0U && f.R8(material + 7U) == 1U,
+            "a child tunic material's list of one");
+  Require(f.R32(tunic + 0x120U) == kBlock + 0x44U && f.R32(collar + 0x120U) == kBlock + 0x48U &&
+              f.R32(kBlock + 0x40U) == 0U && f.R32(kBlock + 0x44U) == kBlock + 0x80U &&
+              f.R32(kBlock + 0x48U) == kBlock + 0x80U + kTunicBytes && f.Runtime.TunicTextures() == 2U,
+          "the child's textures");
+  Require(f.R32(first + 0x118U) == 0U && f.R8(first + 7U) == 0U, "another material was taken");
+  Require(std::fabs(MeanChannel(f, kBlock + 0x80U, 0) - 0x95) < 12.0 &&
+              std::fabs(MeanChannel(f, kBlock + 0x80U, 2) - 0x80) < 12.0,
+          "childlink_01 is not purple");
+  // childlink_00's first 32 blocks are skin.
+  for (std::uint32_t word = 0; word < 64U; ++word)
+    Require(f.R32(kBlock + 0x80U + kTunicBytes + 4U * word) == f.R32(kData + kTunicBytes + 4U * word),
+            "the skin changed");
+  // The game's colour: his textures bound again from the list, then the
+  // materials' lists emptied and unflagged.
+  f.Runtime.SetLocalTunicColors({});
+  f.Update(false);
+  Require(f.R32(kBlock + 0x44U) == kData && f.R32(kBlock + 0x48U) == kData + kTunicBytes &&
+              f.R8(tunic + 7U) == 1U && f.R32(tunic + 0x118U) == 1U,
+          "the game's textures were not bound again first");
+  Require(f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "the undo stopped half way");
+  f.Update(false);
+  for (const std::uint32_t material : {tunic, collar})
+    Require(f.R32(material + 0x118U) == 0U && f.R32(material + 0x11CU) == 0U && f.R32(material + 0x120U) == 0U &&
+                f.R8(material + 7U) == 0U,
+            "a child material's lists were not given back");
+  Require(!f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "observed after the undo");
+}
+
 } // namespace
 
 int main() {
@@ -868,6 +946,7 @@ int main() {
   TestLocalTunicColors();
   TestRefusedPalette();
   TestGhostTunicColors();
+  TestChildTunicColor();
   TestInertWhenOff();
   TestEchoDelayDrawAndFree();
   TestRemoteGates();

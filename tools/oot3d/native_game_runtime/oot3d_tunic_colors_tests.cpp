@@ -152,6 +152,37 @@ void TestRecolor(bool alpha) {
           "no cloth, no change");
 }
 
+// Child Link's textures: green cloth recoloured, skin and belt kept.
+void TestGreenCloth() {
+  std::vector<std::uint8_t> texture;
+  for (std::size_t block = 0; block < 64U; ++block) {
+    Etc1Texels texels{};
+    for (std::size_t texel = 0; texel < 16U; ++texel) {
+      const auto shade = static_cast<std::uint8_t>(90 + (block * 5U + texel * 3U) % 31U);
+      texels[texel] = block < 32U   ? Etc1Texel{12, shade, 18}
+                      : block < 48U ? Etc1Texel{230, 180, 140}
+                                    : Etc1Texel{120, 60, 30};
+    }
+    PutBlock(texture, EncodeEtc1Block(texels));
+  }
+  const auto recoloured = RecolorGreenCloth(texture, false, 0x953080U);
+  Require(recoloured.size() == texture.size(), "the child texture's size");
+  std::array<double, 3> sum{};
+  for (std::size_t block = 0; block < 64U; ++block) {
+    if (block >= 32U) {
+      Require(BlockAt(recoloured, block * 8U) == BlockAt(texture, block * 8U), "skin or belt changed");
+      continue;
+    }
+    for (const Etc1Texel &texel : DecodeEtc1Block(BlockAt(recoloured, block * 8U)))
+      for (std::size_t channel = 0; channel < 3U; ++channel) sum[channel] += texel[channel];
+  }
+  const std::array<double, 3> target{0x95, 0x30, 0x80};
+  for (std::size_t channel = 0; channel < 3U; ++channel)
+    Require(std::fabs(sum[channel] / (32.0 * 16.0) - target[channel]) < 12.0, "the child cloth's mean is the colour");
+  Require(RecolorGreenCloth(std::span<const std::uint8_t>(texture.data(), 12U), false, 0x953080U).empty(),
+          "not whole blocks");
+}
+
 } // namespace
 
 int main() {
@@ -159,6 +190,7 @@ int main() {
   TestCodec();
   TestRecolor(false);
   TestRecolor(true);
+  TestGreenCloth();
   std::cout << "oot3d_tunic_colors_tests: ok\n";
   return 0;
 }
