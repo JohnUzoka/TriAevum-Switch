@@ -7,11 +7,11 @@
 // (a Pro Controller, a Joy-Con pair, or sys-autopilot's virtual Pro
 // Controller). libnx's padUpdate ORs their buttons but takes each stick from
 // the FIRST device whose stick is off (0, 0), and it reads the handheld
-// first. A Switch Lite's own stick rarely rests at exactly (0, 0), so the
-// stick of a controller on No1 never reached the game while its buttons
-// did. Here each stick comes from the device that deflects it the most, so
-// any connected controller moves Link and a resting stick never masks one
-// that is held.
+// first. The user's Switch Lite stick rests at about (-1021, -301) (game log,
+// 11/29), so the stick of a controller on No1 never reached the game while
+// its buttons did. Here each stick comes from the device that deflects it
+// the most, so any connected controller moves Link and a resting stick never
+// masks one that is held.
 //
 // Pure and tested on the host (oot3d_switch_sticks_tests.cpp); the libnx
 // reads stay in the window input.
