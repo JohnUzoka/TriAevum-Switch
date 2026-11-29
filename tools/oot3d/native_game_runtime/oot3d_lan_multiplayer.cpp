@@ -381,12 +381,11 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
   mChestsOpened += counts.ChestsOpened;
   mItemsRemoved += counts.ItemsRemoved;
   mDoorsUnlocked += counts.DoorsUnlocked;
-  if (counts.ChestsOpened != 0U || counts.ItemsRemoved != 0U || counts.DoorsUnlocked != 0U ||
-      counts.SpawnFailures != 0U)
-    WriteGameLog("multiplayer: another player's flags in this room: chests opened " +
-                 std::to_string(counts.ChestsOpened) + ", items removed " + std::to_string(counts.ItemsRemoved) +
-                 ", doors unlocked " + std::to_string(counts.DoorsUnlocked) + ", chest spawns failed " +
-                 std::to_string(counts.SpawnFailures));
+  WriteGameLog("multiplayer: " + std::to_string(sets.size()) + " flag(s) set by another player in this room (" +
+               std::to_string(counts.ActorsWalked) + " actors): chests opened " +
+               std::to_string(counts.ChestsOpened) + ", items removed " + std::to_string(counts.ItemsRemoved) +
+               ", doors unlocked " + std::to_string(counts.DoorsUnlocked) + ", chest spawns failed " +
+               std::to_string(counts.SpawnFailures));
 }
 
 void LanMultiplayer::SyncGhosts(NativeA32Process &process) {

@@ -72,6 +72,7 @@ struct RefreshCounts {
   std::uint32_t ItemsRemoved = 0U;
   std::uint32_t DoorsUnlocked = 0U;
   std::uint32_t SpawnFailures = 0U;
+  std::uint32_t ActorsWalked = 0U; // the game log's check that the lists were read
 };
 
 template <typename Memory> void KillActor(Memory &memory, std::uint32_t actor) {
@@ -102,6 +103,7 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
       if (!memory.Read16(actor + kActorId, &id) || !memory.Read16(actor + kActorParams, &params) ||
           !memory.Read32(actor + kActorUpdate, &update) || !memory.Read32(actor + kActorNext, &next))
         break;
+      ++counts.ActorsWalked;
       if (update != 0U) { // not already killed
         if (id == kEnBox && wanted(LanProgress::LiveFlagField::Chest, params & kEnBoxFlagMask))
           chests.push_back(actor);
