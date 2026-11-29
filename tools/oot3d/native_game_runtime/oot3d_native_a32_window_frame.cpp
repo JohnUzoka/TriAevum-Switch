@@ -3,6 +3,7 @@
 #include "oot3d_native_gpu_frame_timer.h"
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_native_capture_clock.h"
+#include <cfloat>
 #include <fstream>
 #include <sstream>
 #include "fast/renderer3ds/pica_surface_debug.h"
@@ -1515,6 +1516,8 @@ bool NativeA32WindowSession::RunFrame() {
   phaseStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
+  // LAN multiplayer names and feed, under the preparation screen's cover.
+  if (!preparationScreen.CoversFrame()) DrawLanOverlay();
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
   gui->EndDraw();
@@ -5489,6 +5492,62 @@ void NativeA32WindowSession::ExecuteVisualSample(const Oot3dNativeGame::Oot3dPic
   }
   rendererTiming->PicaBackendSeconds += elapsed;
   rendererTiming->VisualReplaySeconds += elapsed;
+}
+
+void NativeA32WindowSession::DrawLanOverlay() {
+  // Not over the settings menu (L3+R3 / F1) or its dialogs: ImGui's
+  // foreground list would draw on top of them.
+  if (!lanMultiplayer || Fast::Oot3d::DebugMenuOpen()) return;
+  const auto overlay = lanMultiplayer->OverlaySnapshot();
+  if (overlay.Tags.empty() && overlay.Feed.empty()) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  const auto text = [&](float fontSize, ImVec2 at, float alpha, const std::string &line) {
+    const auto a = static_cast<int>(std::clamp(alpha, 0.0F, 1.0F) * 255.0F);
+    draw->AddText(font, fontSize, ImVec2(at.x + 2.0F, at.y + 2.0F), IM_COL32(0, 0, 0, a * 200 / 255), line.c_str());
+    draw->AddText(font, fontSize, at, IM_COL32(255, 255, 255, a), line.c_str());
+  };
+  // Names: the ghost's head projected with the game's camera, through the
+  // FOV and widescreen scales the rendered frustum got, onto the game image
+  // (centred, as wide as sceneAspect allows).
+  if (overlay.Camera && !overlay.Tags.empty()) {
+    const auto [scaleX, scaleY] = Oot3dNativeGame::LanOverlay::FrustumScales(overlay.ViewProjection);
+    const auto &visibility = widescreenProjection.ActorVisibility;
+    if (std::isfinite(scaleX) && std::isfinite(scaleY) && scaleX > 1.0e-6F && scaleY > 1.0e-6F) {
+      const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
+          {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
+          visibility.FovMultiplier,
+          visibility.Presentation,
+          true,
+      });
+      const float sceneWidth = std::min(size.x, size.y * sceneAspect);
+      const Oot3dNativeGame::LanOverlay::Rect scene{origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth,
+                                                    size.y};
+      const float fontSize = std::max(16.0F, size.y / 28.0F);
+      for (const auto &tag : overlay.Tags) {
+        const auto at = Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position,
+                                                             resolved.HorizontalScale, resolved.VerticalScale, scene);
+        if (!at) continue;
+        const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, tag.Name.c_str());
+        text(fontSize, ImVec2(at->X - extent.x * 0.5F, at->Y - extent.y), 1.0F, tag.Name);
+      }
+    }
+  }
+  // Feed: at the left, from a little above the middle down, oldest first.
+  const float fontSize = std::max(16.0F, size.y / 32.0F);
+  const float margin = fontSize * 0.6F;
+  float y = origin.y + size.y * 0.42F;
+  for (const auto &line : overlay.Feed) {
+    const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, line.Text.c_str());
+    const auto a = static_cast<int>(std::clamp(line.Alpha, 0.0F, 1.0F) * 110.0F);
+    draw->AddRectFilled(ImVec2(origin.x + margin * 0.5F, y - fontSize * 0.15F),
+                        ImVec2(origin.x + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
+                        IM_COL32(0, 0, 0, a), fontSize * 0.3F);
+    text(fontSize, ImVec2(origin.x + margin, y), line.Alpha, line.Text);
+    y += extent.y + fontSize * 0.45F;
+  }
 }
 
 } // namespace Oot3dA32Window

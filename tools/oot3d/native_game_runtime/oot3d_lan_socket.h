@@ -27,6 +27,14 @@ struct Address {
 
 inline constexpr std::uint32_t kLimitedBroadcastIp = 0xFFFFFFFFU;
 
+// A local IPv4 network: this device's address on it and its netmask (both in
+// host byte order; 192.168.1.20/24 is {0xC0A80114, 0xFFFFFF00}).
+struct Subnet {
+  std::uint32_t Ip = 0;
+  std::uint32_t Mask = 0;
+  friend bool operator==(const Subnet &, const Subnet &) = default;
+};
+
 // "a.b.c.d" or "a.b.c.d:port" (surrounding spaces allowed); the port falls back
 // to defaultPort. Port 0 and the address 0.0.0.0 are rejected.
 std::optional<Address> ParseAddress(std::string_view text, std::uint16_t defaultPort);
@@ -52,19 +60,21 @@ public:
   // machine bind the port and all receive its broadcasts (the discovery port).
   // nullptr when the port is taken or the network is unavailable.
   virtual std::unique_ptr<DatagramSocket> Open(std::uint16_t port, bool shared) = 0;
-  // Where a beacon for `port` goes: the limited broadcast 255.255.255.255 and
-  // the directed broadcast of every local IPv4 subnet that has one.
-  virtual void BroadcastTargets(std::uint16_t port, std::vector<Address> *targets) = 0;
+  // This device's IPv4 networks (not loopback or link-local): beacons go to
+  // their directed broadcasts, searches probe their addresses.
+  virtual void Subnets(std::vector<Subnet> *subnets) = 0;
 };
 
 // The platform's UDP stack. The socket driver is held only while a socket of
 // it is open (see AcquireSocketDriver).
 std::unique_ptr<Transport> CreateUdpTransport();
 
-// This device's IPv4 addresses other than loopback (Port 0), for "others can
-// join at a.b.c.d"; empty when offline. Switch: nifm's current address (what
-// libnx gethostid() reads; needs no socket driver); POSIX: getifaddrs;
-// Windows: the host name's addresses (driver held around the lookup).
+// This device's IPv4 networks, not loopback or link-local (169.254/16); empty
+// when offline. Switch: nifm's current address and mask (needs no socket
+// driver); POSIX: getifaddrs; Windows: GetAdaptersAddresses (adapters that are
+// up).
+std::vector<Subnet> LocalSubnets();
+// LocalSubnets' addresses (Port 0), for "others can join at a.b.c.d".
 std::vector<Address> LocalAddresses();
 
 // Reference-counted start of the platform socket driver: libnx

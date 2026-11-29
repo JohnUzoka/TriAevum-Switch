@@ -2219,6 +2219,7 @@ void NativeA32WindowSession::UpdateScenePresentation() {
                 static_cast<float>(sceneHeight) *
                 Fast::Oot3d::kNativeTopScreenAspect * factor)));
   }
+  sceneAspect = static_cast<float>(sceneWidth) / static_cast<float>(sceneHeight);
   widescreenProjection.Projection.Presentation =
       Fast::Oot3d::ResolveScenePresentationPolicy(sceneWidth, sceneHeight);
   const auto graphics = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot();

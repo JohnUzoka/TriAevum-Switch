@@ -113,6 +113,12 @@ std::uint32_t LinkGhostRuntime::GhostActor(std::uint8_t player) const noexcept {
   return 0U;
 }
 
+bool LinkGhostRuntime::GhostShown(std::uint8_t player) const noexcept {
+  for (const Slot &slot : mSlots)
+    if (slot.Used && slot.Player == player) return !slot.Killed && slot.Posed && slot.Visible;
+  return false;
+}
+
 bool LinkGhostRuntime::ShouldObserve(std::uint32_t pc) const noexcept {
   if (mStep != Step::None) return pc == mCallerPc;
   const bool ghosts = Ghosts() != 0U;

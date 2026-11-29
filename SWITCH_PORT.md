@@ -1732,6 +1732,52 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **Not yet:** play with SariaUI in Azahar (it only shares randomizer files); Ryujinx cannot run
   the deko3d build (MME upload) and is too slow with GL to be a test peer.
 
+#### Finding games without an address (user, 11/28: "you shouldn't have to type the IP")
+- **Panel** (`oot3d_lan_panel.cpp`, `oot3d_lan_lobby.h`): opening Multiplayer starts the search
+  (it runs while the tab is drawn and stops 2 s after); the games found are listed live, each a
+  one-press "Join <name> (n/4 players)". **Play together** joins the game with the most players,
+  or hosts when nothing shows up within 2.5 s of searching plus a 0-1.5 s jitter; for 12 s after
+  such a host, a game with a lower session id that appears (someone who pressed at the same moment)
+  makes the newer host leave and join it. Host a game and the name stay; Join by address is a
+  folded section.
+- **Discovery where broadcasts are dropped** (`oot3d_lan_session.h`): besides the hosts' beacons, a
+  searcher sends 12-byte probes (packet type 10) from its own socket to the game port: every second
+  to the broadcasts, the remembered hosts and the hosts it lists; and a sweep of each local subnet
+  (the /24 around it when larger; 16 probes per 50 ms, a /24 in 0.8 s, again every 10 s, at most
+  1,024 addresses). A host answers a probe with its beacon to the asker only (at most 64 answers a
+  second); probes of listed hosts keep them listed without beacons. Traffic: about 25 probes a
+  second on average. Remembered hosts: `config/lan_known_hosts` (8, newest first: hosts joined and
+  players who joined you; a typed `lan_last_host` seeds it), which also reach a host on another
+  subnet. Old builds ignore probes (the protocol version is unchanged).
+- **Subnets** (`oot3d_lan_socket.h` `LocalSubnets`): Switch nifm address and mask; POSIX
+  getifaddrs; Windows `GetAdaptersAddresses` (adapters that are up; links `iphlpapi`), so Windows
+  now also sends directed broadcasts.
+- **Chests and floor items** (`oot3d_lan_actors.h`): when another player's chest or collectible
+  flag of this player's scene arrives, once the game is idle, a closed En_Box with that flag is
+  spawned again in place (same params, room and home position/rotation, `Actor_Spawn` 0x003738D0
+  called from the frame loop with its stack arguments) so its init starts it open, as a room load
+  would, and the closed one is killed; an En_Item00 with that collectible flag (+0x1A8; a heart
+  piece or small key) is killed. The item is not there to take a second time. No new hook site.
+- **PC:** the fork's PC build (Windows/Linux, `oot3d_native_game`) compiles the same LAN sources
+  unconditionally; the panel is F1 > Game > Multiplayer there. Not run as a game here (no PC game
+  build or GPU in this setup); the LAN layer was run natively on Windows instead:
+  `oot3d_lan_session_tests` (mingw exe) passes on Windows 11, and the Windows test peer hosted,
+  searched and joined against the console. If Windows Firewall asks when a PC hosts, the player
+  must allow it on Private networks (inbound UDP 47131); here no rule was added and the console
+  reached the PC's game on 47131 (a prompt on the PC's desktop could not be seen from here).
+- **Test peer:** `oot3d_lan_peer_tool find` (search, list, join the first game, nothing typed;
+  `--known A.B.C.D`, `--list-only 1`), `host` (host a game for the console to find), `--clear`;
+  prints each player's scene and room. Windows build: mingw (`x86_64-w64-mingw32-g++-posix
+  -std=c++20 -static ... -lws2_32 -liphlpapi`), run from `C:\Users\John Uzoka\lan-find`.
+- **Console (11/28, 0.2.8-lan.1, sys-autopilot):** with the PC peer hosting (`host --mirror 60`),
+  opening Multiplayer listed "Join PCPeer (1/4 players) 192.168.1.172:47131" by itself within
+  seconds; one A press joined, the mirrored ghost stood beside Link in his house (sheathed sword
+  and shield drawn from the mesh groups). Then Play together on the Switch with nobody hosting:
+  "no game found nearby, so you are hosting"; the PC peer's `find` listed and joined it 0.19 s
+  after starting, nothing typed (snapshot 5,344 bytes, poses both ways). Log: spawns=2 frees=2
+  missed_frees=0. Not tested on the console: the chest refresh (no chest near the save's spot),
+  a sword drawn in hand (indoors), Switch to Switch (one console).
+
 ## How to build (Linux)
 
 1. devkitPro (`switch-dev switch-sdl2 switch-mesa switch-glad switch-zlib`), `cmake`, Python 3 with `capstone`.

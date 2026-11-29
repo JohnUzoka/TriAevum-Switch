@@ -29,6 +29,9 @@
 //   7 Unreliable  u32 seq, u8 origin, u8 target, payload (<= 1400 bytes)
 //   8 Ping        empty; sent after 1 s without other traffic to a peer
 //   9 Bye         u8 reason; sent three times on Leave
+//  10 Probe       browser -> any address:game port, empty (any version, session
+//                 id 0); a host answers with its Beacon, unicast to the probe's
+//                 source (at most 64 answers a second)
 //
 // Reliable: each direction of each host<->client link numbers its fragments
 // from 0; up to 64 unacknowledged fragments are in flight and each is resent
@@ -63,6 +66,7 @@ enum PacketType : std::uint8_t {
   kUnreliable = 7,
   kPing = 8,
   kBye = 9,
+  kProbe = 10,
 };
 
 enum ReliableKind : std::uint8_t { kUserMessage = 0, kPlayerJoined = 1, kPlayerLeft = 2 };
@@ -232,6 +236,33 @@ std::optional<Beacon> ParseBeacon(std::span<const std::uint8_t> bytes) {
   return beacon;
 }
 
+void BroadcastTargets(std::span<const Subnet> subnets, std::uint16_t port, std::vector<Address> *targets) {
+  targets->assign(1, Address{kLimitedBroadcastIp, port});
+  for (const Subnet &subnet : subnets) {
+    if (subnet.Mask == 0 || subnet.Mask == 0xFFFFFFFFU) continue;
+    const Address directed{subnet.Ip | ~subnet.Mask, port};
+    if (std::find(targets->begin(), targets->end(), directed) == targets->end()) targets->push_back(directed);
+  }
+}
+
+std::vector<std::uint32_t> SweepTargets(std::span<const Subnet> subnets) {
+  std::vector<std::uint32_t> out;
+  std::vector<Subnet> swept; // networks already listed (two adapters on one network)
+  for (const Subnet &subnet : subnets) {
+    // Narrower than /30 has no other host; wider than /24 is cut to the /24.
+    const std::uint32_t mask = subnet.Mask < 0xFFFFFF00U ? 0xFFFFFF00U : subnet.Mask;
+    const std::uint32_t hosts = ~mask; // the last is the broadcast
+    const Subnet network{subnet.Ip & mask, mask};
+    if (subnet.Ip == 0 || hosts < 3U || std::find(swept.begin(), swept.end(), network) != swept.end()) continue;
+    swept.push_back(network);
+    for (std::uint32_t host = 1; host < hosts && out.size() < kMaxSweepAddresses; ++host) {
+      const std::uint32_t ip = network.Ip | host;
+      if (ip != subnet.Ip) out.push_back(ip);
+    }
+  }
+  return out;
+}
+
 Session::Session(Transport &transport, SessionConfig config) : mTransport(transport), mConfig(config) {
   std::uint64_t seed = config.RandomSeed;
   if (seed == 0) {
@@ -322,15 +353,32 @@ void Session::Disconnect(DisconnectReason reason, bool sayBye) {
 
 bool Session::StartBrowsing() {
   if (!mDiscovery) mDiscovery = mTransport.Open(mConfig.DiscoveryPort, true);
-  return mDiscovery != nullptr;
+  if (!mProbe) {
+    mProbe = mTransport.Open(0, false);
+    mLastProbeMs.reset();
+    mLastSweepMs.reset();
+    mLastSweepStepMs.reset();
+    mSweep.clear();
+    mSweepNext = 0;
+  }
+  return Browsing();
 }
 
 void Session::StopBrowsing() {
   mDiscovery.reset();
+  mProbe.reset();
+  mSweep.clear();
+  mSweepNext = 0;
   if (!mSessions.empty()) {
     mSessions.clear();
     Push(EventType::SessionListChanged);
   }
+}
+
+void Session::SetKnownHosts(std::vector<std::uint32_t> ips) {
+  std::erase(ips, 0U);
+  if (ips.size() > kMaxKnownHosts) ips.resize(kMaxKnownHosts);
+  mKnownHosts = std::move(ips);
 }
 
 const std::vector<Event> &Session::Poll() {
@@ -348,6 +396,7 @@ const std::vector<Event> &Session::Poll(std::uint64_t nowMs) {
     HandlePacket(std::span<const std::uint8_t>(mReceive.data(), *size), from);
   }
   ReceiveDiscovery();
+  UpdateSearch();
   UpdateTimers();
   Flush();
   ExpireSessions();
@@ -368,6 +417,10 @@ void Session::HandleHostPacket(std::span<const std::uint8_t> bytes, const Addres
   const auto header = ReadHeader(reader);
   if (!header) return;
   const auto body = bytes.subspan(kHeaderBytes);
+  if (header->Type == kProbe) {
+    ReplyToProbe(from);
+    return;
+  }
   if (header->Type == kHello) {
     HandleHello(header->Version, body, from);
     return;
@@ -488,9 +541,14 @@ void Session::HandleClientPacket(std::span<const std::uint8_t> bytes, const Addr
 }
 
 void Session::ReceiveDiscovery() {
+  if (mDiscovery) ReceiveBeacons(*mDiscovery);
+  if (mProbe) ReceiveBeacons(*mProbe);
+}
+
+void Session::ReceiveBeacons(DatagramSocket &socket) {
   Address from;
-  for (int count = 0; count < kMaxReceivesPerPoll && mDiscovery; ++count) {
-    const auto size = mDiscovery->Receive(mReceive, &from);
+  for (int count = 0; count < kMaxReceivesPerPoll; ++count) {
+    const auto size = socket.Receive(mReceive, &from);
     if (!size) break;
     const auto beacon = ParseBeacon(std::span<const std::uint8_t>(mReceive.data(), *size));
     if (!beacon || (mState == SessionState::Host && beacon->SessionId == mSessionId)) continue;
@@ -512,6 +570,51 @@ void Session::ReceiveDiscovery() {
     entry->Compatible = beacon->Version == kProtocolVersion;
     entry->LastSeenMs = mNowMs;
   }
+}
+
+void Session::UpdateSearch() {
+  if (!mProbe) return;
+  if (!mLastProbeMs || mNowMs - *mLastProbeMs >= mConfig.ProbeIntervalMs) {
+    mLastProbeMs = mNowMs;
+    mTransport.Subnets(&mSubnets);
+    BroadcastTargets(mSubnets, mConfig.GamePort, &mBroadcastTargets);
+    for (const Address &target : mBroadcastTargets) SendProbe(target);
+    for (const std::uint32_t ip : mKnownHosts) SendProbe(Address{ip, mConfig.GamePort});
+    for (const SessionInfo &session : mSessions) {
+      const bool known = session.Host.Port == mConfig.GamePort &&
+                         std::find(mKnownHosts.begin(), mKnownHosts.end(), session.Host.Ip) != mKnownHosts.end();
+      if (!known) SendProbe(session.Host);
+    }
+  }
+  if (!mLastSweepMs || mNowMs - *mLastSweepMs >= mConfig.SweepIntervalMs) {
+    mLastSweepMs = mNowMs;
+    mTransport.Subnets(&mSubnets);
+    mSweep = SweepTargets(mSubnets);
+    mSweepNext = 0;
+    mLastSweepStepMs.reset();
+  }
+  if (mSweepNext < mSweep.size() && (!mLastSweepStepMs || mNowMs - *mLastSweepStepMs >= mConfig.SweepStepMs)) {
+    mLastSweepStepMs = mNowMs;
+    const std::size_t end = std::min<std::size_t>(mSweep.size(), mSweepNext + mConfig.SweepBatch);
+    for (; mSweepNext < end; ++mSweepNext) SendProbe(Address{mSweep[mSweepNext], mConfig.GamePort});
+  }
+}
+
+void Session::SendProbe(const Address &to) {
+  if (to.Port == 0) return;
+  WriteHeader(mScratch, kProbe, kNoPlayer, 0);
+  mProbe->Send(to, mScratch);
+  ++mProbesSent;
+}
+
+void Session::ReplyToProbe(const Address &from) {
+  if (mNowMs - mReplyWindowMs >= 1000) {
+    mReplyWindowMs = mNowMs;
+    mRepliesInWindow = 0;
+  }
+  if (mRepliesInWindow >= kMaxProbeRepliesPerSecond) return;
+  ++mRepliesInWindow;
+  mSocket->Send(from, HostBeacon());
 }
 
 void Session::ExpireSessions() {
@@ -738,13 +841,18 @@ void Session::SendReject(const Address &to, std::uint32_t nonce, RejectReason re
   mSocket->Send(to, mScratch);
 }
 
+std::vector<std::uint8_t> Session::HostBeacon() const {
+  return EncodeBeacon(Beacon{.SessionId = mSessionId,
+                             .GamePort = mSocket->LocalPort(),
+                             .Players = static_cast<std::uint8_t>(mPlayers.size()),
+                             .MaxPlayers = mMaxPlayers,
+                             .HostName = mLocalName});
+}
+
 void Session::SendBeacon() {
-  const std::vector<std::uint8_t> packet = EncodeBeacon(Beacon{.SessionId = mSessionId,
-                                                               .GamePort = mSocket->LocalPort(),
-                                                               .Players = static_cast<std::uint8_t>(mPlayers.size()),
-                                                               .MaxPlayers = mMaxPlayers,
-                                                               .HostName = mLocalName});
-  mTransport.BroadcastTargets(mConfig.DiscoveryPort, &mBroadcastTargets);
+  const std::vector<std::uint8_t> packet = HostBeacon();
+  mTransport.Subnets(&mSubnets);
+  BroadcastTargets(mSubnets, mConfig.DiscoveryPort, &mBroadcastTargets);
   for (const Address &target : mBroadcastTargets) mSocket->Send(target, packet);
 }
 
@@ -838,6 +946,12 @@ void Session::Flush() {
     }
     if (mNowMs - link.LastSentMs >= mConfig.KeepaliveMs) SendSimple(link, kPing);
   }
+}
+
+std::optional<Address> Session::PlayerAddress(std::uint8_t id) const {
+  for (const auto &link : mLinks)
+    if (link && link->Id == id) return link->Peer;
+  return std::nullopt;
 }
 
 Session::Link *Session::FindLink(const Address &peer) {

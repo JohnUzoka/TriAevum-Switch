@@ -1,12 +1,16 @@
 #include "oot3d_lan_multiplayer.h"
 
 #include "oot3d_game_log.h"
+#include "oot3d_lan_actors.h"
 #include "oot3d_native_a32_process.h"
 #include "oot3d_native_area.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
 
 #include <array>
+#include <bit>
+#include <chrono>
 #include <fstream>
+#include <sstream>
 #include <system_error>
 #include <utility>
 
@@ -19,11 +23,12 @@ namespace {
 
 using Oot3dA32Window::kNativeGameMode;
 using Oot3dA32Window::kTopScreenDirectCallReturn;
-using Oot3dA32Window::kTopScreenPauseState;
 
 constexpr std::uint32_t kGameplayInCsMode = 0x0037577CU; // (play): nonzero in a cutscene
 constexpr std::uint32_t kPlayTransitionTrigger = 0x5C2DU; // u8, nonzero while a transition starts
 constexpr std::uint32_t kPlayNextEntrance = 0x5C32U;      // s16, negative when none is pending
+// The view-projection the title culls actors with (row-major, native frustum).
+constexpr std::uint32_t kPlayCullingViewProjection = 0x5BB4U;
 // Half a second of game frames without a pose hides that player's ghost.
 constexpr std::uint32_t kLanPoseStaleTicks = 15U;
 constexpr std::uint8_t kLanPlayersMax = 4U;
@@ -36,11 +41,56 @@ std::string ReadConfigLine(const std::filesystem::path &path) {
   return line;
 }
 
-void WriteConfigLine(const std::filesystem::path &config, const char *name, const std::string &value) {
+void WriteConfigText(const std::filesystem::path &config, const char *name, const std::string &text) {
   std::error_code error;
   std::filesystem::create_directories(config, error);
   std::ofstream file(config / name, std::ios::trunc);
-  if (file) file << value << '\n';
+  if (file) file << text;
+}
+
+void WriteConfigLine(const std::filesystem::path &config, const char *name, const std::string &value) {
+  WriteConfigText(config, name, value + '\n');
+}
+
+std::string ReadConfigText(const std::filesystem::path &path) {
+  std::ifstream file(path);
+  std::ostringstream text;
+  if (file) text << file.rdbuf();
+  return text.str();
+}
+
+std::uint64_t NowMs() {
+  return static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+}
+
+// Actor_Spawn(actorCtx, play, id, x, y, z (s0-s2), rotX, rotY, rotZ, params,
+// 0) as the ghost calls it (oot3d_link_ghost.h), the stack arguments below the
+// guest's stack pointer; the new actor or 0.
+std::uint32_t SpawnActor(NativeA32Process &process, const LanActors::SpawnRequest &request) {
+  auto &memory = process.Memory();
+  auto state = process.PrimaryThreadState();
+  if (state.r[13] < 32U) return 0U;
+  const std::uint32_t stack = (state.r[13] - 16U) & ~7U;
+  std::array<std::uint32_t, 4> saved{};
+  for (std::uint32_t word = 0; word < saved.size(); ++word)
+    if (!memory.IsWritable(stack + 4U * word, 4U) || !memory.Read32(stack + 4U * word, &saved[word])) return 0U;
+  const auto signExtend = [](std::int16_t value) { return static_cast<std::uint32_t>(static_cast<std::int32_t>(value)); };
+  const std::array<std::uint32_t, 4> words{signExtend(request.Rotation[1]), signExtend(request.Rotation[2]),
+                                           request.Params, 0U};
+  for (std::uint32_t word = 0; word < words.size(); ++word) memory.Write32(stack + 4U * word, words[word]);
+  state.r[0] = request.Play + LanActors::kPlayActorContext;
+  state.r[1] = request.Play;
+  state.r[2] = request.Id;
+  state.r[3] = signExtend(request.Rotation[0]);
+  for (std::size_t axis = 0; axis < 3U; ++axis) state.vfp[axis] = std::bit_cast<std::uint32_t>(request.Position[axis]);
+  state.r[13] = stack;
+  std::string error;
+  const bool ok = process.InvokeFunctionWithState(kLinkGhostActorSpawn, state, kTopScreenDirectCallReturn, &error);
+  for (std::uint32_t word = 0; word < saved.size(); ++word) memory.Write32(stack + 4U * word, saved[word]);
+  if (!ok) WriteGameLog("multiplayer: Actor_Spawn failed: " + error);
+  return ok ? state.r[0] : 0U;
 }
 
 // The console's nickname (System Settings), or "Player".
@@ -80,6 +130,10 @@ LanMultiplayer::LanMultiplayer(std::filesystem::path config) : mConfig(std::move
   mName = ReadConfigLine(mConfig / kLanNameConfigName);
   if (mName.empty()) mName = DefaultName();
   mLastHost = ReadConfigLine(mConfig / kLanLastHostConfigName);
+  mKnownHosts = Lan::ParseKnownHosts(ReadConfigText(mConfig / kLanKnownHostsConfigName));
+  // An address typed before hosts were remembered.
+  if (mKnownHosts.empty())
+    if (const auto address = Lan::ParseAddress(mLastHost, Lan::kDefaultGamePort)) mKnownHosts.push_back(address->Ip);
   mStatus.Name = mName;
   mStatus.LastHost = mLastHost;
 }
@@ -96,9 +150,25 @@ void LanMultiplayer::RequestHost() {
   mCommands.push_back({Command::Host, {}});
 }
 
-void LanMultiplayer::RequestBrowse(bool browse) {
+void LanMultiplayer::KeepSearching() {
   std::lock_guard lock(mMutex);
-  mCommands.push_back({browse ? Command::BrowseOn : Command::BrowseOff, {}});
+  mLobby.KeepSearching(NowMs());
+}
+
+void LanMultiplayer::RequestPlayTogether() {
+  std::lock_guard lock(mMutex);
+  // The press time's low bits as the jitter (oot3d_lan_lobby.h).
+  const std::uint64_t now = NowMs();
+  const auto jitter = static_cast<std::uint32_t>(
+      std::chrono::steady_clock::now().time_since_epoch().count() ^ reinterpret_cast<std::uintptr_t>(this));
+  mLobby.RequestPlayTogether(now, jitter);
+  mStatus.PlayTogetherPending = true;
+}
+
+void LanMultiplayer::CancelPlayTogether() {
+  std::lock_guard lock(mMutex);
+  mLobby.CancelPlayTogether();
+  mStatus.PlayTogetherPending = false;
 }
 
 void LanMultiplayer::RequestJoin(std::string address) {
@@ -129,6 +199,26 @@ void LanMultiplayer::SetMessage(std::string message) {
   mStatus.Message = std::move(message);
 }
 
+LanMultiplayer::Overlay LanMultiplayer::OverlaySnapshot() {
+  std::lock_guard lock(mMutex);
+  Overlay overlay = mOverlay;
+  overlay.Feed = mFeed.Visible(NowMs());
+  return overlay;
+}
+
+void LanMultiplayer::PushFeed(std::string text) {
+  WriteGameLog("multiplayer: feed: " + text);
+  std::lock_guard lock(mMutex);
+  mFeed.Push(std::move(text), NowMs());
+}
+
+std::string LanMultiplayer::PlayerName(std::uint8_t player) const {
+  if (mSession)
+    for (const Lan::PlayerInfo &info : mSession->Players())
+      if (info.Id == player) return info.Name;
+  return "Another player";
+}
+
 bool LanMultiplayer::EnsureSession() {
   if (!mTransport) mTransport = Lan::CreateUdpTransport();
   if (!mTransport) return false;
@@ -151,13 +241,6 @@ void LanMultiplayer::RunCommand(const PendingCommand &command) {
       SetMessage("hosting on port " + std::to_string(mSession->LocalPort()) + " as " + mSession->LocalName());
     else
       SetMessage("could not open a network socket to host");
-    return;
-  case Command::BrowseOn:
-    if (inSession || !EnsureSession()) return;
-    if (!mSession->StartBrowsing()) SetMessage("could not listen for sessions on this network");
-    return;
-  case Command::BrowseOff:
-    if (mSession) mSession->StopBrowsing();
     return;
   case Command::Join: {
     if (inSession || !EnsureSession()) return;
@@ -187,19 +270,22 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
     case Lan::EventType::Connected:
       SetMessage("joined as " + event.Name);
       mProgress.RequestSnapshot();
+      RememberPlayer(0U);
       break;
     case Lan::EventType::PlayerJoined:
       WriteGameLog("multiplayer: " + event.Name + " joined (player " + std::to_string(event.Player + 1) + ")");
+      PushFeed(event.Name + " joined");
       // Every player sends its progress to the newcomer's union.
       mProgress.RequestSnapshot();
+      if (mSession->State() == Lan::SessionState::Host) RememberPlayer(event.Player);
       break;
     case Lan::EventType::PlayerLeft:
-      WriteGameLog("multiplayer: " + event.Name + (event.Leave == Lan::LeaveReason::TimedOut ? " timed out" : " left"));
+      PushFeed(event.Name + (event.Leave == Lan::LeaveReason::TimedOut ? " lost the connection" : " left"));
       if (event.Player < mRemotePoses.size()) mRemotePoses[event.Player].reset();
       break;
     case Lan::EventType::Message:
       if (event.MessageChannel == Lan::Channel::Reliable) {
-        if (IsProgressMessage(event.Bytes) && mProgress.QueueRemote(event.Bytes)) ++mProgressReceived;
+        if (IsProgressMessage(event.Bytes) && mProgress.QueueRemote(event.Bytes, event.Player)) ++mProgressReceived;
       } else if (event.Player < mRemotePoses.size()) {
         if (auto pose = DecodeLinkGhostPose(event.Bytes)) {
           mRemotePoses[event.Player] = *pose;
@@ -209,12 +295,66 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       break;
     case Lan::EventType::Disconnected:
       SetMessage(DescribeLanDisconnect(event.Disconnect));
+      PushFeed("Multiplayer: " + DescribeLanDisconnect(event.Disconnect));
       mRemotePoses = {};
       mProgress.Reset();
       break;
     case Lan::EventType::SessionListChanged:
       break;
     }
+  }
+}
+
+void LanMultiplayer::RememberPlayer(std::uint8_t player) {
+  const auto address = mSession->PlayerAddress(player);
+  if (!address || (!mKnownHosts.empty() && mKnownHosts.front() == address->Ip)) return;
+  Lan::RememberHost(mKnownHosts, address->Ip);
+  WriteConfigText(mConfig, kLanKnownHostsConfigName, Lan::FormatKnownHosts(mKnownHosts));
+}
+
+void LanMultiplayer::RunLobby(std::uint64_t nowMs) {
+  static const std::vector<Lan::SessionInfo> kNone;
+  Lan::Lobby::View view;
+  if (mSession) {
+    view = {mSession->State(), mSession->Browsing(), mSession->Sessions(), mSession->SessionId(),
+            mSession->Players().size()};
+  }
+  const auto &sessions = mSession ? mSession->Sessions() : kNone;
+  Lan::Lobby::Action action;
+  {
+    std::lock_guard lock(mMutex);
+    action = mLobby.Update(nowMs, view);
+  }
+  switch (action.Type) {
+  case Lan::Lobby::ActionType::None: break;
+  case Lan::Lobby::ActionType::StartSearch:
+    if (!EnsureSession()) break;
+    mSession->SetKnownHosts(mKnownHosts);
+    if (!mSession->StartBrowsing()) SetMessage("could not search this network (no connection?)");
+    break;
+  case Lan::Lobby::ActionType::StopSearch:
+    if (mSession) mSession->StopBrowsing();
+    break;
+  case Lan::Lobby::ActionType::Join: {
+    std::string label = Lan::FormatAddress(action.Target);
+    for (const Lan::SessionInfo &session : sessions)
+      if (session.Host == action.Target) label = session.HostName + "'s game (" + label + ")";
+    RunCommand({Command::Join, Lan::FormatAddress(action.Target)});
+    if (mSession && mSession->State() == Lan::SessionState::Joining) SetMessage("Play together: joining " + label);
+    break;
+  }
+  case Lan::Lobby::ActionType::Host:
+    RunCommand({Command::Host, {}});
+    if (mSession && mSession->State() == Lan::SessionState::Host)
+      SetMessage("Play together: no game found nearby, so you are hosting; others will find yours");
+    break;
+  case Lan::Lobby::ActionType::Rejoin:
+    WriteGameLog("multiplayer: another player hosted at the same moment; joining their game");
+    RunCommand({Command::Leave, {}});
+    RunCommand({Command::Join, Lan::FormatAddress(action.Target)});
+    if (mSession && mSession->State() == Lan::SessionState::Joining)
+      SetMessage("Play together: joining the game another player started at the same moment");
+    break;
   }
 }
 
@@ -241,21 +381,37 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
         snapshot && mSession->Send(Lan::kAllPlayers, Lan::Channel::Reliable, *snapshot))
       mProgress.SnapshotSent();
   }
-  if (!view.Gameplay || mProgress.Queued() == 0U) return;
-  std::uint32_t pause = 1U, cutscene = 1U;
+  if (!view.Gameplay || (mProgress.Queued() == 0U && mProgress.LiveSetsPending() == 0U)) return;
+  std::uint32_t page = 1U, cutscene = 1U;
   const std::array<std::uint32_t, 1> playArgument{play};
-  const bool idle = memory.Read32(kTopScreenPauseState, &pause) && pause == 0U &&
+  const bool idle = memory.Read32(LanProgress::kLowerScreenPageState, &page) &&
+                    LanProgress::LowerScreenPageIdle(page) &&
                     process.InvokeFunctionWithResult(kGameplayInCsMode, playArgument, kTopScreenDirectCallReturn,
                                                      &cutscene) &&
                     cutscene == 0U;
   for (const LanProgress::ItemGive &give : mProgress.Apply(memory, view, idle)) {
     const std::array<std::uint32_t, 2> arguments{play, give.Item};
     std::string error;
-    if (process.InvokeFunction(LanProgress::kItemGive, arguments, kTopScreenDirectCallReturn, &error))
+    if (process.InvokeFunction(LanProgress::kItemGive, arguments, kTopScreenDirectCallReturn, &error)) {
       ++mItemsGiven;
-    else
+      PushFeed(LanOverlay::ItemLine(PlayerName(give.From), give.Item));
+    } else
       WriteGameLog("multiplayer: giving item " + std::to_string(give.Item) + " failed: " + error);
   }
+  // Chests, doors and floor items another player opened or took, in this
+  // scene: shown as a room reload would (oot3d_lan_actors.h), once idle.
+  if (!idle || mProgress.LiveSetsPending() == 0U) return;
+  const auto sets = mProgress.TakeLiveSets();
+  const auto counts = LanActors::RefreshLiveActors(
+      memory, play, sets, [&](const LanActors::SpawnRequest &request) { return SpawnActor(process, request); });
+  mChestsOpened += counts.ChestsOpened;
+  mItemsRemoved += counts.ItemsRemoved;
+  mDoorsUnlocked += counts.DoorsUnlocked;
+  WriteGameLog("multiplayer: " + std::to_string(sets.size()) + " flag(s) set by another player in this room (" +
+               std::to_string(counts.ActorsWalked) + " actors): chests opened " +
+               std::to_string(counts.ChestsOpened) + ", items removed " + std::to_string(counts.ItemsRemoved) +
+               ", doors unlocked " + std::to_string(counts.DoorsUnlocked) + ", chest spawns failed " +
+               std::to_string(counts.SpawnFailures));
 }
 
 void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
@@ -276,6 +432,36 @@ void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
   mGhostsShown = shown;
 }
 
+void LanMultiplayer::UpdateTags(NativeA32Process &process) {
+  auto &memory = process.Memory();
+  const bool session = mSession && (mSession->State() == Lan::SessionState::Host ||
+                                    mSession->State() == Lan::SessionState::Client);
+  std::uint32_t mode = 1U, play = 0U;
+  std::uint8_t type = 0U;
+  bool camera = session && mGhosts != nullptr && memory.Read32(kNativeGameMode, &mode) && mode == 0U &&
+                memory.Read32(kNativeGameStatePointer, &play) && play != 0U &&
+                memory.Read8(play + kNativeGameStateTypeOffset, &type) && type == kNativeGameStatePlay;
+  LanOverlay::Matrix matrix{};
+  for (std::uint32_t index = 0; camera && index < matrix.size(); ++index) {
+    std::uint32_t bits = 0U;
+    camera = memory.Read32(play + kPlayCullingViewProjection + 4U * index, &bits);
+    matrix[index] = std::bit_cast<float>(bits);
+  }
+  std::lock_guard lock(mMutex);
+  mOverlay.Camera = camera;
+  mOverlay.ViewProjection = matrix;
+  mOverlay.Tags.clear();
+  if (!camera) return;
+  for (const Lan::PlayerInfo &player : mSession->Players()) {
+    if (player.Id == mSession->LocalPlayer() || player.Id >= mRemotePoses.size() || !mRemotePoses[player.Id] ||
+        !mGhosts->GhostShown(player.Id))
+      continue;
+    const LinkGhostPose &pose = *mRemotePoses[player.Id];
+    const float height = pose.Age == 0U ? LanOverlay::kTagHeightAdult : LanOverlay::kTagHeightChild;
+    mOverlay.Tags.push_back({player.Name, {pose.Position[0], pose.Position[1] + height, pose.Position[2]}});
+  }
+}
+
 void LanMultiplayer::Tick(NativeA32Process &process) {
   std::vector<PendingCommand> commands;
   {
@@ -283,6 +469,7 @@ void LanMultiplayer::Tick(NativeA32Process &process) {
     commands.swap(mCommands);
   }
   for (const PendingCommand &command : commands) RunCommand(command);
+  RunLobby(NowMs());
   if (mSession) {
     HandleEvents(mSession->Poll());
     const auto state = mSession->State();
@@ -301,6 +488,7 @@ void LanMultiplayer::Tick(NativeA32Process &process) {
       mProgress.Reset();
     }
   }
+  UpdateTags(process);
   PublishStatus();
 }
 
@@ -322,10 +510,14 @@ void LanMultiplayer::PublishStatus() {
     mStatus.Browsing = false;
     mStatus.Port = 0U;
   }
+  mStatus.PlayTogetherPending = mLobby.PlayTogetherPending();
   mStatus.ProgressSent = mProgressSent;
   mStatus.ProgressReceived = mProgressReceived;
   mStatus.ItemsGiven = mItemsGiven;
   mStatus.ProgressQueued = mProgress.Queued();
+  mStatus.ChestsOpened = mChestsOpened;
+  mStatus.ItemsRemoved = mItemsRemoved;
+  mStatus.DoorsUnlocked = mDoorsUnlocked;
   mStatus.GhostsShown = mGhostsShown;
 }
 

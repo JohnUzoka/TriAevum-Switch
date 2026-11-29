@@ -372,6 +372,9 @@ public:
   [[nodiscard]] std::uint64_t MissedFrees() const noexcept { return mMissedFrees; }
   // The ghost actor of `player`, 0 if none.
   [[nodiscard]] std::uint32_t GhostActor(std::uint8_t player) const noexcept;
+  // The ghost of `player` is drawn this frame (posed, not killed, the local
+  // Link not in a cutscene): its name tag shows (oot3d_lan_overlay.h).
+  [[nodiscard]] bool GhostShown(std::uint8_t player) const noexcept;
 
 private:
   enum class Step : std::uint8_t { None, Spawn, Init, Tunic, Draw, Free };

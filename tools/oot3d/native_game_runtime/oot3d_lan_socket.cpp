@@ -7,6 +7,7 @@
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #else
 #include <arpa/inet.h>
 #include <cerrno>
@@ -126,11 +127,6 @@ private:
   std::uint16_t mPort;
 };
 
-void AddTarget(std::vector<Address> *targets, std::uint32_t ip, std::uint16_t port) {
-  const Address address{ip, port};
-  if (ip != 0 && std::find(targets->begin(), targets->end(), address) == targets->end()) targets->push_back(address);
-}
-
 class UdpTransport final : public Transport {
 public:
   std::unique_ptr<DatagramSocket> Open(std::uint16_t port, bool shared) override {
@@ -168,29 +164,7 @@ public:
     return std::make_unique<UdpSocket>(socket, ntohs(bound.sin_port));
   }
 
-  void BroadcastTargets(std::uint16_t port, std::vector<Address> *targets) override {
-    targets->clear();
-    AddTarget(targets, kLimitedBroadcastIp, port);
-#if defined(__SWITCH__)
-    if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
-      u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
-      if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)) && ip != 0 && mask != 0)
-        AddTarget(targets, ntohl(ip | ~mask), port);
-      nifmExit();
-    }
-#elif !defined(_WIN32)
-    ifaddrs *list = nullptr;
-    if (getifaddrs(&list) != 0) return;
-    for (const ifaddrs *entry = list; entry != nullptr; entry = entry->ifa_next) {
-      if ((entry->ifa_flags & IFF_BROADCAST) == 0 || (entry->ifa_flags & IFF_UP) == 0) continue;
-      if (entry->ifa_broadaddr == nullptr || entry->ifa_broadaddr->sa_family != AF_INET) continue;
-      const auto *broadcast = reinterpret_cast<const sockaddr_in *>(entry->ifa_broadaddr);
-      AddTarget(targets, ntohl(broadcast->sin_addr.s_addr), port);
-    }
-    freeifaddrs(list);
-#endif
-    // Windows: the limited broadcast only (sent on the primary interface).
-  }
+  void Subnets(std::vector<Subnet> *subnets) override { *subnets = LocalSubnets(); }
 };
 
 } // namespace
@@ -225,41 +199,62 @@ std::optional<Address> ParseAddress(std::string_view text, std::uint16_t default
   return address;
 }
 
-std::vector<Address> LocalAddresses() {
-  std::vector<Address> addresses;
-  const auto add = [&](std::uint32_t ip) {
-    if (ip != 0 && (ip >> 24) != 127U) AddTarget(&addresses, ip, 0);
+std::vector<Subnet> LocalSubnets() {
+  std::vector<Subnet> subnets;
+  const auto add = [&](std::uint32_t ip, std::uint32_t mask) {
+    if (ip == 0 || (ip >> 24) == 127U || (ip >> 16) == 0xA9FEU) return; // loopback, link-local
+    const Subnet subnet{ip, mask};
+    if (std::find(subnets.begin(), subnets.end(), subnet) == subnets.end()) subnets.push_back(subnet);
   };
 #if defined(__SWITCH__)
   if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
-    u32 ip = 0;
-    if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip))) add(ntohl(ip));
+    u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
+    if (R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2))) add(ntohl(ip), ntohl(mask));
     nifmExit();
   }
 #elif defined(_WIN32)
-  if (!AcquireSocketDriver()) return addresses;
-  char name[256] = {};
-  addrinfo hints{};
-  hints.ai_family = AF_INET;
-  addrinfo *list = nullptr;
-  if (gethostname(name, sizeof(name) - 1) == 0 && getaddrinfo(name, nullptr, &hints, &list) == 0) {
-    for (const addrinfo *entry = list; entry != nullptr; entry = entry->ai_next) {
-      if (entry->ai_family == AF_INET)
-        add(ntohl(reinterpret_cast<const sockaddr_in *>(entry->ai_addr)->sin_addr.s_addr));
-    }
-    freeaddrinfo(list);
+  std::vector<unsigned char> buffer;
+  ULONG size = 16U * 1024U;
+  ULONG result = ERROR_BUFFER_OVERFLOW;
+  for (int attempt = 0; attempt < 3 && result == ERROR_BUFFER_OVERFLOW; ++attempt) {
+    buffer.resize(size);
+    result = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                  nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data()), &size);
   }
-  ReleaseSocketDriver();
+  if (result != NO_ERROR) return subnets;
+  for (const auto *adapter = reinterpret_cast<const IP_ADAPTER_ADDRESSES *>(buffer.data()); adapter != nullptr;
+       adapter = adapter->Next) {
+    if (adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+    for (const auto *unicast = adapter->FirstUnicastAddress; unicast != nullptr; unicast = unicast->Next) {
+      const sockaddr *address = unicast->Address.lpSockaddr;
+      if (address == nullptr || address->sa_family != AF_INET) continue;
+      const unsigned prefix = std::min<unsigned>(unicast->OnLinkPrefixLength, 32U);
+      add(ntohl(reinterpret_cast<const sockaddr_in *>(address)->sin_addr.s_addr),
+          prefix == 0U ? 0U : 0xFFFFFFFFU << (32U - prefix));
+    }
+  }
 #else
   ifaddrs *list = nullptr;
-  if (getifaddrs(&list) != 0) return addresses;
+  if (getifaddrs(&list) != 0) return subnets;
   for (const ifaddrs *entry = list; entry != nullptr; entry = entry->ifa_next) {
     if ((entry->ifa_flags & IFF_UP) == 0 || (entry->ifa_flags & IFF_LOOPBACK) != 0) continue;
     if (entry->ifa_addr == nullptr || entry->ifa_addr->sa_family != AF_INET) continue;
-    add(ntohl(reinterpret_cast<const sockaddr_in *>(entry->ifa_addr)->sin_addr.s_addr));
+    const std::uint32_t mask = entry->ifa_netmask != nullptr && entry->ifa_netmask->sa_family == AF_INET
+                                   ? ntohl(reinterpret_cast<const sockaddr_in *>(entry->ifa_netmask)->sin_addr.s_addr)
+                                   : 0U;
+    add(ntohl(reinterpret_cast<const sockaddr_in *>(entry->ifa_addr)->sin_addr.s_addr), mask);
   }
   freeifaddrs(list);
 #endif
+  return subnets;
+}
+
+std::vector<Address> LocalAddresses() {
+  std::vector<Address> addresses;
+  for (const Subnet &subnet : LocalSubnets()) {
+    const Address address{subnet.Ip, 0};
+    if (std::find(addresses.begin(), addresses.end(), address) == addresses.end()) addresses.push_back(address);
+  }
   return addresses;
 }
 
