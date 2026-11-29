@@ -2881,6 +2881,26 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
           nativeCandidateDispatch.TopScreenVersionChoiceReveal)) {
     uiLifecycleBridge.RevealNativeVersionChoice();
   }
+  if (sariaInterface) {
+    // SariaUI's pause pages: L/R step Gear <-> Items <-> Map by a tab touch
+    // (oot3d_saria_pause.h SariaPauseMenuInput).
+    using Oot3dNativeGame::NativeControlAction;
+    using Oot3dNativeGame::NativeGamepadButton;
+    const auto controls = controlConfigRuntime->Snapshot();
+    const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
+      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
+    };
+    if (const auto touchX = sariaPauseMenuInput.Filter(
+            process.Memory(), inputFrame.Hid.Buttons, !sariaPause.CodeDiffers(),
+            on(NativeControlAction::L, NativeGamepadButton::LeftTrigger) &&
+                on(NativeControlAction::Zl, NativeGamepadButton::LeftShoulder),
+            on(NativeControlAction::R, NativeGamepadButton::RightTrigger) &&
+                on(NativeControlAction::Zr, NativeGamepadButton::RightShoulder))) {
+      inputFrame.Hid.TouchX = *touchX;
+      inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
+      inputFrame.Hid.TouchPressed = true;
+    }
+  }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
   if (devLabStickX != 0 || devLabStickY != 0) {

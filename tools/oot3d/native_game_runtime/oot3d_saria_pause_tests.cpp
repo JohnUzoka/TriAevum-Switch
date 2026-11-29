@@ -210,11 +210,45 @@ void TestNavigationAndPanels() {
 
 } // namespace
 
+// pause_input.h: R from Items touches the hidden Map tab, the outward R on
+// the map is swallowed, and the swapped sides give the pages L/R.
+void TestMenuInput() {
+  using In = SariaPauseMenuInput;
+  auto m = PauseMemory();
+  In input;
+  std::uint32_t buttons = In::Zr;  // the controller's R under the default bindings
+  auto touch = input.Filter(m, buttons, true, true, true);
+  Require(touch == std::optional<std::uint16_t>{170U} && buttons == 0U, "R from Items touches the Map tab");
+  for (int i = 0; i < 9; ++i) buttons = In::Zr, touch = input.Filter(m, buttons, true, true, true);
+  Require(touch && buttons == 0U, "the touch holds ten polls, R kept from the guest");
+  m.Words[kItems + 0x34U] = 0U;  // the map is open
+  buttons = In::Zr;
+  Require(!input.Filter(m, buttons, true, true, true) && buttons == 0U, "the map swallows an outward R");
+  buttons = 0U;
+  input.Filter(m, buttons, true, true, true);
+  buttons = In::Zl;
+  Require(input.Filter(m, buttons, true, true, true) == std::optional<std::uint16_t>{220U},
+          "L from the map touches Items");
+  In plain;
+  buttons = 0U;
+  plain.Filter(m, buttons, true, true, true);
+  buttons = In::R;  // the controller's ZR: the item slot keeps it
+  Require(!plain.Filter(m, buttons, true, true, true) && buttons == In::Zr, "ZR stays the slot's");
+  m.Words[kUi + 0x14U] = 0U;
+  buttons = In::R;
+  Require(!plain.Filter(m, buttons, true, true, true) && buttons == 0U, "closing holds the moved shoulder");
+  buttons = 0U;
+  plain.Filter(m, buttons, true, true, true);
+  buttons = In::R;
+  Require(!plain.Filter(m, buttons, true, true, true) && buttons == In::R, "gameplay keeps its buttons");
+}
+
 int main() {
   TestRoute();
   TestItemsQuad();
   TestModelView();
   TestNavigationAndPanels();
+  TestMenuInput();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }

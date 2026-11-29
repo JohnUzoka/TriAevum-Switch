@@ -545,6 +545,7 @@ private:
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
+  Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
   Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
   std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;

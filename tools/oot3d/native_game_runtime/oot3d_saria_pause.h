@@ -1083,6 +1083,76 @@ inline std::array<U32, 2> HorizontalItemStep(U32 x, U32 y, U32 direction) {
 
 } // namespace SariaPauseDetail
 
+// pause_input.h MenuInput: L/R step the non-wrapping Gear <-> Items <-> Map
+// order by a short touch of the native (hidden) tab, so native transitions
+// own setup, sound and cleanup; outward presses at the ends are swallowed so
+// the native handlers cannot wrap. Select stays our input layer's. SariaUI
+// reads the 3DS L/R; our Switch defaults put them on ZL/ZR and the item
+// slots' ZL/ZR on L/R, so a swapped side (only for those bindings) gives the
+// pages the controller's L/R while the pages are open, as SariaUI on a
+// Switch-style pad: L/R the pages, ZL/ZR the I/II slots.
+struct SariaPauseMenuInput {
+  using U32 = std::uint32_t;
+  enum class Target { None, Map, Items, Gear };
+  static constexpr U32 R = 0x100U, L = 0x200U, Zl = 0x4000U, Zr = 0x8000U, B = 2U, Start = 8U;
+  static constexpr U32 kShoulders = L | R | Zl | Zr;
+  static constexpr std::uint16_t kTouchY = 220U;
+  U32 Previous = 0U, Consumed = 0U;
+  unsigned Ticks = 0U;
+  Target Pending = Target::None;
+  bool Swapped[2]{};  // L, R sides
+
+  static constexpr U32 Swap(U32 buttons, bool left, bool right) {
+    if (left) buttons = (buttons & ~(L | Zl)) | ((buttons & L) << 5) | ((buttons & Zl) >> 5);
+    if (right) buttons = (buttons & ~(R | Zr)) | ((buttons & R) << 7) | ((buttons & Zr) >> 7);
+    return buttons;
+  }
+  void Cancel() noexcept { Ticks = 0U, Pending = Target::None; }
+  // Filters the guest's buttons; the native tab touch x while one is held.
+  template <typename M>
+  std::optional<std::uint16_t> Filter(M &m, U32 &buttons, bool live, bool swapLeft, bool swapRight) {
+    using namespace SariaPauseDetail;
+    const bool tabs = live && PauseActive(m) && !SaveMenuActive(m);
+    const bool left = tabs && swapLeft, right = tabs && swapRight;
+    // A changed mapping holds the shoulders down until they are released.
+    if (left != Swapped[0] || right != Swapped[1])
+      Consumed |= (buttons & kShoulders) | Swap(buttons & kShoulders, true, true);
+    Swapped[0] = left, Swapped[1] = right;
+    buttons = Swap(buttons, left, right);
+    const U32 raw = buttons, edges = raw & ~Previous;
+    Previous = raw;
+    Consumed &= raw;
+    buttons &= ~Consumed;
+    if (!tabs) {
+      Cancel();
+      return std::nullopt;
+    }
+    const U32 items = Read(m, kItems + 0x34U).value_or(0U), gear = Read(m, kGear + 0x18U).value_or(0U);
+    const bool map = items == 0U && gear == 0U;
+    if ((raw & (B | Start)) != 0U || Closing(m)) {
+      Cancel();
+      return std::nullopt;
+    }
+    if ((Pending == Target::Map && (map || gear != 0U)) || (Pending == Target::Gear && (gear != 0U || map)) ||
+        (Pending == Target::Items && items != 0U))
+      Cancel();
+    const U32 shoulder = raw & (L | R);
+    if ((gear == 2U && items == 0U && shoulder == L) || (map && shoulder == R)) Consumed |= shoulder;
+    if (Ticks == 0U) {
+      if (items == 2U && gear == 0U && shoulder == R && (edges & R) != 0U) Pending = Target::Map, Consumed |= R;
+      else if (items == 2U && gear == 0U && shoulder == L && (edges & L) != 0U) Pending = Target::Gear, Consumed |= L;
+      else if (gear == 2U && items == 0U && shoulder == R && (edges & R) != 0U) Pending = Target::Items, Consumed |= R;
+      else if (map && shoulder == L && (edges & L) != 0U) Pending = Target::Items, Consumed |= L;
+      if (Pending != Target::None) Ticks = 10U;
+    }
+    buttons &= ~Consumed;
+    if (Ticks == 0U) return std::nullopt;
+    const std::uint16_t x = Pending == Target::Map ? 170U : Pending == Target::Gear ? 100U : 220U;
+    if (--Ticks == 0U) Pending = Target::None;
+    return x;
+  }
+};
+
 // The gear panels' guest mesh: nine slices each, the gear atlas borrowed.
 using SariaPauseGearPanelGeometry = GuestUi::QuadGeometry<18>;
 using SariaPauseGearPanelMesh = GuestUi::Mesh<SariaPauseGearPanelGeometry, 512U, 256U, 0U, true, true>;
