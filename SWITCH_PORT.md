@@ -7791,6 +7791,37 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     in the clock phase with 8 ms of CPU and no RomFS: blocked, not working. `input=menu` walks
     instance 2 into the pause menu's Save page (screenshot) and its save safety wrote backups in
     `savedata-p2-backups`: the synchronous save write (fsync) on its thread [INFERENCE].
+- **Fill modes: `fill=letterbox|tall|zoom` (11/29, dev setting, with `mode=view`).** How each
+  picture fills its 640x720 half (`oot3d_native_a32_window_split_view.cpp`):
+  - `letterbox` (default): as above, the whole frame fitted with bars.
+  - `tall`: both games' top-screen targets take the half's 8:9 shape
+    (`PicaScanoutRegion::Fill::Tall`: `PicaTargets::TopShape` width factor 0.533, a 640x720
+    target at scale 3, half the pixels of player 1's 1280x720) and both frustums get taller
+    (Vert+: the 3DS's horizontal view, 1.875x the vertical one). Player 1's presentation policy
+    is the half's (`SplitHalfPresentation`, its actor-culling extension too); instance 2's
+    process gets `ApplyNativeWidescreenProjectionPolicy` at the frustum PC only
+    (`NativeHeadlessInstanceConfig::BlockEntry`, own `NativeWidescreenProjectionState`), so its
+    own actor culling stays native.
+  - `zoom`: both draw the 3DS's 5:3 (the middle of the 16:9 picture is the same view) and the
+    half shows its middle 8:9 (`Fill::Crop`: the scanout covers the region, `PlanPicaScanout`
+    `cover`); scene draws are scissored to that band (`PicaShownBandY`), so the GPU draws
+    640x720 per view too.
+  - Under both, placed UI (UI-domain draws, orthographic panels: the games' own HUD, text boxes,
+    menus) goes on the native canvas scaled whole into the half's width and centred
+    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384), and player 1's SariaUI HUD takes the
+    corners of the whole half (`PlaceSariaHudOnTallCanvas`: the lower half of its rows moves to
+    the bottom; `N64UiCanvasMode::Widescreen16x9FullHeight`). The HUD touch targets still map
+    the centred 400x240 canvas.
+- **Save writes off the guest's thread (11/29).** `CtrSaveWriter`
+  (`oot3d_native_a32_ctr_save_writer.h`, `NativeA32CtrHostConfig::AsyncSaveWrites`, on for the
+  game and instance 2): a save file's Write/SetSize/Flush/Close, svcCloseHandle and
+  ControlArchive's commit reply at once and run in order on one writer thread through the same
+  journal (atomic swap, backups, a failed write never installed); every other fs:USER request,
+  save read or size and savestate waits for it first. A write the SD refuses after the reply is
+  logged (`save writer: … failed`) instead of returned to the game; the previous save stays.
+  The probe's `input=menu` now stops once its game is in gameplay (it never reaches the Save
+  page); `input=save` keeps the old taps as a save-path test on its own folder. Its window line
+  adds `save_jobs= save_ms= save_ms_max= save_failures= save_waits= save_wait_ms=`.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
