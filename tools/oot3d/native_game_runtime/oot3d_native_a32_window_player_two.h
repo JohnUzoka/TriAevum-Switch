@@ -4,28 +4,35 @@
 // what makes the second instance player 2, on the probe's thread
 // (Oot3dNativeGame::SplitScreenProbeClient).
 //
-// Its HUD. On the 3DS the hearts, magic, rupees, keys and item buttons are
-// the lower screen's (PauseTouchButtons); the upper screen has only the A/B
-// atlas. Player 1's TopScreen compositor (Oot3dNativeUiLifecycleBridge,
-// BuildTopScreenPresentation) draws them on the upper screen from the
-// game's memory, so instance 2 gets its own: a bridge on its memory with its
-// own SariaUI HUD state, fed by player 1's projection policy with this
-// object's own state at the five UI hook PCs it needs (the input boundary's
-// touch-copy latch and View icon, the A atlas and Quest model sites, SariaUI's
-// model-view and loading-icon sites; and the frustum with fill=tall). After a
-// refresh that closed a frame, its GameplayHud and ocarina lane are built and
-// their textures read (its own UI texture provider over its memory, its own
-// N64 UI renderer); the session's render thread draws the newest over its
-// half (TakeHud). Its other TopScreen hooks (lower-screen pages on the upper
-// screen, item I/II and D-pad items, the free camera) are player 1's only.
+// Its TopScreen profile (player 1's UI profile; SWITCH_PORT.md "TopScreen").
+// On the 3DS the hearts, magic, rupees, item buttons and the pause pages are
+// the lower screen's; player 1's session moves them to the upper screen with
+// the TopScreen block-entry policy, its product hook (the source port) and
+// a step before each refresh. Instance 2 runs the same, with its own state:
+// - the policy (ApplyNativeWidescreenProjectionPolicy) at the TopScreen,
+//   UI-lifecycle and SariaUI HUD hook PCs of player 1's list
+//   (Oot3dNativeBlockEntryHookSources: a subset of the whole-AOT hook
+//   gates) and the frustum with fill=tall;
+// - the product hook (ExecuteProductTopScreenHook) with its own dispatcher
+//   and pause, System page, item description, wide Items and song text
+//   runtimes, over the same block lists (BuildTopScreenHookBlocks);
+// - the layout patch on its memory before its guest runs;
+// - before each refresh: START routing and its pause transactions, item
+//   I/II and D-pad items, the View/Ocarina D-pad actions, the free camera's
+//   right stick and the ocarina lane's D-pad (UpdateTopScreenGuestInput);
+// - after a refresh that closed a frame: its HUD (GameplayHud with the free
+//   camera option, the ocarina lane with its song text), textures read on
+//   this thread; the session's render thread draws the newest over its half
+//   (TakeHud). The pages are its own game's draws, in its picture.
+// It keeps its copy of player 1's TopScreen settings from the start: its
+// Items page picker and minimap toggle change its own copy only.
 //
 // Its pad (input=pad). Player 2 is controller pad= (default 2), read from
 // its npad directly (SDL's pad 0 is controller 1 and the handheld together),
-// with player 1's bindings; the left stick is the circle pad (the right
-// stick drives only the TopScreen free camera, which instance 2 lacks).
-// pad=1 is a test mode for sys-autopilot's virtual controller (controller
-// 1): player 1's until player 1 is in gameplay (HandOff), then player 2's
-// only, and player 1 keeps the handheld controls (PlayerOneHandheld).
+// with player 1's bindings: left stick the circle pad, right stick the free
+// camera. pad=1 is a test mode for sys-autopilot's virtual controller
+// (controller 1): player 1's until player 1 is in gameplay (HandOff), then
+// player 2's only, and player 1 keeps the handheld controls (PlayerOneHandheld).
 
 #include "oot3d_n64_ui_renderer.h"
 #include "oot3d_native_a32_input.h"
@@ -48,9 +55,10 @@ namespace Oot3dA32Window {
 class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClient {
   public:
     struct Config {
-        // Its HUD: player 1's TopScreen settings (none: no HUD).
-        bool Hud = false;
-        Oot3dNativeGame::TopScreenUiConfig TopScreen;
+        // Its TopScreen profile (player 1's is TopScreen, mode=view): with
+        // player 1's TopScreen settings at the start.
+        bool TopScreen = false;
+        Oot3dNativeGame::TopScreenUiConfig TopScreenSettings;
         bool UiAtlasAvailable = false;
         // SariaUI's layout while that interface is on.
         std::optional<Oot3dNativeGame::SariaHud::Resolved> Saria;
@@ -71,13 +79,16 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     SplitScreenPlayerTwo(const SplitScreenPlayerTwo&) = delete;
     SplitScreenPlayerTwo& operator=(const SplitScreenPlayerTwo&) = delete;
 
-    // For NativeHeadlessInstanceConfig::BlockEntry (none without a HUD or
+    // Its hooks on the instance's config: the block-entry policy, the
+    // TopScreen product hook and the layout patch (none without TopScreen or
     // fill=tall).
-    [[nodiscard]] Oot3dNativeGame::NativeHeadlessInstanceConfig::BlockEntryHook BlockEntry();
+    void Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance);
 
     void Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                 Oot3dNativeGame::NativeGuestPicaView* view) override;
-    Oot3dNativeGame::NativeA32HidState PadInput() override;
+    Oot3dNativeGame::NativeA32HidState Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
+                                             const Oot3dNativeGame::NativeA32HidState& scripted) override;
+    [[nodiscard]] bool PadLive() const noexcept override { return mPad != nullptr && (!PadTestMode() || HandedOff()); }
     void AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) override;
 
     struct Hud {
@@ -107,21 +118,41 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
   private:
     struct Npad;
 
+    // Its memory is mounted and its view attached: the layout patch, its
+    // UI textures, song text, renderer and texture pack.
+    bool Mounted(Oot3dNativeGame::NativeA32Process& process, std::string* error);
+    // Its own TopScreen settings changed (picker, minimap).
+    void ApplyTopScreenSettings();
+    Oot3dNativeGame::NativeA32InputFrame ReadPad();
+
     Config mConfig;
-    // Probe thread: its hook state, bridge, SariaUI HUD and textures.
+    // Probe thread: its hook state, dispatcher, bridge, runtimes, SariaUI
+    // HUD and textures.
+    std::vector<uint32_t> mBlockEntryPcs;
+    std::vector<uint32_t> mObservableExitPcs;
     NativeWidescreenProjectionState mProjection;
-    Oot3dNativeGame::TopScreenExtendedInputFrame mTopScreenInput;
-    Oot3dNativeGame::TopScreenInputCadence mTopScreenInputClock;
+    NativeCandidateDispatchState mDispatch;
+    TopScreenGuestInputPlayer mTopScreenInput;
     Oot3dNativeGame::SariaHudRuntime mSariaHud;
     std::optional<Oot3dNativeGame::Oot3dNativeUiLifecycleBridge> mBridge;
+    std::optional<Oot3dNativeGame::TopScreenPauseTransactionRuntime> mPauseTransaction;
+    std::optional<Oot3dNativeGame::TopScreenSystemPageRuntime> mSystemPage;
+    std::optional<Oot3dNativeGame::TopScreenItemDescriptionRuntime> mItemDescription;
+    std::optional<Oot3dNativeGame::TopScreenWideItemsRuntime> mWideItems;
     Oot3dNativeGame::NativeGuestPicaView* mView = nullptr;
     std::optional<Oot3dNativeGame::Oot3dNativeA32UiTextureProvider> mTextures;
+    std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> mOcarinaText;
+    std::optional<Oot3dNativeGame::TopScreenTextureOverrideRuntime> mTextureOverrides;
     std::optional<oot3d::ui::N64UiFast3dRenderer> mRenderer;
     uint32_t mHudFrames = 0U;
-    // Probe thread: its pad and the stick filters of its mapping.
+    // Probe thread: its pad, the stick filters of its mapping and the
+    // TopScreen aim (right stick) of player 1's settings.
     std::unique_ptr<Npad> mPad;
+    Oot3dNativeGame::NativeAimProfileTransform mAim;
     Oot3dNativeGame::NativeRightStickProfileState mRightStick;
     ThreeDsRecomp::Input::VirtualMotionState mMotion;
+    // No input timeline: START's latch and routing only.
+    Oot3dNativeGame::NativeA32InputTimeline mNoTimeline;
     // Game thread: the handheld (pad=1).
     std::unique_ptr<Npad> mHandheld;
     std::atomic<bool> mHandedOff{false};

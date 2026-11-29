@@ -238,12 +238,13 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
   const bool view = options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
   if (view) splitFill = options.Layout;
-  // Player 2: the HUD of its half (the TopScreen profile's, mode=view) and
-  // its pad (input=pad); fill=tall makes its frustum the half's shape.
+  // Player 2: the TopScreen profile on its half (HUD, pages, item buttons,
+  // free camera, ocarina lane; mode=view) and its pad (input=pad); fill=tall
+  // makes its frustum the half's shape.
   SplitScreenPlayerTwo::Config playerTwo;
-  playerTwo.Hud = view && launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
-                  uiRenderBackendStorage.has_value();
-  playerTwo.TopScreen = activeTopScreenConfig;
+  playerTwo.TopScreen = view && launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
+                        uiRenderBackendStorage.has_value();
+  playerTwo.TopScreenSettings = activeTopScreenConfig;
   playerTwo.UiAtlasAvailable =
       topScreenTextureOverridePackPointer != nullptr &&
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
@@ -257,9 +258,9 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   playerTwo.Pad = options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
   playerTwo.PadNumber = options.Pad;
   playerTwo.Controls = controlConfigRuntime;
-  if (playerTwo.Hud || playerTwo.Pad || playerTwo.TallPresentation.has_value()) {
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value()) {
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
-    instance.BlockEntry = splitPlayerTwo->BlockEntry();
+    splitPlayerTwo->Install(instance);
   }
 #if defined(__SWITCH__)
   const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";

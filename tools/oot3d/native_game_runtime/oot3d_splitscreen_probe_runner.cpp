@@ -201,17 +201,28 @@ void SplitScreenProbeRunner::Run() {
     NativeA32CtrRuntimeProfile romFsSeen = instance->HostProfile();
     // mode=view: its drawn work up to the last window line.
     NativeGuestPicaView::Stats viewSeen = mView != nullptr ? mView->ReadStats() : NativeGuestPicaView::Stats{};
-    // Its game reached gameplay (input=menu stops there).
+    // Its game reached gameplay (input=menu stops there); input=pad: player
+    // 2's controller is live (the session script waits for this line).
     bool inGameplay = false;
+    bool padLive = false;
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
         const auto begin = Clock::now();
         const uint64_t cpuBefore = ThreadCpuTicks();
         const bool late = begin - scheduled > kRefreshPeriod;
-        const NativeA32HidState input =
-            mOptions.Script == SplitScreenProbeOptions::Input::Pad && mClient != nullptr
-                ? mClient->PadInput()
-                : SplitScreenProbeInput(mOptions.Script, instance->Refreshes(), inGameplay);
+        const bool pad = mOptions.Script == SplitScreenProbeOptions::Input::Pad;
+        NativeA32HidState input =
+            pad ? NativeA32HidState{} : SplitScreenProbeInput(mOptions.Script, instance->Refreshes(), inGameplay);
+        // Player 2's step before the refresh (its TopScreen input, guest
+        // calls included): part of the refresh's time.
+        if (mClient != nullptr) input = mClient->Input(*instance, input);
+        if (pad && !padLive && mClient != nullptr && mClient->PadLive()) {
+            padLive = true;
+            char text[96];
+            std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f pad live: player 2's controller",
+                          seconds());
+            write(text);
+        }
         const uint64_t framesBefore = mView != nullptr ? mView->ReadStats().FramesClosed : 0U;
         if (!instance->RunRefresh(input, &error)) {
             failed = true;

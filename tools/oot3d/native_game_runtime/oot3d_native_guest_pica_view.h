@@ -65,6 +65,12 @@ class NativeGuestPicaView {
     [[nodiscard]] const Oot3dPicaPhysicalMemoryView* MemoryView() const noexcept {
         return mMemoryView.has_value() ? &*mMemoryView : nullptr;
     }
+    // Before Attach: texture payloads pass through this on their way to the
+    // renderer (split screen: player 2's TopScreen texture pack, as player
+    // 1's submission queue's).
+    void SetTexturePayloadTransform(Oot3dNativePicaSubmissionQueue::TexturePayloadTransform transform) {
+        mTexturePayloadTransform = std::move(transform);
+    }
     // One drain pass of the work submitted since the last: plans and fills
     // and transfers into the open frame in native order, completions to the
     // guest. `signaled`: an interrupt went out (the guest runs again).
@@ -99,6 +105,7 @@ class NativeGuestPicaView {
     uint64_t mFirstCompletionId;
     std::optional<Oot3dPicaPhysicalMemoryView> mMemoryView;
     std::optional<Oot3dNativePicaSubmissionQueue> mQueue;
+    Oot3dNativePicaSubmissionQueue::TexturePayloadTransform mTexturePayloadTransform;
     Oot3dPicaVulkanShaderSourceCache mShaderCache;
     Oot3dPicaDeferredPlanBuilder mPlanBuilder{mShaderCache};
     Oot3dPicaVisualFrameAccumulator mAccumulator;

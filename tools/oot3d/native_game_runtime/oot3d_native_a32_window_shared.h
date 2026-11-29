@@ -89,6 +89,7 @@
 #include "oot3d_top_screen_controls.h"
 #include "oot3d_top_screen_frontend_composition.h"
 #include "oot3d_top_screen_gameplay_actions.h"
+#include "oot3d_top_screen_dpad_items.h"
 #include "oot3d_top_screen_gameplay_action_consumer.h"
 #include "oot3d_top_screen_item_guest.h"
 #include "oot3d_top_screen_item_dispatch.h"
@@ -132,6 +133,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -676,5 +678,50 @@ bool ResolveNativeA32TouchInputEnabled(
 // ReadTopScreenWidePageState), else a centred page.
 Oot3dNativeGame::NativeA32TouchPresentation ResolveNativeA32TouchPresentation(
     Oot3dNativeGame::NativeA32Memory &memory, bool topScreenUiProfile);
+
+// The TopScreen product hook's block lists (oot3d_native_a32_window_top_screen_input.cpp),
+// the same for every game instance: the source-port blocks (also native
+// candidates), the whole-AOT observable exits they need (unsorted; the
+// caller adds its own, sorts and dedupes) and the blocks the product hook
+// owns (sorted; product builds only, empty otherwise).
+struct TopScreenHookBlocks {
+  std::vector<uint32_t> SourcePort;
+  std::vector<uint32_t> ObservableExits;
+  std::vector<uint32_t> Product;
+};
+TopScreenHookBlocks BuildTopScreenHookBlocks();
+
+// One player's TopScreen input step before its game runs a refresh
+// (UpdateTopScreenGuestInput): what is its own beyond the dispatcher.
+struct TopScreenGuestInputPlayer {
+  // Items page "Hold A" took the item in `slot` for D-pad `direction`
+  // (Up, Down, Left, Right) of the child or adult Link; null: no picker.
+  std::function<void(bool child, std::size_t direction, std::uint8_t slot)> AssignDpadItem;
+  // The D-pad or SELECT minimap toggle.
+  std::function<void()> ToggleMinimap;
+  // Prefixes its game log lines ("" for player 1).
+  std::string LogPrefix;
+  Oot3dNativeGame::TopScreenDpadItemPickerHold PickerHold;
+  int PickerLogLines = 0;
+  int DpadItemLogLines = 0;
+  std::uint64_t LoggedDpadItemResolves = 0U;
+  unsigned BootsAttemptLogLines = 0U;
+};
+
+// The TopScreen step of one refresh of `process`'s game (the TopScreen UI
+// profile), between refreshes: the extended input frame (item I/II, D-pad
+// items and the ocarina lane) for the input boundary, the free camera's
+// stick (`mouseCamera`: player 1's mouse owns it), SELECT and the item
+// description, the D-pad picker, the View and Ocarina D-pad actions and the
+// other gameplay actions (guest calls), and the pause transactions START,
+// SELECT and B request. Edits `inputFrame.Hid` where the port keeps a button
+// from the game.
+void UpdateTopScreenGuestInput(Oot3dNativeGame::NativeA32Process &process,
+                               NativeCandidateDispatchState &dispatch,
+                               Oot3dNativeGame::Oot3dNativeUiLifecycleBridge &uiLifecycleBridge,
+                               const Oot3dNativeGame::TopScreenUiConfig &config,
+                               bool startRoutingEligible, bool mouseCamera,
+                               TopScreenGuestInputPlayer &player,
+                               Oot3dNativeGame::NativeA32InputFrame &inputFrame);
 
 } // namespace Oot3dA32Window

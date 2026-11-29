@@ -51,6 +51,7 @@ void NativeGuestPicaView::Attach(NativeA32Memory& memory,
     });
     queue.BindGuestWriteObservation(
         [&memory](uint32_t address, size_t size) { return memory.ObserveWrites(address, size); });
+    if (mTexturePayloadTransform) queue.SetTexturePayloadTransform(mTexturePayloadTransform);
     mFrontend.SetPacketSink(&queue);
 }
 

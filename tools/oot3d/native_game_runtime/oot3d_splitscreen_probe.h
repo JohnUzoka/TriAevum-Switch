@@ -114,10 +114,18 @@ std::optional<std::string> ReadSplitScreenProbeConfig();
 class SplitScreenProbeClient {
   public:
     virtual ~SplitScreenProbeClient() = default;
-    // The instance is made and not started yet: hooks on its memory.
+    // The instance is made and not started yet: hooks on its memory and
+    // view (the view's own, before it attaches).
     virtual void Attach(NativeHeadlessInstance& instance, NativeGuestPicaView* view) = 0;
-    // input=pad: player 2's input for the next refresh.
-    virtual NativeA32HidState PadInput() = 0;
+    // Before every refresh, between refreshes (it may call into the guest):
+    // the input the refresh runs with. `scripted`: the script's
+    // (input=idle|menu|save; none with input=pad, where the client reads
+    // player 2's controller).
+    virtual NativeA32HidState Input(NativeHeadlessInstance& instance, const NativeA32HidState& scripted) = 0;
+    // input=pad: player 2's controller drives the instance (pad=1: from the
+    // hand-off on). The runner writes logs/splitscreen_probe.txt's
+    // "pad live" line when it first does.
+    [[nodiscard]] virtual bool PadLive() const noexcept = 0;
     // After every refresh; `frameClosed`: its view closed a new frame.
     virtual void AfterRefresh(NativeHeadlessInstance& instance, bool frameClosed) = 0;
 };

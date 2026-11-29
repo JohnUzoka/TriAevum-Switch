@@ -174,6 +174,8 @@ NativeHeadlessInstance::NativeHeadlessInstance(NativeHeadlessInstanceConfig conf
       mBlockBudget(config.WholeAotBlockBudget),
       mPicaView(config.PicaView),
       mBlockEntry(std::move(config.BlockEntry)),
+      mNativeBlock(config.NativeBlock),
+      mMounted(std::move(config.Mounted)),
       mHostServices(BuildHeadlessHostConfig(mManifest, config, mPica)),
       mProcess(Oot3dNativeA32Registry(), mHostServices, NativeA32GuestWindowClaim::SecondInstance),
       mDsp(BuildNativeA32DspPhysicalRegions(mManifest)) {}
@@ -182,7 +184,9 @@ bool NativeHeadlessInstance::Start(std::string* error) {
     if (!MountNativeA32ProcessImage(mProcess, mManifest, std::filesystem::path{}, error)) return false;
     if (mBlockEntry.Callback != nullptr)
         mProcess.SetBlockEntryCallback(mBlockEntry.Callback, mBlockEntry.User, mBlockEntry.Pcs);
+    if (mNativeBlock.Callback != nullptr) mProcess.SetNativeBlockCallback(mNativeBlock.Callback, mNativeBlock.User);
     if (mPicaView != nullptr) mPicaView->Attach(mProcess.Memory(), mManifest);
+    if (mMounted && !mMounted(mProcess, error)) return false;
     mNextVblankTick = mHostServices.SystemTicks();
     mStopped = false;
     return RunUntilWait(error);

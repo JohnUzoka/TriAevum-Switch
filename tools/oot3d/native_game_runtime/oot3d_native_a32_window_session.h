@@ -517,7 +517,9 @@ private:
   std::span<const uint32_t> compiledFunctionEntries{};
   std::span<const uint32_t> typedGameplayEntries{};
   std::vector<uint32_t> nativeCandidateEntries;
-  std::vector<uint32_t> topScreenSourcePortBlocks;
+  // Player 1's TopScreen input step (UpdateTopScreenGuestInput): its picker
+  // writes the TopScreen config, its minimap toggle this session's.
+  TopScreenGuestInputPlayer topScreenGuestInput;
   std::vector<uint32_t> wholeAotObservableExitBlocks;
   std::optional<Oot3dNativeGame::NativeA32Process> processStorage;
   std::optional<Oot3dNativeGame::Oot3dNativeUiLifecycleBridge> uiLifecycleBridgeStorage;

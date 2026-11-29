@@ -1,12 +1,14 @@
-// Split screen: instance 2 as player 2, its HUD and its pad
+// Split screen: instance 2 as player 2, its TopScreen profile and its pad
 // (oot3d_native_a32_window_player_two.h).
 #include "oot3d_native_a32_window_player_two.h"
 
-#include "oot3d_game_log.h"
+#include "oot3d_native_block_entry_hooks.h"
 #include "oot3d_top_screen_input_cadence.h"
+#include "oot3d_top_screen_mod_profile.h"
 
 #include <algorithm>
 #include <iterator>
+#include <string_view>
 #include <utility>
 
 #if defined(__SWITCH__)
@@ -48,6 +50,19 @@ namespace {
 // libnx HidNpadIdType: No1..No8 are 0..7, the handheld 0x20.
 constexpr uint64_t kHandheldIdMask = 1ULL << 0x20U;
 
+// Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources).
+constexpr std::array<std::string_view, 9> kPlayerTwoHookSources{
+    "ui_lifecycle",
+    "top_screen",
+    "top_screen_source_port",
+    "top_screen_control_flow_contracts",
+    "top_screen_float_load_contracts",
+    "top_screen_map_icons",
+    "top_screen_item_dispatch",
+    "top_screen_input_boundary",
+    "saria_hud",
+};
+
 } // namespace
 
 SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
@@ -59,71 +74,199 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
         mProjection.Projection.Presentation = *mConfig.TallPresentation;
         mProjection.Projection.FovMultiplier = mConfig.FovMultiplier;
     }
+    // The right stick as player 1's TopScreen aim (PollNativeA32Input's).
+    const auto aim = Oot3dNativeGame::ResolveTopScreenCStickAimPolicy(mConfig.TopScreenSettings);
+    mAim.RightStickScale = aim.SpeedMultiplier;
+    mAim.RightStickSmoothingCoefficient =
+        Oot3dNativeGame::ResolveTopScreenCStickSmoothingCoefficient(mConfig.TopScreenSettings.FreeCameraSmoothing);
+    mAim.RightStickInvertX = aim.InvertX;
+    mAim.RightStickInvertY = aim.InvertY;
+    mTopScreenInput.LogPrefix = "player 2: ";
+    mTopScreenInput.AssignDpadItem = [this](bool child, std::size_t direction, std::uint8_t slot) {
+        Oot3dNativeGame::AssignTopScreenDpadItem(mConfig.TopScreenSettings, child, direction, slot);
+        ApplyTopScreenSettings();
+    };
+    mTopScreenInput.ToggleMinimap = [this] {
+        mConfig.TopScreenSettings.MinimapVisible = !mConfig.TopScreenSettings.MinimapVisible;
+        ApplyTopScreenSettings();
+    };
 }
 
 SplitScreenPlayerTwo::~SplitScreenPlayerTwo() = default;
 
-Oot3dNativeGame::NativeHeadlessInstanceConfig::BlockEntryHook SplitScreenPlayerTwo::BlockEntry() {
-    std::vector<uint32_t> pcs;
+void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) {
     // Its frustum: the half's 8:9 shape (only the frustum PC; its actor
     // culling stays the game's own).
-    if (mConfig.TallPresentation.has_value()) pcs.push_back(kMtx4x4BuildFrustum);
-    if (mConfig.Hud) {
-        pcs.insert(pcs.end(), {Oot3dNativeGame::kTopScreenInputUpdateBoundary,
-                               Oot3dNativeGame::kTopScreenQuestSubmitModelsHook,
-                               Oot3dNativeGame::kTopScreenQuestMaterializedHook,
-                               Oot3dNativeGame::kTopScreenQuestDrawHook});
-        if (mConfig.Saria.has_value())
-            pcs.insert(pcs.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
-                       Oot3dNativeGame::kSariaHudHookPcs.end());
+    if (mConfig.TallPresentation.has_value()) mBlockEntryPcs.push_back(kMtx4x4BuildFrustum);
+    if (mConfig.TopScreen) {
+        Oot3dNativeGame::Oot3dBlockEntryHookOptions options;
+        options.TopScreen = true;
+        options.SariaInterface = mConfig.Saria.has_value();
+        for (const auto& hook : Oot3dNativeGame::Oot3dNativeBlockEntryHookSources(options)) {
+            if (std::find(kPlayerTwoHookSources.begin(), kPlayerTwoHookSources.end(), hook.Source) !=
+                kPlayerTwoHookSources.end())
+                mBlockEntryPcs.push_back(hook.Pc);
+        }
     }
-    if (pcs.empty()) return {};
-    return {&ApplyNativeWidescreenProjectionPolicy, &mProjection, std::move(pcs)};
+    std::sort(mBlockEntryPcs.begin(), mBlockEntryPcs.end());
+    mBlockEntryPcs.erase(std::unique(mBlockEntryPcs.begin(), mBlockEntryPcs.end()), mBlockEntryPcs.end());
+    if (mBlockEntryPcs.empty()) return;
+    instance.BlockEntry = {&ApplyNativeWidescreenProjectionPolicy, &mProjection, mBlockEntryPcs};
+    if (!mConfig.TopScreen) return;
+    auto blocks = BuildTopScreenHookBlocks();
+#if defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
+    // The product's source port (player 1's lists, checked against the title
+    // module's block starts by player 1's setup).
+    mObservableExitPcs = std::move(blocks.ObservableExits);
+    std::sort(mObservableExitPcs.begin(), mObservableExitPcs.end());
+    mObservableExitPcs.erase(std::unique(mObservableExitPcs.begin(), mObservableExitPcs.end()),
+                             mObservableExitPcs.end());
+    mDispatch.ProductTopScreenBlocks = std::move(blocks.Product);
+    instance.NativeBlock = {&ExecuteProductTopScreenHook, &mDispatch};
+#endif
+    instance.Mounted = [this](Oot3dNativeGame::NativeA32Process& process, std::string* error) {
+        return Mounted(process, error);
+    };
 }
 
 void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                   Oot3dNativeGame::NativeGuestPicaView* view) {
     mView = view;
-    if (!mConfig.Hud || view == nullptr) return;
+    if (!mConfig.TopScreen || view == nullptr) return;
     auto& memory = instance.Process().Memory();
     auto& bridge = mBridge.emplace(memory);
-    bridge.SetTopScreenConfig(mConfig.TopScreen);
+    bridge.SetTopScreenConfig(mConfig.TopScreenSettings);
     bridge.SetTopScreenUiAtlasAvailable(mConfig.UiAtlasAvailable);
+    bridge.SetVersionChoiceRevealRequired(true);
     bridge.SetSariaHud(mConfig.Saria.has_value() ? &mSariaHud : nullptr);
-    // Player 1's policy, at this object's PCs only (BlockEntry): no
-    // observable exits (no product hook resumes them here), no pages.
+    auto& pauseTransaction = mPauseTransaction.emplace(memory);
+    auto& systemPage = mSystemPage.emplace(memory);
+    auto& itemDescription = mItemDescription.emplace(memory);
+    auto& wideItems = mWideItems.emplace(memory);
+    // Player 1's dispatcher wiring (oot3d_native_a32_window_setup.cpp) with
+    // this object's state.
+    mDispatch.BlockEntry = &ApplyNativeWidescreenProjectionPolicy;
+    mDispatch.BlockEntryUser = &mProjection;
+    mDispatch.BlockEntryPcs = mBlockEntryPcs;
+    mDispatch.Memory = &memory;
+    mDispatch.TopScreenUiProfile = true;
+    mDispatch.TopScreenPausePageRedrawActive = &mProjection.TopScreenPausePageRedrawActive;
+    mDispatch.UiLifecycleBridge = &bridge;
+    mDispatch.TopScreenPauseProjection = &bridge.TopScreenPauseProjection();
+    mDispatch.TopScreenConfig = &mConfig.TopScreenSettings;
+    mDispatch.PauseTransaction = &pauseTransaction;
+    mDispatch.SystemPage = &systemPage;
+    mDispatch.ItemDescription = &itemDescription;
+    mDispatch.WideItems = &wideItems;
+    Oot3dNativeGame::ApplyTopScreenFreeCameraConfig(mDispatch.TopScreenCamera.Camera, mConfig.TopScreenSettings);
     mProjection.TopScreenUiProfile = true;
-    mProjection.TopScreenConfig = mConfig.TopScreen;
+    mProjection.TopScreenConfig = mConfig.TopScreenSettings;
     mProjection.TraceMemory = &memory;
     mProjection.UiLifecycleBridge = &bridge;
-    mProjection.TopScreenInput = &mTopScreenInput;
-    mProjection.TopScreenInputClock = &mTopScreenInputClock;
+    mProjection.TopScreenInput = &mDispatch.TopScreenInput;
+    mProjection.TopScreenInputClock = &mDispatch.TopScreenInputClock;
+    mProjection.TopScreenItems = &mDispatch.TopScreenItems;
+    mProjection.ObservedExitPc = &mDispatch.ObservedExitPc;
+    mProjection.TopScreenPauseTargetRoute = &mDispatch.TopScreenPauseRoute;
+    mProjection.TopScreenTouchCoordinateRoute = &mDispatch.TopScreenTouchCoordinateRoute;
+    mProjection.WholeAotObservableExitPcs = mObservableExitPcs;
+    mProjection.PauseTransaction = &pauseTransaction;
+    mProjection.SystemPage = &systemPage;
+    mProjection.ItemDescription = &itemDescription;
     if (mConfig.Saria.has_value()) mProjection.SariaHud = &mSariaHud;
+    // Its pause textures through player 1's TopScreen texture pack, on this
+    // thread's drains (the runtime is made once the view is attached).
+    if (mConfig.TexturePack != nullptr)
+        view->SetTexturePayloadTransform(
+            [this](const Oot3dNativeGame::Oot3dPicaTextureState& texture, std::span<std::uint8_t> payload) {
+                if (mTextureOverrides.has_value()) mTextureOverrides->Transform(texture, payload);
+            });
 }
 
-Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::PadInput() {
-    if (mPad == nullptr || (PadTestMode() && !HandedOff())) return {};
+bool SplitScreenPlayerTwo::Mounted(Oot3dNativeGame::NativeA32Process& process, std::string* error) {
+    if (!mBridge.has_value()) return true;
+    // As player 1's ApplySelectedUiProfile, before its guest runs.
+    Oot3dNativeGame::TopScreenLayoutApplyStats layout;
+    std::string patchError;
+    if (!Oot3dNativeGame::ApplyTopScreenVerifiedLayout(process.Memory(), &layout, &patchError) ||
+        (layout.WordsChanged != 0U &&
+         !Oot3dNativeGame::RebindTopScreenVerifiedRuntimeGeometry(process.Memory(), nullptr, &patchError))) {
+        if (error != nullptr) *error = "player 2's TopScreen layout: " + patchError;
+        return false;
+    }
+    // Its UI textures and song text through the view's physical memory.
+    const auto* memory = mView->MemoryView();
+    if (memory == nullptr) {
+        if (error != nullptr) *error = "player 2's view has no memory view";
+        return false;
+    }
+    auto& textures = mTextures.emplace(*memory, mConfig.TexturePack);
+    textures.SetCustomTextureSource(mConfig.CustomTextures);
+    auto& ocarinaText = mOcarinaText.emplace(process.Memory(), textures);
+    mDispatch.OcarinaText = &ocarinaText;
+    mProjection.OcarinaText = &ocarinaText;
+    if (mConfig.UiBackend != nullptr) mRenderer.emplace(*mConfig.UiBackend, &ocarinaText);
+    if (mConfig.TexturePack != nullptr) mTextureOverrides.emplace(*mConfig.TexturePack, *memory);
+    return true;
+}
+
+void SplitScreenPlayerTwo::ApplyTopScreenSettings() {
+    if (mBridge.has_value()) mBridge->SetTopScreenConfig(mConfig.TopScreenSettings);
+    mProjection.TopScreenConfig = mConfig.TopScreenSettings;
+}
+
+Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
+    if (!PadLive()) return {};
     const auto pad = mPad->Read();
     const auto config = mConfig.Controls != nullptr ? mConfig.Controls->Snapshot().Config
                                                     : Oot3dNativeGame::NativeControlDefaults();
     const auto host = Oot3dNativeGame::MapNativeSwitchPadHostInput(config, pad);
-    return Oot3dNativeGame::MapNativeControlInput(config, host, {}, &mRightStick, true, &mMotion).Hid;
+    return Oot3dNativeGame::MapNativeControlInput(config, host, mAim, &mRightStick, true, &mMotion);
+}
+
+Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
+                                                               const Oot3dNativeGame::NativeA32HidState& scripted) {
+    Oot3dNativeGame::NativeA32InputFrame frame;
+    if (mPad != nullptr) {
+        frame = ReadPad();
+    } else {
+        frame.Hid = scripted;
+    }
+    if (!mBridge.has_value()) return frame.Hid;
+    // As player 1's SampleGuestRefreshInput and UpdateGuestServicesForRefresh
+    // (oot3d_native_a32_window_frame.cpp), on its game: START's latch and
+    // routing, the title's version choice, then the TopScreen step.
+    auto& process = instance.Process();
+    auto& bridge = *mBridge;
+    const bool pageOpen = ResolveNativeA32TouchInputEnabled(process.Memory(), bridge, mDispatch);
+    uint32_t gameMode = UINT32_MAX;
+    const bool startRoutingEligible =
+        bridge.NativeGameplayPresentationActive() &&
+        process.Memory().Read32(kNativeGameMode, &gameMode) &&
+        Oot3dNativeGame::IsTopScreenGameplayInputMode(gameMode) &&
+        Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode);
+    frame = ResolveNativeA32GuestInput(frame, mNoTimeline, 0U, 0U, pageOpen, startRoutingEligible, true,
+                                       mDispatch.StartButtonLatch, mDispatch.TopScreenStartRouting);
+    if (Oot3dNativeGame::ApplyTopScreenVersionChoiceReveal(frame, bridge.NativeVersionChoiceAwaitingReveal(),
+                                                           bridge.NativeVersionChoicePrompting(),
+                                                           mDispatch.TopScreenVersionChoiceReveal))
+        bridge.RevealNativeVersionChoice();
+    UpdateTopScreenGuestInput(process, mDispatch, bridge, mConfig.TopScreenSettings, startRoutingEligible,
+                              false, mTopScreenInput, frame);
+    return frame.Hid;
 }
 
 void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&, bool frameClosed) {
-    if (!mBridge.has_value() || !frameClosed) return;
-    if (!mRenderer.has_value()) {
-        // Its textures through the view's physical memory (made at Start).
-        const auto* memory = mView->MemoryView();
-        if (memory == nullptr || mConfig.UiBackend == nullptr) return;
-        auto& textures = mTextures.emplace(*memory, mConfig.TexturePack);
-        textures.SetCustomTextureSource(mConfig.CustomTextures);
-        mRenderer.emplace(*mConfig.UiBackend, &*mTextures);
-    }
+    if (!mBridge.has_value()) return;
+    // Player 1 observes once per host frame, before its refresh's draws.
+    if (mTextureOverrides.has_value()) mTextureOverrides->Observe(*mBridge);
+    if (!frameClosed || !mRenderer.has_value()) return;
     auto& bridge = *mBridge;
     bridge.BeginHostFrame(++mHudFrames);
     auto gameplay = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::GameplayHud);
+    Oot3dNativeGame::AppendTopScreenFreeCameraOptionPresentation(mDispatch.TopScreenCamera.Camera, gameplay);
     auto ocarina = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::TouchControls);
+    mOcarinaText->Append(ocarina);
     auto prepared = mRenderer->PrepareTextures(gameplay);
     auto preparedOcarina = mRenderer->PrepareTextures(ocarina);
     prepared.insert(prepared.end(), std::make_move_iterator(preparedOcarina.begin()),

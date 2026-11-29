@@ -142,7 +142,7 @@ GUARDS = [
           "keeps the direction from the game and puts the item back after the release; issue #13 follow-up (0.2.4): "
           "a direction still held when A was released moved the cursor and the drop put the item elsewhere, so "
           "held directions stay kept until released",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'const auto pickerStep = Oot3dNativeGame::StepTopScreenDpadItemPicker\(\s*pickerHold, pickerRead \? &picker : nullptr, slot, aHeld, directionsHeld,\s*directionsPressed\);.*?'
           r'if \(pickerStep\.KeepFromGame\[direction\]\)\s*inputFrame\.Hid\.Buttons &= ~button\(kPickerDirections\[direction\]\);.*?'
           r'if \(pickerStep\.Drop\) inputFrame\.Hid\.Buttons \|= aMask;',
@@ -163,10 +163,10 @@ GUARDS = [
           "oot3d_top_screen_mod_profile_tests (TestPickerHold)"),
     Guard("issue #13 follow-up: a freeze on a D-pad item use left no log of the path: each D-pad item press in "
           "gameplay and each item the slot resolver gives a press scan write a game log line",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'if \(!topScreenDpadItemHeld\[direction\] \|\| !directionsPressed\[direction\]\) continue;.*?'
           r'DescribeTopScreenDpadItemPress\(dpadState, direction\).*?'
-          r'if \(dpadItemDispatch\.DpadItemPressResolves != loggedDpadItemResolves\) \{.*?DescribeTopScreenDpadItemResolve\(',
+          r'if \(dpadItemDispatch\.DpadItemPressResolves != player\.LoggedDpadItemResolves\) \{.*?DescribeTopScreenDpadItemResolve\(',
           "oot3d_top_screen_mod_profile_tests (TestPickerMatchesShortcuts)"),
     Guard("issue #13 follow-up: the resolver records the item it gave a press scan's D-pad button for the log",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_item_dispatch.cpp",
@@ -205,7 +205,7 @@ GUARDS = [
           "oot3d_player_shadow_tests (TestLightEasing)"),
     Guard("issue #13: holding A on the Items page to put an item on the D-pad did nothing, with no log to say "
           "why: the picker writes what it read and decided on the A press and each direction",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'if \(picker\.PageState != 0U && pickerLogLines < 30\) \{.*?'
           r'DescribeTopScreenDpadItemPicker\(picker, slot, -1\).*?'
           r'DescribeTopScreenDpadItemPicker\(\s*picker, slot, static_cast<int>\(direction\)\)',
@@ -517,8 +517,21 @@ GUARDS = [
           r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);.*?if \(rendererFrameSkipped\) return;'),
     Guard("split screen: player 2's HUD is built on its own thread from its own memory, after a refresh that closed a frame",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
-          r'if \(!mBridge\.has_value\(\) \|\| !frameClosed\) return;.*?'
-          r'auto& textures = mTextures\.emplace\(\*memory, mConfig\.TexturePack\);'),
+          r'auto& textures = mTextures\.emplace\(\*memory, mConfig\.TexturePack\);.*?'
+          r'if \(!frameClosed \|\| !mRenderer\.has_value\(\)\) return;.*?'
+          r'BuildTopScreenPresentation\(oot3d::ui::UiSubsystem::GameplayHud\)'),
+    Guard("split screen: player 2 runs player 1's TopScreen hooks (a subset of the whole-AOT hook gates), the product "
+          "hook with its own dispatcher and the layout patch before its guest runs",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'for \(const auto& hook : Oot3dNativeGame::Oot3dNativeBlockEntryHookSources\(options\)\).*?'
+          r'instance\.NativeBlock = \{&ExecuteProductTopScreenHook, &mDispatch\};.*?'
+          r'ApplyTopScreenVerifiedLayout\(process\.Memory\(\)'),
+    Guard("split screen: player 2's TopScreen input step is player 1's (UpdateTopScreenGuestInput), after START's latch and routing",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'frame = ResolveNativeA32GuestInput\(.*?UpdateTopScreenGuestInput\(process, mDispatch, bridge,'),
+    Guard("split screen pad=1: logs/splitscreen_probe.txt names the moment player 2's controller goes live (the session script waits for it)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'if \(pad && !padLive && mClient != nullptr && mClient->PadLive\(\)\) \{.*?pad live: player 2\'s controller'),
     Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay, then player 1 reads the handheld",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'if \(!Oot3dNativeGame::InNativeGameplay\(Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\)\)\s+'
@@ -1134,7 +1147,7 @@ GUARDS = [
           r'PauseDungeonMap_HandleCursorInput \(0x00442F38\) is not intercepted',
           forbid=r'kPauseDungeonMapCursorInput|0x00442F38U'),
     Guard("dungeon map: 0x00442F38 must not go back into the TopScreen block lists",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'kPauseLowerScreenBlock,\s+kPauseUiNativeUpdateCall,',
           forbid=r'kPauseDungeonMapCursorInput|0x00442F38'),
     # --- 04/11: "cannot replace native control config" when saving controls in the dev menu ---

@@ -611,86 +611,25 @@ void NativeA32WindowSession::Setup() {
   // Sorted TopScreen entries the product hook owns (product builds only).
   std::vector<uint32_t> productTopScreenBlocks;
   if (launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen) {
-    topScreenSourcePortBlocks = {
-        kPauseTouchButtonsDrawCall,       kPauseTouchButtonsTouchBranch,
-        kPauseTouchButtonsHeldDownQuery,
-        kPauseLowerScreenBlock,           kPauseUiNativeUpdateCall,
-        kPauseProjectionPrepareCall,
-        kPauseAlternateViewportDrawCall,  kPauseConditionalDrawCall,
-        kPauseRoutedCommandCallA,         kPauseRoutedCommandCallB,
-        kPauseOverlayViewportDrawCall,    kPauseAlternateRendererUpdateCall,
-        kPauseSceneSevenDrawCall,         kPauseSceneViewportDrawCall,
-        kPauseSceneFiveDrawCall,          kPauseUiDrawReturn,
-        Oot3dNativeGame::kTopScreenSystemPageBoundary,
-        kPauseTouchCoordinateUpdateCall,  kPauseRendererVisibilityCall,
-        kPauseControllerDrawCall,         kTopScreenCameraNormal1Scalar,
-        kTopScreenCameraFovScalar,
-        kTopScreenCameraUpdateEntry,      kTopScreenCameraUpdatePatchSite,
-        kTopScreenTitleLogoFadeHoldPrefix,
-        Oot3dNativeGame::kTopScreenPageProjectionUploadCall,
-        Oot3dNativeGame::kTopScreenItemsPageDrawCall,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallA,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallB};
-    for (const auto &contract :
-         Oot3dNativeGame::TopScreenVerifiedControlFlowContracts()) {
-      topScreenSourcePortBlocks.push_back(contract.Entry);
-    }
-    for (const auto &contract :
-         Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts()) {
-      topScreenSourcePortBlocks.push_back(contract.Entry);
-    }
-    const auto mapIconSites =
-        Oot3dNativeGame::TopScreenDungeonMapIconCoordinateSites();
-    topScreenSourcePortBlocks.insert(topScreenSourcePortBlocks.end(),
-                                    mapIconSites.begin(), mapIconSites.end());
-    const auto itemEntries = Oot3dNativeGame::TopScreenItemDispatchEntries();
-    topScreenSourcePortBlocks.insert(topScreenSourcePortBlocks.end(),
-                                    itemEntries.begin(), itemEntries.end());
-    topScreenSourcePortBlocks.push_back(kTopScreenGameplayCompositionPrefix);
-    topScreenSourcePortBlocks.push_back(Oot3dNativeGame::kTopScreenInputUpdateBoundary);
-    // These source ports are reached from inside large AOT regions. Make
-    // their native entries observable so execution returns to the dispatcher
-    // before applying the typed replacement. Keep this list sorted because
-    // the whole-AOT block-entry callback uses binary_search.
-    const std::array topScreenObservableExitBlocks{
-        kTopScreenCameraNormal1Scalar,
-        kTopScreenCameraUpdateEntry,
-        kTopScreenGameplayCompositionPrefix,
-        kTopScreenTitleLogoFadeHoldPrefix,
-    };
-#if !defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
-    wholeAotObservableExitBlocks.insert(
-        wholeAotObservableExitBlocks.end(),
-        topScreenObservableExitBlocks.begin(),
-        topScreenObservableExitBlocks.end());
-#else
-    // The product runs the same TopScreen source port as developer builds:
-    // every block is an observable exit of the whole-AOT graph, because the
-    // product keeps whole-AOT execution through pause routes.
+    // The same lists as split screen's player 2 (BuildTopScreenHookBlocks).
+    auto topScreenBlocks = BuildTopScreenHookBlocks();
     wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       topScreenObservableExitBlocks.begin(),
-                                       topScreenObservableExitBlocks.end());
-    wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       topScreenSourcePortBlocks.begin(),
-                                       topScreenSourcePortBlocks.end());
-    productTopScreenBlocks = topScreenSourcePortBlocks;
-    productTopScreenBlocks.push_back(kPauseRendererVisibilityNativeDraw);
-    productTopScreenBlocks.insert(productTopScreenBlocks.end(), itemEntries.begin(),
-                                  itemEntries.end());
-    std::sort(productTopScreenBlocks.begin(), productTopScreenBlocks.end());
+                                       topScreenBlocks.ObservableExits.begin(),
+                                       topScreenBlocks.ObservableExits.end());
+#if defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
     // The whole-AOT graph reports only its block starts: a hook or resume pc
     // that is not an entry of the title module would silently never run.
     // tools/oot3d/native_a32_runtime/whole_aot_observed_sites.json makes the
     // generator start a block at each of them.
     {
-      std::vector<uint32_t> required = productTopScreenBlocks;
+      std::vector<uint32_t> required = topScreenBlocks.Product;
       for (const auto &contract :
            Oot3dNativeGame::TopScreenVerifiedControlFlowContracts())
         required.push_back(contract.Target);
       for (const auto &contract :
            Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts())
         required.push_back(contract.Entry + 4U);
-      for (const auto pc : mapIconSites)
+      for (const auto pc : Oot3dNativeGame::TopScreenDungeonMapIconCoordinateSites())
         required.push_back(pc + 4U);
       required.push_back(kTopScreenCameraFovScalar + 4U);
       const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints();
@@ -710,13 +649,10 @@ void NativeA32WindowSession::Setup() {
             "; rebuild it with whole_aot_observed_sites.json");
     }
 #endif
-    wholeAotObservableExitBlocks.push_back(Oot3dNativeGame::kTopScreenInputUpdateBoundary);
-    wholeAotObservableExitBlocks.push_back(kPauseRendererVisibilityNativeDraw);
-    wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       itemEntries.begin(), itemEntries.end());
+    productTopScreenBlocks = std::move(topScreenBlocks.Product);
     nativeCandidateEntries.insert(nativeCandidateEntries.end(),
-                                  topScreenSourcePortBlocks.begin(),
-                                  topScreenSourcePortBlocks.end());
+                                  topScreenBlocks.SourcePort.begin(),
+                                  topScreenBlocks.SourcePort.end());
   }
   std::sort(wholeAotObservableExitBlocks.begin(),
             wholeAotObservableExitBlocks.end());
@@ -862,6 +798,19 @@ void NativeA32WindowSession::Setup() {
       nativeCandidateDispatch.TopScreenCamera.Camera, activeTopScreenConfig);
   appliedTopScreenConfigRevision =
       topScreenConfigRuntime->Snapshot().Revision;
+  // Player 1's Items page picker writes the TopScreen config (saved), and
+  // its minimap toggle lasts for the session.
+  topScreenGuestInput.AssignDpadItem = [this](bool child, std::size_t direction,
+                                              std::uint8_t slot) {
+    auto config = topScreenConfigRuntime->Snapshot().Config;
+    Oot3dNativeGame::AssignTopScreenDpadItem(config, child, direction, slot);
+    std::string pickerError;
+    if (!topScreenConfigRuntime->Apply(config, &pickerError))
+      topScreenConfigRuntime->Preview(config);
+  };
+  topScreenGuestInput.ToggleMinimap = [this] {
+    SetTopScreenSessionMinimapVisible(!activeTopScreenConfig.MinimapVisible);
+  };
   widescreenProjection.TopScreenPauseTargetRoute =
       &nativeCandidateDispatch.TopScreenPauseRoute;
   widescreenProjection.TopScreenTouchCoordinateRoute =

@@ -27,6 +27,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -92,6 +93,15 @@ struct NativeHeadlessInstanceConfig {
         void* User = nullptr;
         std::vector<uint32_t> Pcs;
     } BlockEntry;
+    // Its product block hook (split screen: the TopScreen source port with
+    // this instance's own dispatcher), as NativeA32Process::SetNativeBlockCallback.
+    struct NativeBlockHook {
+        oot3d::recomp::a32::NativeBlockCallback Callback = nullptr;
+        void* User = nullptr;
+    } NativeBlock;
+    // After the image is mounted and the view attached, before the guest
+    // runs (split screen: the TopScreen layout patch). False stops Start.
+    std::function<bool(NativeA32Process& process, std::string* error)> Mounted;
 };
 
 // What the instance's game is doing, read from its guest memory
@@ -161,6 +171,8 @@ class NativeHeadlessInstance {
     HeadlessPicaBridge mPica;
     NativeGuestPicaView* mPicaView;
     NativeHeadlessInstanceConfig::BlockEntryHook mBlockEntry;
+    NativeHeadlessInstanceConfig::NativeBlockHook mNativeBlock;
+    std::function<bool(NativeA32Process&, std::string*)> mMounted;
     NativeA32CtrHostServices mHostServices;
     NativeA32Process mProcess;
     NativeA32DspHle mDsp;

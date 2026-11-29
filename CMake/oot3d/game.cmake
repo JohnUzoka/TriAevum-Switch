@@ -684,9 +684,11 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_native_a32_candidate_dispatch.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp
+        # TopScreen's per-game hook lists and input step (both players).
+        tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_summary.cpp
         # config/splitscreen_probe: the second instance's host thread, its
-        # picture in the right half (mode=view), and its HUD and pad.
+        # picture in the right half (mode=view), and its TopScreen and pad.
         tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp
