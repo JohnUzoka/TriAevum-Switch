@@ -20,7 +20,7 @@
 // --set/clear  at second T, a BitSet/BitClear event on save byte OFFSET (hex).
 // --commands   lines appended to FILE while it runs: "scene chest|switch|collect
 //              set|clear" (all 32 flags of that field in the scene another
-//              player is in) or "set|clear OFFSET BIT".
+//              player is in), "set|clear OFFSET BIT" or "give SLOT ITEM" (hex).
 // Prints the session events and each progress message it receives.
 #include "oot3d_lan_lobby.h"
 #include "oot3d_lan_progress.h"
@@ -217,6 +217,7 @@ int main(int argc, char **argv) {
     //   scene chest|switch|collect set|clear   all 32 flags of that field of
     //                                          the scene another player is in
     //   set|clear OFFSET(hex) BIT              one save bit
+    //   give SLOT ITEM (hex)                   an ItemSlot event
     if (!commandsPath.empty() && now - lastCommandCheck >= 0.25) {
       lastCommandCheck = now;
       if (std::FILE *file = std::fopen(commandsPath.c_str(), "rb")) {
@@ -239,6 +240,9 @@ int main(int argc, char **argv) {
                                                              LanProgress::kSceneFlagsStride * lastScene +
                                                              4U * index + byte),
                                   static_cast<std::uint8_t>(b), 0U});
+          } else if (std::sscanf(line, "give %x %x", &offset, &bit) == 2) {
+            events.push_back({LanProgress::EventType::ItemSlot, 0U, static_cast<std::uint8_t>(offset),
+                              static_cast<std::uint8_t>(bit)});
           } else if (std::sscanf(line, "%15s %x %u", word, &offset, &bit) == 3) {
             events.push_back({std::string(word) == "set" ? LanProgress::EventType::BitSet
                                                          : LanProgress::EventType::BitClear,
