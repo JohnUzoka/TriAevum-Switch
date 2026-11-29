@@ -116,8 +116,10 @@ HUD parts of its `glsl_fs_shader_gen.cpp`/`vk_rasterizer.cpp`; and
 hand-drawn curves, no game bitmaps; extracted with
 `tools/oot3d/sariaui/extract_number_glyphs.py`). `oot3d_saria_pause.h` and
 `oot3d_saria_pause_layout.h` adapt its `pause_menu.h`, `pause_ammo.h`,
-`gear_panel.h` and the pause parts of `atlas_seams.h` and
-`screen_model_hooks.h`. All keep the SPDX notice.
+`pause_input.h`, `pause_header.h`, `gear_panel.h` and the pause parts of
+`atlas_seams.h` and `screen_model_hooks.h`; `oot3d_saria_pause_prompts.h`
+adapts its `pause_prompts.h` and `pause_prompt_layout.h`. All keep the SPDX
+notice.
 Addresses were translated from the USA Rev 1 code with
 `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
 SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is

@@ -109,9 +109,10 @@ template <unsigned Capacity> struct QuadGeometry {
 // One generated mesh. `Geometry` is a QuadGeometry; TextureFormat 0 (RGBA8),
 // 4 (RGBA4), 12 (ETC1) or 13 (ETC1A4); BorrowTexture: the source model's
 // sampler and texture instead of an own one; ActiveRange: only Count quads
-// are drawn.
+// are drawn; SourcePose (with BorrowTexture): the source's pose each frame,
+// else the mesh keeps the identity.
 template <class Geometry, unsigned TextureWidth, unsigned TextureHeight, unsigned TextureFormat = 0U,
-          bool BorrowTexture = false, bool ActiveRange = false>
+          bool BorrowTexture = false, bool ActiveRange = false, bool SourcePose = true>
 class Mesh {
   static_assert(TextureFormat == 0U || TextureFormat == 4U || TextureFormat == 12U || TextureFormat == 13U);
 
@@ -254,7 +255,8 @@ public:
       if (count < 1U || count > 2U || current >= count) return Finish(m, state);
       if constexpr (BorrowTexture) {
         // The source's pose, tint and sampler each frame, fades included.
-        for (U32 at = 0xCU; at <= 0x38U; at += 4U) m.Write32(mModel + at, Read(m, mSource + at).value_or(0U));
+        if constexpr (SourcePose)
+          for (U32 at = 0xCU; at <= 0x38U; at += 4U) m.Write32(mModel + at, Read(m, mSource + at).value_or(0U));
         for (U32 at = 0xF0U; at <= 0xFCU; at += 4U) m.Write32(mModel + at, Read(m, mSource + at).value_or(0U));
         const U32 mesh = Read(m, mSource + 4U).value_or(0U);
         for (U32 at = 0x13CU; at < 0x19CU; at += 4U) m.Write32(mBlock + at, Read(m, mesh + at).value_or(0U));

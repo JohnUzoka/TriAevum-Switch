@@ -1706,11 +1706,27 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     page suppression, wide Items page, dungeon icon shift, System redraw or page hints; its pause
     layout patches (`IsTopScreenPausePageLayoutPatch`) and page texture overrides are not applied
     under SariaUI. With the interface off nothing changes.
-  - **Hooks:** 10 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
-    420): no observed site or program change.
-  - **Not yet:** the header banner and slides (`pause_header.h`), shadows (`pause_shadow.h`), button
-    prompts (`pause_prompts.h`), instant description text (`pause_description.h`), entrance counters,
-    tab press states, arrow chooser dim, closing preview, the save menu's layout, the map pages' art.
+  - **Hooks:** 13 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
+    423): no observed site or program change.
+  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): L/R step Gear <-> Items <-> Map without
+    wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the map).
+    With our default bindings (3DS L/R on ZL/ZR, the slots' ZR (I) / ZL (II) on R/L) the open pages
+    get SariaUI's controls: the controller's L/R change pages, ZL equips to I and ZR to II.
+  - **Header** (`pause_header.h`): after the page draws (0x0041EECC, inside the routed span) the green
+    header (the Items atlas's crop, tiled across the 16:9 view, header_overlay tint) is a guest mesh,
+    then the page title is drawn again over it; it slides in on opening and out on closing. The
+    Items draw's entrance counter and icon delay (its sites 12/13, 0x00434CA4 / 0x00434CB0) no longer
+    hide the routed page's contents.
+  - **Prompts** (`oot3d_saria_pause_prompts.h`, its `pause_prompts.h`): host UI over the game image
+    with our font and drawn Switch glyphs: Items/Gear "L / R Change tab, A Choose, B Return, ZL - Equip
+    to I, ZR - Equip to II", Map "Move cursor, Return", the page arrows (Items "R > Map", Map
+    "< L Items").
+  - **Kept:** the dungeon floor stones (SariaUI hides them behind its floor line, the maps' step);
+    Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's heart pieces
+    and counters stay on the page as drawn, which matches SariaUI's Gear shot).
+  - **Not yet:** shadows (`pause_shadow.h`), the panels' slides, instant description text
+    (`pause_description.h`), tab press states, arrow chooser dim, closing preview, quit fade (their
+    sites are mid-block), the save menu's layout, the map pages' art.
   - **Tests:** `oot3d_saria_pause_tests`, hook lists, census, guards.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)

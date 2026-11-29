@@ -345,6 +345,7 @@ private:
   // players' names over their ghosts and the activity feed; ImGui's
   // foreground list, between StartDraw and EndDraw.
   void DrawLanOverlay();
+  void DrawSariaPausePrompts();
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();

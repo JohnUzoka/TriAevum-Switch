@@ -1,7 +1,7 @@
 // SariaUI pause pages (oot3d_saria_pause.h): the route through the upper
 // pass, a page's quad moved in its upload slot, the routed view, the slot
 // row's cursor steps, the gear panels and the authored layout.
-#include "oot3d_saria_pause.h"
+#include "oot3d_saria_pause_prompts.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -211,36 +211,79 @@ void TestNavigationAndPanels() {
 } // namespace
 
 // pause_input.h: R from Items touches the hidden Map tab, the outward R on
-// the map is swallowed, and the swapped sides give the pages L/R.
+// the map is swallowed; with the default bindings the controller's L/R are
+// the pages' and its ZL/ZR the I (3DS ZR) / II (3DS ZL) slots.
 void TestMenuInput() {
   using In = SariaPauseMenuInput;
+  // The default bindings' bits of the controller's buttons.
+  constexpr std::uint32_t kL = In::Zl, kR = In::Zr, kZl = In::L, kZr = In::R;
   auto m = PauseMemory();
   In input;
-  std::uint32_t buttons = In::Zr;  // the controller's R under the default bindings
-  auto touch = input.Filter(m, buttons, true, true, true);
+  std::uint32_t buttons = kR;
+  auto touch = input.Filter(m, buttons, true, true);
   Require(touch == std::optional<std::uint16_t>{170U} && buttons == 0U, "R from Items touches the Map tab");
-  for (int i = 0; i < 9; ++i) buttons = In::Zr, touch = input.Filter(m, buttons, true, true, true);
+  for (int i = 0; i < 9; ++i) buttons = kR, touch = input.Filter(m, buttons, true, true);
   Require(touch && buttons == 0U, "the touch holds ten polls, R kept from the guest");
   m.Words[kItems + 0x34U] = 0U;  // the map is open
-  buttons = In::Zr;
-  Require(!input.Filter(m, buttons, true, true, true) && buttons == 0U, "the map swallows an outward R");
+  buttons = kR;
+  Require(!input.Filter(m, buttons, true, true) && buttons == 0U, "the map swallows an outward R");
   buttons = 0U;
-  input.Filter(m, buttons, true, true, true);
-  buttons = In::Zl;
-  Require(input.Filter(m, buttons, true, true, true) == std::optional<std::uint16_t>{220U},
-          "L from the map touches Items");
-  In plain;
+  input.Filter(m, buttons, true, true);
+  buttons = kL;
+  Require(input.Filter(m, buttons, true, true) == std::optional<std::uint16_t>{220U}, "L from the map touches Items");
+  In slots;
   buttons = 0U;
-  plain.Filter(m, buttons, true, true, true);
-  buttons = In::R;  // the controller's ZR: the item slot keeps it
-  Require(!plain.Filter(m, buttons, true, true, true) && buttons == In::Zr, "ZR stays the slot's");
+  slots.Filter(m, buttons, true, true);
+  buttons = kZl;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == In::Zr, "ZL is slot I's (3DS ZR)");
+  buttons = 0U;
+  slots.Filter(m, buttons, true, true);
+  buttons = kZr;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == In::Zl, "ZR is slot II's (3DS ZL)");
   m.Words[kUi + 0x14U] = 0U;
-  buttons = In::R;
-  Require(!plain.Filter(m, buttons, true, true, true) && buttons == 0U, "closing holds the moved shoulder");
+  buttons = kZr;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == 0U, "closing holds the moved shoulder");
   buttons = 0U;
-  plain.Filter(m, buttons, true, true, true);
+  slots.Filter(m, buttons, true, true);
+  buttons = kZr;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == kZr, "gameplay keeps its buttons");
+  In custom;
+  m.Words[kUi + 0x14U] = 1U;
+  m.Words[kItems + 0x34U] = 2U;
   buttons = In::R;
-  Require(!plain.Filter(m, buttons, true, true, true) && buttons == In::R, "gameplay keeps its buttons");
+  Require(custom.Filter(m, buttons, true, false) == std::optional<std::uint16_t>{170U},
+          "other bindings: the 3DS R pages");
+}
+
+// pause_header.h: the tiled header across the wide view, in the routed
+// page's units, tinted; its slide.
+void TestHeader() {
+  GuestUi::QuadGeometry<SariaPauseDetail::kHeaderQuads> g;
+  const std::array<float, 8> atlas{0.5F, 0.25F, 0.75F, 0.25F, 0.5F, 0.5F, 0.75F, 0.5F};
+  Require(SariaPauseDetail::HeaderGeometry(g, -11.0F, atlas) && g.Count == SariaPauseDetail::kHeaderQuads,
+          "the header's tiles");
+  // (left, bottom) of the first tile: upper-screen (-120, 29).
+  Require(Near(g.Positions[0], 160.0F + (-120.0F - 200.0F) / 0.8F) &&
+              Near(g.Positions[1], 120.0F + (29.0F - 138.0F) / 0.8F),
+          "the first tile in page units");
+  const unsigned last = (SariaPauseDetail::kHeaderQuads - 1U) * 12U;
+  Require(Near(g.Positions[last + 6], 160.0F + (520.0F - 200.0F) / 0.8F), "the last tile ends at 520");
+  Require(Near(g.Colors[0], SariaPauseDetail::kHeaderTint[0]) && Near(g.Colors[3], 1.0F), "tinted, opaque");
+  Require(Near(SariaPauseDetail::HeaderOffset(0.0F), -40.0F) && Near(SariaPauseDetail::HeaderOffset(1.0F), 0.0F),
+          "the slide's travel");
+}
+
+void TestPrompts() {
+  using namespace SariaPausePrompts;
+  auto m = PauseMemory();
+  Require(CurrentPage(m) == Page::Items, "the Items page's prompts");
+  const auto items = LayoutFor(Page::Items);
+  Require(items.RowCount == kRowCount && items.Arrow == 1 && items.ArrowText == "Map", "Items: the row, R > Map");
+  const auto map = LayoutFor(Page::Map);
+  Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1, "Map: the column, < L Items");
+  Require(LayoutFor(Page::Gear).Arrow == 0, "Gear: no arrow");
+  m.Words[kItems + 0x34U] = 0U;
+  Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
 
 int main() {
@@ -249,6 +292,8 @@ int main() {
   TestModelView();
   TestNavigationAndPanels();
   TestMenuInput();
+  TestHeader();
+  TestPrompts();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }
