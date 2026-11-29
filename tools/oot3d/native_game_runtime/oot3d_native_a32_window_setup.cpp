@@ -808,6 +808,8 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::SariaRumble::kHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
                       Oot3dNativeGame::kSariaPauseHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
+                      Oot3dNativeGame::SariaSave::kHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {

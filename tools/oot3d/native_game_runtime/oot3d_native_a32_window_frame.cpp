@@ -5585,8 +5585,12 @@ void NativeA32WindowSession::DrawLanOverlay() {
 void NativeA32WindowSession::DrawSariaPausePrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
-  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
-  if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
+  auto &memory = processStorage->Memory();
+  const auto page = Prompts::CurrentPage(memory);
+  const auto layout = Prompts::LayoutFor(page);
+  // The save menu's fade with its prompt box (the pages' are opaque).
+  const float opacity = Prompts::Opacity(memory, page);
+  if ((layout.RowCount == 0U && layout.ColumnCount == 0U) || opacity <= 0.0F) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
@@ -5594,8 +5598,11 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
   const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
   const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
-  const ImU32 white = IM_COL32(255, 255, 255, 255), shadow = IM_COL32(0, 0, 0, 170);
-  const ImU32 face = IM_COL32(232, 232, 232, 240), ink = IM_COL32(48, 48, 48, 255);
+  const auto faded = [opacity](int r, int g, int b, int a) {
+    return IM_COL32(r, g, b, static_cast<int>(static_cast<float>(a) * opacity + 0.5F));
+  };
+  const ImU32 white = faded(255, 255, 255, 255), shadow = faded(0, 0, 0, 170);
+  const ImU32 face = faded(232, 232, 232, 240), ink = faded(48, 48, 48, 255);
   const auto textWidth = [&](std::string_view s, float fontSize) {
     return font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, s.data(), s.data() + s.size()).x;
   };
