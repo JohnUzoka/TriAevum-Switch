@@ -1561,9 +1561,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   OmoteUraSelector queues PRESS START on render target 6, the lower screen, which this port never
   shows. After its `mov r1, #6` (0x002E7AA8) the hook sends only that sprite (the owner's +0x10C
   record, 208x32) to target 5, 70 units lower and 40 to the right (the 320-wide layout centred on
-  400). The draw at 0x0043FE14 (reached by fall-through, so hooked at 0x0043FE18) scales its alpha
-  by the copyright's, and both returns (0x0044016C, 0x00440194) restore the native word. SariaUI's
-  layout-editor offsets for the logo (its sites 0-2) and its HD-font prompt text are not ported.
+  400), at 0.55 times its size about its centre: SariaUI shows its own textbox-font PRESS START
+  (`title_prompt.h`, 86 units of ink at 0.75 units per pixel), and the native lettering spans 158
+  units, so 0.55 gives it SariaUI's width. The draw at 0x0043FE14 (reached by fall-through, so hooked
+  at 0x0043FE18) scales its alpha by the copyright's, and both returns (0x0044016C, 0x00440194)
+  restore the native word. SariaUI's layout-editor offsets for the logo (its sites 0-2, identity at
+  the default layout) and its font-drawn prompt mesh are not ported.
 - **Hooks:** 4 gates (`saria_title`), only with the interface on; 0x002E7AAC and 0x0043FE18 are
   observed sites (mid-block). The product refuses a title module without those block starts while
   the interface is on. The hooks check 12 EUR words (`kSariaTitleCode`) once and stay off if any
