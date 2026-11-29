@@ -59,9 +59,15 @@ struct TopScreenLayoutApplyStats {
 // OoT3D code inventory. The IPS and its injected ARM payload are never loaded.
 std::span<const TopScreenLayoutPatch> TopScreenVerifiedLayoutPatches() noexcept;
 
+// The patches of the pause pages' own layout (Items, Gear, Map, dungeon map,
+// System and the page projection), which SariaUI's pages
+// (oot3d_saria_pause.h) leave native.
+bool IsTopScreenPausePageLayoutPatch(const TopScreenLayoutPatch &patch) noexcept;
+
+// `pausePages` false: the pause pages' patches are left out.
 bool ApplyTopScreenVerifiedLayout(NativeA32Memory &memory,
                                   TopScreenLayoutApplyStats *stats = nullptr,
-                                  std::string *error = nullptr);
+                                  std::string *error = nullptr, bool pausePages = true);
 
 struct TopScreenRuntimeQuadStreamContract {
   std::uint32_t OwnerAddress = 0;

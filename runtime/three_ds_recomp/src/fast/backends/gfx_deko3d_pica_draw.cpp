@@ -478,7 +478,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     std::span<const uint8_t> vertexUniforms = draw.VertexUniformBytes;
     mDrawWideHud = false;
     if (target->Extent.Wide && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Ui &&
-        draw.Composition.SourcePc == Oot3d::kGlWideHudViewSourcePc &&
+        Oot3d::IsGlWideHudView(draw.Composition.SourcePc, draw.Composition.NativeValue) &&
         Oot3d::GlWideHudView().load(std::memory_order_relaxed) &&
         draw.VertexUniformBytes.size() >= Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
         const float factor = target->Extent.ScaleY / target->Extent.Scale;

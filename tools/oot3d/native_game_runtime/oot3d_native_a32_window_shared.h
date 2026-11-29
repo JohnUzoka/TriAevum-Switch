@@ -78,6 +78,7 @@
 #include "oot3d_lan_panel.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
+#include "oot3d_saria_pause.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
@@ -426,6 +427,8 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::SariaHudRuntime *SariaHud = nullptr;
   // Its rumble (oot3d_saria_rumble.h).
   Oot3dNativeGame::SariaRumble::Runtime *SariaRumble = nullptr;
+  // Its pause pages (oot3d_saria_pause.h).
+  Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).
@@ -510,6 +513,9 @@ struct NativeCandidateDispatchState {
   Oot3dNativeGame::TopScreenPauseSystemOpenState TopScreenPauseSystemOpen;
   Oot3dNativeGame::TopScreenPauseTransactionRuntime *PauseTransaction = nullptr;
   Oot3dNativeGame::TopScreenSystemPageRuntime *SystemPage = nullptr;
+  // SariaUI's pause pages (oot3d_saria_pause.h): their route at the System
+  // page's boundary 0x0030055C.
+  Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
   Oot3dNativeGame::TopScreenItemDescriptionRuntime *ItemDescription = nullptr;
   Oot3dNativeGame::TopScreenWideItemsRuntime *WideItems = nullptr;
   // Sorted TopScreen entries the product hook owns (product builds only).

@@ -48,7 +48,9 @@ class TopScreenTextureOverrideRuntime {
         const TopScreenTextureOverridePack& pack,
         const Oot3dPicaPhysicalMemoryView& memory) noexcept;
 
-    void Observe(const Oot3dNativeUiLifecycleBridge& bridge);
+    // `pausePages` false (SariaUI's pages, oot3d_saria_pause.h): the pages'
+    // own textures keep the game's art; the HUD's are still replaced.
+    void Observe(const Oot3dNativeUiLifecycleBridge& bridge, bool pausePages = true);
     void Transform(const Oot3dPicaTextureState& texture,
                    std::span<std::uint8_t> payload);
 

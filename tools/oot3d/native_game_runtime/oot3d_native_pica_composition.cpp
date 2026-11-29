@@ -24,6 +24,9 @@ constexpr std::array kUiViews{
     std::pair{0x0041EC50U, 0x00419830U},
     // TopScreen System overlay inside the completed gameplay view.
     std::pair{0x0041EC50U, 0x0030055CU},
+    // SariaUI's pause pages over the completed gameplay view
+    // (oot3d_saria_pause.h), after the same queue.
+    std::pair{0x0041EC50U, 0x00300560U},
     std::pair{0x0041F308U, 0x0041983CU},
     std::pair{0x00425930U, 0x0041EB14U},
     // Orthographic renderer-local backdrop (single model at GraphRenderer+743C).
@@ -373,9 +376,13 @@ void Oot3dNativePicaCompositionTracker::ObserveBlockEntry(
         uint32_t end = 0;
         if (scope.BeginAddressValid && memory.Read32(kPicaCommandListCursorAddress, &end) &&
             end > scope.BeginAddress && !(end & 7U) && !(scope.BeginAddress & 7U)) {
+            // The pause draw's spans carry their return pc: SariaUI's pages
+            // (0x00300560) are presented over the wide view
+            // (Fast::Oot3d::IsGlWideHudView), Single Screen's are placed.
             if (RecordPendingSpan({scope.BeginAddress, end,
                     {Oot3dPicaCompositionLayer::Ui, Oot3dPicaCompositionProvenance::NativeUiLifecycle,
-                     scope.SourcePc, 0U}})) ++mStats.UiCommandSpans;
+                     scope.SourcePc, scope.SourcePc == 0x0041EC50U ? scope.ReturnPc : 0U}}))
+                ++mStats.UiCommandSpans;
         }
         ++mStats.UiScopeExits;
         return;

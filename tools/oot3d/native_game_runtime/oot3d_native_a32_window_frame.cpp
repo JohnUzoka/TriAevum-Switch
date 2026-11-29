@@ -22,6 +22,7 @@
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/pica_texture_predecode.h"
 #include "oot3d_message_button_glyphs.h"
+#include "oot3d_saria_pause_prompts.h"
 #include "oot3d/renderer/azahar_texture_pack_settings.h"
 #include <imgui.h>
 #include "fast/backends/gl_frame_profiler.h"
@@ -1001,7 +1002,7 @@ bool NativeA32WindowSession::RunFrame() {
   uiLifecycleBridge.BeginHostFrame(
       static_cast<uint32_t>(presentationFrameCount));
   if (topScreenTextureOverrideRuntime.has_value()) {
-    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge);
+    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge, !sariaInterface);
   }
 
   const uint32_t width = std::max<uint32_t>(1, window.GetWidth());
@@ -1516,8 +1517,12 @@ bool NativeA32WindowSession::RunFrame() {
   phaseStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
-  // LAN multiplayer names and feed, under the preparation screen's cover.
-  if (!preparationScreen.CoversFrame()) DrawLanOverlay();
+  // LAN multiplayer names and feed and SariaUI's pause prompts, under the
+  // preparation screen's cover.
+  if (!preparationScreen.CoversFrame()) {
+    DrawLanOverlay();
+    DrawSariaPausePrompts();
+  }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
   gui->EndDraw();
@@ -2880,6 +2885,31 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
           uiLifecycleBridge.NativeVersionChoicePrompting(),
           nativeCandidateDispatch.TopScreenVersionChoiceReveal)) {
     uiLifecycleBridge.RevealNativeVersionChoice();
+  }
+  if (sariaInterface) {
+    // SariaUI's pause pages: L/R step Gear <-> Items <-> Map by a tab touch,
+    // ZL/ZR the I/II slots (oot3d_saria_pause.h SariaPauseMenuInput).
+    using Oot3dNativeGame::NativeControlAction;
+    using Oot3dNativeGame::NativeGamepadButton;
+    const auto controls = controlConfigRuntime->Snapshot();
+    const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
+      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
+    };
+    // The buttons labelled ZL/ZR are SDL's shoulders on the Switch
+    // (oot3d_message_button_glyphs.h).
+    constexpr bool crossed = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    const auto zl = crossed ? NativeGamepadButton::LeftShoulder : NativeGamepadButton::LeftTrigger;
+    const auto zr = crossed ? NativeGamepadButton::RightShoulder : NativeGamepadButton::RightTrigger;
+    const auto l = crossed ? NativeGamepadButton::LeftTrigger : NativeGamepadButton::LeftShoulder;
+    const auto r = crossed ? NativeGamepadButton::RightTrigger : NativeGamepadButton::RightShoulder;
+    const bool remap = on(NativeControlAction::L, zl) && on(NativeControlAction::R, zr) &&
+                       on(NativeControlAction::Zl, l) && on(NativeControlAction::Zr, r);
+    if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
+                                                       !sariaPause.CodeDiffers(), remap)) {
+      inputFrame.Hid.TouchX = *touchX;
+      inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
+      inputFrame.Hid.TouchPressed = true;
+    }
   }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
@@ -5547,6 +5577,127 @@ void NativeA32WindowSession::DrawLanOverlay() {
                         IM_COL32(0, 0, 0, a), fontSize * 0.3F);
     text(fontSize, ImVec2(origin.x + margin, y), line.Alpha, line.Text);
     y += extent.y + fontSize * 0.45F;
+  }
+}
+
+// SariaUI's pause prompts (oot3d_saria_pause_prompts.h): host UI over the
+// routed pages, our font and Switch button glyphs.
+void NativeA32WindowSession::DrawSariaPausePrompts() {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
+  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
+  if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  // The routed pages are presented over the 16:9 view.
+  const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
+  const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
+  const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
+  const ImU32 white = IM_COL32(255, 255, 255, 255), shadow = IM_COL32(0, 0, 0, 170);
+  const ImU32 face = IM_COL32(232, 232, 232, 240), ink = IM_COL32(48, 48, 48, 255);
+  const auto textWidth = [&](std::string_view s, float fontSize) {
+    return font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, s.data(), s.data() + s.size()).x;
+  };
+  const auto text = [&](float x, float y, std::string_view s) {
+    draw->AddText(font, size, ImVec2(x + 1.5F, y + 1.5F), shadow, s.data(), s.data() + s.size());
+    draw->AddText(font, size, ImVec2(x, y), white, s.data(), s.data() + s.size());
+  };
+  const auto glyphWidth = [&](const Prompts::Button &b) {
+    switch (b.Shape) {
+    case Prompts::Glyph::Round:
+    case Prompts::Glyph::Stick: return size;
+    case Prompts::Glyph::Shoulder: return std::max(size * 0.95F, textWidth(b.Label, size * 0.72F) + size * 0.4F);
+    case Prompts::Glyph::None: return textWidth(b.Label, size);
+    }
+    return 0.0F;
+  };
+  // `y` the line's top; a glyph is centred on the line.
+  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
+    const float w = glyphWidth(b), cy = y + size * 0.55F;
+    const float labelSize = size * 0.72F;
+    const auto label = [&](float cx) {
+      const float lw = textWidth(b.Label, labelSize);
+      draw->AddText(font, labelSize, ImVec2(cx - lw * 0.5F, cy - labelSize * 0.55F), ink, b.Label.data(),
+                    b.Label.data() + b.Label.size());
+    };
+    switch (b.Shape) {
+    case Prompts::Glyph::Round:
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F + 1.5F, cy + 1.5F), size * 0.48F, shadow);
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.48F, face);
+      label(x + w * 0.5F);
+      break;
+    case Prompts::Glyph::Stick:
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F + 1.5F, cy + 1.5F), size * 0.48F, shadow);
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.48F, IM_COL32(150, 150, 150, 240));
+      draw->AddCircleFilled(ImVec2(x + w * 0.5F, cy), size * 0.34F, face);
+      break;
+    case Prompts::Glyph::Shoulder:
+      draw->AddRectFilled(ImVec2(x + 1.5F, cy - size * 0.42F + 1.5F), ImVec2(x + w + 1.5F, cy + size * 0.42F + 1.5F),
+                          shadow, size * 0.18F);
+      draw->AddRectFilled(ImVec2(x, cy - size * 0.42F), ImVec2(x + w, cy + size * 0.42F), face, size * 0.18F);
+      label(x + w * 0.5F);
+      break;
+    case Prompts::Glyph::None:
+      text(x, y, b.Label);
+      break;
+    }
+    return w;
+  };
+  const auto promptWidth = [&](const Prompts::Prompt &p) {
+    float w = textWidth(p.Text, size) + gap * 1.5F;
+    for (unsigned i = 0; i < p.Buttons.size(); ++i) {
+      if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
+      w += glyphWidth(p.Buttons[i]) + (i > 0U ? textWidth("/", size) + gap * 2.0F : 0.0F);
+    }
+    return w;
+  };
+  const auto prompt = [&](float x, float y, const Prompts::Prompt &p) {
+    if (p.TextFirst) {
+      text(x, y, p.Text);
+      x += textWidth(p.Text, size) + gap * 1.5F;
+    }
+    for (unsigned i = 0; i < p.Buttons.size(); ++i) {
+      if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
+      if (i > 0U) {
+        text(x + gap, y, "/");
+        x += textWidth("/", size) + gap * 2.0F;
+      }
+      x += glyph(x, y, p.Buttons[i]);
+    }
+    if (!p.TextFirst) text(x + gap * 1.5F, y, p.Text);
+  };
+  const float right = left + width - height * Prompts::kSideMargin;
+  const float bottom = top + height * (1.0F - Prompts::kBottomMargin) - size;
+  if (layout.RowCount != 0U) {
+    float total = 0.0F;
+    for (unsigned i = 0; i < layout.RowCount; ++i) total += promptWidth(layout.Row[i]);
+    float x = right - total - height * Prompts::kPromptGap * float(layout.RowCount - 1U);
+    for (unsigned i = 0; i < layout.RowCount; ++i) {
+      prompt(x, bottom, layout.Row[i]);
+      x += promptWidth(layout.Row[i]) + height * Prompts::kPromptGap;
+    }
+  }
+  for (unsigned i = 0; i < layout.ColumnCount; ++i) {
+    const auto &p = layout.Column[i];
+    prompt(right - promptWidth(p), bottom - float(layout.ColumnCount - 1U - i) * size * 1.6F, p);
+  }
+  if (layout.Arrow != 0) {
+    // The page arrow: an orange triangle beside the shoulder, the page below.
+    const Prompts::Button shoulder{Prompts::Glyph::Shoulder, layout.ArrowButton};
+    const float sw = glyphWidth(shoulder), tri = size * 0.8F, y = top + height * Prompts::kArrowY;
+    const float groupWidth = sw + gap + tri;
+    const float gx = layout.Arrow > 0 ? right - groupWidth : left + height * Prompts::kSideMargin;
+    const float cy = y + size * 0.55F;
+    const float sx = layout.Arrow > 0 ? gx : gx + tri + gap, tx = layout.Arrow > 0 ? gx + sw + gap : gx;
+    glyph(sx, y, shoulder);
+    const ImU32 orange = IM_COL32(255, 168, 40, 255);
+    if (layout.Arrow > 0)
+      draw->AddTriangleFilled(ImVec2(tx, cy - tri * 0.5F), ImVec2(tx + tri, cy), ImVec2(tx, cy + tri * 0.5F), orange);
+    else
+      draw->AddTriangleFilled(ImVec2(tx + tri, cy - tri * 0.5F), ImVec2(tx, cy), ImVec2(tx + tri, cy + tri * 0.5F),
+                              orange);
+    text(gx + groupWidth * 0.5F - textWidth(layout.ArrowText, size) * 0.5F, y + size * 1.3F, layout.ArrowText);
   }
 }
 
