@@ -14,8 +14,9 @@
 //   (Oot3dNativeBlockEntryHookSources: a subset of the whole-AOT hook
 //   gates) and the frustum with fill=tall;
 // - the product hook (ExecuteProductTopScreenHook) with its own dispatcher
-//   and pause, System page, item description, wide Items and song text
-//   runtimes, over the same block lists (BuildTopScreenHookBlocks);
+//   and pause, System page, item description, page projection (Items not
+//   widened: its picture is the 3DS's 5:3) and song text runtimes, over the
+//   same block lists (BuildTopScreenHookBlocks);
 // - the layout patch on its memory before its guest runs;
 // - before each refresh: START routing and its pause transactions, item
 //   I/II and D-pad items, the View/Ocarina D-pad actions, the free camera's

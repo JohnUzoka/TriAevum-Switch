@@ -142,7 +142,9 @@ void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& insta
     auto& pauseTransaction = mPauseTransaction.emplace(memory);
     auto& systemPage = mSystemPage.emplace(memory);
     auto& itemDescription = mItemDescription.emplace(memory);
-    auto& wideItems = mWideItems.emplace(memory);
+    // Its picture is the 3DS's 5:3: Items stays the centred page, as Map
+    // (player 1's 16:9 one has room for the widened grid).
+    auto& wideItems = mWideItems.emplace(memory, false);
     // Player 1's dispatcher wiring (oot3d_native_a32_window_setup.cpp) with
     // this object's state.
     mDispatch.BlockEntry = &ApplyNativeWidescreenProjectionPolicy;

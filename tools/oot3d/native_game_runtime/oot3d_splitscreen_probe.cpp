@@ -10,9 +10,9 @@
 namespace Oot3dNativeGame {
 namespace {
 
-bool ParseUnsigned(std::string_view text, uint32_t maximum, uint32_t* value) {
+bool ParseUnsigned(std::string_view text, uint32_t maximum, uint32_t* value, int base = 10) {
     uint32_t parsed = 0U;
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), parsed, base);
     if (error != std::errc{} || end != text.data() + text.size() || parsed > maximum) return false;
     *value = parsed;
     return true;
@@ -62,6 +62,14 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             else if (value == "1") options.HostCores = SplitScreenProbeOptions::Cores::Core1;
             else if (value == "2") options.HostCores = SplitScreenProbeOptions::Cores::Core2;
             else accepted = false;
+        } else if (key == "priority") {
+            // Horizon's thread priorities the game's threads use (0x2C, the
+            // game's, to 0x3B, the time-sliced one).
+            const bool hex = value.substr(0U, 2U) == "0x";
+            uint32_t priority = 0U;
+            accepted = ParseUnsigned(hex ? value.substr(2U) : value, 0x3BU, &priority, hex ? 16 : 10) &&
+                       priority >= 0x2CU;
+            if (accepted) options.Priority = priority;
         } else if (key == "input") {
             if (value == "idle") options.Script = SplitScreenProbeOptions::Input::Idle;
             else if (value == "menu") options.Script = SplitScreenProbeOptions::Input::Menu;

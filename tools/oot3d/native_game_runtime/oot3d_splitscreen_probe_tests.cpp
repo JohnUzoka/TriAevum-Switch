@@ -109,7 +109,8 @@ void TestOptions() {
                 defaults.Script == SplitScreenProbeOptions::Input::Idle &&
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
-                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U,
+                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U &&
+                defaults.Priority == 0U,
             "defaults");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
@@ -130,11 +131,17 @@ void TestOptions() {
                 ParseSplitScreenProbeOptions("pad=8").Pad == 8U,
             "input=pad, pad=1 (sys-autopilot's controller) to 8");
     rejected.clear();
+    Require(ParseSplitScreenProbeOptions("priority=0x2D core=any", &rejected).Priority == 0x2DU &&
+                ParseSplitScreenProbeOptions("priority=59").Priority == 0x3BU &&
+                ParseSplitScreenProbeOptions("priority=0x2c").Priority == 0x2CU && rejected.empty(),
+            "priority=, hex or decimal, 0x2C to 0x3B");
+    rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
-        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9",
+        "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9 "
+        "priority=0x2B priority=60 priority=0x priority=",
         &rejected);
-    Require(rejected.size() == 11U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
-                bad.Pad == 2U &&
+    Require(rejected.size() == 15U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+                bad.Pad == 2U && bad.Priority == 0U &&
                 bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
             "malformed words keep the defaults and are named");

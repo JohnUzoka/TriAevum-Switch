@@ -47,7 +47,11 @@ inline constexpr std::uint32_t kTopScreenItemsCursorDrawCallB = 0x00434D48U;
 // scratch for the uniform uploads.
 class TopScreenWideItemsRuntime final {
 public:
-  explicit TopScreenWideItemsRuntime(NativeA32Memory &memory) : mMemory(memory) {}
+  // `widenItems` false: Items keeps the centred page (the shared projection
+  // only), as Map: a picture of the 3DS's 400x240 (split screen's player 2)
+  // has no room left of the page for the widened grid's first column.
+  explicit TopScreenWideItemsRuntime(NativeA32Memory &memory, bool widenItems = true)
+      : mMemory(memory), mWidenItems(widenItems) {}
 
   // 0x0041EE1C, the page projection upload: patches the projection and lets
   // the native upload run for Items, dungeon Map or System. `pageOnTop`:
@@ -97,6 +101,7 @@ private:
                                bool *cursorProjection);
 
   NativeA32Memory &mMemory;
+  bool mWidenItems = true;
   bool mPageWide = false;
   bool mItemsWide = false;
   bool mItemsDrawing = false;

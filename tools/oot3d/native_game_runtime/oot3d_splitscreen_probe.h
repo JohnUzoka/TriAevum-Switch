@@ -16,6 +16,8 @@
 //   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
 //   core=1|2|any  the host cores it may run on (default 1, as the
 //                 guest_instance thread role; any = 1 or 2)
+//   priority=N    its host thread's priority, 0x2C-0x3B (hex with 0x, or
+//                 decimal; default the guest_instance role's)
 //   input=idle|menu|save|pad  idle; menu: START and A taps in turn every
 //                 1.5 s, which walk the title and file select into the
 //                 first file, and stop once its game is in gameplay (so it
@@ -77,6 +79,8 @@ struct SplitScreenProbeOptions {
     Fill Layout = Fill::Letterbox;
     // input=pad: player 2's controller number (1-8).
     uint32_t Pad = 2U;
+    // Its host thread's priority; 0 = the guest_instance role's.
+    uint32_t Priority = 0U;
 };
 
 // Unknown or malformed words are left at their default and named in

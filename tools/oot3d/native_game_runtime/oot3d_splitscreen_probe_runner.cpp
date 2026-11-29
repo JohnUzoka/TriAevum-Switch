@@ -137,13 +137,26 @@ SplitScreenProbeRunner::~SplitScreenProbeRunner() {
 }
 
 void SplitScreenProbeRunner::Run() {
+    // Its thread as placed (the booted line): priority and core mask.
+    char placement[64] = "thread=host";
 #if defined(__SWITCH__)
-    // The role pins it to core 1 (core=1); the other choices widen or move it.
+    // The role pins it to core 1 (core=1); the other choices widen or move
+    // it, priority= replaces the role's.
     PlaceSwitchThread(SwitchThreadRole::GuestInstance);
     if (mOptions.HostCores == SplitScreenProbeOptions::Cores::Any) {
         (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0x6U);
     } else if (mOptions.HostCores == SplitScreenProbeOptions::Cores::Core2) {
         (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, 0x4U);
+    }
+    if (mOptions.Priority != 0U) (void)svcSetThreadPriority(CUR_THREAD_HANDLE, mOptions.Priority);
+    {
+        s32 priority = -1, idealCore = -1;
+        u64 mask = 0U;
+        (void)svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+        (void)svcGetThreadCoreMask(&idealCore, &mask, CUR_THREAD_HANDLE);
+        std::snprintf(placement, sizeof(placement), "thread=priority 0x%X core %d mask 0x%llX",
+                      static_cast<unsigned>(priority), static_cast<int>(idealCore),
+                      static_cast<unsigned long long>(mask));
     }
 #endif
     std::error_code ignored;
@@ -171,11 +184,11 @@ void SplitScreenProbeRunner::Run() {
         char text[512];
         std::snprintf(text, sizeof(text),
                       "splitscreen_probe: instance 2 %s in %.1f ms save=%s heap_arena_mb=%.1f->%.1f "
-                      "heap_used_mb=%.1f->%.1f fastmem=%s %s",
+                      "heap_used_mb=%.1f->%.1f fastmem=%s %s %s",
                       started ? "booted" : "failed to boot", bootMs, save.c_str(), heapBefore.ArenaMb,
                       heapBooted.ArenaMb, heapBefore.UsedMb, heapBooted.UsedMb,
                       instance->Process().Memory().InGuestWindow() ? "window" : "slow",
-                      GuestWindow::FormatStatus(GuestWindow::CurrentStatus(1)).c_str());
+                      GuestWindow::FormatStatus(GuestWindow::CurrentStatus(1)).c_str(), placement);
         write(text);
         WriteGameLog(text);
     }
