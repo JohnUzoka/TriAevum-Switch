@@ -354,6 +354,7 @@ void NativeA32WindowSession::Setup() {
     std::fprintf(stderr, "%s\n", line.c_str());
 #endif
   }
+  romFsOverlay = hostConfig.RomFsOverlay;
   auto &hostServices = hostServicesStorage.emplace(std::move(hostConfig));
   frameRateContract =
       Oot3dNativeGame::ResolveNativeFrameRateContract(

@@ -1,0 +1,98 @@
+#pragma once
+
+// config/splitscreen_probe (developer only; SWITCH_PORT.md "Split-screen
+// probe"): a second game instance (oot3d_native_headless_instance.h) boots
+// beside the game and runs headless on its own host thread at the 3DS's
+// 60 Hz refresh, with its own save folder (savedata-p2), no picture, no
+// sound and scripted input. It measures what a second instance costs:
+// logs/splitscreen_probe.txt gets one line per window (guest ms per refresh,
+// pacing, heap, where its game is), the game log the start, every change of
+// its game state and the end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE holds the
+// file's text.
+//
+// The file's text, words separated by spaces (all optional):
+//   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
+//   core=any|1|2  the host cores it may run on (default any = 1 or 2)
+//   input=idle|menu  idle; or START and A taps in turn every 1.5 s, which
+//                 walk the title and file select into the first file
+//   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
+//   save=NAME     its save folder beside savedata (default savedata-p2)
+//
+// Refused while config/second_core is on: its kernel lock and world stops
+// are process-wide (oot3d_native_a32_second_core.h), so the instance would
+// serialize with the game.
+
+#include "oot3d_native_a32_input.h"
+#include "oot3d_native_headless_instance.h"
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace Oot3dNativeGame {
+
+struct SplitScreenProbeOptions {
+    enum class Cores : uint8_t { Any, Core1, Core2 };
+    enum class Input : uint8_t { Idle, Menu };
+    uint32_t Minutes = 5U;
+    Cores HostCores = Cores::Any;
+    Input Script = Input::Idle;
+    uint32_t LogSeconds = 5U;
+    std::string SaveFolder = "savedata-p2";
+};
+
+// Unknown or malformed words are left at their default and named in
+// `rejected` (the start log line shows them).
+SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
+                                                     std::vector<std::string>* rejected = nullptr);
+
+// The scripted input of refresh `refresh` (0-based).
+NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh);
+
+// One logs/splitscreen_probe.txt window: per refresh, the host time of
+// NativeHeadlessInstance::RunRefresh, and the refreshes that started late.
+class SplitScreenProbeWindow {
+  public:
+    void AddRefresh(double milliseconds, bool late);
+    void AddSkipped(uint64_t refreshes) { mSkipped += refreshes; }
+    [[nodiscard]] uint64_t Refreshes() const noexcept { return mSamples.size(); }
+    // "refreshes=N hz=R guest_ms_avg=A guest_ms_p95=P guest_ms_max=M late=L skipped=S"
+    // over `seconds` of wall time; then clears the window.
+    std::string TakeLine(double seconds);
+
+  private:
+    std::vector<double> mSamples;
+    uint64_t mLate = 0U;
+    uint64_t mSkipped = 0U;
+};
+
+// The file's text (or the variable's), or nothing when the probe is off.
+std::optional<std::string> ReadSplitScreenProbeConfig();
+
+// The probe's host thread (oot3d_splitscreen_probe_runner.cpp, game only):
+// boots the instance there, runs it until the minutes are over, it stops or
+// the runner is destroyed (which joins it), and writes `logPath`.
+class SplitScreenProbeRunner {
+  public:
+    SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
+                           std::filesystem::path logPath);
+    ~SplitScreenProbeRunner();
+    SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
+    SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;
+
+  private:
+    void Run();
+
+    SplitScreenProbeOptions mOptions;
+    NativeHeadlessInstanceConfig mInstanceConfig;
+    std::filesystem::path mLogPath;
+    std::atomic<bool> mStop{false};
+    std::thread mThread;
+};
+
+} // namespace Oot3dNativeGame

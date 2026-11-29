@@ -1,0 +1,231 @@
+// The split-screen probe's host thread (oot3d_splitscreen_probe.h): the
+// game's binary only (thread placement, heap accounting on the Switch).
+#include "oot3d_splitscreen_probe.h"
+
+#include "oot3d_game_log.h"
+#include "oot3d_switch_threads.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <exception>
+#include <fstream>
+#include <optional>
+#include <utility>
+
+#if defined(__SWITCH__)
+#include "oot3d_heap_bin_check.h"
+
+#include <malloc.h>
+#include <switch.h>
+
+extern "C" {
+extern struct mallinfo __malloc_current_mallinfo __attribute__((weak));
+}
+#endif
+
+namespace Oot3dNativeGame {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr auto kRefreshPeriod = std::chrono::nanoseconds(1'000'000'000LL / 60LL);
+// Further behind than this, the probe drops the refreshes it missed (as the
+// session's DropExcess catch-up) instead of running them back to back.
+constexpr int kMaximumDebtRefreshes = 4;
+constexpr double kMb = 1024.0 * 1024.0;
+
+double MillisecondsBetween(Clock::time_point begin, Clock::time_point end) {
+    return std::chrono::duration<double, std::milli>(end - begin).count();
+}
+
+// The heap's arena (lock-free) and, when `walk`, its bytes in use (the
+// bounded bin walk, which takes the malloc lock): -1 where unknown.
+struct HeapSample {
+    double ArenaMb = -1.0;
+    double UsedMb = -1.0;
+};
+
+HeapSample SampleHeap(bool walk) {
+    HeapSample sample;
+#if defined(__SWITCH__)
+    if (&__malloc_current_mallinfo != nullptr) {
+        const volatile size_t& arena = __malloc_current_mallinfo.arena;
+        sample.ArenaMb = static_cast<double>(arena) / kMb;
+    }
+    if (walk) {
+        uint64_t used = 0U;
+        if (CheckSwitchMallocHeap(&used).Ok) sample.UsedMb = static_cast<double>(used) / kMb;
+    }
+#else
+    static_cast<void>(walk);
+#endif
+    return sample;
+}
+
+std::string DescribeView(const NativeHeadlessGuestView& view) {
+    char text[160];
+    if (!view.Valid) return "state=unreadable";
+    std::snprintf(text, sizeof(text), "mode=%u state=0x%08X type=%u scene=%d room=%d",
+                  view.GameMode, view.GameState, view.GameStateType, view.Scene, view.Room);
+    return text;
+}
+
+bool SameView(const NativeHeadlessGuestView& a, const NativeHeadlessGuestView& b) {
+    return a.Valid == b.Valid && a.GameMode == b.GameMode && a.GameStateType == b.GameStateType &&
+           a.Scene == b.Scene && a.Room == b.Room;
+}
+
+} // namespace
+
+SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
+                                               NativeHeadlessInstanceConfig instance,
+                                               std::filesystem::path logPath)
+    : mOptions(std::move(options)), mInstanceConfig(std::move(instance)),
+      mLogPath(std::move(logPath)), mThread([this] {
+          // The game goes on whatever happens to the probe.
+          try {
+              Run();
+          } catch (const std::exception& exception) {
+              WriteGameLog(std::string("splitscreen_probe: stopped by an exception: ") +
+                           exception.what());
+          }
+      }) {}
+
+SplitScreenProbeRunner::~SplitScreenProbeRunner() {
+    mStop.store(true, std::memory_order_release);
+    if (mThread.joinable()) mThread.join();
+}
+
+void SplitScreenProbeRunner::Run() {
+#if defined(__SWITCH__)
+    PlaceSwitchThread(SwitchThreadRole::GuestInstance);
+    if (mOptions.HostCores != SplitScreenProbeOptions::Cores::Any) {
+        const int core = mOptions.HostCores == SplitScreenProbeOptions::Cores::Core1 ? 1 : 2;
+        (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1U << core);
+    }
+#endif
+    std::error_code ignored;
+    std::filesystem::create_directories(mLogPath.parent_path(), ignored);
+    std::ofstream log(mLogPath, std::ios::trunc);
+    const auto write = [&](const std::string& line) {
+        if (log) {
+            log << line << '\n';
+            log.flush();
+        }
+    };
+    const auto sessionStart = Clock::now();
+    const auto seconds = [&] {
+        return std::chrono::duration<double>(Clock::now() - sessionStart).count();
+    };
+    const std::string save = mInstanceConfig.SaveDataDirectory.string();
+    const HeapSample heapBefore = SampleHeap(true);
+    std::string error;
+    std::optional<NativeHeadlessInstance> instance;
+    instance.emplace(std::move(mInstanceConfig));
+    const bool started = instance->Start(&error);
+    const double bootMs = MillisecondsBetween(sessionStart, Clock::now());
+    const HeapSample heapBooted = SampleHeap(true);
+    {
+        char text[384];
+        std::snprintf(text, sizeof(text),
+                      "splitscreen_probe: instance 2 %s in %.1f ms save=%s heap_arena_mb=%.1f->%.1f "
+                      "heap_used_mb=%.1f->%.1f fastmem=%s",
+                      started ? "booted" : "failed to boot", bootMs, save.c_str(), heapBefore.ArenaMb,
+                      heapBooted.ArenaMb, heapBefore.UsedMb, heapBooted.UsedMb,
+                      instance->Process().Memory().InGuestWindow() ? "window" : "slow");
+        write(text);
+        WriteGameLog(text);
+    }
+    if (!started) {
+        write("splitscreen_probe: " + error);
+        WriteGameLog("splitscreen_probe: " + error);
+        return;
+    }
+
+    SplitScreenProbeWindow window;
+    NativeHeadlessGuestView lastView = instance->ReadGuestView();
+    WriteGameLog("splitscreen_probe: instance 2 " + DescribeView(lastView));
+    const auto runStart = Clock::now();
+    const auto end = runStart + std::chrono::minutes(mOptions.Minutes);
+    auto scheduled = runStart;
+    auto windowStart = runStart;
+    double totalMs = 0.0, maximumMs = 0.0;
+    uint64_t lateTotal = 0U, skippedTotal = 0U;
+    bool failed = false;
+    while (!mStop.load(std::memory_order_acquire) &&
+           (mOptions.Minutes == 0U || Clock::now() < end)) {
+        const auto begin = Clock::now();
+        const bool late = begin - scheduled > kRefreshPeriod;
+        const NativeA32HidState input = SplitScreenProbeInput(mOptions.Script, instance->Refreshes());
+        if (!instance->RunRefresh(input, &error)) {
+            failed = true;
+            break;
+        }
+        const auto finished = Clock::now();
+        const double ms = MillisecondsBetween(begin, finished);
+        window.AddRefresh(ms, late);
+        totalMs += ms;
+        maximumMs = std::max(maximumMs, ms);
+        lateTotal += late ? 1U : 0U;
+
+        const NativeHeadlessGuestView view = instance->ReadGuestView();
+        if (!SameView(view, lastView)) {
+            char text[256];
+            std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f refresh=%llu %s", seconds(),
+                          static_cast<unsigned long long>(instance->Refreshes()),
+                          DescribeView(view).c_str());
+            write(text);
+            WriteGameLog(text);
+            lastView = view;
+        }
+        if (finished - windowStart >= std::chrono::seconds(mOptions.LogSeconds)) {
+            const HeapSample heap = SampleHeap(false);
+            const auto& pica = instance->Pica().Stats();
+            char text[256];
+            std::snprintf(text, sizeof(text),
+                          " dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu heap_arena_mb=%.1f ",
+                          static_cast<unsigned long long>(instance->DspFrames()),
+                          static_cast<unsigned long long>(pica.CommandLists),
+                          static_cast<unsigned long long>(pica.P3dInterrupts),
+                          static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb);
+            char head[48];
+            std::snprintf(head, sizeof(head), "splitscreen_probe: t=%.1f ", seconds());
+            write(head + window.TakeLine(MillisecondsBetween(windowStart, finished) / 1000.0) + text +
+                  DescribeView(view));
+            windowStart = finished;
+        }
+
+        scheduled += kRefreshPeriod;
+        const auto now = Clock::now();
+        if (now < scheduled) {
+            std::this_thread::sleep_until(scheduled);
+        } else if (now - scheduled > kRefreshPeriod * kMaximumDebtRefreshes) {
+            const auto missed = static_cast<uint64_t>((now - scheduled) / kRefreshPeriod);
+            window.AddSkipped(missed);
+            skippedTotal += missed;
+            scheduled = now;
+        }
+    }
+    const HeapSample heapEnd = SampleHeap(true);
+    const uint64_t refreshes = instance->Refreshes();
+    const double runSeconds = std::chrono::duration<double>(Clock::now() - runStart).count();
+    char text[512];
+    std::snprintf(text, sizeof(text),
+                  "splitscreen_probe: end%s after %.1f s refreshes=%llu hz=%.2f guest_ms_avg=%.3f "
+                  "guest_ms_max=%.3f late=%llu skipped=%llu heap_used_mb=%.1f %s",
+                  failed ? " (instance stopped)" : "", runSeconds,
+                  static_cast<unsigned long long>(refreshes),
+                  runSeconds > 0.0 ? static_cast<double>(refreshes) / runSeconds : 0.0,
+                  refreshes != 0U ? totalMs / static_cast<double>(refreshes) : 0.0, maximumMs,
+                  static_cast<unsigned long long>(lateTotal),
+                  static_cast<unsigned long long>(skippedTotal), heapEnd.UsedMb,
+                  DescribeView(lastView).c_str());
+    write(text);
+    WriteGameLog(text);
+    if (failed) {
+        write("splitscreen_probe: " + error);
+        WriteGameLog("splitscreen_probe: " + error);
+    }
+}
+
+} // namespace Oot3dNativeGame

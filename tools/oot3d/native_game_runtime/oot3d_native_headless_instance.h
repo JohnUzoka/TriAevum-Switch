@@ -1,0 +1,133 @@
+#pragma once
+
+// A further game instance in the same host process, without presentation
+// (split-screen, step 1: SWITCH_PORT.md "Split-screen probe"). It owns
+// everything one guest needs and nothing of the window session: its guest
+// memory and kernel (NativeA32Process, which leaves the fastmem window to
+// the game's process), the CTR host services with their own save folder,
+// the DSP HLE (frames mixed and dropped) and HeadlessPicaBridge, which
+// completes the GPU's work at once without drawing.
+//
+// RunRefresh is one 3DS display refresh (60 Hz): the guest clock to the
+// next vblank (sleeping threads woken on the way), one HID sample, the DSP
+// frames that became due, the VBlank interrupt and the guest work it starts.
+// One host thread drives an instance; instances share no mutable state
+// except the process-wide ones listed in the split-screen audit
+// (exclusive monitor granules, the second core's kernel lock).
+
+#include "oot3d_native_a32_ctr_host.h"
+#include "oot3d_native_a32_ctr_pica_bridge.h"
+#include "oot3d_native_a32_dsp_hle.h"
+#include "oot3d_native_a32_input.h"
+#include "oot3d_native_a32_process.h"
+#include "oot3d_native_a32_process_image.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace Oot3dNativeGame {
+
+class NativeA32RomFsOverlay;
+
+// The GPU of an instance that draws nothing. Command lists complete at once:
+// the P3D interrupt where the list's IRQ request matches its compare value
+// (the frontend's rule, registers 0x010/0x020, auto-stop 0x034); memory
+// fills run on the CPU (the host services); display transfers and texture
+// copies skip their CPU copy and only raise PPF. Every pending interrupt
+// goes out with the TriggerCmdReqQueue that caused it.
+class HeadlessPicaBridge final : public NativeA32CtrPicaBridge {
+  public:
+    bool WriteHardwareRegisters(uint32_t base, std::span<const uint32_t> values,
+                                std::span<const uint32_t> masks, std::string* error) override;
+    bool SubmitGspCommand(uint32_t control, const std::array<uint32_t, 7>& parameters,
+                          std::span<const uint32_t> commandWords,
+                          NativeA32CtrPicaSubmissionResult* result, std::string* error) override;
+    bool SetFramebuffer(const NativeA32CtrPicaFramebuffer& framebuffer, std::string* error) override;
+    bool SetLcdForceBlack(bool forceBlack, std::string* error) override;
+    bool TakePendingInterrupts(std::vector<uint8_t>* interrupts, std::string* error) override;
+
+    struct Counters {
+        uint64_t CommandLists = 0;
+        uint64_t CommandWords = 0;
+        uint64_t P3dInterrupts = 0;
+        uint64_t Transfers = 0;
+        uint64_t Fills = 0;
+        uint64_t FramebufferSets = 0;
+    };
+    [[nodiscard]] const Counters& Stats() const noexcept { return mCounters; }
+
+  private:
+    // The registers the list walk keeps (initial values as the frontend's reset).
+    uint32_t mIrqRequest = 0U;
+    uint32_t mIrqCompare = 0x12345678U;
+    uint32_t mIrqAutoStop = 1U;
+    std::vector<uint8_t> mPending;
+    Counters mCounters;
+};
+
+struct NativeHeadlessInstanceConfig {
+    NativeA32ProcessImageManifest Manifest;
+    // Its own: two instances on one save folder would overwrite each other.
+    std::filesystem::path SaveDataDirectory;
+    std::shared_ptr<const NativeA32RomFsOverlay> RomFsOverlay;
+    uint8_t SystemLanguage = 1;
+    uint32_t WholeAotBlockBudget = 1'000'000U;
+    // config/kernel_svc, as the game's session (oot3d_native_kernel_options.h).
+    bool FastSvc = false;
+};
+
+// What the instance's game is doing, read from its guest memory
+// (oot3d_native_area.h, oot3d_native_a32_window_guest_pcs.h).
+struct NativeHeadlessGuestView {
+    uint32_t GameMode = 0U;        // 0 = gameplay
+    uint32_t GameState = 0U;       // the current GameState (0 between states)
+    uint8_t GameStateType = 0U;    // 3 = PlayState
+    int16_t Scene = -1;            // PlayState only
+    int8_t Room = -1;
+    bool Valid = false;            // every read succeeded
+};
+
+class NativeHeadlessInstance {
+  public:
+    explicit NativeHeadlessInstance(NativeHeadlessInstanceConfig config);
+    NativeHeadlessInstance(const NativeHeadlessInstance&) = delete;
+    NativeHeadlessInstance& operator=(const NativeHeadlessInstance&) = delete;
+
+    // Maps the image and runs the guest to its first wait.
+    bool Start(std::string* error);
+    // One 60 Hz display refresh with this HID state. False: the guest faulted
+    // or a service failed (the error names it; the instance stays stopped).
+    bool RunRefresh(const NativeA32HidState& input, std::string* error);
+
+    [[nodiscard]] NativeHeadlessGuestView ReadGuestView();
+    [[nodiscard]] NativeA32ProcessRunKind LastRunKind() const noexcept { return mLastRun.Kind; }
+    [[nodiscard]] uint64_t Refreshes() const noexcept { return mRefreshes; }
+    [[nodiscard]] uint64_t DspFrames() const noexcept { return mDspFrames; }
+    [[nodiscard]] const HeadlessPicaBridge& Pica() const noexcept { return mPica; }
+    [[nodiscard]] NativeA32Process& Process() noexcept { return mProcess; }
+
+  private:
+    bool RunUntilWait(std::string* error);
+    bool AdvanceClockTo(uint64_t deadline, std::string* error);
+
+    NativeA32ProcessImageManifest mManifest;
+    uint32_t mBlockBudget;
+    HeadlessPicaBridge mPica;
+    NativeA32CtrHostServices mHostServices;
+    NativeA32Process mProcess;
+    NativeA32DspHle mDsp;
+    NativeA32ProcessRunResult mLastRun{};
+    std::vector<int16_t> mDspSamples;
+    uint64_t mNextVblankTick = 0U;
+    uint64_t mRefreshTickRemainder = 0U;
+    uint64_t mRefreshes = 0U;
+    uint64_t mDspFrames = 0U;
+    bool mStopped = true;
+};
+
+} // namespace Oot3dNativeGame

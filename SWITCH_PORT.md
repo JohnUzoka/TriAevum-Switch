@@ -7710,6 +7710,35 @@ All of this is still written. Only the thread that writes the heartbeat changes.
 - **Next report:** right after a forwarder closes the game, `switch/oot3dre/boot-status.txt`,
   `switch/oot3dre/logs/oot3d_native_game.log` and any new file in `atmosphere/crash_reports/`.
 
+### Split-screen probe: `config/splitscreen_probe` (11/28)
+- **Goal:** step 1 of split-screen co-op (two full game instances in one NRO, each with its own
+  Link, world and camera, linked through the LAN multiplayer in process). Does a second instance run
+  in the same process, and what does it cost? Audit of every single-instance assumption:
+  `~/workshop-OOT/splitscreen/audit.md` (not in the repository).
+- **The second instance** (`oot3d_native_headless_instance.h`): its own guest memory, kernel, CTR
+  host services, save folder and DSP HLE. `NativeA32Process` takes `NativeA32GuestWindowClaim`:
+  the game's process claims the fastmem window as before, and the second instance leaves it to that
+  one (before, the newest process stole it), so every access it makes takes the checked path.
+  `HeadlessPicaBridge` is its GPU: command lists complete at once, with the frontend's P3D rule
+  (IRQ request 0x010 against compare 0x020, auto-stop 0x034); fills run on the CPU; transfers raise
+  PPF without a copy. One `RunRefresh` is one 3DS vblank: guest clock, HID sample, DSP frames (mixed
+  and dropped), VBlank. No generated code, generator or AOT cache change.
+- **The probe:** the file's text holds `minutes=N` (default 5; 0 = until exit), `core=any|1|2`,
+  `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and `save=NAME`
+  (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`. The instance
+  runs on its own thread (role `guest_instance`: priority 0x2F, cores 1|2, below render, plan and
+  audio) at 60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt` (per
+  window: refreshes, Hz, guest ms avg/p95/max, late and skipped refreshes, DSP frames, command
+  lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:` (boot time
+  and heap, every change of its game state, the end). It is refused while `config/second_core` is
+  on, because its kernel lock and world stops are process-wide.
+- **Code:** `oot3d_native_headless_instance.*`, `oot3d_splitscreen_probe.*`,
+  `oot3d_splitscreen_probe_runner.cpp` (thread, Switch heap), `StartSplitScreenProbe`
+  (`oot3d_native_a32_window.cpp`).
+- **Tests:** `oot3d_splitscreen_probe_tests` (P3D rule, masks, grouped writes, auto-stop,
+  transfers, options, scripted input, window line); `oot3d_switch_thread_layout_tests`
+  (`guest_instance`).
+
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
 - Measured at 30 FPS, 2× scale: 29.9 FPS average, 93% of the time at 30, logic ~11 ms per step.

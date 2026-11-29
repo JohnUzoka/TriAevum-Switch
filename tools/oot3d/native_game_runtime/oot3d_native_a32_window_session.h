@@ -58,6 +58,7 @@
 #include "oot3d_native_mass_aot.h"
 #include "oot3d_native_pcm_diagnostics.h"
 #include "oot3d_native_presentation_pacer.h"
+#include "oot3d_splitscreen_probe.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_native_pica_composition.h"
 #include "oot3d_native_pica_presentation_scheduler.h"
@@ -305,6 +306,7 @@ private:
   // config/second_core (SWITCH_PORT.md "Second guest core").
   void StartSecondCore();
   void StopSecondCore() noexcept;
+  void StartSplitScreenProbe();
   // Between two yielded Run() calls of the game thread: one deferred DSP
   // frame, once the work the previous one woke is done (the second core on
   // without the host audio stream).
@@ -464,6 +466,9 @@ private:
   Oot3dNativeGame::NativeA32CtrHostConfig hostConfig;
   std::shared_ptr<Oot3dNativeGame::GameLanguageSettings> languageSettings{};
   std::filesystem::path saveDataDirectory{};
+  // The RomFS mods overlay the host services serve (shared with the
+  // split-screen probe's instance).
+  std::shared_ptr<const Oot3dNativeGame::NativeA32RomFsOverlay> romFsOverlay{};
   std::filesystem::path quickStatePath{};
   std::shared_ptr<Oot3dNativeGame::SavestateLibrary> savestateLibrary{};
   std::string lastSavestateMessage;
@@ -1016,6 +1021,9 @@ private:
   bool parallelPresentation{};
   Fast::Fast3dGui *fast3dGui{};
   std::optional<GuiRendererRoutingReset> guiRendererRoutingReset;
+  // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second, headless
+  // game instance on its own host thread. Last: it goes first.
+  std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
 };
 
 } // namespace Oot3dA32Window

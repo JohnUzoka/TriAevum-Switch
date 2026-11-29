@@ -45,6 +45,7 @@ enum class SwitchThreadRole : uint8_t {
     SdlAudio,   // SDL audio thread (audren)
     Service,    // any other pthread (log, Mesa, resources, loaders)
     GuestCore1, // config/second_core: the guest threads that asked for processor 1
+    GuestInstance, // config/splitscreen_probe: a second game instance (headless)
     Count
 };
 
@@ -58,6 +59,10 @@ inline constexpr int kSwitchPicaPlanPriority = 0x2E;
 // wall time), at the render thread's priority (on core 2), above the
 // time-sliced service threads.
 inline constexpr int kSwitchGuestCore1Priority = 0x2D;
+// A second game instance (config/splitscreen_probe): on cores 1|2 under the
+// render thread and the plan worker, so the game it runs beside keeps its
+// helpers; above the time-sliced service threads.
+inline constexpr int kSwitchGuestInstancePriority = 0x2F;
 inline constexpr int kSwitchAudioPriority = 0x2B;
 // The only priority with time-slicing; below all the others.
 inline constexpr int kSwitchServicePriority = 0x3B;
@@ -97,6 +102,7 @@ struct SwitchThreadLayoutConfig {
     case SwitchThreadRole::SdlAudio: return "sdl_audio";
     case SwitchThreadRole::Service: return "service";
     case SwitchThreadRole::GuestCore1: return "guest_core1";
+    case SwitchThreadRole::GuestInstance: return "guest_instance";
     case SwitchThreadRole::Count: break;
     }
     return "?";
@@ -194,6 +200,9 @@ struct SwitchThreadLayoutConfig {
         break;
     case SwitchThreadRole::GuestCore1:
         placement = {kSwitchGuestCore1Priority, 1, 0x2U};
+        break;
+    case SwitchThreadRole::GuestInstance:
+        placement = {kSwitchGuestInstancePriority, 1, 0x6U};
         break;
     case SwitchThreadRole::Service:
     case SwitchThreadRole::Count:

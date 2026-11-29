@@ -3,6 +3,8 @@
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_native_a32_window_summary.h"
 #include "oot3d_hang_watchdog.h"
+#include "oot3d_game_log.h"
+#include "oot3d_native_kernel_options.h"
 #include "oot3d_switch_guard_alloc.h"
 #include "oot3d_switch_threads.h"
 #include "fast/backends/gfx_deko3d.h"
@@ -200,6 +202,40 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
   Oot3dNativeGame::SecondCore::UnlockKernel();
 }
 
+// config/splitscreen_probe (oot3d_splitscreen_probe.h): boots a second game
+// instance beside this one, on its own host thread, with the same image,
+// RomFS mods and language and its own save folder beside savedata.
+void NativeA32WindowSession::StartSplitScreenProbe() {
+  const auto text = Oot3dNativeGame::ReadSplitScreenProbeConfig();
+  if (!text.has_value()) return;
+  std::vector<std::string> rejected;
+  auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(*text, &rejected);
+  std::string line = "splitscreen_probe: minutes=" + std::to_string(options.Minutes) +
+                     " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder;
+  for (const auto &word : rejected) line += " rejected=" + word;
+  // Its kernel lock and world stops are process-wide: the instance would
+  // run in turns with this one (split-screen audit, SecondCore).
+  if (Oot3dNativeGame::SecondCore::Active()) {
+    Oot3dNativeGame::WriteGameLog(line + ": refused, config/second_core is on");
+    return;
+  }
+  Oot3dNativeGame::WriteGameLog(line);
+  Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
+  instance.Manifest = *manifest;
+  instance.SaveDataDirectory = saveDataDirectory.parent_path() / options.SaveFolder;
+  instance.RomFsOverlay = romFsOverlay;
+  instance.SystemLanguage = languageSettings->SystemId();
+  instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
+  instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
+#if defined(__SWITCH__)
+  const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
+#else
+  const std::filesystem::path logPath = "splitscreen_probe.txt";
+#endif
+  splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
+      std::move(options), std::move(instance), logPath);
+}
+
 // Second core: the deferred DSP frames of the host frame go out while the
 // game thread runs guest code, one at a time, each once the work the previous
 // one woke is done: the sound thread back in its wait on the second core and
@@ -217,6 +253,7 @@ void NativeA32WindowSession::PumpDspAudioFrame() {
 
 void NativeA32WindowSession::Run() {
   Setup();
+  if (launch.ConvertStatePath.empty()) StartSplitScreenProbe();
   if (!launch.ConvertStatePath.empty()) {
     // The loaded moment, re-saved before any guest frame runs.
     const std::string *settings =
@@ -294,6 +331,7 @@ NativeA32WindowSession::~NativeA32WindowSession() {
   // A run that left by an exception never reached Finish.
   Oot3dNativeGame::HangWatch::Stop();
 #endif
+  splitScreenProbe.reset();
   StopSecondCore();
   StopRendering();
 }
@@ -328,6 +366,8 @@ void NativeA32WindowSession::Finish() {
   // Before anything the watchdog's extra section reads goes away.
   Oot3dNativeGame::HangWatch::Stop();
 #endif
+  // The split-screen probe's instance writes its last line and goes.
+  splitScreenProbe.reset();
   // The second core's host thread joins first: everything below reads guest
   // state single-threaded.
   StopSecondCore();

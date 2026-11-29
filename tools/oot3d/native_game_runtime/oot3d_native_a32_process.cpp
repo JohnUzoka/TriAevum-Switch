@@ -251,14 +251,17 @@ bool NativeA32HostServices::CompleteSynchronousWait(
 
 NativeA32Process::NativeA32Process(
     const oot3d::recomp::a32::Registry& registry,
-    NativeA32HostServices& hostServices)
+    NativeA32HostServices& hostServices, NativeA32GuestWindowClaim windowClaim)
     : mRegistry(registry), mHostServices(hostServices) {
     mThreadProfile.ProcessorIds.fill(kNativeA32UnknownProcessor);
     // fastmem window (config/fastmem_window): this image's regions, the
     // primary stack and TLS pages, the ones a savestate or CreatePrimaryThread
     // stages, all end up at window base + guest address (memory.cpp re-homes
-    // them in its assignments). The newest process is the owner.
-    if (GuestWindow::Accepting()) GuestWindow::Claim(&mMemory);
+    // them in its assignments). The newest claiming process is the owner; one
+    // that leaves it only gets the window if it is vacant when its first
+    // region maps (memory.cpp, ClaimIfVacant: no other image lives there).
+    if (windowClaim == NativeA32GuestWindowClaim::Claim && GuestWindow::Accepting())
+        GuestWindow::Claim(&mMemory);
 }
 
 bool NativeA32Process::MapRegion(const NativeA32MemoryRegionConfig& config,
