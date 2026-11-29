@@ -543,7 +543,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
                               : (mTopScreenPauseEdgeGeometry.has_value()
                                      ? &*mTopScreenPauseEdgeGeometry
                                      : nullptr);
-  if (!systemActive && pauseEdge != nullptr) {
+  if (!systemActive && !mSariaPausePresentation && pauseEdge != nullptr) {
     if (const auto itemPage = NativePauseSharedTextureIdentity(
             oot3d::ui::UiPauseSharedTextureSlot::ItemPage);
         itemPage.has_value()) {
@@ -552,7 +552,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   }
   // 3.0 0x005E0E6C -> 0x005D4A0C: the tab hints follow the redrawn page,
   // from custom_ui01.
-  if (!systemActive && mTopScreenUiAtlasAvailable &&
+  if (!systemActive && !mSariaPausePresentation && mTopScreenUiAtlasAvailable &&
       mTopScreenPausePageRedrawEdgeGeometry.has_value()) {
     TopScreenTabHintInputs tabHints;
     oot3d::ui::UiTextureIdentity uiAtlas;
@@ -564,10 +564,11 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   oot3d::ui::UiTextureIdentity itemsHintAtlas;
   if (mTopScreenUiAtlasAvailable)
     itemsHintAtlas.semantic_name = kTopScreen30UiAtlasSemantic;
-  (void)AppendTopScreenItemsHintPresentation(
-      BuildTopScreenItemsHintGeometry(mTopScreenItemsHint,
-                                      mTopScreenConfig.RenderItemsHint),
-      itemsHintAtlas, output);
+  if (!mSariaPausePresentation)
+    (void)AppendTopScreenItemsHintPresentation(
+        BuildTopScreenItemsHintGeometry(mTopScreenItemsHint,
+                                        mTopScreenConfig.RenderItemsHint),
+        itemsHintAtlas, output);
   bool fileSelectStripActive = false;
   std::string fileSelectStripError;
   if (ReadTopScreenFileSelectStripActive(mMemory, &fileSelectStripActive,

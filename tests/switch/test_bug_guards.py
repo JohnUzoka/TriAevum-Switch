@@ -90,10 +90,10 @@ GUARDS = [
           r'state\.r\[1\] = beforeDraw \? kTopScreenCentredPageX : 0U;\s*state\.r\[2\] = 480U;\s*'
           r'state\.r\[3\] = beforeDraw \? kTopScreenPageWidthPixels : kTopScreenPresentedWidthPixels;',
           "oot3d_top_screen_pause_transaction_tests"),
-    Guard("a piece of a button showed left of the Save/Quit prompt: the System draw keeps the page's own "
-          "projection (the wide one would squeeze the page into the centred viewport)",
+    Guard("a piece of a button showed left of the Save/Quit prompt: the System draw (and SariaUI's routed "
+          "pages) keep the page's own projection (the wide one would squeeze the page into the centred viewport)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_candidate_dispatch.cpp",
-          r'if \(dispatch\.SystemPage != nullptr && dispatch\.SystemPage->Drawing\(\)\)\s*'
+          r'if \(\(dispatch\.SystemPage != nullptr && dispatch\.SystemPage->Drawing\(\)\) \|\| sariaPause\)\s*'
           r'return dispatch\.WideItems->ExecutePageProjection\(state, false\);',
           "oot3d_top_screen_wide_items_runtime_tests"),
     # --- 11/09 (issue #5): a forwarder closed the game without a word, and nothing recorded how it started ---
@@ -2655,6 +2655,27 @@ GUARDS = [
           r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
+    # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
+    Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
+          "counters and animations run once a frame), ahead of Single Screen's page suppression",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'\} else if \(pc == kPauseUiDraw && state\.r\[14\] == kPauseUiDrawReturn &&\s+'
+          r'runtime\.SariaPause != nullptr && runtime\.SariaPause->TakeRoutedDraw\(\)\) \{.*?'
+          r'Oot3dWholeAotExitAt\(kPauseUiDrawReturn, state\);.*?'
+          r'\} else if \(pc == kPauseUiDraw && state\.r\[14\] == kPauseUiDrawReturn &&\s+'
+          r'!runtime\.PendingTopScreenPauseChildRestore\.has_value\(\)\) \{',
+          "oot3d_saria_pause_tests (TestRoute)"),
+    Guard("SariaUI pause: its pages draw over the gameplay in the upper pass, so Single Screen's target plan "
+          "(the passes swapped, the page viewport) stands down while they are routable",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'runtime\.SariaPause->ObserveTarget\(state\.r\[1\], sariaPause\);.*?'
+          r'auto plan = sariaPause \? Oot3dNativeGame::TopScreenPauseTargetPlan\{\}.*?'
+          r'\} else if \(!sariaPause\) \{\s+Oot3dNativeGame::TopScreenWidePageState page;',
+          "oot3d_saria_pause_tests (TestRoute)"),
+    Guard("SariaUI pause: the product title module must start a block at each of its hooks",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

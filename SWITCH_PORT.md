@@ -1690,6 +1690,28 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
     atlas, texture substitution match, bubble geometry, rumble cues), hook lists, census, guards.
+- **Pause pages, first slice** (branch `saria-pause`; `oot3d_saria_pause.h`,
+  `oot3d_saria_pause_layout.h`, from SariaUI's `pause_menu.h`, `gear_panel.h`, `atlas_seams.h`).
+  - **Design:** SariaUI's route, not Single Screen's swap: the pages (PauseUi_Draw) are drawn in the
+    upper pass at the UI queue's end (0x0030055C issues the queue's call, then PauseUi_Draw
+    returning to 0x00300560), over the frozen gameplay, the preview model and the description; the
+    lower pass's PauseUi_Draw then returns at once. Each part is moved in its fresh vertex upload
+    (the upload entries write the slot themselves and copy 0 bytes), the page view is scaled 0.8 and
+    moved 18 down at the model-view hook, and the routed span is presented over the 16:9 view like
+    the HUD (`IsGlWideHudView`, the span's native value 0x00300560). Layout: SariaUI's
+    presentation.ini [PauseScreen] (slot row above the items, stacked background, upright lower gear
+    panels, its green gear panels as a guest mesh, slot tint, the preview, title and description
+    poses, Items/Gear cursor steps for the moved layout).
+  - **Single Screen stands down while the pages are routable** (not the save menu): no target swap,
+    page suppression, wide Items page, dungeon icon shift, System redraw or page hints; its pause
+    layout patches (`IsTopScreenPausePageLayoutPatch`) and page texture overrides are not applied
+    under SariaUI. With the interface off nothing changes.
+  - **Hooks:** 10 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
+    420): no observed site or program change.
+  - **Not yet:** the header banner and slides (`pause_header.h`), shadows (`pause_shadow.h`), button
+    prompts (`pause_prompts.h`), instant description text (`pause_description.h`), entrance counters,
+    tab press states, arrow chooser dim, closing preview, the save menu's layout, the map pages' art.
+  - **Tests:** `oot3d_saria_pause_tests`, hook lists, census, guards.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;

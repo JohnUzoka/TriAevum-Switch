@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+// SariaUI interface (oot3d_saria_interface.h): the pause pages' layout.
+// Ported from SariaUI's pause_menu.h and gear_panel.h (tgacquin/oot3d-sariaui
+// 40703bf5, GPL-2.0-or-later) with the values of its shipped
+// defaults/presentation.ini [PauseScreen] (and [Textboxes] width). There is
+// no editor: these are SariaUI's authored poses.
+//
+// Coordinates are the lower screen's 320x240 page units. SariaUI draws the
+// routed page in the upper screen's pass with the page's own 320-unit
+// projection stretched over 400 units, its view scaled by kScale (0.8 of a
+// native pixel) and moved down kOffsetY; Move() then places each part about
+// its anchor, with the pose's offset in upper-screen pixels.
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+
+namespace Oot3dNativeGame::SariaPause {
+
+inline constexpr float kScale = 0.8F, kOffsetY = 18.0F;
+
+enum Part : unsigned {
+  Tabs, Items, Slots, Background, Back, GearTab, MapTab, ItemsTab, Titles, GearLeft, GearRight,
+  GearBottomLeft, GearBottomRight, Description, Preview, Map, LocationMap, LocationBanner, DungeonMap,
+  DungeonContents, DungeonLeft, DungeonRight, DungeonBanner, DungeonItems, DungeonFloors,
+  WorldLocationPanel, DungeonDescription, DungeonLocationPaper, DungeonLocationTitle, DungeonSkulltula,
+  PartCount
+};
+
+struct Pose {
+  float X = 0.0F, Y = 0.0F, Scale = 1.0F;
+};
+// A tint: 1 + Opacity * (Color - 1) per channel.
+struct ColorOverlay {
+  std::array<float, 3> Color{1.0F, 1.0F, 1.0F};
+  float Opacity = 0.0F;
+};
+struct GearPanelRect {
+  float X = 0.0F, Y = 0.0F, Width = 1.0F, Height = 1.0F;
+};
+
+struct Layout {
+  std::array<Pose, PartCount> Parts{};
+  // The slot bar (I, X, Y, II) as a row above the items instead of a column.
+  bool Horizontal = true;
+  // The brown background twice, one above the other.
+  bool StackBackground = true;
+  float SlotContentScale = 0.87F, SlotSpacing = 0.94F, SlotContentX = -1.6F, SlotContentY = 1.6F;
+  // Gear's lower panels turned upright.
+  std::array<bool, 2> GearVertical{true, true};
+  GearPanelRect GearPanel{-138.2F, -43.4F, 0.55F, 0.585F};
+  GearPanelRect GearPanelLower{-138.2F, 46.992F, 0.55F, 0.585F};
+  // The map page's two backgrounds (each stacked once).
+  std::array<Pose, 2> MapBackgrounds{{{-128.0F, 15.1F, 1.0F}, {128.0F, 15.1F, 1.0F}}};
+  // color_layouts layout_1 (active 0).
+  ColorOverlay SlotBackground{{0.59607846F, 0.7607843F, 0.4862745F}, 1.0F};
+  ColorOverlay DungeonLeftOverlay{{1.0F, 0.0F, 0.0F}, 0.66F};
+  ColorOverlay DungeonRightOverlay{{1.0F, 0.0F, 0.0F}, 0.66F};
+  float DungeonBrightness = 1.0F;
+  std::array<float, 2> DungeonSpacing{0.95F, 1.03F}; // items, floors
+  float DungeonFloorLineY = 12.4F;
+  // SariaUI hides the floor stones behind its drawn floor line (the maps
+  // step); kept until that line is drawn.
+  bool HideDungeonFloorStones = false;
+  float DungeonCursorScale = 0.83F;
+  // [Textboxes] width: the description's background width.
+  float DescriptionWidth = 1.05F;
+};
+
+inline Layout DefaultLayout() {
+  Layout l;
+  auto &p = l.Parts;
+  p[Tabs] = {0.0F, 0.0F, 1.0F};
+  p[Items] = {-112.2F, 21.3F, 0.71F};
+  p[Slots] = {-239.7F, -91.3F, 0.79F};
+  p[Background] = {-142.1F, 41.7F, 0.63F};
+  p[Back] = {0.0F, 45.0F, 0.25F};
+  p[GearTab] = {-109.1F, 9.6F, 0.76F};
+  p[MapTab] = {-143.3F, 9.6F, 0.76F};
+  p[ItemsTab] = {-168.5F, 9.6F, 0.76F};
+  p[Titles] = {-169.7F, -9.4F, 0.73F};
+  p[GearLeft] = {-91.4F, -26.4F, 0.74F};
+  p[GearRight] = {-214.4F, 64.2F, 0.73F};
+  p[GearBottomLeft] = {-26.3F, -102.7F, 0.74F};
+  p[GearBottomRight] = {-155.9F, -10.7F, 0.74F};
+  p[Description] = {74.5F, -0.7F, 0.62F};
+  p[Preview] = {52.7F, 8.3F, 0.87F};
+  p[Map] = {-4.2F, 14.3F, 1.28F};
+  p[LocationMap] = {104.0F, 234.6F, 0.18F};
+  p[LocationBanner] = {0.0F, -179.7F, 0.71F};
+  p[DungeonMap] = {-81.0F, 31.8F, 1.0F};
+  p[DungeonContents] = {-3.4F, 7.0F, 1.31F};
+  p[DungeonLeft] = {-161.0F, 0.0F, 1.1F};
+  p[DungeonRight] = {143.4F, -2.2F, 1.1F};
+  p[DungeonBanner] = {-0.8F, -12.8F, 0.99F};
+  p[DungeonItems] = {-35.2F, 11.6F, 0.8F};
+  p[DungeonFloors] = {39.0F, -15.2F, 0.65F};
+  p[WorldLocationPanel] = {-11.5F, -8.3F, 0.84F};
+  p[DungeonDescription] = {0.0F, 4.4F, 0.71F};
+  p[DungeonLocationPaper] = {0.0F, -179.7F, 0.71F};
+  p[DungeonLocationTitle] = {0.0F, -179.7F, 0.71F};
+  p[DungeonSkulltula] = {214.8F, -3.2F, 1.26F};
+  return l;
+}
+
+inline bool Valid(const Pose &p) {
+  return std::isfinite(p.X) && std::abs(p.X) <= 400.0F && std::isfinite(p.Y) && std::abs(p.Y) <= 240.0F &&
+         std::isfinite(p.Scale) && p.Scale >= 0.1F && p.Scale <= 3.0F;
+}
+inline bool ValidSlotContents(const Layout &l) {
+  return std::isfinite(l.SlotContentScale) && l.SlotContentScale >= 0.25F && l.SlotContentScale <= 2.0F &&
+         std::isfinite(l.SlotSpacing) && l.SlotSpacing >= 0.25F && l.SlotSpacing <= 2.0F &&
+         std::isfinite(l.SlotContentX) && std::abs(l.SlotContentX) <= 240.0F && std::isfinite(l.SlotContentY) &&
+         std::abs(l.SlotContentY) <= 240.0F;
+}
+inline bool Valid(const Layout &l) {
+  if (!ValidSlotContents(l)) return false;
+  return std::all_of(l.Parts.begin(), l.Parts.end(), [](const Pose &p) { return Valid(p); });
+}
+
+inline std::array<float, 3> OverlayTint(const ColorOverlay &overlay) {
+  const float opacity = std::isfinite(overlay.Opacity) ? std::clamp(overlay.Opacity, 0.0F, 1.0F) : 0.0F;
+  std::array<float, 3> tint{};
+  for (unsigned c = 0; c < 3U; ++c) {
+    const float color = std::isfinite(overlay.Color[c]) ? std::clamp(overlay.Color[c], 0.0F, 1.0F) : 1.0F;
+    tint[c] = 1.0F + opacity * (color - 1.0F);
+  }
+  return tint;
+}
+
+inline constexpr std::array<std::array<float, 2>, PartCount> kAnchors{{
+    {128, 220}, {128, 100}, {288, 120}, {160, 120}, {28, 220}, {100, 220}, {160, 220}, {220, 220},
+    {200, 24},  {79, 78},   {241, 78},  {79, 174},  {241, 174}, {200, 190}, {200, 100}, {128, 100},
+    {200, 104}, {200, 200}, {160, 120}, {160, 120}, {32, 120},  {288, 120}, {160, 20},  {32, 120},
+    {288, 120}, {252, 172}, {200, 190}, {200, 200}, {200, 200}, {80, 20}}};
+
+constexpr bool IsDungeon(Part p) { return p >= DungeonMap && p <= DungeonFloors; }
+constexpr bool IsTab(Part p) { return p >= Back && p <= ItemsTab; }
+// Map is reached from Items with R and left with L: its card row is hidden,
+// and the Map card is removed from the Items and Gear pages.
+constexpr bool TabVisible(Part p, bool items, bool gear) { return !IsTab(p) || (p != MapTab && (items || gear)); }
+constexpr bool IsLowerGear(Part p) { return p == GearBottomLeft || p == GearBottomRight; }
+constexpr bool IsGearOverlay(Part p) { return p >= GearLeft && p <= GearBottomRight; }
+
+inline float GearSlotX(Part p, unsigned slot) {
+  // The final left-hand group is the Skulltula count beside its icon.
+  if (p == GearBottomLeft && slot == 3U) return 128.0F;
+  return (p == GearBottomLeft ? 27.0F : 185.0F) + 36.0F * float(slot);
+}
+inline unsigned GearSlot(Part p, float x) {
+  return static_cast<unsigned>(std::clamp(std::floor((x - GearSlotX(p, 0) + 18.0F) / 36.0F), 0.0F, 3.0F));
+}
+inline unsigned Slot(float y) { return y < 62.0F ? 0U : y < 120.0F ? 1U : y < 180.0F ? 2U : 3U; }
+inline constexpr std::array<std::array<float, 2>, 4> kSlotCenters{{{292, 28}, {296, 94}, {284, 146}, {292, 212}}};
+// Upright slot art inside the rail; the long green background is separate.
+inline std::array<float, 2> SlotCenter(unsigned slot, const Layout &l) {
+  const auto c = kSlotCenters[slot];
+  const float centerY = 120.0F + l.SlotContentY;
+  return l.Horizontal ? std::array{288.0F + (c[1] - 120.0F) * l.SlotSpacing + l.SlotContentX, centerY}
+                      : std::array{c[0] + l.SlotContentX, centerY + (c[1] - 120.0F) * l.SlotSpacing};
+}
+inline std::array<float, 2> SlotPoint(float x, float y, unsigned slot, const Layout &l) {
+  const auto c = kSlotCenters[slot], target = SlotCenter(slot, l);
+  return {target[0] + (x - c[0]) * l.SlotContentScale, target[1] + (y - c[1]) * l.SlotContentScale};
+}
+inline std::array<float, 2> Move(float x, float y, Part part, const Pose &p) {
+  const auto a = kAnchors[part];
+  return {a[0] + (x - a[0]) * p.Scale + p.X / kScale, a[1] + (y - a[1]) * p.Scale + p.Y / kScale};
+}
+// The inverse of Move.
+inline std::array<float, 2> Unmove(float x, float y, Part part, const Pose &p) {
+  const auto a = kAnchors[part];
+  return {a[0] + (x - a[0] - p.X / kScale) / p.Scale, a[1] + (y - a[1] - p.Y / kScale) / p.Scale};
+}
+// The world map's location panel follows the map and then its own pose.
+inline std::array<float, 2> MoveWorldLocation(float x, float y, const Layout &l) {
+  const auto a = kAnchors[WorldLocationPanel];
+  const auto center = Move(a[0], a[1], Map, l.Parts[Map]), point = Move(x, y, Map, l.Parts[Map]);
+  const auto p = l.Parts[WorldLocationPanel];
+  if (p.X == 0.0F && p.Y == 0.0F && p.Scale == 1.0F) return point;
+  return {center[0] + (point[0] - center[0]) * p.Scale + p.X / kScale,
+          center[1] + (point[1] - center[1]) * p.Scale + p.Y / kScale};
+}
+// The dungeon Skulltula's offsets are local to the parchment.
+inline std::array<float, 2> MoveDungeonSkulltula(float x, float y, const Layout &l) {
+  const auto paper = l.Parts[DungeonLocationPaper], icon = l.Parts[DungeonSkulltula];
+  const float topX = 200.0F + (-92.0F + icon.X + (x - 80.0F) * kScale * icon.Scale) * paper.Scale + paper.X;
+  const float topY = 200.0F + (22.0F + icon.Y + (y - 20.0F) * kScale * icon.Scale) * paper.Scale + paper.Y;
+  return {160.0F + (topX - 200.0F) / kScale, 120.0F + (topY - 120.0F - kOffsetY) / kScale};
+}
+
+// Dungeon rows: the row centres are spaced, each well, icon, number and
+// cursor keeping its size and offsets. The key row belongs to the items.
+inline float DungeonRowCenter(Part part, unsigned row) {
+  return part == DungeonFloors ? 27.0F + 46.0F * float(row) : row == 3U ? 178.0F : 33.0F + 50.0F * float(row);
+}
+inline unsigned DungeonRow(Part part, float y) {
+  const unsigned count = part == DungeonFloors ? 5U : 4U;
+  unsigned best = 0U;
+  for (unsigned i = 1; i < count; ++i)
+    if (std::abs(y - DungeonRowCenter(part, i)) < std::abs(y - DungeonRowCenter(part, best))) best = i;
+  return best;
+}
+inline float DungeonRowShift(Part part, unsigned row, const Layout &l, unsigned floorRows = 0U) {
+  if (part != DungeonItems && part != DungeonFloors) return 0.0F;
+  const float spacing = l.DungeonSpacing[part == DungeonFloors ? 1U : 0U];
+  const float factor = std::isfinite(spacing) ? std::clamp(spacing, 0.2F, 3.0F) : 1.0F;
+  if (part == DungeonFloors && row < 5U && (floorRows & (1U << row)) != 0U) {
+    const unsigned count = static_cast<unsigned>(std::popcount(floorRows & 31U));
+    const unsigned rank = static_cast<unsigned>(std::popcount(floorRows & ((1U << row) - 1U)));
+    // Stone centres are 28 + 46 * row (0x004D4E94, a 52x40 stone), the
+    // available rows compacted about the floor line.
+    const float center = 120.0F + 46.0F * (float(rank) - float(count - 1U) * 0.5F) * factor;
+    return center - (28.0F + 46.0F * float(row)) + l.DungeonFloorLineY / (kScale * l.Parts[DungeonFloors].Scale);
+  }
+  return (DungeonRowCenter(part, row) - kAnchors[part][1]) * (factor - 1.0F);
+}
+
+// Gear's green panels (gear_panel.h Make): nine slices of the large upper
+// green region of the gear atlas (512x256, pixels 0..158 x 0..144), borders
+// two pixels thick whatever the size.
+struct GearPanelQuads {
+  std::array<std::array<float, 12>, 9> Positions{};
+  std::array<std::array<float, 8>, 9> Uvs{};
+  unsigned Count = 0U;
+};
+inline bool Valid(const GearPanelRect &p) {
+  return Valid(Pose{p.X, p.Y, 1.0F}) && std::isfinite(p.Width) && p.Width >= 0.1F && p.Width <= 3.0F &&
+         std::isfinite(p.Height) && p.Height >= 0.05F && p.Height <= 3.0F;
+}
+inline GearPanelQuads MakeGearPanel(const GearPanelRect &p) {
+  GearPanelQuads g;
+  if (!Valid(p)) return g;
+  const float left = 160.0F - 160.0F * p.Width + p.X / kScale;
+  const float top = 100.0F - 94.0F * p.Height + p.Y / kScale;
+  const std::array<float, 4> x{left, left + 2.0F, left + 320.0F * p.Width - 2.0F, left + 320.0F * p.Width};
+  const std::array<float, 4> y{top, top + 2.0F, top + 188.0F * p.Height - 2.0F, top + 188.0F * p.Height};
+  constexpr std::array<std::array<float, 2>, 3> u{{{0.5F, 2.5F}, {2.5F, 157.5F}, {2.5F, 0.5F}}};
+  constexpr std::array<std::array<float, 2>, 3> v{{{0.5F, 2.5F}, {2.5F, 142.5F}, {2.5F, 0.5F}}};
+  for (unsigned row = 0; row < 3U; ++row)
+    for (unsigned col = 0; col < 3U; ++col) {
+      const unsigned q = row * 3U + col;
+      g.Positions[q] = {x[col], y[row], 0, x[col + 1], y[row], 0, x[col], y[row + 1], 0, x[col + 1], y[row + 1], 0};
+      g.Uvs[q] = {u[col][0] / 512.0F, 1.0F - v[row][0] / 256.0F, u[col][1] / 512.0F, 1.0F - v[row][0] / 256.0F,
+                  u[col][0] / 512.0F, 1.0F - v[row][1] / 256.0F, u[col][1] / 512.0F, 1.0F - v[row][1] / 256.0F};
+    }
+  g.Count = 9U;
+  return g;
+}
+
+} // namespace Oot3dNativeGame::SariaPause

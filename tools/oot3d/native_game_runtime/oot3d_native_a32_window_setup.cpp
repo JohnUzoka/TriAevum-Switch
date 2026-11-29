@@ -505,6 +505,7 @@ void NativeA32WindowSession::Setup() {
     widescreenProjection.SariaTitle = &sariaTitle;
     widescreenProjection.SariaHud = &sariaHud;
     widescreenProjection.SariaRumble = &sariaRumble;
+    widescreenProjection.SariaPause = &sariaPause;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -804,6 +805,8 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaHudHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
                       Oot3dNativeGame::SariaRumble::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
+                      Oot3dNativeGame::kSariaPauseHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1392,6 +1395,8 @@ void NativeA32WindowSession::Setup() {
   auto &systemPage = systemPageStorage.emplace(process.Memory());
   nativeCandidateDispatch.SystemPage = &systemPage;
   widescreenProjection.SystemPage = &systemPage;
+  // SariaUI's pause pages route at the System page's boundary.
+  nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
   auto &itemDescription = itemDescriptionStorage.emplace(process.Memory());
   nativeCandidateDispatch.ItemDescription = &itemDescription;
   widescreenProjection.ItemDescription = &itemDescription;
@@ -2178,8 +2183,9 @@ void NativeA32WindowSession::ApplySelectedUiProfile() {
     return;
   }
   Oot3dNativeGame::TopScreenLayoutApplyStats layoutStats;
+  // SariaUI's pause pages (oot3d_saria_pause.h) keep their native layout.
   if (!Oot3dNativeGame::ApplyTopScreenVerifiedLayout(process.Memory(),
-                                                     &layoutStats, &error)) {
+                                                     &layoutStats, &error, !sariaInterface)) {
     throw std::runtime_error(
         "TopScreen source-port layout rejected the process image: " + error);
   }

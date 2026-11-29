@@ -10,6 +10,7 @@
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
 #include "oot3d_saria_hud.h"
+#include "oot3d_saria_pause.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_actor_visibility.h"
@@ -183,6 +184,8 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
                            Oot3dNativeGame::kSariaHudHookPcs.end());
     blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
                            Oot3dNativeGame::SariaRumble::kHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
+                           Oot3dNativeGame::kSariaPauseHookPcs.end());
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),

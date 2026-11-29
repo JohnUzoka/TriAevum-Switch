@@ -1001,7 +1001,7 @@ bool NativeA32WindowSession::RunFrame() {
   uiLifecycleBridge.BeginHostFrame(
       static_cast<uint32_t>(presentationFrameCount));
   if (topScreenTextureOverrideRuntime.has_value()) {
-    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge);
+    topScreenTextureOverrideRuntime->Observe(uiLifecycleBridge, !sariaInterface);
   }
 
   const uint32_t width = std::max<uint32_t>(1, window.GetWidth());

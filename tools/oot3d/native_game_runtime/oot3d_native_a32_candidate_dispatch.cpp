@@ -14,8 +14,11 @@ bool ExecuteTopScreenUiSourcePortBlock(
     NativeCandidateDispatchState &dispatch,
     oot3d::recomp::a32::ExecutionResult *result, uint32_t *blocksConsumed) {
   auto &memory = *dispatch.Memory;
-  if (Oot3dNativeGame::ExecuteTopScreenDungeonMapIconCoordinate(
-          pc, state, result, blocksConsumed))
+  // SariaUI's pause pages (oot3d_saria_pause.h) keep the native dungeon map
+  // icon coordinates.
+  const bool sariaPause = dispatch.SariaPause != nullptr && dispatch.SariaPause->Routable(memory);
+  if (!sariaPause && Oot3dNativeGame::ExecuteTopScreenDungeonMapIconCoordinate(
+                         pc, state, result, blocksConsumed))
     return true;
   if (pc == Oot3dNativeGame::kTopScreenInputUpdateBoundary) {
     // One guest continuation owns the boundary at a time; a requested pause
@@ -29,8 +32,13 @@ bool ExecuteTopScreenUiSourcePortBlock(
     return dispatch.OcarinaText != nullptr &&
            dispatch.OcarinaText->Execute(state, result, blocksConsumed);
   }
-  if (pc == Oot3dNativeGame::kTopScreenSystemPageBoundary && dispatch.SystemPage != nullptr)
-    return dispatch.SystemPage->Execute(state, result, blocksConsumed);
+  if (pc == Oot3dNativeGame::kTopScreenSystemPageBoundary) {
+    // SariaUI's pages over the frozen gameplay, drawn in this pass.
+    if (dispatch.SariaPause != nullptr &&
+        dispatch.SariaPause->ExecuteRoute(memory, state, result, blocksConsumed))
+      return true;
+    if (dispatch.SystemPage != nullptr) return dispatch.SystemPage->Execute(state, result, blocksConsumed);
+  }
   // R6: the description is redrawn over the page this draw just placed on
   // the upper screen (2.1.1 0x005D3344..0x005D3410).
   if (pc == Oot3dNativeGame::kTopScreenItemDescriptionBoundary &&
@@ -44,7 +52,7 @@ bool ExecuteTopScreenUiSourcePortBlock(
       // System draws in the centred page viewport with the page's own
       // projection (TopScreenSystemPageRuntime::Execute): never widened,
       // even with another page's word still set.
-      if (dispatch.SystemPage != nullptr && dispatch.SystemPage->Drawing())
+      if ((dispatch.SystemPage != nullptr && dispatch.SystemPage->Drawing()) || sariaPause)
         return dispatch.WideItems->ExecutePageProjection(state, false);
       Oot3dNativeGame::TopScreenPauseDrawInputs inputs;
       if (!Oot3dNativeGame::ReadTopScreenPauseDrawInputs(memory, &inputs)) {
