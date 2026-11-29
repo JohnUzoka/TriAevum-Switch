@@ -121,7 +121,9 @@ the pause parts of `atlas_seams.h` and `screen_model_hooks.h`;
 `oot3d_saria_pause_shadow.h` adapts its `pause_shadow.h` and
 `assets/panel_shadow.h` (SariaUI's own procedural shadow texture, no game
 art); `oot3d_saria_pause_prompts.h` adapts its `pause_prompts.h` and
-`pause_prompt_layout.h`. `oot3d_saria_file_select.h`,
+`pause_prompt_layout.h`; `oot3d_saria_save.h` adapts its `save_menu.h`,
+`save_quit_backdrop.h`, `stone_focus.h` and the save parts of
+`atlas_seams.h`. `oot3d_saria_file_select.h`,
 `oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h` and
 `oot3d_saria_file_select_assets.h` adapt its `file_select.h`,
 `file_select_timing.h` (the page exchanges), `stone_focus.h`,

@@ -68,14 +68,15 @@
 // routed draw stops. The L/R page input is SariaPauseMenuInput
 // (pause_input.h), the prompts oot3d_saria_pause_prompts.h. Not ported (the
 // maps' step or later): the arrow chooser's shadow (drawn just before its
-// panel inside the Items draw: no hook there), the dungeon pages' shadows,
-// the quit fade (21, save_quit_backdrop.h, with the save menu) and the save
-// menu's own layout (save_menu.h, with the death menu): while it is open the
-// Single Screen page shows.
+// panel inside the Items draw: no hook there) and the dungeon pages'
+// shadows. The save menu is routed with the pages and laid out by
+// oot3d_saria_save.h (its parts in the same uploads, its backdrop instead of
+// the background and the panels' shadows, no header).
 
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_pause_layout.h"
 #include "oot3d_saria_pause_shadow.h"
+#include "oot3d_saria_save.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -151,8 +152,11 @@ inline constexpr std::array<std::uint32_t, 29> kSariaPauseHookPcs{
     kSariaDescriptionCleanupPc,     kSariaDescriptionEpiloguePc,
     kSariaDescriptionRevealPc};
 
+// The pages' hooks and the save menu's (oot3d_saria_save.h), both run by
+// SariaPauseRuntime::Execute.
 constexpr bool IsSariaPauseHookPc(std::uint32_t pc) noexcept {
-  return std::find(kSariaPauseHookPcs.begin(), kSariaPauseHookPcs.end(), pc) != kSariaPauseHookPcs.end();
+  return std::find(kSariaPauseHookPcs.begin(), kSariaPauseHookPcs.end(), pc) != kSariaPauseHookPcs.end() ||
+         std::find(SariaSave::kHookPcs.begin(), SariaSave::kHookPcs.end(), pc) != SariaSave::kHookPcs.end();
 }
 
 struct SariaPauseCodeWord {
@@ -311,18 +315,15 @@ template <typename M> bool DeathMenuActive(M &m) {
   const U32 flags = Read(m, owner + 8U).value_or(0U), state = flags & 255U;
   return state >= 1U && state <= 17U && ((flags >> 16) & 255U) != 0U;
 }
-template <typename M> bool SaveMenuActive(M &m) {
-  const U32 state = Read(m, kSaveMenu + 0x28U).value_or(0U);
-  return state >= 1U && state <= 3U;
-}
+template <typename M> bool SaveMenuActive(M &m) { return SariaSave::Active(m); }
 // pause_menu.h Active: the pause UI is up in a gameplay scene.
 template <typename M> bool PauseActive(M &m) {
   const U32 play = Read(m, kUi + 0xCU).value_or(0U);
   return !DeathMenuActive(m) && Pointer(play, 0x104U) && Is(m, kUi + 0x14U, 1U) && Is(m, kUi + 0x20U, 0U) &&
          Is(m, kUi + 0x24U, 1U) && (Read(m, play + 0x100U).value_or(0U) & 255U) == 3U;
 }
-// The pages SariaUI's layout covers here; the save menu keeps Single Screen.
-template <typename M> bool Routable(M &m) { return PauseActive(m) && !SaveMenuActive(m); }
+// The pages SariaUI's layout covers here, the save menu with them.
+template <typename M> bool Routable(M &m) { return PauseActive(m); }
 template <typename M> bool ItemPage(M &m) { return Read(m, kItems + 0x34U).value_or(0U) != 0U; }
 template <typename M> bool GearPage(M &m) { return Read(m, kGear + 0x18U).value_or(0U) != 0U; }
 template <typename M> bool MapPage(M &m) { return !SaveMenuActive(m) && !ItemPage(m) && !GearPage(m); }
@@ -1386,6 +1387,15 @@ PanelShadowGeometry PanelShadows(M &m, const Layout &l, const Motion &motion, fl
   return g;
 }
 
+// pause_shadow.h Panels under the save menu: one dark rectangle over the
+// whole 16:9 view at `opacity`. In the routed page's units.
+inline PanelShadowGeometry SaveBackdrop(float opacity) {
+  PanelShadowGeometry g;
+  SariaPauseShadow::Add(g, {kHeaderLeft, 0.0F, kHeaderRight, 240.0F}, opacity, false, true);
+  SariaPauseShadow::ToPage(g);
+  return g;
+}
+
 // pause_shadow.h TabHook: the page cards' stones (Items quads 9 and 11,
 // Gear 21 and 23) as soft black copies from the live buffer, so they follow
 // their moved, sliding cards. In the routed page's units.
@@ -1593,6 +1603,8 @@ public:
       for (const auto &word : kSariaPauseCode)
         if (!SariaPauseDetail::Is(m, word.Address, word.Word)) mCode = Code::Differs;
       if (!GuestUi::CodeMatches(m)) mCode = Code::Differs;
+      for (const auto &word : SariaSave::kCode)
+        if (!SariaPauseDetail::Is(m, word.Address, word.Word)) mCode = Code::Differs;
     }
     return mCode == Code::Matches;
   }
@@ -1640,10 +1652,12 @@ public:
     mBackgroundIndex = 0U;
     mBackgroundCopy = false;
     AdvanceHeader(m);
+    AdvanceSaveFocus(m);
     // The slide has left on a close: nothing more of the pages is drawn
     // while the native close finishes (pause_header.h ShowContents). An open
-    // map's art stays at rest through it (its exit holds).
-    if (mClosing && mHeaderProgress <= 0.0F &&
+    // map's art stays at rest through it (its exit holds); the save menu
+    // keeps its own fades.
+    if (mClosing && mHeaderProgress <= 0.0F && !SariaSave::BackdropActive(m) &&
         !(SariaPauseDetail::MapPage(m) && SariaPauseDetail::Read(m, SariaPauseGuest::kMap + 0x38U).value_or(0U) != 0U))
       return branch(kSariaPauseRouteResumePc, kSariaPauseRouteResumePc);
     mDrawing = true;
@@ -1670,6 +1684,9 @@ public:
         pc == kSariaDescriptionEpiloguePc || pc == kSariaDescriptionRevealPc)
       return mDescription.Execute(pc, state, m, compiled && CodeMatches(m));
     if (pc == kSariaPauseOpaqueQueuePc || pc == kSariaPauseTranslucentQueuePc) return ClosingPreview(pc, state, m, compiled);
+    if (pc == SariaSave::kQuitUpdatePc)
+      return mQuitBackdrop.Execute(state, m, mSaveLayout, compiled && CodeMatches(m));
+    if (pc == SariaSave::kFullscreenRect) return NativeTint(state, m, compiled);
     if (pc == kSariaPauseDimPc) return ArrowChooserDim(state, m, compiled);
     if (pc == kSariaPauseBackgroundPc && mPanelShadow.Pending()) return mPanelShadow.Resume(m, state);
     if (pc == kSariaPauseBackgroundPc && mBackgroundPending) return Background(state, m, compiled);
@@ -1693,7 +1710,15 @@ public:
       const auto slot = SlotOf(m, mesh, stream);
       if (!slot || bytes == 0U || bytes > slot->Capacity) return std::nullopt;
       bool copied = false;
-      if (stream == Stream::Positions)
+      if (SaveMenuActive(m)) {
+        // The save menu's parts (save_menu.h); the pages' edits stand down.
+        if (stream == Stream::Positions)
+          copied = SariaSave::CopyPositions(m, mSaveLayout, mSaveFocus.Scale, mesh, slot->Destination, src, bytes);
+        else if (stream == Stream::Uvs)
+          copied = SariaSave::CopySeams(m, mesh, slot->Destination, src, bytes);
+        else
+          copied = SariaSave::CopyColors(m, mesh, slot->Destination, src, bytes);
+      } else if (stream == Stream::Positions)
         copied = CopyDungeonMarkers(m, mesh, slot->Destination, src, bytes) ||
                  CopyPositions(m, mLayout, mesh, slot->Destination, src, bytes, CurrentMotion(m));
       else if (stream == Stream::Uvs)
@@ -1754,7 +1779,11 @@ public:
       ScaleViewX(m, view, kScale);
       return true;
     }
+    const bool save = SariaSave::Active(m);
     if (mDrawing) {
+      // The save menu's backdrop replaces the brown background (pause_header.h
+      // NativeDraw): its draw is collapsed to nothing.
+      if (save && Is(m, kUi + 0x10U, model)) return HideModel(m, view);
       Pose pose{};
       if (Is(m, kUi + 0x10U, model)) pose = BackgroundPose(m);
       Apply(m, view, {kScale * pose.X, kOffsetY + pose.Y, kScale * kScale * pose.Scale, kScale * pose.Scale, 160.0F, 120.0F});
@@ -1762,13 +1791,24 @@ public:
         const auto p = mLayout.Parts[DungeonContents];
         if (Valid(p)) Apply(m, view, {p.X / kScale, p.Y / kScale, p.Scale, p.Scale, 160.0F, 120.0F});
       }
+      // The save prompt's text with its box (save_menu.h PromptPart).
+      if (save)
+        if (const auto part = SariaSave::PromptPart(m, model)) {
+          const auto p = SariaSave::ControlPose(*part, mSaveLayout, mSaveFocus.Scale);
+          const auto anchor = SariaSave::kAnchors[*part];
+          if (SariaSave::Valid(p) && SariaSave::Valid(mSaveLayout.Parts[SariaSave::Prompt]))
+            Apply(m, view, {p.X / kScale, p.Y / kScale, p.Scale, p.Scale, anchor[0], anchor[1]});
+        }
       return true;
     }
     if (!SariaPauseDetail::Routable(m)) return false;
     if (Is(m, kAction + 0x28U, model)) {
+      // No page title over the save menu (its hide_header).
+      if (SariaSave::HideHeader(m, mSaveLayout)) return HideModel(m, view);
       TitleView(m, view);
       return true;
     }
+    if (save) return false;
     const auto box = mLayout.Parts[DungeonPage(m) ? DungeonDescription : Description];
     if (const auto t = DescriptionTransform(m, model, box, mLayout.DescriptionWidth)) {
       Apply(m, view, *t);
@@ -1785,6 +1825,9 @@ public:
     mHeaderShadow.Forget();
     mTabShadow.Forget();
     mDescription = {};
+    mQuitBackdrop.Forget();
+    mSaveFocus = {};
+    mSaveClock.reset();
     mArmed = mRouted = mDrawing = mQueueCalled = mBackgroundPending = mBackgroundCopy = false;
     mTitlePending = mTitleRedraw = false;
     mBackgroundIndex = 0U;
@@ -1865,7 +1908,7 @@ private:
       mTitlePending = mTitleRedraw = false;
       return std::nullopt;
     }
-    if (!mDrawing || !compiled || !Routable(m)) return std::nullopt;
+    if (!mDrawing || !compiled || !Routable(m) || SariaSave::HideHeader(m, mSaveLayout)) return std::nullopt;
     if (mHeaderProgress > 0.0F) {
       const auto shadow = SariaPauseShadow::HeaderShadow(mLayout, kHeaderY + HeaderShift() + kHeaderHeight, kHeaderLeft,
                                                          kHeaderRight);
@@ -1937,7 +1980,8 @@ private:
       if (!mDrawing || !compiled) return std::nullopt;
       mBackgroundSaved = state.r;
     }
-    const unsigned count = MapPage(m) ? 4U : mLayout.StackBackground ? 2U : 1U;
+    // The save menu draws no copies (its backdrop covers the screen).
+    const unsigned count = SariaSave::BackdropActive(m) ? 1U : MapPage(m) ? 4U : mLayout.StackBackground ? 2U : 1U;
     const U32 model = Read(m, kUi + 0x10U).value_or(0U);
     if (mDrawing && compiled && mBackgroundIndex + 1U < count && IsModel(m, model)) {
       ++mBackgroundIndex;
@@ -1959,7 +2003,10 @@ private:
   // returning here; the Items model's material with our texture.
   template <typename M> std::optional<U32> PanelShadowBegin(oot3d::recomp::a32::GuestState &state, M &m) {
     using namespace SariaPauseDetail;
-    const auto geometry = PanelShadows(m, mLayout, CurrentMotion(m), mHeaderProgress);
+    // The save menu's dark backdrop instead (pause_shadow.h Panels).
+    const auto geometry = SariaSave::BackdropActive(m)
+                              ? SaveBackdrop(SariaSave::BackdropOpacity(m, mSaveLayout))
+                              : PanelShadows(m, mLayout, CurrentMotion(m), mHeaderProgress);
     if (geometry.Count == 0U) return std::nullopt;
     return mPanelShadow.Begin(m, state, kSariaPauseBackgroundPc, geometry, SariaPauseShadow::kTexture,
                               Read(m, kItems + 0x20U).value_or(0U));
@@ -2089,7 +2136,38 @@ private:
     return kSariaPauseGearNavResumePc;
   }
 
+  // A model's draw collapsed to nothing at its fresh view.
+  template <typename M> static bool HideModel(M &m, U32 view) {
+    SariaPauseDetail::Apply(m, view, {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F});
+    return true;
+  }
+  // stone_focus.h: once per routed frame, the selected stone's growth.
+  template <typename M> void AdvanceSaveFocus(M &m) {
+    const auto now = std::chrono::steady_clock::now();
+    const float dt = mSaveClock ? std::clamp(std::chrono::duration<float>(now - *mSaveClock).count(), 0.0F, 0.1F)
+                                : 1.0F / 30.0F;
+    mSaveClock = now;
+    std::optional<SariaSave::Part> selected;
+    if (SariaSave::Active(m) && SariaSave::CurrentInputPage(m) == SariaSave::InputPage::Save)
+      selected = SariaSave::SelectedSaveControl(m);
+    mSaveFocus.Advance(mSaveLayout, selected, dt);
+  }
+  // pause_header.h Backdrop: the pause's native fullscreen tint (the call
+  // returning to 0x0041EC10) returns at once while the save menu's backdrop
+  // stands for it or the menu prepares.
+  template <typename M>
+  std::optional<U32> NativeTint(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
+    if (!compiled || state.r[14] != SariaSave::kNativeTintReturn || !CodeMatches(m) ||
+        !SariaSave::SkipNativeTint(m, SariaPauseDetail::PauseActive(m)))
+      return std::nullopt;
+    return SariaSave::kNativeTintReturn;
+  }
+
   SariaPause::Layout mLayout = SariaPause::DefaultLayout();
+  SariaSave::Layout mSaveLayout = SariaSave::DefaultLayout();
+  SariaSave::StoneFocus mSaveFocus;
+  std::optional<std::chrono::steady_clock::time_point> mSaveClock;
+  SariaSave::QuitBackdrop mQuitBackdrop;
   SariaPause::Travels mTravels = SariaPause::SlideTravels(SariaPause::DefaultLayout());
   Code mCode = Code::Unchecked;
   bool mArmed = false, mRouted = false, mDrawing = false, mQueueCalled = false;

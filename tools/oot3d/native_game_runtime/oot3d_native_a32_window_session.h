@@ -348,7 +348,7 @@ private:
   void DrawLanOverlay();
   void DrawSariaPausePrompts();
   void DrawSariaFilesPrompts();
-  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout);
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
