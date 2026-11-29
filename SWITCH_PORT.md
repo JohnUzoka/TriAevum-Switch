@@ -7752,6 +7752,11 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   window 1's base, flags, re-homing and status line; TestTwoInstances: two processes counting
   with LDREX/STREX on two host threads, one per window); `oot3d_native_a32_second_core_tests`
   (TestMonitorPerImage).
+- **Console (11/28, 0.2.8-split.2):** instance 2 at 60.0 Hz in steady state (59.33 Hz over 300 s),
+  4.6 ms per refresh on core 1 (p95 7.2 ms), against 41.7 Hz and 19.8 ms on the checked path.
+  Player 1 unchanged: 13 hitches in the session against 11 without the probe (1458 before), guest
+  6.46 ms against 6.50, game on core 0, render on core 2. Heap arena +143 MB. Open: one 73-84 ms
+  refresh of instance 2 about every 5 s, and one 2.36 s stall while player 1 loaded a file.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
