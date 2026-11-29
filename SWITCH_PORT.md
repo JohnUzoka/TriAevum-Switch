@@ -1778,6 +1778,63 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   missed_frees=0. Not tested on the console: the chest refresh (no chest near the save's spot),
   a sword drawn in hand (indoors), Switch to Switch (one console).
 
+### Tunic colours: L3+R3 > Game > Tunic colours (user, 11/29)
+- **Asked:** a cosmetic option for Link's tunic colours that carries into LAN multiplayer, each
+  player's ghost in that player's colours.
+- **Setting** (`oot3d_tunic_colors_panel.cpp`, `config/tunic_colors`, no file = the game's): per
+  tunic (Kokiri, Goron, Zora) Default, a palette of 20 (the N64's three, black, white, gray,
+  purples, pinks, orange, yellow, gold, reds, blues, teal, dark green, silver) or Custom (three
+  0-255 sliders); applied at once. Lines `kokiri=RRGGBB` or `kokiri=default`.
+- **How the game colours the tunic:** not with TEV constants. Adult Link's tunic is a texture
+  palette: `link_body.cmab` (ZAR_GetCMABByIndex(zarInfo, 2)) carries three 128x128 ETC1 textures
+  (`link_01g/r/b`) and its frame picks one. `MaterialAnimation_Init` (0x00372D94) copies the
+  archive's count, keys and texture addresses (cmabMan +0x10/+0x14/+0x18) into the model
+  instance's material (+0x118/+0x11C/+0x120, material index and channel from the CMAB track); the
+  instance's renderer (0x00452B40) binds `values[key]` (a virtual address, `osConvertVirtToPhys`)
+  into the instance's command list when the material's channel flag (+7 + channel) is set. Child
+  Link has no tunic CMAB: his tunic is the model's own textures (`childlink_01`, and the collar
+  band of `childlink_00`), bound when his model is made.
+- **Per Link** (`oot3d_link_ghost.h`, `oot3d_tunic_colors.h`): the archive is shared, so editing
+  it would recolour every Link. Instead each Link wearing a custom colour gets, in one block of the
+  SDK linear heap (allocator 0x002A8BDC, called from the ghosts' Player_Update hook 0x001E1B54
+  like their other native steps; 0x680 + 3 x 8 KiB, kept for the session, checked by a cookie
+  after state loads), his own address list and the recoloured textures; his material's +0x120
+  points at it and the channel is flagged each frame. Default colours write nothing (the
+  archive's list is put back once when a colour is turned off). Local Link: Player +0x2704
+  (`tunicTexAnim`), also in the title demo; ghosts: their skeleton's material animation.
+- **Child Link** (the Kokiri colour): the renderer takes a flagged channel's texture from the
+  material's list whatever the material (0x00452B40: key `keys[s16 at +0xD0 + 0x18 * channel]`,
+  looked up in the list by 0x0046B9C0), so his tunic materials (found by texture name in his
+  model's cmb file, the file at cmbMan +0) get a list of one (count 1, a key 0, index +0xD0 = 0)
+  pointing at the recoloured texture, flagged each frame. The GL draws a copy of each cmb texture
+  (0x0031FF64: glTexImage2D, then glGetTexParameteriv 0x6790 into cmbMan +0x28); the file's data
+  stays where the archive was loaded. On the console (tunic.3d): the data in the heap
+  (`0x089956B0`), the copy in VRAM (`0x1F46C680`); tunic.2 required the data in the linear heap,
+  never found the tunic, so it stayed green. The recolouring reads the file's data; turned off,
+  the list points at the GL's copy (cmbMan +0x28) for a frame (rebound), then count, lists and
+  flag go back to 0. The cloth there is what is greener than red and blue (16 to 48). The
+  `link_ghost:` log line ends with `child_tunic=found materials=N source=… bound=…` (or why not:
+  `no_cmb`, `no_textures`, `no_materials`) once the local child was looked at.
+- **Console (11/29, tunic.3d, dev tools, Kokiri = 953080, better_link_v3 and the HD pack on):**
+  child Link purple in Link's house; adult purple in Hyrule Field (dev warp); the PC peer
+  (`--mirror 60 --tunic E07940`) an orange ghost next to the purple Link, adult and child; Kokiri
+  back to Default in the menu: the child's green at once, `config/tunic_colors` removed.
+- **Recolouring** (`RecolorTunicTexture`): from the three textures the game loaded (so a Link
+  model mod is recoloured too), per ETC1 block: texels whose three tunics differ are cloth
+  (blended from a difference of 16 to 48), shaded by brightness over the cloth's mean, whose mean
+  becomes the chosen colour; belt and buckle (the same in all three) are kept bit for bit. Own
+  ETC1 encoder (both splits, individual and differential modes, every table). A texture-pack
+  replacement of `link_01*` is matched by content, so a recoloured tunic shows the native texture.
+- **Multiplayer:** the pose's `Color` word (in wire v2 since the start, unused) carries the worn
+  tunic's colour, 0 the game's: the pose stays 988 bytes, one datagram. Older peers send 0 and
+  ignore ours. The echo ghost carries the local colours. Test peer: `--tunic RRGGBB|default`
+  rewrites the colour of the poses it mirrors.
+- **Hooks:** none new, no observed site (the ghosts' existing Player_Update gate).
+- **Tests:** `oot3d_tunic_colors_tests` (config file, ETC1 codec, recolouring on synthetic
+  textures, ETC1A4 alpha kept, child green cloth), `oot3d_link_ghost_tests` (allocation call,
+  local and ghost lists, flags, refusal, state load, non-tunic archives untouched, the child's
+  list of one and its two-frame undo).
+
 ## How to build (Linux)
 
 1. devkitPro (`switch-dev switch-sdl2 switch-mesa switch-glad switch-zlib`), `cmake`, Python 3 with `capstone`.

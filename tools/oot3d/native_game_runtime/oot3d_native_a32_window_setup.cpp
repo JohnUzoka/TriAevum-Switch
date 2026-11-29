@@ -2,6 +2,7 @@
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_gameplay_settings_panel.h"
+#include "oot3d_tunic_colors_panel.h"
 #include "oot3d_draw_distance_config.h"
 #include "oot3d_landing_roll.h"
 #include "oot3d_roll_dash.h"
@@ -1112,6 +1113,7 @@ void NativeA32WindowSession::Setup() {
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
 #endif
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameplaySettingsPanel(gameConfig));
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
 #if defined(__SWITCH__)
@@ -2259,6 +2261,7 @@ void NativeA32WindowSession::UpdateLinkGhost() {
   if (!linkGhostStorage.has_value()) return;
   auto &ghosts = *linkGhostStorage;
   ghosts.SetEchoEnabled(Oot3dNativeGame::EchoGhostEnabled().load(std::memory_order_relaxed));
+  ghosts.SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings());
   // Game log: the ghost counts and the arenas at start and on each spawn,
   // init, free or kill.
   if (auto line = ghosts.TakeLogLine())

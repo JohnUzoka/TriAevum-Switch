@@ -203,10 +203,20 @@ oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 # delay and each staged native call on a synthetic guest.
 add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
     tools/oot3d/native_game_runtime/oot3d_link_ghost_tests.cpp
 )
 target_link_libraries(oot3d_link_ghost_tests PRIVATE oot3d_native_a32_process)
 oot3d_target_defaults(oot3d_link_ghost_tests FOLDER Tests)
+
+# Tunic colours (oot3d_tunic_colors.h): the config file, the ETC1 block codec
+# and the recolouring of the tunic palette, on synthetic textures.
+add_executable(oot3d_tunic_colors_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors_tests.cpp
+)
+target_compile_features(oot3d_tunic_colors_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_tunic_colors_tests FOLDER Tests)
 
 # LAN multiplayer shared progress (oot3d_lan_progress.h): save diff, merge
 # rules and apply gates over a fake guest memory; the chests and floor items
@@ -712,6 +722,9 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_roll_dash_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+        # Tunic colours (L3+R3 > Game > Tunic colours).
+        tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+        tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp
         # LAN multiplayer (L3+R3 > Game > Multiplayer).
         tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_session.cpp

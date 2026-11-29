@@ -46,6 +46,7 @@ UNIT_TESTS=(
     oot3d_saria_title_tests
     oot3d_saria_hud_tests
     oot3d_link_ghost_tests
+    oot3d_tunic_colors_tests
     oot3d_lan_session_tests
     oot3d_lan_progress_tests
     oot3d_native_a32_ctr_fs_tests
