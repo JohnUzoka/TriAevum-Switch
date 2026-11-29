@@ -424,14 +424,25 @@ private:
     bool Alpha = false; // ETC1A4, else ETC1
   };
   // Child Link's tunic: the instance's materials whose first texture is one
-  // of kChildTunicTextures (which one each), and those textures' data.
+  // of kChildTunicTextures (which one each), those textures' data in his cmb
+  // file and the addresses the game binds them at (the GL's copies).
   struct ChildTunicSite {
     std::array<std::uint32_t, 4> Materials{};
     std::array<std::uint8_t, 4> Slots{};
     std::size_t Count = 0U;
     std::array<std::uint32_t, kChildTunicTextures.size()> Sources{}; // 0: not in his model
+    std::array<std::uint32_t, kChildTunicTextures.size()> Bound{};
     std::uint32_t TextureBytes = 0U;
     bool Alpha = false;
+  };
+  // The local child's last look for his tunic, for the log line: "found"
+  // (materials taken, childlink_01's data and bound address) or why not.
+  struct ChildTunicStatus {
+    const char *Reason = nullptr;
+    std::uint32_t Materials = 0U;
+    std::uint32_t Source = 0U;
+    std::uint32_t Bound = 0U;
+    bool operator==(const ChildTunicStatus &) const = default;
   };
   // A linear heap block per Link (oot3d_link_ghost.cpp: its layout).
   struct TunicPalette {
@@ -480,8 +491,9 @@ private:
   // made first; without a block, asks for one (mPaletteRequest).
   void ApplyTunicColors(std::size_t index, std::uint32_t animation, const TunicColors &wanted);
   // His tunic's materials and textures, from the model (a
-  // SkeletonAnimationModel: +0x10 its cmbMan and materials) and its cmb file.
-  std::optional<ChildTunicSite> FindChildTunicSite(std::uint32_t model) const;
+  // SkeletonAnimationModel: +0x10 its cmbMan and materials) and its cmb
+  // file; else nothing and `why` the reason (a log word).
+  std::optional<ChildTunicSite> FindChildTunicSite(std::uint32_t model, const char *&why) const;
   // Child Link: his tunic's materials listing palette `index`'s recoloured
   // textures (a list of one, the channel flagged each frame); the game's
   // colour binds his textures again from it, then gives the materials back.
@@ -525,6 +537,8 @@ private:
   };
   std::optional<PaletteRequest> mPaletteRequest;
   std::uint64_t mTunicTextures = 0U;
+  ChildTunicStatus mChildTunic{};
+  ChildTunicStatus mChildTunicLogged{};
 };
 
 } // namespace Oot3dNativeGame

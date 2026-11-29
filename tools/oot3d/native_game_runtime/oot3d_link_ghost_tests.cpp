@@ -861,18 +861,24 @@ void TestGhostTunicColors() {
           "each Link's colour is its own");
 }
 
-// Child Link: his model's cmb file (in the linear heap, its textures read
-// in place) names childlink_01 and childlink_00; materials 1 and 2 use them.
+// Child Link: his model's cmb file (in the heap, as the game loads it) names
+// childlink_01 and childlink_00; materials 1 and 2 use them; the GL drew its
+// own copies (cmbMan +0x28, in the linear heap).
 void TestChildTunicColor() {
   Fixture f;
   TunicArchive(f);
-  constexpr std::uint32_t kCmbFile = kLinear + 0xA000U, kData = kCmbFile + 0x1000U;
+  std::string error;
+  Require(f.Memory.MapRegion({"heap", 0x08000000U, 0x4000U, true, false, {}}, &error), "cannot map the heap");
+  constexpr std::uint32_t kCmbFile = 0x08000000U, kData = kCmbFile + 0x1000U;
   constexpr std::uint32_t kSub = kModels + 0x2800U, kManager = kModels + 0x2900U, kMaterials = kModels + 0x3000U;
+  constexpr std::uint32_t kBoundTable = kModels + 0x2A00U, kBound = kLinear + 0xC000U;
   f.W32(0x00587958U + 4U, 1U); // a child
   f.W32(kPlayerModel + 0x10U, kSub);
   f.W32(kSub, kManager);
   f.W32(kSub + 4U, kMaterials);
   f.W32(kManager, kCmbFile);
+  f.W32(kManager + 0x28U, kBoundTable);
+  for (std::uint32_t texture = 0; texture < 3U; ++texture) f.W32(kBoundTable + 4U * texture, kBound + texture * 0x400U);
   f.W32(kCmbFile, 0x20626D63U);
   f.W32(kCmbFile + 0x28U, 0x200U);
   f.W32(kCmbFile + 0x2CU, 0x100U);
@@ -916,6 +922,9 @@ void TestChildTunicColor() {
               f.R32(kBlock + 0x48U) == kBlock + 0x80U + kTunicBytes && f.Runtime.TunicTextures() == 2U,
           "the child's textures");
   Require(f.R32(first + 0x118U) == 0U && f.R8(first + 7U) == 0U, "another material was taken");
+  const auto found = f.Runtime.TakeLogLine();
+  Require(found && found->ends_with(" child_tunic=found materials=2 source=0x08001000 bound=0x1400C400"),
+          "the child's tunic is not logged");
   Require(std::fabs(MeanChannel(f, kBlock + 0x80U, 0) - 0x95) < 12.0 &&
               std::fabs(MeanChannel(f, kBlock + 0x80U, 2) - 0x80) < 12.0,
           "childlink_01 is not purple");
@@ -923,11 +932,11 @@ void TestChildTunicColor() {
   for (std::uint32_t word = 0; word < 64U; ++word)
     Require(f.R32(kBlock + 0x80U + kTunicBytes + 4U * word) == f.R32(kData + kTunicBytes + 4U * word),
             "the skin changed");
-  // The game's colour: his textures bound again from the list, then the
-  // materials' lists emptied and unflagged.
+  // The game's colour: his textures bound again from the list (the GL's
+  // copies, not the file), then the materials' lists emptied and unflagged.
   f.Runtime.SetLocalTunicColors({});
   f.Update(false);
-  Require(f.R32(kBlock + 0x44U) == kData && f.R32(kBlock + 0x48U) == kData + kTunicBytes &&
+  Require(f.R32(kBlock + 0x44U) == kBound + 0x400U && f.R32(kBlock + 0x48U) == kBound + 0x800U &&
               f.R8(tunic + 7U) == 1U && f.R32(tunic + 0x118U) == 1U,
           "the game's textures were not bound again first");
   Require(f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "the undo stopped half way");
@@ -937,6 +946,14 @@ void TestChildTunicColor() {
                 f.R8(material + 7U) == 0U,
             "a child material's lists were not given back");
   Require(!f.Runtime.ShouldObserve(kLinkGhostPlayerUpdate), "observed after the undo");
+  // A model whose textures the GL never listed: nothing taken, and why.
+  f.W32(kManager + 0x28U, 0U);
+  f.Runtime.SetLocalTunicColors({MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault});
+  f.Update(false);
+  Require(f.R32(tunic + 0x118U) == 0U && f.R8(tunic + 7U) == 0U, "a material was taken without its bound texture");
+  const auto missing = f.Runtime.TakeLogLine();
+  Require(missing && missing->ends_with(" child_tunic=no_textures materials=0 source=0x00000000 bound=0x00000000"),
+          "the missing textures are not logged");
 }
 
 } // namespace

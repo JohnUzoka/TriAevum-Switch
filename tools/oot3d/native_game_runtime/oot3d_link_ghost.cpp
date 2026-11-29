@@ -111,9 +111,13 @@ constexpr std::uint32_t PaletteBlockBytes(std::uint32_t textureBytes) noexcept {
 // cmb file: +0x28 its materials (mats: count +0x08, 0x15C bytes each from
 // +0x0C, the first texture's index an s16 at +0x10), +0x2C its textures
 // (tex: count +0x08, 0x24 bytes each from +0x0C: bytes +0x00, format +0x0C,
-// data +0x10 from the file's +0x40, name +0x14), offsets from the file. A
-// material's texture list index for channel 0 is the u16 at +0xD0.
+// data +0x10 from the file's +0x40, name +0x14), offsets from the file. The
+// GL draws a copy of each texture: cmbMan +0x28 lists the address each is
+// bound at (glGetTexParameteriv 0x6790 after its upload, 0x0031FF64), the
+// file's data stays where the archive was loaded (the heap). A material's
+// texture list index for channel 0 is the u16 at +0xD0.
 constexpr std::uint32_t kModelSub = 0x10U;
+constexpr std::uint32_t kCmbManagerBound = 0x28U;
 constexpr std::uint32_t kMagicCmb = 0x20626D63U;  // "cmb "
 constexpr std::uint32_t kMagicTex = 0x20786574U;  // "tex "
 constexpr std::uint32_t kMagicMats = 0x7374616DU; // "mats"
@@ -567,11 +571,14 @@ void LinkGhostRuntime::ApplyTunicColors(std::size_t index, std::uint32_t animati
   palette.Applied = true;
 }
 
-std::optional<LinkGhostRuntime::ChildTunicSite> LinkGhostRuntime::FindChildTunicSite(std::uint32_t model) const {
+std::optional<LinkGhostRuntime::ChildTunicSite> LinkGhostRuntime::FindChildTunicSite(std::uint32_t model,
+                                                                                     const char *&why) const {
   const auto sub = Peek(model + kModelSub);
   const auto cmbManager = sub ? Peek(*sub) : std::nullopt;
   const auto materials = sub ? Peek(*sub + kSubModelMaterials) : std::nullopt;
   const auto file = cmbManager ? Peek(*cmbManager) : std::nullopt;
+  const auto boundTable = cmbManager ? Peek(*cmbManager + kCmbManagerBound) : std::nullopt;
+  why = "no_cmb";
   if (!materials || !file || Peek(*file) != kMagicCmb) return std::nullopt;
   const auto texturesOffset = Peek(*file + kCmbTextures), matsOffset = Peek(*file + kCmbMats),
              dataOffset = Peek(*file + kCmbTextureData);
@@ -592,23 +599,27 @@ std::optional<LinkGhostRuntime::ChildTunicSite> LinkGhostRuntime::FindChildTunic
     for (std::size_t slot = 0; slot < kChildTunicTextures.size(); ++slot) {
       if (text != kChildTunicTextures[slot] || indices[slot]) continue;
       const auto bytes = Peek(entry), format = Peek(entry + 0x0CU), data = Peek(entry + 0x10U);
-      if (!bytes || !format || !data) return std::nullopt;
+      const auto bound = boundTable && *boundTable != 0U ? Peek(*boundTable + 4U * texture) : std::nullopt;
+      if (!bytes || !format || !data || !bound || *bound == 0U) continue;
       const bool alpha = (*format & 0xFFFFU) == kFormatEtc1A4;
       if (((*format & 0xFFFFU) != kFormatEtc1 && !alpha) || *bytes == 0U || *bytes > kTunicTextureLimit ||
           *bytes % (alpha ? 16U : 8U) != 0U)
         continue;
       // Both of one size and format (one palette block holds them).
       if (site.TextureBytes != 0U && (*bytes != site.TextureBytes || alpha != site.Alpha)) continue;
-      // Read in place by the GPU: in the linear heap.
+      // The file's data, read whole when recoloured.
       const std::uint32_t source = *file + *dataOffset + *data;
-      if (source < kLinkGhostLinearHeapBase || source > kLinkGhostLinearHeapEnd - *bytes || source % 8U != 0U)
-        continue;
+      if (!Peek(source) || !Peek(source + *bytes - 4U)) continue;
       site.TextureBytes = *bytes;
       site.Alpha = alpha;
       site.Sources[slot] = source;
+      site.Bound[slot] = *bound;
       indices[slot] = texture;
     }
   }
+  why = "no_textures";
+  if (std::none_of(indices.begin(), indices.end(), [](const auto &index) { return index.has_value(); }))
+    return std::nullopt;
   for (std::uint32_t material = 0; material < *materialCount && site.Count < site.Materials.size(); ++material) {
     std::uint16_t texture = 0xFFFFU;
     if (!mMemory.Read16(mats + 0x0CU + material * kCmbMaterialSize + kCmbMaterialTexture, &texture))
@@ -621,7 +632,9 @@ std::optional<LinkGhostRuntime::ChildTunicSite> LinkGhostRuntime::FindChildTunic
       break;
     }
   }
+  why = "no_materials";
   if (site.Count == 0U) return std::nullopt;
+  why = nullptr;
   return site;
 }
 
@@ -629,7 +642,13 @@ void LinkGhostRuntime::ApplyChildTunicColor(std::size_t index, std::uint32_t mod
   TunicPalette &palette = mPalettes[index];
   const bool custom = TunicColorCustom(color);
   if (!custom && !palette.Applied) return;
-  const auto site = FindChildTunicSite(model);
+  const char *why = nullptr;
+  const auto site = FindChildTunicSite(model, why);
+  // The local Link's look, for the log line.
+  if (index == kLocalTunicPalette)
+    mChildTunic = site ? ChildTunicStatus{"found", static_cast<std::uint32_t>(site->Count), site->Sources[0],
+                                          site->Bound[0]}
+                       : ChildTunicStatus{why};
   if (!site) {
     palette.Applied = false;
     return;
@@ -653,7 +672,7 @@ void LinkGhostRuntime::ApplyChildTunicColor(std::size_t index, std::uint32_t mod
       const std::uint32_t material = site->Materials[at];
       if (!ours(material)) continue;
       const std::uint32_t entry = block + kPaletteChildList + 4U * static_cast<std::uint32_t>(at);
-      const std::uint32_t original = site->Sources[site->Slots[at]];
+      const std::uint32_t original = site->Bound[site->Slots[at]];
       if (owned && Peek(entry) != original) {
         Write32(entry, original);
         flag(material, 1U);
@@ -999,18 +1018,25 @@ std::optional<std::string> LinkGhostRuntime::TakeLogLine() {
   const std::array<std::uint64_t, 11> now{mEcho ? 1U : 0U, Ghosts(), mSpawns, mInits, mFrees, mKills, mAdopted,
                                           reinterpret_cast<std::uintptr_t>(mLastFailure), mMissedFrees,
                                           mInitDataRefused ? 1U : 0U, mTunicTextures};
-  if (mLogged == now) return std::nullopt;
+  if (mLogged == now && mChildTunicLogged == mChildTunic) return std::nullopt;
   mLogged = now;
+  mChildTunicLogged = mChildTunic;
+  // Where the local child's tunic was looked for, once it was.
+  char child[96] = "";
+  if (mChildTunic.Reason != nullptr)
+    std::snprintf(child, sizeof(child), " child_tunic=%s materials=%u source=0x%08X bound=0x%08X", mChildTunic.Reason,
+                  static_cast<unsigned>(mChildTunic.Materials), static_cast<unsigned>(mChildTunic.Source),
+                  static_cast<unsigned>(mChildTunic.Bound));
   const auto number = [](std::optional<std::uint64_t> value) {
     return value ? std::to_string(*value) : std::string("?");
   };
   std::uint32_t skeletons = 0U;
   const bool skeletonsRead = mMemory.Read32(kLinkGhostSkeletonCounter, &skeletons);
-  char line[512];
+  char line[640];
   std::snprintf(line, sizeof(line),
                 "link_ghost: echo=%s remotes=%zu ghosts=%zu spawns=%llu inits=%llu draws=%llu frees=%llu "
                 "kills=%llu adopted=%llu failures=%llu missed_frees=%llu link_skeletons=%s zelda_free=%s "
-                "system_free=%s tunic_textures=%llu tunic_block=0x%08X%s%s",
+                "system_free=%s tunic_textures=%llu tunic_block=0x%08X%s%s%s",
                 mEcho ? "on" : "off", (mEcho ? mEchoRemote : mRemotes).size(), Ghosts(),
                 static_cast<unsigned long long>(mSpawns), static_cast<unsigned long long>(mInits),
                 static_cast<unsigned long long>(mDraws), static_cast<unsigned long long>(mFrees),
@@ -1021,7 +1047,7 @@ std::optional<std::string> LinkGhostRuntime::TakeLogLine() {
                 number(ArenaFreeBytes(mMemory, kLinkGhostSystemArena)).c_str(),
                 static_cast<unsigned long long>(mTunicTextures),
                 static_cast<unsigned>(mPalettes[kLocalTunicPalette].Block),
-                mLastFailure != nullptr ? " last_failure=" : "", mLastFailure != nullptr ? mLastFailure : "");
+                mLastFailure != nullptr ? " last_failure=" : "", mLastFailure != nullptr ? mLastFailure : "", child);
   return std::string(line);
 }
 
