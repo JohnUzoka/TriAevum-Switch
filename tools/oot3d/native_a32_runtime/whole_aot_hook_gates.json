@@ -281,6 +281,9 @@
     "0x004198B0",
     "0x00419904",
     "0x0041AFAC",
+    "0x0041C97C",
+    "0x0041C9AC",
+    "0x0041CE38",
     "0x0041DDC8",
     "0x0041DEF0",
     "0x0041E968",
@@ -308,6 +311,8 @@
     "0x004252BC",
     "0x00425878",
     "0x00425930",
+    "0x00426AE0",
+    "0x00426FF4",
     "0x00427A3C",
     "0x00427CE4",
     "0x0042A278",
@@ -441,6 +446,7 @@
     "0x0048B5D8",
     "0x00490D60",
     "0x00492CB8",
+    "0x00494EDC",
     "0x004BA8CC",
     "0x004BC080",
     "0x004BF6D8",
@@ -1299,6 +1305,15 @@
     "0x0041AFAC": [
       "pica_composition"
     ],
+    "0x0041C97C": [
+      "saria_death"
+    ],
+    "0x0041C9AC": [
+      "saria_death"
+    ],
+    "0x0041CE38": [
+      "saria_death"
+    ],
     "0x0041DDC8": [
       "top_screen_source_port"
     ],
@@ -1384,6 +1399,12 @@
     ],
     "0x00425930": [
       "pica_composition"
+    ],
+    "0x00426AE0": [
+      "saria_death"
+    ],
+    "0x00426FF4": [
+      "saria_death"
     ],
     "0x00427A3C": [
       "pica_composition",
@@ -1794,6 +1815,9 @@
     ],
     "0x00492CB8": [
       "saria_rumble"
+    ],
+    "0x00494EDC": [
+      "saria_death"
     ],
     "0x004BA8CC": [
       "gameplay_options"
