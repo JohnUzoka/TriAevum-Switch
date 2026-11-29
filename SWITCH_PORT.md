@@ -8143,6 +8143,24 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     45-60 ms waits on core 1 while player 1 loads (~16 ms of its CPU time): below the plan worker
     (0x2F) it waited there. At 0x2D (now the role's priority) those waits are gone and player
     1's fps, hitches and GPU time are unchanged; `core=any` only shortened them (45 and 34 ms).
+  - *In-process LAN link (`link=on|off`, default on with mode=view, 11/29):* the two games share
+    progress and see each other's Link through the LAN multiplayer unchanged, over a wire inside
+    the process instead of Wi-Fi. `Lan::CreateInProcessLink` (`oot3d_lan_socket.h`) makes two
+    transports, machines 127.80.0.1 and 127.80.0.2: a socket's datagrams go into the queue of
+    the socket bound to their address, under the wire's mutex (256 per queue, more are dropped
+    like a full socket buffer); no subnets, so no beacons or searches. `LanMultiplayer::Link`
+    runs a session over one side under a fixed name, hosting or joining, and again a second
+    after it ends; panel commands, searches and remembered hosts are off meanwhile (player 1's
+    Multiplayer panel shows the session). Player 1's session hosts as `P1`; player 2's
+    (owned by `SplitScreenPlayerTwo`, ticked in `Input` before each instance-2 refresh, as
+    player 1's in its frame loop) joins as `P2`. Instance 2 has its own `LinkGhostRuntime`
+    (ghost hook PCs added to its block-entry list: base/pica_composition gates already, no new
+    observed site; tunic colours; `player 2: link_ghost:` log lines). Names and feed are drawn
+    per half (`DrawLanOverlayIn`, clipped): each name projected onto the picture as the half
+    shows it (`LanOverlay::PlacePicture`: fitted for letterbox/tall, cropped for zoom) through
+    that game's rendered frustum (player 1's presentation and FOV; player 2's own frustum, or
+    the half's with tall). Test: `oot3d_lan_session_tests` (TestInProcessLink, a session per
+    side on two threads), `oot3d_lan_overlay_tests` (TestPlacePicture).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
