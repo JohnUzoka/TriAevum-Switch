@@ -7822,6 +7822,35 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   The probe's `input=menu` now stops once its game is in gameplay (it never reaches the Save
   page); `input=save` keeps the old taps as a save-path test on its own folder. Its window line
   adds `save_jobs= save_ms= save_ms_max= save_failures= save_waits= save_wait_ms=`.
+- **Player 2: its HUD and its pad (11/29, `oot3d_native_a32_window_player_two.h`).**
+  - *Why instance 2 showed only A:* on the 3DS the hearts, magic, rupees, keys and item buttons are
+    the lower screen's (PauseTouchButtons); the upper screen has only the A/B atlas. Player 1's
+    TopScreen compositor draws them on the upper screen from game memory; instance 2 had none.
+  - *Its HUD:* its own `Oot3dNativeUiLifecycleBridge` on its memory (own SariaUI HUD state), fed
+    by player 1's projection policy with its own state at the PCs it needs: the input boundary
+    (`0x0041E988`, touch-copy latch and View icon), the A atlas and Quest model sites
+    (`0x0042B884`, `0x0042B86C`, `0x0042B9F4`: SariaUI moves its A into the diamond), SariaUI's
+    model-view and loading-icon sites, plus the frustum with `fill=tall` (all existing hook gates;
+    no observable exits). After a refresh that closed a frame, its GameplayHud and ocarina lane
+    are built and their textures prepared on its thread (own UI texture provider over the view's
+    physical memory, the same texture pack/HD art source, own N64 UI renderer); the render
+    thread stages every prepared texture and draws the newest HUD over its half after its
+    scanout, placed as player 1's (`PlaceTopScreenHud`: SariaUI's on the 16:9 canvas, with
+    tall/zoom over the whole half). perf.txt `split_view:` adds `hud_failures=`. Instance 2's
+    other TopScreen hooks (lower-screen pages on the upper screen, item I/II and D-pad items,
+    the free camera) stay player 1's.
+  - *Its pad (`input=pad pad=N`):* player 2 is controller N (default 2) read straight from its
+    npad through libnx (SDL's pad 0 is controller 1 and the handheld together), mapped as
+    devkitPro's SDL with button labels reports it (`MapNativeSwitchPadHostInput`), with player 1's
+    bindings; the left stick is the circle pad (the right stick only drives the TopScreen free
+    camera, which instance 2 lacks). `pad=1` is the sys-autopilot test mode (its virtual Pro
+    Controller is controller 1): controller 1 plays player 1 until player 1 is in gameplay, then
+    player 2 only, and player 1 reads the handheld controls (`NativeControlPollingState::PadOverride`);
+    the game log says `pad=1: player 1 is in gameplay`.
+  - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
+    any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
+    view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is
+    a per-scene guess. `zoom` is the mode to keep.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
