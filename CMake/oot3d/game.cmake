@@ -214,6 +214,14 @@ add_executable(oot3d_lan_progress_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_lan_progress_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_lan_progress_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# LAN multiplayer on screen (oot3d_lan_overlay.h): the activity feed's item
+# names and timing, the name tags' projection with the game's camera.
+add_executable(oot3d_lan_overlay_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_overlay_tests.cpp
+)
+target_compile_features(oot3d_lan_overlay_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_lan_overlay_tests FOLDER Tests)
+
 # LAN multiplayer session layer (oot3d_lan_session.h) and the panel's lobby
 # (oot3d_lan_lobby.h): fake-network tests (discovery with broadcasts dropped
 # included) and 127.0.0.1 loopback; game-agnostic, no game runtime.

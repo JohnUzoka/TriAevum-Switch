@@ -313,6 +313,11 @@ void TestIdleGate() {
                                          Event{EventType::ItemSlot, 0U, 3U, 0x03U}}));
   sb.Detect(b, kView);
   Require(sb.Apply(b, kView, true).empty() && (b.Save(0xB8) & 7U) == 1U, "no lowering, no double give");
+
+  // A give names the player whose events brought it (the activity feed).
+  sb.QueueRemote(EncodeEvents(std::array{Event{EventType::ItemSlot, 0U, 6U, 0x06U}}), 3U);
+  const auto fromThree = sb.Apply(b, kView, true);
+  Require(fromThree.size() == 1U && fromThree[0] == ItemGive{6U, 0x06U, 3U}, "the slingshot, from player 3");
 }
 
 void TestJoinUnion() {
@@ -326,14 +331,14 @@ void TestJoinUnion() {
   ProgressSync sa, sb;
   sa.Detect(a, kView);
   // B is still on the title screen: the snapshot waits for its gameplay.
-  Require(sb.QueueRemote(*sa.Snapshot()), "a snapshot decodes");
+  Require(sb.QueueRemote(*sa.Snapshot(), 2U), "a snapshot decodes");
   Require(sb.Queued() == 0U, "a snapshot before gameplay waits");
   sb.Detect(b, kView);
   Require(sb.SnapshotDue(), "B owes its own snapshot");
   Require(sa.QueueRemote(*sb.Snapshot()), "B's snapshot decodes");
   const auto givesB = sb.Apply(b, kView, true);
   const auto givesA = sa.Apply(a, kView, true);
-  Require(givesB.size() == 1U && givesB[0] == ItemGive{7U, 0x08U}, "B gets the Ocarina of Time");
+  Require(givesB.size() == 1U && givesB[0] == ItemGive{7U, 0x08U, 2U}, "B gets the Ocarina of Time, from player 2");
   Require(givesA.empty(), "A keeps its better ocarina");
   Require(a.Save(0xBC) == 0x43 && b.Save(0xBC) == 0x43, "both have the union of quest items");
   Require(a.Save(0xEEC + 1U) == 0x10 && ((b.Save(0xB8) >> 6U) & 7U) == 1U, "flags and upgrades merge both ways");

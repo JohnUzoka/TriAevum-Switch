@@ -116,19 +116,23 @@ void UnionEvents(const Save &local, const Save &remote, std::vector<Event> &even
 
 } // namespace
 
-bool ProgressSync::QueueRemote(std::span<const std::uint8_t> message) {
+bool ProgressSync::QueueRemote(std::span<const std::uint8_t> message, std::uint8_t from) {
+  const auto queue = [&](std::vector<Event> &events) {
+    for (Event &event : events) event.From = from;
+    mQueue.insert(mQueue.end(), events.begin(), events.end());
+  };
   if (message.size() < kHeader || message[0] != kMagic0 || message[1] != kMagic1 || message[2] != kVersion) return false;
   if (message[3] == kKindSnapshot) {
     if (message.size() != kHeader + kSaveSize) return false;
     Save remote{};
     std::memcpy(remote.data(), message.data() + kHeader, kSaveSize);
     if (!mHasBaseline) {
-      mPendingSnapshots.push_back(remote);
+      mPendingSnapshots.emplace_back(remote, from);
       return true;
     }
     std::vector<Event> events;
     UnionEvents(mBaseline, remote, events);
-    mQueue.insert(mQueue.end(), events.begin(), events.end());
+    queue(events);
     return true;
   }
   if (message[3] != kKindEvents || message.size() < kHeader + 2U) return false;
@@ -139,10 +143,12 @@ bool ProgressSync::QueueRemote(std::span<const std::uint8_t> message) {
     if (at[0] < static_cast<std::uint8_t>(EventType::BitSet) || at[0] > static_cast<std::uint8_t>(EventType::ItemSlot))
       return false;
   }
+  std::vector<Event> events;
   for (std::size_t index = 0; index < count; ++index) {
     const std::uint8_t *at = message.data() + kHeader + 2U + index * kEventBytes;
-    mQueue.push_back({static_cast<EventType>(at[0]), static_cast<std::uint16_t>(at[1] | (at[2] << 8U)), at[3], at[4]});
+    events.push_back({static_cast<EventType>(at[0]), static_cast<std::uint16_t>(at[1] | (at[2] << 8U)), at[3], at[4]});
   }
+  queue(events);
   return true;
 }
 
@@ -156,7 +162,11 @@ std::vector<std::uint8_t> ProgressSync::DetectFrom(const Save &current, const Sc
     mHasBaseline = true;
     if (firstOfGameplay) mSnapshotDue = true;
     std::vector<Event> merged;
-    for (const Save &remote : mPendingSnapshots) UnionEvents(mBaseline, remote, merged);
+    for (const auto &[remote, from] : mPendingSnapshots) {
+      const std::size_t first = merged.size();
+      UnionEvents(mBaseline, remote, merged);
+      for (std::size_t index = first; index < merged.size(); ++index) merged[index].From = from;
+    }
     mPendingSnapshots.clear();
     mLiveSets.clear();
     mQueue.insert(mQueue.end(), merged.begin(), merged.end());

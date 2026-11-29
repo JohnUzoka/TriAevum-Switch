@@ -9,6 +9,7 @@
 // stopped) and takes the panel's commands from its own thread.
 
 #include "oot3d_lan_lobby.h"
+#include "oot3d_lan_overlay.h"
 #include "oot3d_lan_progress.h"
 #include "oot3d_lan_session.h"
 #include "oot3d_lan_socket.h"
@@ -70,6 +71,18 @@ public:
   void SetName(std::string name);
   Status Snapshot() const;
 
+  // What the window draws over the game (oot3d_lan_overlay.h): the names
+  // over the ghosts shown this frame, with the camera that projects them
+  // (none outside gameplay), and the activity feed.
+  struct Overlay {
+    bool Camera = false;
+    LanOverlay::Matrix ViewProjection{};
+    std::vector<LanOverlay::Tag> Tags;
+    std::vector<LanOverlay::FeedLine> Feed;
+  };
+  // Any thread.
+  Overlay OverlaySnapshot();
+
   // Window frame loop, between guest refreshes.
   void Tick(NativeA32Process &process);
   // A savestate replaced guest memory: progress takes it as the new baseline.
@@ -89,8 +102,13 @@ private:
   void RememberPlayer(std::uint8_t player);
   void SyncProgress(NativeA32Process &process);
   void SyncGhosts(NativeA32Process &process);
+  // The overlay's camera and tags of this frame.
+  void UpdateTags(NativeA32Process &process);
   void PublishStatus();
   void SetMessage(std::string message);
+  // A line in the activity feed (and the game log).
+  void PushFeed(std::string text);
+  std::string PlayerName(std::uint8_t player) const;
   bool EnsureSession();
 
   std::filesystem::path mConfig;
@@ -116,6 +134,8 @@ private:
   std::string mName;
   std::string mLastHost;
   Status mStatus;
+  LanOverlay::Feed mFeed;
+  Overlay mOverlay; // Camera and Tags; the feed is taken at each snapshot
 };
 
 // The game log line of a session change (also the panel's message).

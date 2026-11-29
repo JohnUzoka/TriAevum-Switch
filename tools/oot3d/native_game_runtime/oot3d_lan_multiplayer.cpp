@@ -7,6 +7,7 @@
 #include "oot3d_native_a32_window_guest_pcs.h"
 
 #include <array>
+#include <bit>
 #include <chrono>
 #include <fstream>
 #include <sstream>
@@ -27,6 +28,8 @@ using Oot3dA32Window::kTopScreenPauseState;
 constexpr std::uint32_t kGameplayInCsMode = 0x0037577CU; // (play): nonzero in a cutscene
 constexpr std::uint32_t kPlayTransitionTrigger = 0x5C2DU; // u8, nonzero while a transition starts
 constexpr std::uint32_t kPlayNextEntrance = 0x5C32U;      // s16, negative when none is pending
+// The view-projection the title culls actors with (row-major, native frustum).
+constexpr std::uint32_t kPlayCullingViewProjection = 0x5BB4U;
 // Half a second of game frames without a pose hides that player's ghost.
 constexpr std::uint32_t kLanPoseStaleTicks = 15U;
 constexpr std::uint8_t kLanPlayersMax = 4U;
@@ -197,6 +200,26 @@ void LanMultiplayer::SetMessage(std::string message) {
   mStatus.Message = std::move(message);
 }
 
+LanMultiplayer::Overlay LanMultiplayer::OverlaySnapshot() {
+  std::lock_guard lock(mMutex);
+  Overlay overlay = mOverlay;
+  overlay.Feed = mFeed.Visible(NowMs());
+  return overlay;
+}
+
+void LanMultiplayer::PushFeed(std::string text) {
+  WriteGameLog("multiplayer: feed: " + text);
+  std::lock_guard lock(mMutex);
+  mFeed.Push(std::move(text), NowMs());
+}
+
+std::string LanMultiplayer::PlayerName(std::uint8_t player) const {
+  if (mSession)
+    for (const Lan::PlayerInfo &info : mSession->Players())
+      if (info.Id == player) return info.Name;
+  return "Another player";
+}
+
 bool LanMultiplayer::EnsureSession() {
   if (!mTransport) mTransport = Lan::CreateUdpTransport();
   if (!mTransport) return false;
@@ -252,17 +275,18 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       break;
     case Lan::EventType::PlayerJoined:
       WriteGameLog("multiplayer: " + event.Name + " joined (player " + std::to_string(event.Player + 1) + ")");
+      PushFeed(event.Name + " joined");
       // Every player sends its progress to the newcomer's union.
       mProgress.RequestSnapshot();
       if (mSession->State() == Lan::SessionState::Host) RememberPlayer(event.Player);
       break;
     case Lan::EventType::PlayerLeft:
-      WriteGameLog("multiplayer: " + event.Name + (event.Leave == Lan::LeaveReason::TimedOut ? " timed out" : " left"));
+      PushFeed(event.Name + (event.Leave == Lan::LeaveReason::TimedOut ? " lost the connection" : " left"));
       if (event.Player < mRemotePoses.size()) mRemotePoses[event.Player].reset();
       break;
     case Lan::EventType::Message:
       if (event.MessageChannel == Lan::Channel::Reliable) {
-        if (IsProgressMessage(event.Bytes) && mProgress.QueueRemote(event.Bytes)) ++mProgressReceived;
+        if (IsProgressMessage(event.Bytes) && mProgress.QueueRemote(event.Bytes, event.Player)) ++mProgressReceived;
       } else if (event.Player < mRemotePoses.size()) {
         if (auto pose = DecodeLinkGhostPose(event.Bytes)) {
           mRemotePoses[event.Player] = *pose;
@@ -272,6 +296,7 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       break;
     case Lan::EventType::Disconnected:
       SetMessage(DescribeLanDisconnect(event.Disconnect));
+      PushFeed("Multiplayer: " + DescribeLanDisconnect(event.Disconnect));
       mRemotePoses = {};
       mProgress.Reset();
       break;
@@ -367,9 +392,10 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
   for (const LanProgress::ItemGive &give : mProgress.Apply(memory, view, idle)) {
     const std::array<std::uint32_t, 2> arguments{play, give.Item};
     std::string error;
-    if (process.InvokeFunction(LanProgress::kItemGive, arguments, kTopScreenDirectCallReturn, &error))
+    if (process.InvokeFunction(LanProgress::kItemGive, arguments, kTopScreenDirectCallReturn, &error)) {
       ++mItemsGiven;
-    else
+      PushFeed(LanOverlay::ItemLine(PlayerName(give.From), give.Item));
+    } else
       WriteGameLog("multiplayer: giving item " + std::to_string(give.Item) + " failed: " + error);
   }
   // Chests, doors and floor items another player opened or took, in this
@@ -406,6 +432,36 @@ void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
   mGhostsShown = shown;
 }
 
+void LanMultiplayer::UpdateTags(NativeA32Process &process) {
+  auto &memory = process.Memory();
+  const bool session = mSession && (mSession->State() == Lan::SessionState::Host ||
+                                    mSession->State() == Lan::SessionState::Client);
+  std::uint32_t mode = 1U, play = 0U;
+  std::uint8_t type = 0U;
+  bool camera = session && mGhosts != nullptr && memory.Read32(kNativeGameMode, &mode) && mode == 0U &&
+                memory.Read32(kNativeGameStatePointer, &play) && play != 0U &&
+                memory.Read8(play + kNativeGameStateTypeOffset, &type) && type == kNativeGameStatePlay;
+  LanOverlay::Matrix matrix{};
+  for (std::uint32_t index = 0; camera && index < matrix.size(); ++index) {
+    std::uint32_t bits = 0U;
+    camera = memory.Read32(play + kPlayCullingViewProjection + 4U * index, &bits);
+    matrix[index] = std::bit_cast<float>(bits);
+  }
+  std::lock_guard lock(mMutex);
+  mOverlay.Camera = camera;
+  mOverlay.ViewProjection = matrix;
+  mOverlay.Tags.clear();
+  if (!camera) return;
+  for (const Lan::PlayerInfo &player : mSession->Players()) {
+    if (player.Id == mSession->LocalPlayer() || player.Id >= mRemotePoses.size() || !mRemotePoses[player.Id] ||
+        !mGhosts->GhostShown(player.Id))
+      continue;
+    const LinkGhostPose &pose = *mRemotePoses[player.Id];
+    const float height = pose.Age == 0U ? LanOverlay::kTagHeightAdult : LanOverlay::kTagHeightChild;
+    mOverlay.Tags.push_back({player.Name, {pose.Position[0], pose.Position[1] + height, pose.Position[2]}});
+  }
+}
+
 void LanMultiplayer::Tick(NativeA32Process &process) {
   std::vector<PendingCommand> commands;
   {
@@ -432,6 +488,7 @@ void LanMultiplayer::Tick(NativeA32Process &process) {
       mProgress.Reset();
     }
   }
+  UpdateTags(process);
   PublishStatus();
 }
 

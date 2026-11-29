@@ -59,13 +59,17 @@ using Save = std::array<std::uint8_t, kSaveSize>;
 
 enum class EventType : std::uint8_t { BitSet = 1, BitClear = 2, Upgrade = 3, ItemSlot = 4 };
 
+// The player a remote event or give came from, when the caller named none.
+inline constexpr std::uint8_t kNoSender = 0xFFU;
+
 // BitSet/BitClear: save byte Offset, bit A. Upgrade: field A, level B.
-// ItemSlot: slot A, item B.
+// ItemSlot: slot A, item B. From: the sender (not encoded).
 struct Event {
   EventType Type = EventType::BitSet;
   std::uint16_t Offset = 0U;
   std::uint8_t A = 0U;
   std::uint8_t B = 0U;
+  std::uint8_t From = kNoSender;
   bool operator==(const Event &) const = default;
 };
 
@@ -80,6 +84,7 @@ struct SceneView {
 struct ItemGive {
   std::uint8_t Slot = 0U;
   std::uint8_t Item = 0U;
+  std::uint8_t From = kNoSender; // the player whose progress gave it
   bool operator==(const ItemGive &) const = default;
 };
 
@@ -129,8 +134,8 @@ public:
     }
     return DetectFrom(current, view);
   }
-  // An events or snapshot message from another player; false if malformed.
-  bool QueueRemote(std::span<const std::uint8_t> message);
+  // An events or snapshot message from player `from`; false if malformed.
+  bool QueueRemote(std::span<const std::uint8_t> message, std::uint8_t from = kNoSender);
   // Writes what can be applied now (scene flags in any gameplay frame, the
   // rest only while `idle`), keeps the rest queued, and returns the items the
   // caller gives with Item_Give.
@@ -250,7 +255,7 @@ private:
       std::uint8_t local = 0xFFU;
       if (!memory.Read8(kSaveContext + kItemsOffset + event.A, &local)) return false;
       if (!ItemBetter(event.A, local, event.B)) return true;
-      gives.push_back({event.A, event.B});
+      gives.push_back({event.A, event.B, event.From});
       mBaseline[kItemsOffset + event.A] = event.B;
       return true;
     }
@@ -264,8 +269,8 @@ private:
   bool mSnapshotDue = false;
   std::deque<Event> mQueue;
   // Snapshots that arrived before this player's own baseline (title, file
-  // select): merged at the first gameplay frame.
-  std::vector<Save> mPendingSnapshots;
+  // select), with their senders: merged at the first gameplay frame.
+  std::vector<std::pair<Save, std::uint8_t>> mPendingSnapshots;
   std::vector<LiveFlagSet> mLiveSets;
 };
 
