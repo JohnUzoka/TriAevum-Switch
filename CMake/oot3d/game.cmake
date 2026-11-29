@@ -200,15 +200,31 @@ target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a
-# moved upload, the routed view, the cursor steps and the layout.
+# moved upload, the routed view, the cursor steps and the layout; and their
+# maps (oot3d_saria_maps.h, the artwork in oot3d_saria_map_art.cpp).
 add_executable(oot3d_saria_pause_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_saria_pause_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
 )
 target_include_directories(oot3d_saria_pause_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
     tools/oot3d/native_game_runtime)
 target_compile_features(oot3d_saria_pause_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_pause_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI pause maps (oot3d_saria_map_art.h): ETC1A4 texels, the parchment
+# and world map compositions, the outline, the tint and fade, the geometry.
+add_executable(oot3d_saria_map_art_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art_tests.cpp
+)
+target_include_directories(oot3d_saria_map_art_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime)
+target_compile_features(oot3d_saria_map_art_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_map_art_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
@@ -728,6 +744,7 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_heap_bin_check.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp
+        tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_item_description_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp

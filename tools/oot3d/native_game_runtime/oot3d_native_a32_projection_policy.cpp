@@ -689,14 +689,16 @@ void ApplyNativeWidescreenProjectionPolicy(
   // Its pause pages (oot3d_saria_pause.h): at the model draw's view, the
   // routed page's view, the page title and the description (the HUD's then
   // not applied); the uploads, the stacked background, the gear panels, the
-  // preview and the cursor directions at their own entries.
+  // preview and the cursor directions at their own entries; its maps
+  // (oot3d_saria_maps.h) at the model draw's entry and the maps' states.
   bool sariaPauseView = false;
   if (runtime.SariaPause != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc) {
     uint32_t model = 0U;
     sariaPauseView = memory.Read32(state.r[4] + 0x354U, &model) &&
                      runtime.SariaPause->TransformModelView(memory, state.r[13] + 0x20U, model);
   }
-  if (runtime.SariaPause != nullptr && Oot3dNativeGame::IsSariaPauseHookPc(pc)) {
+  if (runtime.SariaPause != nullptr &&
+      (Oot3dNativeGame::IsSariaPauseHookPc(pc) || Oot3dNativeGame::IsSariaMapsHookPc(pc))) {
     if (const auto exitPc = runtime.SariaPause->Execute(pc, state, memory, wholeAotExecutionActive)) {
 #if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
       Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);

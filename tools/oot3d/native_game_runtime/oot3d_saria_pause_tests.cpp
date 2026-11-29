@@ -53,6 +53,7 @@ constexpr std::uint32_t kView = 0x08600000U;
 FakeMemory PauseMemory() {
   FakeMemory m;
   for (const auto &word : kSariaPauseCode) m.Words[word.Address] = word.Word;
+  for (const auto &word : kSariaMapsCode) m.Words[word.Address] = word.Word;
   for (const auto &word : GuestUi::kGuestUiCode) m.Words[word.Address] = word.Word;
   m.Words[kUi + 0xCU] = kPlay;
   m.Words[kUi + 0x14U] = 1U;
@@ -378,6 +379,138 @@ void TestClosingPreview() {
   Require(!pause.Execute(kSariaPauseOpaqueQueuePc, state, m, true), "other models are drawn");
 }
 
+// oot3d_saria_maps.h: the world map page with the location banner held back
+// for after the header, tinted and faded; the banner's early setup; the
+// maps' exits waiting for the slide; the dungeon entrance; the world map's
+// colours.
+FakeMemory WorldMapMemory() {
+  auto m = PauseMemory();
+  m.Words[kItems + 0x34U] = 0U;
+  m.Words[SariaPauseGuest::kGear + 0x18U] = 0U;
+  m.Words[SariaPauseGuest::kMap + 0x38U] = 1U;
+  m.Words[SariaPauseGuest::kMinimap + 0x50U] = 0U;
+  m.Words[SariaPauseGuest::kMenuCounter] = 0x01000000U;
+  m.Words[0x00587964U] = 0x8000U; // noon: no tint
+  return m;
+}
+void TestMaps() {
+  for (const auto pc : kSariaMapsHookPcs) Require(IsSariaMapsHookPc(pc) && !IsSariaPauseHookPc(pc), "the maps' own hooks");
+  constexpr std::uint32_t kBannerOwner = 0x08700000U, kBanner = 0x08710000U, kCaller = 0x00123450U;
+  auto m = WorldMapMemory();
+  m.Words[SariaPauseGuest::kAction + 0x38U] = kBannerOwner;
+  m.Words[kBannerOwner + 4U] = kBanner;
+  m.Words[kBanner] = SariaPauseGuest::kModelVtable;
+  for (std::uint32_t at = 0; at < 0x1E4U; at += 4U) m.Words.try_emplace(kBanner + at, 0U);
+  for (std::uint32_t c = 0; c < 4U; ++c) m.PutFloat(kBanner + 0xF0U + c * 4U, 0.5F);
+  const auto layout = SariaPause::DefaultLayout();
+  SariaMaps maps;
+  oot3d::recomp::a32::GuestState state{};
+  maps.Advance(m, layout, 1.0F, true, false, 1.0F / 60.0F);
+  maps.BeginFrame();
+  state.r[0] = kBanner, state.r[14] = kCaller, state.r[5] = 55U;
+  const SariaMapsFrame upper{layout, false, true, 1.0F, {}};
+  Require(maps.Execute(kSariaMapsModelDrawPc, state, m, upper) == std::optional<std::uint32_t>{kCaller},
+          "the upper queue's banner is held back");
+  state.r[0] = kModel;
+  Require(!maps.Execute(kSariaMapsModelDrawPc, state, m, upper), "other models draw");
+  // After the header: the banner drawn, tinted by half the clock's tint and
+  // its fade, then everything as it was.
+  const SariaMapsFrame routed{layout, true, true, 1.0F, {}};
+  state.r[0] = 1U, state.r[14] = SariaMaps::kHeaderPc;
+  Require(maps.BeginForeground(state, m, routed) == std::optional<std::uint32_t>{kSariaMapsModelDrawPc} &&
+              state.r[0] == kBanner && state.r[14] == SariaMaps::kHeaderPc,
+          "the banner's draw returns to the header hook");
+  Require(Near(m.Float(kBanner + 0xF0U), 0.5F) && Near(m.Float(kBanner + 0xFCU), 0.5F), "no tint at noon");
+  Require(!maps.Execute(kSariaMapsModelDrawPc, state, m, routed), "our own draw runs natively");
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kView + i * 4U, i % 5U == 0U ? 1.0F : 0.0F);
+  Require(maps.TransformModelView(m, kView, kBanner, layout), "the banner's view");
+  const auto p = layout.Parts[SariaPause::LocationBanner];
+  Require(Near(m.Float(kView), p.Scale * SariaPause::kScale) && Near(m.Float(kView + 20U), p.Scale) &&
+              Near(m.Float(kView + 28U), p.Y + 200.0F * (1.0F - p.Scale)),
+          "at its pose, 0.8 wide in the page's projection");
+  m.Words[0x00587964U] = 0U; // midnight
+  Require(!maps.Resume(state, m, routed) && state.r[0] == 1U && state.r[5] == 55U, "the header's registers back");
+  Require(Near(m.Float(kBanner + 0xF0U), 0.5F), "its material back");
+  // Midnight tints the next one.
+  maps.BeginFrame();
+  state.r[0] = kBanner, state.r[14] = kCaller;
+  (void)maps.Execute(kSariaMapsModelDrawPc, state, m, upper);
+  (void)maps.BeginForeground(state, m, routed);
+  Require(Near(m.Float(kBanner + 0xF8U), 0.5F * (1.0F + 0.72F) * 0.5F) && Near(m.Float(kBanner + 0xFCU), 0.5F),
+          "the night's blue, half strength");
+  (void)maps.Execute(kSariaMapsModelDrawPc, state, m, routed);
+  (void)maps.Resume(state, m, routed);
+  // Not on another page: dropped.
+  m.Words[kItems + 0x34U] = 2U;
+  maps.BeginFrame();
+  state.r[0] = kBanner, state.r[14] = kCaller;
+  Require(maps.Execute(kSariaMapsModelDrawPc, state, m, upper) == std::optional<std::uint32_t>{kCaller},
+          "a stale banner on the Items page is not drawn");
+  Require(!maps.BeginForeground(state, m, routed), "and not held");
+
+  // The banner's setup during the world map's entrance (state 9).
+  auto entry = WorldMapMemory();
+  SariaPauseRuntime pause;
+  entry.Words[SariaPauseGuest::kMap + 0x38U] = 9U;
+  entry.Words[SariaPauseGuest::kAction + 0x38U] = 0U;
+  entry.Words[kPlay + 0x104U] = 0x51U;
+  state = {};
+  state.r[6] = kPlay, state.r[4] = 77U, state.vfp[3] = 99U;
+  Require(pause.Execute(kSariaMapsLocationSetupPc, state, entry, true) ==
+                  std::optional<std::uint32_t>{kSariaMapsLocationSetupCall} &&
+              state.r[0] == kPlay && state.r[14] == kSariaMapsLocationSetupPc,
+          "the game's banner setup, returning to the hook");
+  state.r[4] = 0U, state.vfp[3] = 0U;
+  Require(!pause.Execute(kSariaMapsLocationSetupPc, state, entry, true) && state.r[4] == 77U && state.vfp[3] == 99U,
+          "then every register as it was");
+  entry.Words[kPlay + 0x104U] = 0x10U;
+  Require(!pause.Execute(kSariaMapsLocationSetupPc, state, entry, true), "not in a dungeon scene");
+
+  // The exits wait for the slide: closing with the slide out, done.
+  auto closing = WorldMapMemory();
+  closing.Words[SariaPauseGuest::kMenuCounter] = 0U;
+  state = {};
+  Require(pause.Execute(kSariaMapsDungeonClosePc, state, closing, true) ==
+                  std::optional<std::uint32_t>{kSariaMapsDungeonClosePc + 8U} &&
+              state.r[0] == 1U,
+          "the dungeon's exit helper reports done");
+  closing.Words[kSariaMapsWorldCloseLiteral] = 0x3F800000U;
+  Require(pause.Execute(kSariaMapsWorldClosePc, state, closing, true) ==
+                  std::optional<std::uint32_t>{kSariaMapsWorldCloseDonePc} &&
+              state.vfp[16] == 0x3F800000U,
+          "the world's exit loop goes on, its vldr done");
+  auto open = WorldMapMemory();
+  Require(!pause.Execute(kSariaMapsWorldClosePc, state, open, true), "not while open");
+
+  // The dungeon map's entrance clears its offsets at once.
+  auto dungeon = WorldMapMemory();
+  dungeon.Words[SariaPauseGuest::kMinimap + 0x50U] = 1U;
+  dungeon.Words[SariaPauseGuest::kMap + 0x38U] = 7U;
+  dungeon.Words[SariaPauseGuest::kMap + 0x44U] = 3U;
+  Require(!pause.Execute(kSariaMapsDungeonEntryPc, state, dungeon, true) &&
+              dungeon.Words[SariaPauseGuest::kMap + 0x44U] == 0U,
+          "the dungeon entrance's last step");
+
+  // The world map's colours: the location panel by its fade.
+  auto colors = WorldMapMemory();
+  constexpr std::uint32_t kHelper = 0x08800000U, kUvs = 0x08810000U, kSrc = 0x08820000U, kDst = 0x08830000U;
+  colors.Words[SariaPauseGuest::kMap] = kMesh;
+  colors.Words[SariaPauseGuest::kMap + 4U] = kModel;
+  colors.Words[SariaPauseGuest::kMap + 0x10U] = kHelper;
+  colors.Words[kModel] = SariaPauseGuest::kModelVtable;
+  colors.Words[kModel + 4U] = kMesh;
+  colors.Words[kHelper] = 30U;
+  colors.Words[kHelper + 0x14U] = kUvs;
+  colors.Words[kHelper + 0x18U] = kSrc;
+  for (std::uint32_t i = 0; i < 30U * 16U; ++i) colors.PutFloat(kSrc + i * 4U, 1.0F), colors.Words[kDst + i * 4U] = 0U;
+  for (std::uint32_t i = 0; i < 30U * 8U; ++i) colors.PutFloat(kUvs + i * 4U, 0.0F);
+  Require(SariaMapsDetail::CopyWorldMapColors(colors, layout, kMesh, kDst, kSrc, 30U * 64U, 0.25F) &&
+              Near(colors.Float(kDst + (12U * 16U + 3U) * 4U), 0.25F) && Near(colors.Float(kDst + 3U * 4U), 1.0F),
+          "the panel fades, the rest keeps its alpha");
+  Require(!SariaMapsDetail::CopyWorldMapColors(colors, layout, kMesh, kDst, kSrc, 30U * 64U, 1.0F),
+          "nothing to change at rest at noon");
+}
+
 // pause_description.h: built and revealed in one update.
 void TestDescription() {
   using SariaPauseGuest::kMessage;
@@ -515,6 +648,7 @@ int main() {
   TestCloseAndCards();
   TestClosingPreview();
   TestDescription();
+  TestMaps();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }

@@ -2676,6 +2676,15 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
           "oot3d_native_block_entry_hooks_tests"),
+    # --- 11/29: SariaUI maps (oot3d_saria_maps.h) at the model draw's entry ---
+    Guard("SariaUI maps: the product title module must start a block at each of its hooks",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaMapsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI maps: their hooks reach the pause runtime (the model draw's entry is no pause pc)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
+          "oot3d_saria_pause_tests (TestMaps)"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

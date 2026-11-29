@@ -245,6 +245,7 @@
     "0x003BC5DC",
     "0x003C49CC",
     "0x003CC298",
+    "0x003F9680",
     "0x003FB5EC",
     "0x003FB910",
     "0x003FB984",
@@ -321,6 +322,10 @@
     "0x0042CF04",
     "0x0042CF60",
     "0x0042D0E4",
+    "0x0042D350",
+    "0x0042D388",
+    "0x0042D55C",
+    "0x0042D574",
     "0x0042DA14",
     "0x0042DB18",
     "0x0042DDA8",
@@ -1180,6 +1185,9 @@
     "0x003CC298": [
       "actor_visibility"
     ],
+    "0x003F9680": [
+      "saria_maps"
+    ],
     "0x003FB5EC": [
       "pica_composition"
     ],
@@ -1418,6 +1426,18 @@
     ],
     "0x0042D0E4": [
       "ui_lifecycle"
+    ],
+    "0x0042D350": [
+      "saria_maps"
+    ],
+    "0x0042D388": [
+      "saria_maps"
+    ],
+    "0x0042D55C": [
+      "saria_maps"
+    ],
+    "0x0042D574": [
+      "saria_maps"
     ],
     "0x0042DA14": [
       "ui_lifecycle"

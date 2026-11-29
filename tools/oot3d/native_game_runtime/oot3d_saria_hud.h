@@ -748,6 +748,17 @@ public:
         for (U32 v = 0; v < 4U; ++v)
           m.Write32(colors + 5U * 64U + v * 16U + 12U, std::bit_cast<U32>(clock[3] * circle[3]));
     }
+    // minimap_control.h CopyArrows: the player's and entrance arrows (2, 3)
+    // at a loading room map's own alpha and the player's map opacity.
+    const float arrowOpacity = std::clamp(mLayout.Hud.MinimapOpacity, 0.0F, 1.0F), mapAlpha = DungeonMarkerOpacity(m);
+    if (minimapShown && (arrowOpacity != 1.0F || mapAlpha != 1.0F) && Pointer(colors, 8U * 64U))
+      for (U32 q = 2U; q <= 3U; ++q)
+        for (U32 v = 0; v < 4U; ++v) {
+          const U32 at = colors + q * 64U + v * 16U + 12U;
+          const float native = std::bit_cast<float>(Read(m, at).value_or(0U));
+          if (std::isfinite(native) && native >= 0.0F && native <= 1.0F)
+            m.Write32(at, std::bit_cast<U32>(std::min(native, mapAlpha) * arrowOpacity));
+        }
     Quads(m, helper, 5, 1, {hud[Timer], 159.0F, 216.0F});
     Quads(m, helper, 6, 1, {hud[Minigame], 200.0F, 216.0F});
     if (MinigameActive(m)) HideQuads(m, helper, 0, 7);
