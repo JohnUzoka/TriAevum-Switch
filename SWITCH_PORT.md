@@ -1702,7 +1702,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     presentation.ini [PauseScreen] (slot row above the items, stacked background, upright lower gear
     panels, its green gear panels as a guest mesh, slot tint, the preview, title and description
     poses, Items/Gear cursor steps for the moved layout).
-  - **Single Screen stands down while the pages are routable** (not the save menu): no target swap,
+  - **Single Screen stands down while the pages are routable** (the save menu too): no target swap,
     page suppression, wide Items page, dungeon icon shift, System redraw or page hints; its pause
     layout patches (`IsTopScreenPausePageLayoutPatch`) and page texture overrides are not applied
     under SariaUI. With the interface off nothing changes.
@@ -1755,10 +1755,39 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     at 0x004459E8): the batch colour helper's entry 0x002F8B80 returns at once for that caller; the
     closing preview (its 15/16): the model queues' loop heads 0x002FAE28 / 0x002FAD44 skip the
     preview's entry while closing.
-  - **Not yet:** the quit fade (its 21, `save_quit_backdrop.h`, with the save menu), the save menu's
-    layout, the map pages' art.
+  - **Not yet:** the map pages' art (the maps' step).
   - **Tests:** `oot3d_saria_pause_tests` (slide, shadows, close hold, cards, dim, closing preview,
     description), hook lists, census, guards.
+- **Save menu** (branch `saria-save`; `oot3d_saria_save.h`, from SariaUI's `save_menu.h`,
+  `save_quit_backdrop.h`, `stone_focus.h` and the save parts of `atlas_seams.h`; layout its shipped
+  presentation.ini [SaveMenu]).
+  - **Design:** SariaUI's: the save menu is a page of PauseUi_Draw, so it is routed with the pages
+    (`SariaPauseDetail::Routable` is the pause being up) and drawn on the upper screen over the frozen
+    gameplay at 0.8; Single Screen's swap stands down for it as for the pages. Its parts are moved in
+    the same fresh uploads (the atlas' fixed quad groups: prompt box, Save / Don't Save stones, the
+    Game Card warning, Options' controls), the pages' edits standing down: parked widgets, B Back and
+    the Options button hidden, the native horizontal slide removed; the stones rise 18 and fade in with
+    the prompt over the native clock's 8 ticks (`CurrentAnimation`), the selected one grows 5% in 0.1 s.
+    The prompt's text models get the box's pose at the model view (0x003FB910).
+  - **Backdrop:** one black rectangle over the 16:9 view after the background (0x0041EE54) at
+    1 - 0.3 x (1 - darkness): the native 0.7 tint and the layout's 0.45 in one, fading with the
+    prompt on opening and closing. The brown background's draw is collapsed at its model view, the
+    header and page title are not drawn (hide_header), and the pause's native tint (`bl 0x003339E8`
+    at 0x0041EC0C, mid-block) returns at once at the callee's entry for that caller while the
+    backdrop stands for it or the menu prepares (main state 14).
+  - **Quit blackout** (its pause site 21, 0x00300624, mid-block; hooked at the queue update's entry
+    0x00300620 before its push): after Quit the upper screen's blackout continues from the menu's
+    darkness: the scene fade's own pooled rectangle in pass 4 gets base + (1 - base) x its alpha, or
+    before it exists one is queued (0x003339E8 with four floats in scratch below sp, returning to the
+    entry, where the whole guest state is put back and the update runs).
+  - **Prompts:** host UI as the pages': "A Select" over "B Back" at the bottom right, "A OK" /
+    "B Cancel" on Options, fading with the box, none while the save is written.
+  - **Hooks:** 2 `saria_save` gates (0x00300620, 0x003339E8), existing block starts (census 441); 13
+    more EUR words checked with the pages'.
+  - **Not ported:** `save_loading.h` (SariaUI's own throbber while saving, drawn from the game's
+    loading icon texture); the Options page's help message ordering (pause_header.h foreground);
+    SariaUI's `returning_from_options` (its own options screen); the editor.
+  - **Tests:** `oot3d_saria_pause_tests` TestSaveMenu.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
