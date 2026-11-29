@@ -59,9 +59,10 @@ inline constexpr int kSwitchPicaPlanPriority = 0x2E;
 // wall time), at the render thread's priority (on core 2), above the
 // time-sliced service threads.
 inline constexpr int kSwitchGuestCore1Priority = 0x2D;
-// A second game instance (config/splitscreen_probe): on cores 1|2 under the
-// render thread and the plan worker, so the game it runs beside keeps its
-// helpers; above the time-sliced service threads.
+// A second game instance (config/splitscreen_probe): pinned to core 1 under
+// the plan worker and the audio threads, which preempt it there, so the
+// render thread keeps core 2 to itself and the game core 0; above the
+// time-sliced service threads, which then run on core 2.
 inline constexpr int kSwitchGuestInstancePriority = 0x2F;
 inline constexpr int kSwitchAudioPriority = 0x2B;
 // The only priority with time-slicing; below all the others.
@@ -202,7 +203,7 @@ struct SwitchThreadLayoutConfig {
         placement = {kSwitchGuestCore1Priority, 1, 0x2U};
         break;
     case SwitchThreadRole::GuestInstance:
-        placement = {kSwitchGuestInstancePriority, 1, 0x6U};
+        placement = {kSwitchGuestInstancePriority, 1, 0x2U};
         break;
     case SwitchThreadRole::Service:
     case SwitchThreadRole::Count:

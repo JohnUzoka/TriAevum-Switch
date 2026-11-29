@@ -977,7 +977,7 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
             // word right now: read it atomically and, for
             // DecrementAndWaitIfLessThan, compare and decrement as the CTR
             // kernel does, with an exclusive pair on the calling core (the
-            // global monitor). The wake-up stays race-free because the
+            // image's monitor). The wake-up stays race-free because the
             // check and the parking below both happen under the kernel lock,
             // which a signal (type 0) needs as well.
             for (;;) {
@@ -991,14 +991,14 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
                 }
                 const int32_t memoryValue = static_cast<int32_t>(loaded);
                 if (memoryValue >= value) {
-                    SecondCore::ClearExclusive();
+                    memory.ClearExclusive();
                     state.r[0] = kResultSuccess;
                     event.Handled = true;
                     mSvcEvents.push_back(std::move(event));
                     return {NativeA32HostAction::Resume};
                 }
                 if (!decrement) {
-                    SecondCore::ClearExclusive();
+                    memory.ClearExclusive();
                     break;
                 }
                 const auto stored = memory.StoreExclusive(

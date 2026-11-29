@@ -161,7 +161,7 @@ NativeHeadlessInstance::NativeHeadlessInstance(NativeHeadlessInstanceConfig conf
     : mManifest(std::move(config.Manifest)),
       mBlockBudget(config.WholeAotBlockBudget),
       mHostServices(BuildHeadlessHostConfig(mManifest, config, mPica)),
-      mProcess(Oot3dNativeA32Registry(), mHostServices, NativeA32GuestWindowClaim::Leave),
+      mProcess(Oot3dNativeA32Registry(), mHostServices, NativeA32GuestWindowClaim::SecondInstance),
       mDsp(BuildNativeA32DspPhysicalRegions(mManifest)) {}
 
 bool NativeHeadlessInstance::Start(std::string* error) {

@@ -291,11 +291,11 @@ bool Terminated(const NativeA32Process& process, uint32_t id) {
     return process.ThreadStatus(id) == NativeA32ThreadStatus::Terminated;
 }
 
-// --- The global exclusive monitor, memory level ------------------------------
+// --- The exclusive monitor (one per image), memory level ---------------------
 
+// Each test's image is new, so its monitor starts with no reservation.
 struct ActiveScope {
     ActiveScope() {
-        SecondCore::ResetExclusiveMonitor();
         SecondCore::SetActive(true);
     }
     ~ActiveScope() {
@@ -376,7 +376,7 @@ void TestMonitorSemantics() {
     // A context switch (CLREX) ends it; a STREX ends it either way.
     token = Load(memory, 0, a);
     SecondCore::tProcessor = 0U;
-    SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Require(Store(memory, 0, a, 15U, token) == ExclusiveStoreResult::ReservationLost,
             "STREX after ClearExclusive must fail");
     token = Load(memory, 0, a);
@@ -434,7 +434,6 @@ void TestMonitorInactive() {
     std::string error;
     Require(memory.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error), error);
     Require(!SecondCore::Active(), "monitor must start inactive");
-    SecondCore::ResetExclusiveMonitor();
     uint64_t value = 0;
     uint64_t token = 0;
     uint32_t fault = 0;
@@ -451,7 +450,7 @@ void TestMonitorInactive() {
                     ExclusiveStoreResult::ReservationLost,
             "inactive STREX fails when the reserved word changed");
     Require(memory.LoadExclusive(0x1000U, 4U, &value, &token, &fault), "LDREX");
-    SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Require(memory.StoreExclusive(0x1000U, 4U, 10U, token, &fault) ==
                 ExclusiveStoreResult::ReservationLost,
             "inactive STREX fails after a context switch");
@@ -462,7 +461,7 @@ void TestMonitorInactive() {
                     ExclusiveStoreResult::ReservationLost,
             "inactive SWP to the granule clears the reservation");
     Require(memory.LoadExclusive(0x1000U, 4U, &value, &token, &fault), "LDREX");
-    SecondCore::ResetExclusiveMonitor();
+    memory.ResetExclusiveMonitor();
     Require(memory.StoreExclusive(0x1000U, 4U, 10U, token, &fault) ==
                 ExclusiveStoreResult::ReservationLost,
             "a savestate load (monitor reset) costs one STREX retry");
@@ -471,6 +470,40 @@ void TestMonitorInactive() {
                     ExclusiveStoreResult::Success &&
                 memory.Read32(0x1000U, &previous) && previous == 11U,
             "the retry succeeds");
+}
+
+// Two game instances in one process (split screen): each image has its own
+// monitor. Instance 2's LDREX, STREX, context switch and savestate reset on
+// its host core leave instance 1's reservation on the same core slot alone.
+void TestMonitorPerImage() {
+    NativeA32Memory first;
+    NativeA32Memory second;
+    std::string error;
+    Require(first.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error) &&
+                second.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error),
+            error);
+    uint64_t value = 0;
+    uint64_t token = 0;
+    uint64_t other = 0;
+    uint32_t fault = 0;
+    Require(first.LoadExclusive(0x1000U, 4U, &value, &token, &fault) &&
+                second.LoadExclusive(0x1008U, 4U, &value, &other, &fault),
+            "both LDREX");
+    second.ClearExclusive();
+    second.ResetExclusiveMonitor();
+    Require(first.StoreExclusive(0x1000U, 4U, 1U, token, &fault) == ExclusiveStoreResult::Success,
+            "instance 2's context switch and reset leave instance 1's reservation");
+    Require(first.LoadExclusive(0x1000U, 4U, &value, &token, &fault) &&
+                second.LoadExclusive(0x1000U, 4U, &value, &other, &fault) &&
+                second.StoreExclusive(0x1000U, 4U, 2U, other, &fault) ==
+                    ExclusiveStoreResult::Success &&
+                first.StoreExclusive(0x1000U, 4U, 3U, token, &fault) ==
+                    ExclusiveStoreResult::Success,
+            "a STREX to the same guest address in the other image keeps the reservation");
+    uint32_t word = 0;
+    Require(first.Read32(0x1000U, &word) && word == 3U && second.Read32(0x1000U, &word) &&
+                word == 2U,
+            "each image stored its own word");
 }
 
 // Two host threads, one guest word: no lost update, no false success.
@@ -1826,6 +1859,7 @@ int main(int argc, char** argv) {
     }
     TestMonitorInactive();
     TestMonitorSemantics();
+    TestMonitorPerImage();
     TestMonitorTwoThreads(sizes.ExclusivePairs);
     // Every two-core test with config/kernel_wake off and on: the same guest
     // results, fewer wakes.

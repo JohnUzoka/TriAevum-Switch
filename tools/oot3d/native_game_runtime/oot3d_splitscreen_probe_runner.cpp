@@ -3,9 +3,11 @@
 #include "oot3d_splitscreen_probe.h"
 
 #include "oot3d_game_log.h"
+#include "oot3d_switch_guest_window.h"
 #include "oot3d_switch_threads.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <exception>
@@ -98,10 +100,12 @@ SplitScreenProbeRunner::~SplitScreenProbeRunner() {
 
 void SplitScreenProbeRunner::Run() {
 #if defined(__SWITCH__)
+    // The role pins it to core 1 (core=1); the other choices widen or move it.
     PlaceSwitchThread(SwitchThreadRole::GuestInstance);
-    if (mOptions.HostCores != SplitScreenProbeOptions::Cores::Any) {
-        const int core = mOptions.HostCores == SplitScreenProbeOptions::Cores::Core1 ? 1 : 2;
-        (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1U << core);
+    if (mOptions.HostCores == SplitScreenProbeOptions::Cores::Any) {
+        (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 1, 0x6U);
+    } else if (mOptions.HostCores == SplitScreenProbeOptions::Cores::Core2) {
+        (void)svcSetThreadCoreMask(CUR_THREAD_HANDLE, 2, 0x4U);
     }
 #endif
     std::error_code ignored;
@@ -126,13 +130,14 @@ void SplitScreenProbeRunner::Run() {
     const double bootMs = MillisecondsBetween(sessionStart, Clock::now());
     const HeapSample heapBooted = SampleHeap(true);
     {
-        char text[384];
+        char text[512];
         std::snprintf(text, sizeof(text),
                       "splitscreen_probe: instance 2 %s in %.1f ms save=%s heap_arena_mb=%.1f->%.1f "
-                      "heap_used_mb=%.1f->%.1f fastmem=%s",
+                      "heap_used_mb=%.1f->%.1f fastmem=%s %s",
                       started ? "booted" : "failed to boot", bootMs, save.c_str(), heapBefore.ArenaMb,
                       heapBooted.ArenaMb, heapBefore.UsedMb, heapBooted.UsedMb,
-                      instance->Process().Memory().InGuestWindow() ? "window" : "slow");
+                      instance->Process().Memory().InGuestWindow() ? "window" : "slow",
+                      GuestWindow::FormatStatus(GuestWindow::CurrentStatus(1)).c_str());
         write(text);
         WriteGameLog(text);
     }
@@ -152,6 +157,8 @@ void SplitScreenProbeRunner::Run() {
     double totalMs = 0.0, maximumMs = 0.0;
     uint64_t lateTotal = 0U, skippedTotal = 0U;
     bool failed = false;
+    // Refreshes run on each host core in the current window.
+    std::array<uint64_t, 3> cores{};
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
         const auto begin = Clock::now();
@@ -167,6 +174,12 @@ void SplitScreenProbeRunner::Run() {
         totalMs += ms;
         maximumMs = std::max(maximumMs, ms);
         lateTotal += late ? 1U : 0U;
+#if defined(__SWITCH__)
+        // perf.txt's guest_instance_cpu=…@c0:c1:c2 and this file's cores=.
+        NoteSwitchThreadCore();
+        const uint32_t core = svcGetCurrentProcessorNumber();
+        if (core < cores.size()) ++cores[core];
+#endif
 
         const NativeHeadlessGuestView view = instance->ReadGuestView();
         if (!SameView(view, lastView)) {
@@ -181,13 +194,18 @@ void SplitScreenProbeRunner::Run() {
         if (finished - windowStart >= std::chrono::seconds(mOptions.LogSeconds)) {
             const HeapSample heap = SampleHeap(false);
             const auto& pica = instance->Pica().Stats();
-            char text[256];
+            char text[320];
             std::snprintf(text, sizeof(text),
-                          " dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu heap_arena_mb=%.1f ",
+                          " cores=%llu:%llu:%llu dsp_frames=%llu lists=%llu p3d=%llu transfers=%llu "
+                          "heap_arena_mb=%.1f ",
+                          static_cast<unsigned long long>(cores[0]),
+                          static_cast<unsigned long long>(cores[1]),
+                          static_cast<unsigned long long>(cores[2]),
                           static_cast<unsigned long long>(instance->DspFrames()),
                           static_cast<unsigned long long>(pica.CommandLists),
                           static_cast<unsigned long long>(pica.P3dInterrupts),
                           static_cast<unsigned long long>(pica.Transfers), heap.ArenaMb);
+            cores = {};
             char head[48];
             std::snprintf(head, sizeof(head), "splitscreen_probe: t=%.1f ", seconds());
             write(head + window.TakeLine(MillisecondsBetween(windowStart, finished) / 1000.0) + text +

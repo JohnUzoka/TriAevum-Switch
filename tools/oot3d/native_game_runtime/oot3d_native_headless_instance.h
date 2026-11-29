@@ -3,17 +3,17 @@
 // A further game instance in the same host process, without presentation
 // (split-screen, step 1: SWITCH_PORT.md "Split-screen probe"). It owns
 // everything one guest needs and nothing of the window session: its guest
-// memory and kernel (NativeA32Process, which leaves the fastmem window to
-// the game's process), the CTR host services with their own save folder,
-// the DSP HLE (frames mixed and dropped) and HeadlessPicaBridge, which
-// completes the GPU's work at once without drawing.
+// memory and kernel (NativeA32Process, in the second fastmem window, with
+// its own exclusive monitor), the CTR host services with their own save
+// folder, the DSP HLE (frames mixed and dropped) and HeadlessPicaBridge,
+// which completes the GPU's work at once without drawing.
 //
 // RunRefresh is one 3DS display refresh (60 Hz): the guest clock to the
 // next vblank (sleeping threads woken on the way), one HID sample, the DSP
 // frames that became due, the VBlank interrupt and the guest work it starts.
 // One host thread drives an instance; instances share no mutable state
-// except the process-wide ones listed in the split-screen audit
-// (exclusive monitor granules, the second core's kernel lock).
+// except the process-wide ones listed in the split-screen audit (the second
+// core's kernel lock).
 
 #include "oot3d_native_a32_ctr_host.h"
 #include "oot3d_native_a32_ctr_pica_bridge.h"

@@ -777,6 +777,8 @@ bool NativeA32WindowSession::RunFrame() {
   // Hang watchdog: one host frame of progress, then the stage markers below.
   Oot3dNativeGame::HangWatch::Advance();
   Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::FrameBegin);
+  // perf.txt's game_cpu=…@c0:c1:c2: the core of each host frame's start.
+  Oot3dNativeGame::NoteSwitchThreadCore();
   const auto frameHeadStart = std::chrono::steady_clock::now();
   const auto phaseBeforeFrame = phaseTiming.Values();
   const double nestedGuestBeforeFrame = phaseTiming.GuestInsidePicaSubmitSeconds;

@@ -21,17 +21,17 @@ namespace {
 // while it is active; nothing is taken otherwise.
 using KernelGuard = SecondCore::KernelGuard;
 
-// The global exclusive monitor: the reservation granule of each host core.
-// Granules are 8-byte aligned, so an odd value is never one.
+// The exclusive monitor of each image (NativeA32Memory::mExclusiveGranule):
+// the reservation granule of each host core of its process. Granules are
+// 8-byte aligned, so an odd value is never one.
 constexpr uint32_t kNoReservation = 1U;
-std::mutex gExclusiveMutex;
-std::array<uint32_t, SecondCore::kProcessors> gExclusiveGranule{
-    kNoReservation, kNoReservation};
+static_assert(NativeA32Memory::kExclusiveCores == SecondCore::kProcessors);
 
-// Under gExclusiveMutex: an exclusive store to `granule` ends every core's
-// reservation of it.
-void ClearExclusiveGranule(uint32_t granule) noexcept {
-    for (auto& reserved : gExclusiveGranule) {
+// Under the image's monitor lock: an exclusive store to `granule` ends every
+// core's reservation of it.
+template <typename Granules>
+void ClearExclusiveGranule(Granules& granules, uint32_t granule) noexcept {
+    for (auto& reserved : granules) {
         if (reserved == granule) reserved = kNoReservation;
     }
 }
@@ -155,28 +155,31 @@ void AddWriteRange(std::vector<std::pair<uint32_t, size_t>>& ranges,
     ranges.insert(position, {static_cast<uint32_t>(begin), static_cast<size_t>(end - begin)});
 }
 
-// ---- fastmem window (oot3d_switch_guest_window.h) ---------------------------
-// The window's owner keeps its regions at window base + guest address (the
-// allocator places them there). Every image whose regions are in the window
-// keeps its own flag table, derived from its typed page entries
-// (UpdatePageFlags/UpdatePageFlag): the inline paths read it instead of the
-// page table. Correctness never depends on ownership: a flag allows an access
-// only when the entry's own pointer is the page's window address, and
-// placements never overlap, so the window bytes behind an allowed flag are
-// always the image's own. An image with no region in the window (window off,
-// a copy, a staged image) points at sNoFastPages and every access takes the
-// slow path.
+// ---- fastmem windows (oot3d_switch_guest_window.h) --------------------------
+// A window's owner keeps its regions at window base + guest address (the
+// allocator places them there): window 0 the game's process image, window 1
+// a second game instance's. Every image whose regions are in a window keeps
+// its own flag table, derived from its typed page entries
+// (UpdatePageFlags/UpdatePageFlag), and that window's base: the inline paths
+// read them instead of the page table. Correctness never depends on
+// ownership: a flag allows an access only when the entry's own pointer is
+// the page's address in the image's window, and placements never overlap,
+// so the window bytes behind an allowed flag are always the image's own. An
+// image with no region in a window (window off, a copy, a staged image)
+// points at sNoFastPages and every access takes the slow path.
 
-// Owner only: every region not yet at window base + address moves there (a
-// copy). True when one moved; a region the window refuses stays where it is.
+// Owner only: every region not yet at its window's base + address moves
+// there (a copy). True when one moved; a region the window refuses stays
+// where it is.
 template <typename Regions>
-bool HomeRegions(Regions& regions) {
+bool HomeRegions(const void* owner, Regions& regions) {
+    const uint8_t* const base = GuestWindow::BaseOf(owner);
+    if (base == nullptr) return false;
     bool moved = false;
     for (auto& region : regions) {
-        if (region.Bytes.empty() || GuestWindow::Placed(region.Bytes.data(), region.BaseAddress))
-            continue;
+        if (region.Bytes.empty() || region.Bytes.data() == base + region.BaseAddress) continue;
         std::remove_reference_t<decltype(region.Bytes)> placed;
-        if (!GuestWindow::Reserve(placed, region.BaseAddress, region.Bytes.size())) continue;
+        if (!GuestWindow::Reserve(owner, placed, region.BaseAddress, region.Bytes.size())) continue;
         placed.assign(region.Bytes.begin(), region.Bytes.end());
         region.Bytes.swap(placed);
         moved = true;
@@ -185,16 +188,16 @@ bool HomeRegions(Regions& regions) {
 }
 
 // Owner only: `target` becomes a copy of `source` with every buffer in the
-// window where it can be (the old buffers are released first).
+// owner's window where it can be (the old buffers are released first).
 template <typename Regions>
-void CopyRegionsHome(Regions& target, const Regions& source) {
+void CopyRegionsHome(const void* owner, Regions& target, const Regions& source) {
     target.clear();
     target.reserve(source.size());
     for (const auto& region : source) {
         auto& copy = target.emplace_back();
         copy.Name = region.Name;
         copy.BaseAddress = region.BaseAddress;
-        GuestWindow::Reserve(copy.Bytes, region.BaseAddress, region.Bytes.size());
+        GuestWindow::Reserve(owner, copy.Bytes, region.BaseAddress, region.Bytes.size());
         copy.Bytes.assign(region.Bytes.begin(), region.Bytes.end());
         copy.Writable = region.Writable;
         copy.Executable = region.Executable;
@@ -232,9 +235,9 @@ NativeA32Memory& NativeA32Memory::operator=(const NativeA32Memory& other) {
         // The replaced image's pending writes go with it: its generation is
         // the copy's from here on.
         ClearCards(static_cast<uint8_t>(GuestCardState::Dirty));
-        // The window's owner gets its copy at window base + address again.
+        // A window's owner gets its copy at window base + address again.
         if (GuestWindow::IsOwner(this)) {
-            CopyRegionsHome(mRegions, other.mRegions);
+            CopyRegionsHome(this, mRegions, other.mRegions);
         } else {
             mRegions = other.mRegions;
         }
@@ -298,7 +301,7 @@ NativeA32Memory& NativeA32Memory::operator=(NativeA32Memory&& other) noexcept {
     // window's owner copies buffers that arrived from elsewhere (a staged or
     // restored image) to window base + address; their pointers change, so
     // its page table is rebuilt instead (which restamps too).
-    if (GuestWindow::IsOwner(this) && HomeRegions(mRegions)) {
+    if (GuestWindow::IsOwner(this) && HomeRegions(this, mRegions)) {
         RebuildPageTable();
     } else {
         RestampAllPages();
@@ -332,12 +335,14 @@ uint8_t NativeA32Memory::DerivePageFlags(size_t page) const noexcept {
 }
 
 void NativeA32Memory::UpdatePageFlags() noexcept {
-    uint8_t* const base = GuestWindow::Base();
-    const bool inWindow =
-        base != nullptr && std::any_of(mRegions.begin(), mRegions.end(), [](const Region& region) {
-            return !region.Bytes.empty() &&
-                   GuestWindow::Placed(region.Bytes.data(), region.BaseAddress);
-        });
+    // The window the image's buffers live in, whoever owns it.
+    uint8_t* base = nullptr;
+    for (const Region& region : mRegions) {
+        if (region.Bytes.empty()) continue;
+        base = GuestWindow::HomeBase(region.Bytes.data(), region.BaseAddress);
+        if (base != nullptr) break;
+    }
+    const bool inWindow = base != nullptr;
     if (inWindow && !mOwnPageFlags) {
         // Value-initialized: every page traps until derived below. Without the
         // memory the image just stays on the slow path.
@@ -469,16 +474,15 @@ bool NativeA32Memory::MapRegion(const NativeA32MemoryRegionConfig& config,
         }
     }
 
-    // fastmem window: the owner's buffers live at window base + address. An
-    // image claims the window with its first region while no buffer lives
-    // there (the process claims its own image at construction).
+    // fastmem windows: an owner's buffers live at its window's base +
+    // address. An image claims window 0 with its first region while no
+    // buffer lives there (a process claims its own image at construction).
     const bool windowOwner =
-        GuestWindow::Accepting() &&
-        (GuestWindow::IsOwner(this) || (mRegions.empty() && GuestWindow::ClaimIfVacant(this)));
+        GuestWindow::IsOwner(this) || (mRegions.empty() && GuestWindow::ClaimIfVacant(this));
     Region region;
     region.Name = config.Name;
     region.BaseAddress = config.BaseAddress;
-    if (windowOwner) GuestWindow::Reserve(region.Bytes, config.BaseAddress, config.Size);
+    if (windowOwner) GuestWindow::Reserve(this, region.Bytes, config.BaseAddress, config.Size);
     region.Bytes.assign(config.Size, 0);
     std::copy(config.InitialBytes.begin(), config.InitialBytes.end(),
               region.Bytes.begin());
@@ -1440,8 +1444,8 @@ bool NativeA32Memory::Write64(uint32_t address, uint64_t value,
     return WriteFast(address, value, faultAddress);
 }
 
-// Exclusives go through the global exclusive monitor
-// (oot3d_native_a32_second_core.h) with the second core on or off: the token
+// Exclusives go through the image's own exclusive monitor (one per game
+// instance, one reservation per host core) with the second core on or off: the token
 // is the loaded value, the reservation is the core's granule, and the store
 // is a host compare-and-swap on the guest word. A plain store to the word
 // between LDREX and STREX fails it only if it changed the value (as with the
@@ -1464,16 +1468,16 @@ bool NativeA32Memory::LoadExclusive(uint32_t address, uint8_t size,
                                ? page->Read + (address & PageMask)
                                : nullptr;
     if (bytes != nullptr && AtomicAccessible(address, bytes, size)) {
-        const std::lock_guard monitor(gExclusiveMutex);
+        const std::lock_guard monitor(mExclusiveMutex);
         *value = AtomicLoadGuest(bytes, size);
-        gExclusiveGranule[SecondCore::Processor()] = granule;
+        mExclusiveGranule[SecondCore::Processor()] = granule;
     } else {
         const KernelGuard kernel;
-        const std::lock_guard monitor(gExclusiveMutex);
+        const std::lock_guard monitor(mExclusiveMutex);
         if (!ReadSized(address, size, value, faultAddress)) {
             return false;
         }
-        gExclusiveGranule[SecondCore::Processor()] = granule;
+        mExclusiveGranule[SecondCore::Processor()] = granule;
     }
     *token = *value;
     return true;
@@ -1491,12 +1495,12 @@ oot3d::recomp::a32::ExclusiveStoreResult NativeA32Memory::StoreExclusive(
                          ? group->Pages[pageIndex].Write + (address & PageMask)
                          : nullptr;
     if (bytes != nullptr && AtomicAccessible(address, bytes, size)) {
-        const std::lock_guard monitor(gExclusiveMutex);
-        if (gExclusiveGranule[processor] != granule) {
-            gExclusiveGranule[processor] = kNoReservation;
+        const std::lock_guard monitor(mExclusiveMutex);
+        if (mExclusiveGranule[processor] != granule) {
+            mExclusiveGranule[processor] = kNoReservation;
             return ExclusiveStoreResult::ReservationLost;
         }
-        ClearExclusiveGranule(granule);
+        ClearExclusiveGranule(mExclusiveGranule, granule);
         if (!AtomicCompareExchangeGuest(bytes, size, token, value)) {
             return ExclusiveStoreResult::ReservationLost;
         }
@@ -1505,12 +1509,12 @@ oot3d::recomp::a32::ExclusiveStoreResult NativeA32Memory::StoreExclusive(
         return ExclusiveStoreResult::Success;
     }
     const KernelGuard kernel;
-    const std::lock_guard monitor(gExclusiveMutex);
-    if (gExclusiveGranule[processor] != granule) {
-        gExclusiveGranule[processor] = kNoReservation;
+    const std::lock_guard monitor(mExclusiveMutex);
+    if (mExclusiveGranule[processor] != granule) {
+        mExclusiveGranule[processor] = kNoReservation;
         return ExclusiveStoreResult::ReservationLost;
     }
-    ClearExclusiveGranule(granule);
+    ClearExclusiveGranule(mExclusiveGranule, granule);
     uint64_t current = 0;
     if (!ReadSized(address, size, &current, faultAddress)) {
         return ExclusiveStoreResult::MemoryFault;
@@ -1536,15 +1540,15 @@ bool NativeA32Memory::AtomicSwap(uint32_t address, uint8_t size,
                              ? group->Pages[pageIndex].Write + (address & PageMask)
                              : nullptr;
         if (bytes != nullptr && AtomicAccessible(address, bytes, size)) {
-            const std::lock_guard monitor(gExclusiveMutex);
-            ClearExclusiveGranule(granule);
+            const std::lock_guard monitor(mExclusiveMutex);
+            ClearExclusiveGranule(mExclusiveGranule, granule);
             *previous = static_cast<uint32_t>(AtomicExchangeGuest(bytes, size, replacement));
             MarkCardAtomic(mCards[address >> PageShift]);
             return true;
         }
         const KernelGuard kernel;
-        const std::lock_guard monitor(gExclusiveMutex);
-        ClearExclusiveGranule(granule);
+        const std::lock_guard monitor(mExclusiveMutex);
+        ClearExclusiveGranule(mExclusiveGranule, granule);
         uint64_t oldValue = 0;
         if (!ReadSized(address, size, &oldValue, faultAddress) ||
             !WriteSized(address, size, replacement, faultAddress)) {
@@ -1562,18 +1566,14 @@ bool NativeA32Memory::AtomicSwap(uint32_t address, uint8_t size,
     return true;
 }
 
-namespace SecondCore {
-
-void ClearExclusive() noexcept {
-    const std::lock_guard monitor(gExclusiveMutex);
-    gExclusiveGranule[Processor()] = kNoReservation;
+void NativeA32Memory::ClearExclusive() noexcept {
+    const std::lock_guard monitor(mExclusiveMutex);
+    mExclusiveGranule[SecondCore::Processor()] = kNoReservation;
 }
 
-void ResetExclusiveMonitor() noexcept {
-    const std::lock_guard monitor(gExclusiveMutex);
-    gExclusiveGranule.fill(kNoReservation);
+void NativeA32Memory::ResetExclusiveMonitor() noexcept {
+    const std::lock_guard monitor(mExclusiveMutex);
+    mExclusiveGranule.fill(kNoReservation);
 }
-
-} // namespace SecondCore
 
 } // namespace Oot3dNativeGame

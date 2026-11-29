@@ -10,6 +10,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -192,7 +193,7 @@ class NativeA32Memory final : public oot3d::recomp::a32::MemoryBus {
     // device publication or escaped write pointer); savestates carry it. It
     // counts the observations that saw new writes (bit 1 of a mapped page's
     // card), not the writes: a call scans the cards of the mapped pages.
-    // Exclusives no longer use it (the global monitor's value token).
+    // Exclusives no longer use it (the monitor's value token).
     uint64_t WriteGeneration() const;
     // Change certificate of a range: equal across two calls only if nothing
     // wrote the range in between; never 0; nullopt when it cannot be
@@ -568,6 +569,13 @@ class NativeA32Memory final : public oot3d::recomp::a32::MemoryBus {
         uint32_t* faultAddress) override;
     bool AtomicSwap(uint32_t address, uint8_t size, uint32_t replacement,
                     uint32_t* previous, uint32_t* faultAddress) override;
+    // The exclusive monitor of this image's guest (one per game instance):
+    // drops the calling host core's reservation (a guest context switch on
+    // that core), or every reservation (savestate load, second-core start).
+    void ClearExclusive() noexcept;
+    void ResetExclusiveMonitor() noexcept;
+    // Host cores of one process (SecondCore::kProcessors).
+    static constexpr size_t kExclusiveCores = 2U;
 
   private:
     // A call-free AOT region may retain views until its next observable exit.
@@ -779,6 +787,13 @@ class NativeA32Memory final : public oot3d::recomp::a32::MemoryBus {
     };
     mutable std::vector<DeferredWrite> mDeferredWrites;
     mutable std::vector<size_t> mDeferredPages;
+    // The exclusive monitor (LDREX/STREX/SWP, oot3d_native_a32_memory.cpp),
+    // as dynarmic's ExclusiveMonitor: the reservation granule of each host
+    // core of this image's process (1 = none) under its own lock, so two game
+    // instances in one process never share a reservation or a lock. Not
+    // copied or moved with the image.
+    std::mutex mExclusiveMutex;
+    std::array<uint32_t, kExclusiveCores> mExclusiveGranule{1U, 1U};
     bool ResolveDeferredRead(uint32_t address, size_t size) const;
     void DiscardDeferredWrites(uint32_t address, size_t size) const;
     void ReleaseDeferredPageTraps() const;

@@ -18,7 +18,7 @@
 //   NativeA32Process::Run executes guest code; the second core holds it for
 //   its SVCs and scheduling. It is recursive per thread.
 // - Guest code itself runs without it: plain loads and stores stay plain, and
-//   LDREX/STREX go through the global exclusive monitor (memory.cpp), whose
+//   LDREX/STREX go through the image's exclusive monitor (memory.cpp), whose
 //   lock is only ever taken after the kernel lock, never before it.
 // - Guest code of each host core is bracketed by EnterGuest/LeaveGuest, so a
 //   WorldStop (page-table rebuild, savestate) can wait until no other core is
@@ -322,16 +322,13 @@ class WorldStop final {
     bool mActive;
 };
 
-// Global exclusive monitor (oot3d_native_a32_memory.cpp), as dynarmic's
-// ExclusiveMonitor: one reservation granule per host core. While active,
-// LDREX marks the granule and returns the loaded value as the token; STREX
-// succeeds only while the core's mark survives (another core's exclusive
-// store to the granule clears it) and its compare-and-swap still finds the
-// loaded value.
+// The exclusive monitor (NativeA32Memory: one per guest image, so per game
+// instance), as dynarmic's ExclusiveMonitor: one reservation granule per
+// host core. LDREX marks the granule and returns the loaded value as the
+// token; STREX succeeds only while the core's mark survives (another core's
+// exclusive store to the granule clears it) and its compare-and-swap still
+// finds the loaded value. NativeA32Memory::ClearExclusive drops the calling
+// core's reservation, ResetExclusiveMonitor every one.
 inline constexpr uint32_t kExclusiveGranuleMask = ~7U;
-// Drops the calling core's reservation (a guest context switch on that core).
-void ClearExclusive() noexcept;
-// Drops every reservation (activation, savestate load, tests).
-void ResetExclusiveMonitor() noexcept;
 
 } // namespace Oot3dNativeGame::SecondCore

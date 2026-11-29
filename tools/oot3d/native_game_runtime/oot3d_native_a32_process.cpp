@@ -254,14 +254,15 @@ NativeA32Process::NativeA32Process(
     NativeA32HostServices& hostServices, NativeA32GuestWindowClaim windowClaim)
     : mRegistry(registry), mHostServices(hostServices) {
     mThreadProfile.ProcessorIds.fill(kNativeA32UnknownProcessor);
-    // fastmem window (config/fastmem_window): this image's regions, the
+    // fastmem windows (config/fastmem_window): this image's regions, the
     // primary stack and TLS pages, the ones a savestate or CreatePrimaryThread
-    // stages, all end up at window base + guest address (memory.cpp re-homes
-    // them in its assignments). The newest claiming process is the owner; one
-    // that leaves it only gets the window if it is vacant when its first
-    // region maps (memory.cpp, ClaimIfVacant: no other image lives there).
-    if (windowClaim == NativeA32GuestWindowClaim::Claim && GuestWindow::Accepting())
-        GuestWindow::Claim(&mMemory);
+    // stages, all end up at its window's base + guest address (memory.cpp
+    // re-homes them in its assignments). The newest process claiming a
+    // window is its owner; one that leaves them only gets window 0 if it is
+    // vacant when its first region maps (memory.cpp, ClaimIfVacant: no other
+    // image lives there).
+    if (windowClaim != NativeA32GuestWindowClaim::Leave)
+        GuestWindow::Claim(&mMemory, windowClaim == NativeA32GuestWindowClaim::Game ? 0U : 1U);
 }
 
 bool NativeA32Process::MapRegion(const NativeA32MemoryRegionConfig& config,
@@ -533,10 +534,10 @@ bool NativeA32Process::SelectReadyThread() {
         ChargeThreadProfile(mCurrentThreadId, ReadThreadProfileCounter());
         ++mThreadProfile.Switches;
     }
-    // The kernel clears the exclusive monitor on a context switch (the global
-    // monitor serves the single-core path too).
+    // The kernel clears the exclusive monitor on a context switch (the
+    // image's monitor serves the single-core path too).
     if (selectedId != mCurrentThreadId) {
-        SecondCore::ClearExclusive();
+        mMemory.ClearExclusive();
     }
     mCurrentThreadId = selectedId;
     CurrentThreadStatus() = NativeA32ThreadStatus::Running;
@@ -1191,7 +1192,7 @@ void NativeA32Process::EnableSecondCore() {
     for (auto& thread : mSecondaryThreads) {
         thread.HostCore = HostCoreFor(thread.ProcessorId);
     }
-    SecondCore::ResetExclusiveMonitor();
+    mMemory.ResetExclusiveMonitor();
     SecondCore::SetActive(true);
 }
 
@@ -1451,7 +1452,7 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
         }
         if (thread->Id != lastThread) {
             // A context switch on this core clears its exclusive monitor.
-            SecondCore::ClearExclusive();
+            mMemory.ClearExclusive();
             lastThread = thread->Id;
         }
         thread->Status = NativeA32ThreadStatus::Running;
@@ -2057,7 +2058,7 @@ bool NativeA32Process::RestoreState(const nlohmann::json& state,
         }
         // A restored thread's exclusive token (an old savestate's is a write
         // generation) never meets a live reservation: one STREX retry.
-        SecondCore::ResetExclusiveMonitor();
+        mMemory.ResetExclusiveMonitor();
         if (SecondCore::Active() && secondCoreReady) SecondCore::NotifyKernel();
         return true;
     } catch (const std::exception& exception) {

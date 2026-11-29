@@ -270,18 +270,19 @@ struct NativeA32SecondCoreIdleWork {
 using NativeA32SvcFilter =
     std::function<bool(uint32_t immediate, const oot3d::recomp::a32::GuestState& state)>;
 
-// The fastmem window (oot3d_switch_guest_window.h) holds the regions of one
-// image. The game's process claims it (the newest such process owns it); a
-// further game instance in the same host process (split-screen,
-// oot3d_native_headless_instance.h) leaves it to that one and takes the
-// checked path for every guest access.
-enum class NativeA32GuestWindowClaim : uint8_t { Claim, Leave };
+// The fastmem windows (oot3d_switch_guest_window.h) each hold the regions of
+// one image. The game's process claims window 0 (the newest such process
+// owns it); a second game instance in the same host process (split screen,
+// oot3d_native_headless_instance.h) claims window 1, so both take the inline
+// window paths. Leave: the image gets window 0 only if it is vacant when its
+// first region maps, else every access takes the checked path.
+enum class NativeA32GuestWindowClaim : uint8_t { Game, SecondInstance, Leave };
 
 class NativeA32Process {
   public:
     NativeA32Process(const oot3d::recomp::a32::Registry& registry,
                      NativeA32HostServices& hostServices,
-                     NativeA32GuestWindowClaim windowClaim = NativeA32GuestWindowClaim::Claim);
+                     NativeA32GuestWindowClaim windowClaim = NativeA32GuestWindowClaim::Game);
 
     bool MapRegion(const NativeA32MemoryRegionConfig& config,
                    std::string* error = nullptr);

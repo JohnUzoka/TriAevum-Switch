@@ -414,7 +414,7 @@ int main(int argc, char** argv) {
 #endif
     uint64_t windowEpisodes = 0;
     for (uint64_t episode = 0; episode < episodes; ++episode) {
-        Oot3dNativeGame::SecondCore::ResetExclusiveMonitor();
+        // The current memory's monitor belongs to each image (fresh below).
 #if defined(OLD_MONITOR)
         OldMem::SecondCore::ResetExclusiveMonitor();
 #endif

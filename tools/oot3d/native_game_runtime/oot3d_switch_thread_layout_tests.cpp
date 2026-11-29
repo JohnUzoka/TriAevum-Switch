@@ -156,8 +156,8 @@ void TestGuestInstance() {
     for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
                               SwitchThreadLayout::Legacy}) {
         const auto instance = Place(layout, SwitchThreadRole::GuestInstance);
-        Require(instance.CoreMask == 0x6U && instance.IdealCore == 1,
-                "second instance on cores 1|2");
+        Require(instance.CoreMask == 0x2U && instance.IdealCore == 1,
+                "second instance pinned to core 1 (core 2 stays the render thread's)");
         Require(instance.Priority > Place(layout, SwitchThreadRole::PicaPlan).Priority &&
                     instance.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
                     instance.Priority > Place(layout, SwitchThreadRole::HostAudio).Priority &&

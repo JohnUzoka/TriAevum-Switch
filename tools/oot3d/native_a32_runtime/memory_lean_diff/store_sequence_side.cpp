@@ -7,18 +7,17 @@
 #include "old_memory.h"
 namespace SeqMem = OldMem;
 #define SEQ_SIDE OldSide
-// The base's exclusives with its second core active: the global exclusive
-// monitor, which the current memory uses with the second core on or off.
+// The base's exclusives with its second core active: its global exclusive
+// monitor, reset before every run. The current memory's monitor belongs to
+// the image (a fresh one per run) and serves the second core on or off.
 #if __has_include("old_second_core.h")
 #include "old_second_core.h"
 #define SEQ_MONITOR OldMem::SecondCore
 #endif
 #else
 #include "oot3d_native_a32_memory.h"
-#include "oot3d_native_a32_second_core.h"
 namespace SeqMem = Oot3dNativeGame;
 #define SEQ_SIDE NewSide
-#define SEQ_MONITOR Oot3dNativeGame::SecondCore
 #endif
 #include "oot3d_aot_architectural_state.h"
 

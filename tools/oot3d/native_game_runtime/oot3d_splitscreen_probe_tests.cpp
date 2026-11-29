@@ -105,7 +105,7 @@ void TestTransfers() {
 void TestOptions() {
     const auto defaults = ParseSplitScreenProbeOptions("");
     Require(defaults.Minutes == 5U && defaults.LogSeconds == 5U &&
-                defaults.HostCores == SplitScreenProbeOptions::Cores::Any &&
+                defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
                 defaults.Script == SplitScreenProbeOptions::Input::Idle &&
                 defaults.SaveFolder == "savedata-p2",
             "defaults");

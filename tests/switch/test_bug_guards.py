@@ -383,13 +383,13 @@ GUARDS = [
     # header (the 256 shards and the PGO profile stay valid).
     Guard("fastmem window, switch absent: a region is allocated as before unless the window takes it",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'const bool windowOwner =\s+GuestWindow::Accepting\(\) &&.*?'
-          r'if \(windowOwner\) GuestWindow::Reserve\(region\.Bytes, config\.BaseAddress, config\.Size\);\s+'
+          r'const bool windowOwner =\s+GuestWindow::IsOwner\(this\) \|\|.*?'
+          r'if \(windowOwner\) GuestWindow::Reserve\(this, region\.Bytes, config\.BaseAddress, config\.Size\);\s+'
           r'region\.Bytes\.assign\(config\.Size, 0\);',
           test="oot3d_switch_guest_window_tests (TestAbsent), sweep of the memory tests with the window off"),
     Guard("fastmem window, switch absent: a copy assignment copies the regions as before",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'if \(GuestWindow::IsOwner\(this\)\) \{\s+CopyRegionsHome\(mRegions, other\.mRegions\);\s+'
+          r'if \(GuestWindow::IsOwner\(this\)\) \{\s+CopyRegionsHome\(this, mRegions, other\.mRegions\);\s+'
           r'\} else \{\s+mRegions = other\.mRegions;',
           test="oot3d_switch_guest_window_tests (TestAbsent, TestRehome)"),
     Guard("fastmem window: on by default on Switch (the file only turns it off or asks for verify), "
@@ -456,8 +456,8 @@ GUARDS = [
           forbid=r'if \(!SecondCore::Active\(\)\)|token != WriteGeneration\(\)'),
     Guard("fastmem phase 2: every guest context switch drops the reservation, every savestate load resets the monitor",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'if \(selectedId != mCurrentThreadId\) \{\s*SecondCore::ClearExclusive\(\);\s*\}.*?'
-          r'SecondCore::ResetExclusiveMonitor\(\);\s*if \(SecondCore::Active\(\) && secondCoreReady\)',
+          r'if \(selectedId != mCurrentThreadId\) \{\s*mMemory\.ClearExclusive\(\);\s*\}.*?'
+          r'mMemory\.ResetExclusiveMonitor\(\);\s*if \(SecondCore::Active\(\) && secondCoreReady\)',
           test="oot3d_native_a32_second_core_tests (TestMonitorInactive, TestSchedulerExclusion)"),
     Guard("fastmem phase 2: the fastmem_window log line says whether the game's image takes the window (access=window|slow)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
@@ -470,11 +470,21 @@ GUARDS = [
     # --- 06/11: second guest core, config/second_core (oot3d_native_a32_second_core.h) ---
     # With it on, STREX must go through the global exclusive monitor (the write-generation token
     # fails under a second writer); since fastmem phase 2 the monitor serves single-core too.
-    Guard("second core: STREX is a compare-and-swap under the global exclusive monitor (reservation per host core)",
+    Guard("second core: STREX is a compare-and-swap under the image's exclusive monitor (reservation per host core)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'if \(gExclusiveGranule\[processor\] != granule\) \{.*?ClearExclusiveGranule\(granule\);\s+'
+          r'if \(mExclusiveGranule\[processor\] != granule\) \{.*?ClearExclusiveGranule\(mExclusiveGranule, granule\);\s+'
           r'if \(!AtomicCompareExchangeGuest\(bytes, size, token, value\)\)',
           test="oot3d_native_a32_second_core_tests (TestMonitorSemantics, TestMonitorTwoThreads)"),
+    # --- 11/28: split screen, a second game instance (oot3d_native_headless_instance.h) ---
+    Guard("split screen: the exclusive monitor belongs to each image, so two instances never share reservations or a lock",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.h",
+          r'std::mutex mExclusiveMutex;\s*std::array<uint32_t, kExclusiveCores> mExclusiveGranule\{1U, 1U\};',
+          test="oot3d_native_a32_second_core_tests (TestMonitorPerImage), oot3d_switch_guest_window_tests (TestTwoInstances)",
+          forbid=r'gExclusiveGranule'),
+    Guard("split screen: the second instance claims fastmem window 1 (the game keeps window 0)",
+          "tools/oot3d/native_game_runtime/oot3d_native_headless_instance.cpp",
+          r'mProcess\(Oot3dNativeA32Registry\(\), mHostServices, NativeA32GuestWindowClaim::SecondInstance\)',
+          test="oot3d_switch_guest_window_tests (TestSecondWindow, TestTwoInstances)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

@@ -12,7 +12,8 @@
 //
 // The file's text, words separated by spaces (all optional):
 //   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
-//   core=any|1|2  the host cores it may run on (default any = 1 or 2)
+//   core=1|2|any  the host cores it may run on (default 1, as the
+//                 guest_instance thread role; any = 1 or 2)
 //   input=idle|menu  idle; or START and A taps in turn every 1.5 s, which
 //                 walk the title and file select into the first file
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
@@ -40,7 +41,7 @@ struct SplitScreenProbeOptions {
     enum class Cores : uint8_t { Any, Core1, Core2 };
     enum class Input : uint8_t { Idle, Menu };
     uint32_t Minutes = 5U;
-    Cores HostCores = Cores::Any;
+    Cores HostCores = Cores::Core1;
     Input Script = Input::Idle;
     uint32_t LogSeconds = 5U;
     std::string SaveFolder = "savedata-p2";

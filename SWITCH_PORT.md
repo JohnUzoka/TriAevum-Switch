@@ -7717,27 +7717,41 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   `~/workshop-OOT/splitscreen/audit.md` (not in the repository).
 - **The second instance** (`oot3d_native_headless_instance.h`): its own guest memory, kernel, CTR
   host services, save folder and DSP HLE. `NativeA32Process` takes `NativeA32GuestWindowClaim`:
-  the game's process claims the fastmem window as before, and the second instance leaves it to that
-  one (before, the newest process stole it), so every access it makes takes the checked path.
+  the game's process claims fastmem window 0 as before (before the probe, the newest process stole
+  the one window), and the second instance claims window 1, a second 4 GiB reservation made at its
+  first claim, so its guest code takes the same inline window paths as the game's
+  (`oot3d_switch_guest_window.h`: one slot per window, placements, slabs and owner per window; each
+  image derives its flags and base from the window its buffers live in). Each image also has its
+  own exclusive monitor (`NativeA32Memory::ClearExclusive`/`ResetExclusiveMonitor`, granules and
+  lock as members instead of process-wide globals), so the two instances never share a reservation
+  or a lock. The member changes `oot3d_native_a32_memory.h`, so every shard is rebuilt once; the
+  generator, the generated code and the AOT cache are unchanged.
   `HeadlessPicaBridge` is its GPU: command lists complete at once, with the frontend's P3D rule
   (IRQ request 0x010 against compare 0x020, auto-stop 0x034); fills run on the CPU; transfers raise
   PPF without a copy. One `RunRefresh` is one 3DS vblank: guest clock, HID sample, DSP frames (mixed
-  and dropped), VBlank. No generated code, generator or AOT cache change.
-- **The probe:** the file's text holds `minutes=N` (default 5; 0 = until exit), `core=any|1|2`,
-  `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and `save=NAME`
-  (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`. The instance
-  runs on its own thread (role `guest_instance`: priority 0x2F, cores 1|2, below render, plan and
-  audio) at 60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt` (per
-  window: refreshes, Hz, guest ms avg/p95/max, late and skipped refreshes, DSP frames, command
-  lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:` (boot time
-  and heap, every change of its game state, the end). It is refused while `config/second_core` is
-  on, because its kernel lock and world stops are process-wide.
+  and dropped), VBlank.
+- **The probe:** the file's text holds `minutes=N` (default 5; 0 = until exit), `core=1|2|any`
+  (default 1), `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and
+  `save=NAME` (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`.
+  The instance runs on its own thread (role `guest_instance`: priority 0x2F, pinned to core 1 below
+  the plan worker and the audio threads, so the render thread keeps core 2 and the game core 0) at
+  60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt` (the boot line
+  with `fastmem=window|slow` and the `fastmem_window_2:` status; per window: refreshes, Hz, guest
+  ms avg/p95/max, late and skipped refreshes, `cores=` refreshes run on cores 0:1:2, DSP frames,
+  command lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:`
+  (boot time and heap, every change of its game state, the end). perf.txt's `threads:` line shows
+  `game_cpu=…@c0:c1:c2` (the core of each host frame's start) and `guest_instance_cpu=…@c0:c1:c2`.
+  It is refused while `config/second_core` is on, because its kernel lock and world stops are
+  process-wide.
 - **Code:** `oot3d_native_headless_instance.*`, `oot3d_splitscreen_probe.*`,
   `oot3d_splitscreen_probe_runner.cpp` (thread, Switch heap), `StartSplitScreenProbe`
-  (`oot3d_native_a32_window.cpp`).
+  (`oot3d_native_a32_window.cpp`), `oot3d_switch_guest_window.*` (window 1).
 - **Tests:** `oot3d_splitscreen_probe_tests` (P3D rule, masks, grouped writes, auto-stop,
   transfers, options, scripted input, window line); `oot3d_switch_thread_layout_tests`
-  (`guest_instance`).
+  (`guest_instance` on core 1); `oot3d_switch_guest_window_tests` (TestSecondWindow:
+  window 1's base, flags, re-homing and status line; TestTwoInstances: two processes counting
+  with LDREX/STREX on two host threads, one per window); `oot3d_native_a32_second_core_tests`
+  (TestMonitorPerImage).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
