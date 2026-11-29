@@ -17,6 +17,7 @@
 #include "oot3d_native_player_temporal_bridge.h"
 #include "oot3d_native_ui_lifecycle_bridge.h"
 #include "oot3d_saria_hud.h"
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_saria_title.h"
@@ -155,13 +156,16 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   if (options.HdFonts) hooks.push_back({kNativeQbfA4Blit, "hd_fonts"});
   // SariaUI interface (oot3d_saria_interface.h): its title prompt, HUD,
   // rumble, pause pages (whose route and lower draw are the top_screen
-  // group's 0x0030055C and 0x0041EC50) and maps.
+  // group's 0x0030055C and 0x0041EC50), maps, save menu and file select
+  // (whose upper-pass call is that group's 0x00300520).
   if (options.SariaInterface) {
     add("saria_title", kSariaTitleHookPcs);
     add("saria_hud", kSariaHudHookPcs);
     add("saria_rumble", SariaRumble::kHookPcs);
     add("saria_pause", kSariaPauseHookPcs);
     add("saria_maps", kSariaMapsHookPcs);
+    add("saria_files", kSariaFilesHookPcs);
+    add("saria_save", SariaSave::kHookPcs);
   }
   return hooks;
 }

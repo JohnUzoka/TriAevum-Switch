@@ -9,6 +9,7 @@
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_pause_layout.h"
 #include "oot3d_saria_pause_shadow.h"
+#include "oot3d_saria_save.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -83,8 +84,11 @@ inline constexpr std::array<std::uint32_t, 29> kSariaPauseHookPcs{
     kSariaDescriptionCleanupPc,     kSariaDescriptionEpiloguePc,
     kSariaDescriptionRevealPc};
 
+// The pages' hooks and the save menu's (oot3d_saria_save.h), both run by
+// SariaPauseRuntime::Execute.
 constexpr bool IsSariaPauseHookPc(std::uint32_t pc) noexcept {
-  return std::find(kSariaPauseHookPcs.begin(), kSariaPauseHookPcs.end(), pc) != kSariaPauseHookPcs.end();
+  return std::find(kSariaPauseHookPcs.begin(), kSariaPauseHookPcs.end(), pc) != kSariaPauseHookPcs.end() ||
+         std::find(SariaSave::kHookPcs.begin(), SariaSave::kHookPcs.end(), pc) != SariaSave::kHookPcs.end();
 }
 
 struct SariaPauseCodeWord {
@@ -243,18 +247,15 @@ template <typename M> bool DeathMenuActive(M &m) {
   const U32 flags = Read(m, owner + 8U).value_or(0U), state = flags & 255U;
   return state >= 1U && state <= 17U && ((flags >> 16) & 255U) != 0U;
 }
-template <typename M> bool SaveMenuActive(M &m) {
-  const U32 state = Read(m, kSaveMenu + 0x28U).value_or(0U);
-  return state >= 1U && state <= 3U;
-}
+template <typename M> bool SaveMenuActive(M &m) { return SariaSave::Active(m); }
 // pause_menu.h Active: the pause UI is up in a gameplay scene.
 template <typename M> bool PauseActive(M &m) {
   const U32 play = Read(m, kUi + 0xCU).value_or(0U);
   return !DeathMenuActive(m) && Pointer(play, 0x104U) && Is(m, kUi + 0x14U, 1U) && Is(m, kUi + 0x20U, 0U) &&
          Is(m, kUi + 0x24U, 1U) && (Read(m, play + 0x100U).value_or(0U) & 255U) == 3U;
 }
-// The pages SariaUI's layout covers here; the save menu keeps Single Screen.
-template <typename M> bool Routable(M &m) { return PauseActive(m) && !SaveMenuActive(m); }
+// The pages SariaUI's layout covers here, the save menu with them.
+template <typename M> bool Routable(M &m) { return PauseActive(m); }
 template <typename M> bool ItemPage(M &m) { return Read(m, kItems + 0x34U).value_or(0U) != 0U; }
 template <typename M> bool GearPage(M &m) { return Read(m, kGear + 0x18U).value_or(0U) != 0U; }
 template <typename M> bool MapPage(M &m) { return !SaveMenuActive(m) && !ItemPage(m) && !GearPage(m); }
@@ -1330,6 +1331,15 @@ PanelShadowGeometry PanelShadows(M &m, const Layout &l, const Motion &motion, fl
   }
   if (ItemPage(m)) ItemShadows(m, g, l, motion);
   S::ToPage(g);
+  return g;
+}
+
+// pause_shadow.h Panels under the save menu: one dark rectangle over the
+// whole 16:9 view at `opacity`. In the routed page's units.
+inline PanelShadowGeometry SaveBackdrop(float opacity) {
+  PanelShadowGeometry g;
+  SariaPauseShadow::Add(g, {kHeaderLeft, 0.0F, kHeaderRight, 240.0F}, opacity, false, true);
+  SariaPauseShadow::ToPage(g);
   return g;
 }
 

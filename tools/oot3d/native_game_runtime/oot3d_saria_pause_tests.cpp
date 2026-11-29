@@ -2,7 +2,9 @@
 // pass, a page's quad moved in its upload slot, the routed view, the slot
 // row's cursor steps, the gear panels, the authored layout, the shared
 // slide and the close that waits for it, the shadows, the cards' pressed
-// looks, the arrow chooser's dim, the closing preview and the description.
+// looks, the arrow chooser's dim, the closing preview and the description;
+// the save menu routed with them (oot3d_saria_save.h): its parts, backdrop,
+// prompts, the native tint and the quit blackout.
 #include "oot3d_saria_pause_prompts.h"
 
 #include <cstdio>
@@ -54,6 +56,7 @@ FakeMemory PauseMemory() {
   FakeMemory m;
   for (const auto &word : kSariaPauseCode) m.Words[word.Address] = word.Word;
   for (const auto &word : kSariaMapsCode) m.Words[word.Address] = word.Word;
+  for (const auto &word : SariaSave::kCode) m.Words[word.Address] = word.Word;
   for (const auto &word : GuestUi::kGuestUiCode) m.Words[word.Address] = word.Word;
   m.Words[kUi + 0xCU] = kPlay;
   m.Words[kUi + 0x14U] = 1U;
@@ -106,11 +109,12 @@ void TestRoute() {
   Require(!pause.Drawing(), "the draw returned");
   Require(!pause.ExecuteRoute(m, state, &result, &blocks), "once a frame");
   Require(pause.TakeRoutedDraw() && !pause.TakeRoutedDraw(), "the lower pass skips its draw once");
-  // The save menu keeps Single Screen's page.
+  // The save menu is routed with the pages.
   m.Words[SariaPauseGuest::kSaveMenu + 0x28U] = 2U;
-  Require(!pause.Routable(m), "not with the save menu open");
+  Require(pause.Routable(m), "with the save menu open");
   pause.ObserveTarget(0x400U, pause.Routable(m));
-  Require(!pause.ExecuteRoute(m, state, &result, &blocks), "no route with the save menu");
+  Require(pause.ExecuteRoute(m, state, &result, &blocks) && result.pc == kSariaPauseQueueCall,
+          "the save menu routes too");
   // Other code: nothing.
   auto other = PauseMemory();
   other.Words[0x0036759CU] = 0U;
@@ -666,6 +670,148 @@ void TestPrompts() {
   Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
 
+// The save question open (page 2, state 3: selectable, Save chosen), its
+// atlas mesh (78 quads) with every quad at the origin but the Save stone
+// (quad 6), the Options button (18) and a parked Don't Save stone (10).
+FakeMemory SaveMemory() {
+  using SariaSave::kOwner;
+  auto m = PauseMemory();
+  m.Words[kItems + 0x34U] = 0U;
+  m.Words[kOwner + 0x28U] = 2U;
+  m.Words[kOwner + 0x24U] = 3U;
+  m.Words[kOwner + 0x2CU] = 9U;
+  m.Words[kOwner + 0x34U] = 1U;
+  m.Words[kOwner + 0x38U] = 0U;
+  m.Words[kOwner] = kMesh;
+  m.Words[kMesh] = kDescriptor;
+  m.Words[kDescriptor + 0xCU] = 78U * 4U;
+  m.Words[kDescriptor + 0x1CU] = 0U;
+  m.Words[kMesh + 0x124U] = 0U;
+  m.Words[kMesh + 0x128U] = 2U;
+  m.Words[kMesh + 0x1A0U + 4U] = kBuffer;
+  for (std::uint32_t i = 0; i < 78U * 28U; ++i) m.Words[kBuffer + 4U * i] = 0U;
+  for (std::uint32_t i = 0; i < 78U * 12U; ++i) m.PutFloat(kSource + 4U * i, 0.0F);
+  const auto put = [&](unsigned q, float x0, float y0, float x1, float y1) {
+    const std::array<float, 12> v{x0, y0, 0, x1, y0, 0, x0, y1, 0, x1, y1, 0};
+    for (unsigned i = 0; i < 12U; ++i) m.PutFloat(kSource + q * 48U + i * 4U, v[i]);
+  };
+  put(6U, 164, 96, 284, 144);
+  put(10U, 400, 96, 520, 144);
+  put(18U, 100, 200, 220, 236);
+  return m;
+}
+
+void TestSaveMenu() {
+  using SariaSave::kOwner;
+  auto m = SaveMemory();
+  SariaPauseRuntime pause;
+  oot3d::recomp::a32::GuestState state{};
+  state.r[0] = kMesh, state.r[1] = 78U * 48U, state.r[2] = kSource;
+  Require(!pause.Execute(kSariaPausePositionsPc, state, m, true) && state.r[1] == 0U, "the save atlas is ours");
+  // Save stone: its pose (0, -12.7, 0.91) about (224, 120); the y offset is
+  // in upper-screen units (/0.8 in the page's).
+  Require(Near(m.Float(kBuffer + 6U * 48U), 224.0F - 60.0F * 0.91F) &&
+              Near(m.Float(kBuffer + 6U * 48U + 4U), 120.0F - 24.0F * 0.91F - 12.7F / 0.8F),
+          "the Save stone moved with its pose");
+  const auto collapsed = [&](unsigned q) {
+    return m.Float(kBuffer + q * 48U + 12U) == m.Float(kBuffer + q * 48U) &&
+           m.Float(kBuffer + q * 48U + 36U) == m.Float(kBuffer + q * 48U);
+  };
+  Require(collapsed(18U), "the Options button is hidden");
+  Require(collapsed(10U), "a parked stone stays hidden");
+  Require(!collapsed(6U), "the Save stone is drawn");
+  // Opening (state 0, first tick): the stones start 18 lower and transparent.
+  m.Words[kOwner + 0x24U] = 0U;
+  m.Words[kOwner + 0x2CU] = 1U;
+  state.r[0] = kMesh, state.r[1] = 78U * 48U, state.r[2] = kSource;
+  (void)pause.Execute(kSariaPausePositionsPc, state, m, true);
+  Require(Near(m.Float(kBuffer + 6U * 48U + 4U), 120.0F - 24.0F * 0.91F - 12.7F / 0.8F + 18.0F),
+          "the stones rise from 18 below");
+  const auto animation = SariaSave::CurrentAnimation(m);
+  Require(animation.Buttons == 0.0F && animation.Prompt == 0.0F, "and fade in with the prompt");
+  Require(Near(SariaSave::BackdropOpacity(m, SariaSave::DefaultLayout()), 0.0F), "the backdrop fades in with them");
+  m.Words[kOwner + 0x24U] = 3U;
+  m.Words[kOwner + 0x2CU] = 9U;
+  Require(Near(SariaSave::BackdropOpacity(m, SariaSave::DefaultLayout()), 1.0F - 0.3F * 0.55F),
+          "the settled backdrop: the native tint and the darkness in one");
+  Require(pause.Routable(m) && SariaPausePrompts::CurrentPage(m) == SariaPausePrompts::Page::Save &&
+              SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 1.0F,
+          "A Select / B Back");
+  Require(SariaPausePrompts::LayoutFor(SariaPausePrompts::Page::Save).ColumnCount == 2U, "stacked at the bottom right");
+  m.Words[kOwner + 0x24U] = 8U;
+  Require(SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 0.0F, "no prompts while saving");
+  m.Words[kOwner + 0x24U] = 3U;
+
+  // In the routed draw: the brown background collapsed, the prompt's text
+  // scaled with its box about (160, 24).
+  oot3d::recomp::a32::ExecutionResult result{};
+  pause.ObserveTarget(0x400U, true);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  Require(pause.Drawing(), "the save menu is drawn");
+  constexpr std::uint32_t kBackground = 0x08A00000U, kText = 0x08A10000U, kTextModel = 0x08A20000U;
+  m.Words[kUi + 0x10U] = kBackground;
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kBackground) && m.Float(kView) == 0.0F && m.Float(kView + 20U) == 0.0F,
+          "no brown background under the save menu");
+  m.Words[kOwner + 0x1CU] = kText;
+  m.Words[kText + 0x40U] = 1U;
+  m.Words[kText + 0x10U] = kTextModel;
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kTextModel), "the prompt's text");
+  Require(Near(m.Float(kView), 0.64F * 0.84F) && Near(m.Float(kView + 20U), 0.8F * 0.84F), "at the prompt box's scale");
+  pause.EndRoute();
+  // No page title over it.
+  m.Words[SariaPauseGuest::kAction + 0x28U] = kModel;
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && m.Float(kView) == 0.0F, "no page title");
+
+  // The pause's native tint returns at once while the backdrop stands for it.
+  state = {};
+  state.r[14] = SariaSave::kNativeTintReturn;
+  Require(pause.Execute(SariaSave::kFullscreenRect, state, m, true) == SariaSave::kNativeTintReturn,
+          "the native tint is skipped");
+  state.r[14] = 0x00300624U;
+  Require(!pause.Execute(SariaSave::kFullscreenRect, state, m, true), "other fullscreen rectangles are drawn");
+
+  // Quit: the controller gone (state 16) while the scene fades out; before
+  // the scene's own rectangle, one of the settled darkness is queued.
+  constexpr std::uint32_t kRect = 0x08B00000U;
+  m.Words[kOwner + 0x28U] = 0U;
+  m.Words[kOwner + 0x24U] = 16U;
+  m.Words[SariaSave::kSceneFade] = 1U;
+  m.Words[kPlay + 0x100U] = 0x203U;
+  m.Words[kPlay + 0x5C2CU] = 20U << 8;
+  m.Words[kPlay + 0x5C74U] = 2U << 16;
+  m.Words[SariaSave::kQueue + 8U] = 0U;
+  m.Words[SariaSave::kQueue + 0x14U + 16U] = 0U;
+  m.Words[SariaSave::kQueue + 0x24U] = 0U;
+  m.Words[SariaSave::kQueue + 0xF4U] = kRect;
+  m.Words[kRect] = SariaSave::kModelVtable;
+  for (std::uint32_t at = 0x0FFFEFF0U; at < 0x0FFFF000U; at += 4U) m.Words[at] = 0U;
+  Require(SariaSave::QuitTransition(m), "quitting");
+  state = {};
+  state.r[0] = SariaSave::kQueue, state.r[13] = 0x0FFFF000U, state.r[7] = 77U;
+  Require(pause.Execute(SariaSave::kQuitUpdatePc, state, m, true) == SariaSave::kFullscreenRect,
+          "a fullscreen rectangle queued first");
+  Require(state.r[1] == 4U && state.r[2] == 0x0FFFEFF0U && state.r[14] == SariaSave::kQuitUpdatePc &&
+              Near(m.Float(0x0FFFEFFCU), 1.0F - 0.3F * 0.55F),
+          "in pass 4, black at the settled darkness, returning to the update");
+  Require(!pause.Execute(SariaSave::kQuitUpdatePc, state, m, true) && state.r[13] == 0x0FFFF000U &&
+              state.r[0] == SariaSave::kQueue && state.r[7] == 77U,
+          "then the update runs with its own state");
+  // Once the scene fade's own rectangle is queued, it carries the darkness.
+  m.Words[SariaSave::kQueue + 8U] = 1U;
+  m.Words[SariaSave::kQueue + 0x14U + 16U] = 1U;
+  m.Words[SariaSave::kQueue + 0x214U + 4U * 0x60U] = kRect;
+  const std::array<float, 6> rect{200, 120, 0, 400, 240, 1};
+  for (unsigned i = 0; i < 6U; ++i) m.PutFloat(kRect + 0x3CU + i * 4U, rect[i]);
+  for (unsigned i = 0; i < 4U; ++i) m.PutFloat(kRect + 0xF0U + i * 4U, i == 3U ? 0.5F : 0.0F);
+  Require(!pause.Execute(SariaSave::kQuitUpdatePc, state, m, true), "the scene's rectangle is reused");
+  const float base = 1.0F - 0.3F * 0.55F;
+  Require(Near(m.Float(kRect + 0xFCU), base + (1.0F - base) * 0.5F), "continuing from the menu's darkness");
+}
+
 int main() {
   TestRoute();
   TestItemsQuad();
@@ -681,6 +827,7 @@ int main() {
   TestClosingPreview();
   TestDescription();
   TestMaps();
+  TestSaveMenu();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }
