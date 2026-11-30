@@ -117,14 +117,15 @@ NativeHeadlessInstanceConfig DrawingThrough(NativeHeadlessInstanceConfig instanc
 SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
                                                NativeHeadlessInstanceConfig instance,
                                                AsyncLineWriter& log, uint32_t join,
-                                               SplitScreenProbeClient* client)
+                                               SplitScreenProbeClient* client,
+                                               std::filesystem::path playerOneSaves)
     : mOptions(std::move(options)), mJoin(join),
       mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
                 ? std::make_unique<NativeGuestPicaView>(
                       kViewFirstCompletionId + (static_cast<uint64_t>(join == 0U ? 0U : join - 1U) << kViewJoinShift))
                 : nullptr),
       mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
-      mLog(log), mClient(client), mThread([this] {
+      mLog(log), mClient(client), mPlayerOneSaves(std::move(playerOneSaves)), mThread([this] {
           // The game goes on whatever happens to the probe.
           try {
               Run();
@@ -168,6 +169,26 @@ void SplitScreenProbeRunner::Run() {
     const auto seconds = [&] {
         return std::chrono::duration<double>(Clock::now() - sessionStart).count();
     };
+    // p2file=N: a fresh copy of player 1's file N (written, read back and
+    // compared: ~85 ms on the Switch's SD card, which held the game thread
+    // at each join when it ran there); player 2's own files stay as they were.
+    if (mOptions.PlayerTwoFile != 0U && !mPlayerOneSaves.empty()) {
+        const auto copyStart = Clock::now();
+        const auto copy = mPlayerOneSaves.parent_path() / kSplitScreenFileCopyFolder;
+        std::string copyError;
+        char text[160];
+        if (CopyPlayerOneFileForPlayerTwo(mPlayerOneSaves, copy, mOptions.PlayerTwoFile, &copyError)) {
+            mInstanceConfig.SaveDataDirectory = copy;
+            std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: p2file=%u copied in %.1f ms", mJoin,
+                          static_cast<unsigned>(mOptions.PlayerTwoFile),
+                          MillisecondsBetween(copyStart, Clock::now()));
+            write(text);
+        } else {
+            write("splitscreen_probe: player 2 plays its own files: " + copyError);
+        }
+    }
+    // Player 2's hooks on its config (block entries, TopScreen source port).
+    if (mClient != nullptr) mClient->Install(mInstanceConfig);
     const std::string save = mInstanceConfig.SaveDataDirectory.string();
     const HeapSample heapBefore = SampleHeap(true);
     std::string error;
@@ -233,6 +254,7 @@ void SplitScreenProbeRunner::Run() {
                           seconds());
             write(text);
         }
+        const auto refreshStart = Clock::now();
         const uint64_t framesBefore = mView != nullptr ? mView->ReadStats().FramesClosed : 0U;
         if (!instance->RunRefresh(input, &error)) {
             failed = true;
@@ -240,6 +262,7 @@ void SplitScreenProbeRunner::Run() {
         }
         // Its HUD (the frame it closed) and anything else the game's side
         // reads after a refresh: part of the refresh's time.
+        const auto afterStart = Clock::now();
         if (mClient != nullptr)
             mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore);
         const auto finished = Clock::now();
@@ -249,18 +272,19 @@ void SplitScreenProbeRunner::Run() {
         maximumMs = std::max(maximumMs, ms);
         lateTotal += late ? 1U : 0U;
         if (ms >= kSlowRefreshMs) {
-            // Where a slow refresh went: its phases, the RomFS reads inside
-            // them, and how much of the wall time this thread ran (the rest:
-            // preempted or blocked).
+            // Where a slow refresh went: player 2's step before it (input=)
+            // and after it (after=: its HUD build and texture prepare), its
+            // phases, the RomFS reads inside them, and how much of the wall
+            // time this thread ran (the rest: preempted or blocked).
             const auto& phases = instance->LastPhases();
-            char text[320];
+            char text[352];
             std::snprintf(text, sizeof(text),
-                          "splitscreen_probe: t=%.1f slow refresh=%llu ms=%.1f cpu_ms=%.1f clock=%.1f "
-                          "hid=%.1f dsp=%.1f(mix %.1f, %u frames) vblank=%.1f romfs=%.1f",
+                          "splitscreen_probe: t=%.1f slow refresh=%llu ms=%.1f cpu_ms=%.1f input=%.1f after=%.1f "
+                          "clock=%.1f hid=%.1f dsp=%.1f(mix %.1f, %u frames) vblank=%.1f romfs=%.1f",
                           seconds(), static_cast<unsigned long long>(instance->Refreshes()), ms,
-                          TicksToMs(ThreadCpuTicks() - cpuBefore), phases.ClockMs, phases.HidMs,
-                          phases.DspMs, phases.DspMixMs, phases.DspFrames, phases.VBlankMs,
-                          phases.RomFsMs);
+                          TicksToMs(ThreadCpuTicks() - cpuBefore), MillisecondsBetween(begin, refreshStart),
+                          MillisecondsBetween(afterStart, finished), phases.ClockMs, phases.HidMs, phases.DspMs,
+                          phases.DspMixMs, phases.DspFrames, phases.VBlankMs, phases.RomFsMs);
             write(text);
         }
 #if defined(__SWITCH__)

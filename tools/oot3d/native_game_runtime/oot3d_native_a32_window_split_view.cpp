@@ -381,6 +381,8 @@ void NativeA32WindowSession::PresentSplitView() {
   renderStream.Submit([&, frames, hud, gameplayCanvas, left, width, height,
                        serial = presentationFrameCount] {
     if (renderStream.ShutdownRequested()) return;
+    const auto started = std::chrono::steady_clock::now();
+    const size_t prepared = hud != nullptr ? hud->Prepared.size() : 0U;
     if (hud != nullptr) {
       // Its textures are staged whether or not this frame draws (each is
       // prepared once).
@@ -392,7 +394,7 @@ void NativeA32WindowSession::PresentSplitView() {
       if (hud->Ocarina.has_value()) splitHudOcarina = std::move(*hud->Ocarina);
     }
     if (rendererFrameSkipped) return;
-    const auto started = std::chrono::steady_clock::now();
+    const auto replayStarted = std::chrono::steady_clock::now();
     auto &api = *apiPointer;
     splitViewScheduler.BeginPresentation(serial);
     const auto &closed = frames->Closed;
@@ -427,6 +429,7 @@ void NativeA32WindowSession::PresentSplitView() {
       splitViewShown.reset();
     }
     // Its HUD over its picture (scanned out above), in the right half.
+    const auto hudStarted = std::chrono::steady_clock::now();
     if (hud != nullptr && splitViewShown.has_value() &&
         splitRegionsPlaced.load(std::memory_order_relaxed)) {
       auto &renderer = *hud->Renderer;
@@ -439,12 +442,24 @@ void NativeA32WindowSession::PresentSplitView() {
       if (!drawn && splitViewStats.HudFailures.fetch_add(1U, std::memory_order_relaxed) < 8U)
         Oot3dNativeGame::WriteGameLog("splitscreen_probe: player 2's HUD: " + hudError);
     }
-    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - started)
-                                 .count();
+    const auto finished = std::chrono::steady_clock::now();
+    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(finished - started).count();
     splitViewStats.Nanoseconds.fetch_add(static_cast<uint64_t>(nanoseconds),
                                          std::memory_order_relaxed);
     renderFrameCpuMs += static_cast<double>(nanoseconds) / 1.0e6;
+    // A slow one (player 1's render thread waited that long): where it went.
+    if (nanoseconds >= 20'000'000 && splitViewStats.SlowPresents.fetch_add(1U, std::memory_order_relaxed) < 32U) {
+      const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+      };
+      char text[192];
+      std::snprintf(text, sizeof(text),
+                    "splitscreen_probe: slow view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu "
+                    "frames), hud %.1f",
+                    ms(started, finished), ms(started, replayStarted), prepared, ms(replayStarted, hudStarted),
+                    closed.size(), ms(hudStarted, finished));
+      WriteSplitScreenLine(text);
+    }
   });
 }
 

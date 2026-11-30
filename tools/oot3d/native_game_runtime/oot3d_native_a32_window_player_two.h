@@ -182,10 +182,10 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     SplitScreenPlayerTwo(const SplitScreenPlayerTwo&) = delete;
     SplitScreenPlayerTwo& operator=(const SplitScreenPlayerTwo&) = delete;
 
-    // Its hooks on the instance's config: the block-entry policy, the
-    // TopScreen product hook and the layout patch (none without TopScreen or
-    // fill=tall).
-    void Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance);
+    // Its hooks on the instance's config (the instance's thread, before it
+    // is made): the block-entry policy, the TopScreen product hook and the
+    // layout patch (none without TopScreen or fill=tall).
+    void Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) override;
 
     void Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                 Oot3dNativeGame::NativeGuestPicaView* view) override;

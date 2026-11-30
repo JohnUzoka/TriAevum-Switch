@@ -1154,6 +1154,8 @@ private:
     std::atomic<uint64_t> Failures{0U};
     std::atomic<uint64_t> Nanoseconds{0U};
     std::atomic<uint64_t> HudFailures{0U};
+    // Presents of 20 ms or more (the first 32 logged with their parts).
+    std::atomic<uint64_t> SlowPresents{0U};
   } splitViewStats;
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;
