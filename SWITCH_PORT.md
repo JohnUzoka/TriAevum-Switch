@@ -8489,6 +8489,32 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     640x384 canvas (`runs/splithud/grid-c.jpg`), at 1.6 px a unit.
   - Tests: `oot3d_saria_hud_tests` (TestSplitHalf), `oot3d_deko3d_backend_tests` (HUD and pause
     views, projection rows).
+- **Split screen with english merged (11/30, split.15).** `splitscreen` merged `split-hud` and
+  `english` (SariaUI screens, D-pad at Single Screen's size, pause buttons, LAN, virtual stick).
+  Player 2's TopScreen input step (`UpdateTopScreenGuestInput`, shared with player 1) leaves the
+  D-pad to SariaUI's song list as english's inline copy did; the SariaUI prompts' area
+  (`SariaPromptArea`: player 1's half in split screen) also places the song list's vignette.
+  - *Player 2's PICA composition:* its game-drawn SariaUI bubbles, A "Check" and B were missing
+    (shud.1): its HUD draws carried no composition (no tracker, domain Unknown), so the renderer
+    could not tell SariaUI's HUD view (source pc 0x0042B9F4) and drew them on the old 400-unit
+    canvas, above the half. Player 2 now runs player 1's `pica_composition` hooks (existing gates,
+    no new sites) with its own `Oot3dNativePicaCompositionTracker`;
+    `NativeHeadlessInstanceConfig::PicaCompositionDomain/Provider` reach its host as player 1's
+    setup does. The domain is Unknown at each refresh and Ui from its HUD phase.
+    `SplitScreenUiComposition` hands the renderer its UI spans only: the world effects
+    (per-pixel lighting, shadows, grass) follow player 1's scene, so player 2's world stays
+    unattributed as before.
+  - *The item preview* (the red X on the Items page) drew larger and further right: it is a scene
+    model, at the scene's scale in the half (zoom: 240 rows over 720 px, 3 px a unit; tall: 400
+    units across, 1.6) while the page fits the half's 16:9 width (1.5). `PreviewMatrix` scales
+    its view-space offset and size by page over scene (`SetPreviewViewScale`: 0.5 in zoom, 0.9375
+    in tall at 640x720, 1 in letterbox and full screen).
+  - *"GPU 14.7 ms before the join":* dkperf's `gpu_ms` is `busy_ms` plus `acquire_wait_ms` (the
+    GPU waiting for the next swapchain image at 60 Hz). Every build reads 14-16 there, Single
+    Screen too (`runs/splitscreen/baseline-perf-tail.txt`: 14.95 = busy 7.85 + wait 7.10;
+    english hud-delay2: 13.99 = 7.25 + 6.74). The work is `busy_ms`: split.14 before the join
+    6.7 (the zoom half draws fewer pixels than full screen's 7.3-7.9), so nothing regressed.
+  - Tests: `oot3d_saria_pause_tests` (TestPreviewViewScale).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
