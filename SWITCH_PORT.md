@@ -1876,6 +1876,21 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     the native art first (with a worker the draw did not wait for, the native map showed for ~0.5 s
     on a session's first open, smaps.6, user report). Each hold is logged (`saria_maps:`).
     Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
+  - **Clouds made ahead (english.9):** every session's first world map open logged `clouds composed
+    ahead in 52-70 ms` and `clouds held the page 38-50 ms (waited for its worker)`, then `clouds tint
+    held the page 8-9 ms` (english.8, int.2, split-int): the clouds made ahead at the pause's opening
+    (170-460 ms, all 16 clouds) were not the ones drawn. The cloud geometry is written only by the
+    world draw (cloud draw 0x002F0E08, only once the page is entered): X from its tables at
+    0x004D2448/0x004D24C8 (or 0x004D2488/0x004D2508 when the controller's +0xC is set; mirrored about
+    160 when the save's +0xE is 1) and the clouds of visited areas (save +0xF50, bits through
+    0x004FAEC4, 0x004FAEA4, 0x0053CB24) parked 320 to the right through the helper's offsets
+    (0x002F9A1C); it writes the map quad's X the same way (0x0042CEEC). Before that draw the meshes
+    hold the constructors' geometry, every cloud out, so the key read from them never matched. The
+    prefetch now reads the geometry the next draw gives (`SariaMapsDetail::DrawnClouds`, `DrawnMap`,
+    their code words checked; another code makes nothing ahead and the draw composes as before).
+    Console check: per session one `saria_maps: clouds composed ahead in N ms (K of 16 out)`, K the
+    unvisited clouds, and on the first map open no `clouds held the page` nor `clouds tint held the
+    page` line. Test: `oot3d_saria_pause_tests` (TestMapCloudsAhead).
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
     stones' and paper's edge shadows; after the title the held-back models and the map prompts'
