@@ -9,15 +9,13 @@
 // font and Switch button glyphs. This header is the part tested on the host:
 // which prompts a page shows and where.
 //  - Items and Gear: a bottom row "<page buttons> Change tab", "A Choose",
-//    "B Return", "<I> - Equip to R", "<II> - Equip to L", the buttons
+//    "B Return", "<I> - Equip to I", "<II> - Equip to II", the buttons
 //    SariaPauseMenuInput gives the pages (oot3d_saria_pause_buttons.h: by
-//    default "ZL / ZR Change tab", "R - Equip to R", "L - Equip to L";
-//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers). The slots go by the
-//    buttons that use them in play, as the HUD's (R and L; ZR and ZL after
-//    Swap shoulders / triggers), not SariaUI's I and II. A sideways
-//    Joy-Con's player sees its own buttons (SidewaysGlyphOf): by default
-//    "SL / SR Change tab", "<stick> + Y Equip to R", "<stick> + X Equip
-//    to L";
+//    default "ZL / ZR Change tab", "R - Equip to I", "L - Equip to II";
+//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers). The slots keep the
+//    slot bar's names (its art still reads I and II). A sideways Joy-Con's
+//    player sees its own buttons (SidewaysGlyphOf): by default "SL / SR
+//    Change tab", "<stick> + Y Equip to I", "<stick> + X Equip to II";
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
 //  - the save menu (its pause_prompts.h SavePrompts): "A Select" over
 //    "B Back" at the bottom right, "A OK" / "B Cancel" on its Options page,
@@ -134,17 +132,11 @@ constexpr Button SidewaysGlyphOf(ThreeDsRecomp::Input::GamepadButton button, boo
   return GlyphOf(button, shouldersAreZlZr);
 }
 
-// "Equip to" the slot: item I (`second` false) or II by the button that
-// uses it in play, as the HUD labels it (SariaHudButtons::AppendLetters,
-// SWITCH_PORT.md "Labels R/L"): R and L, ZR and ZL when Swap shoulders /
-// triggers put the items there. `dash` for SariaUI's text row ("R - Equip
-// to R"), without after a glyph.
-constexpr std::string_view EquipText(ThreeDsRecomp::Input::GamepadButton item, bool shouldersAreZlZr, bool second,
-                                     bool dash) noexcept {
-  const bool z = SwitchButtonLabel(item, shouldersAreZlZr) == (second ? "ZL" : "ZR");
-  constexpr std::array<std::string_view, 8> kTexts{"- Equip to R", "- Equip to ZR", "- Equip to L", "- Equip to ZL",
-                                                   "Equip to R",   "Equip to ZR",   "Equip to L",   "Equip to ZL"};
-  return kTexts[(dash ? 0U : 4U) + (second ? 2U : 0U) + (z ? 1U : 0U)];
+// The equip prompts' text: SariaUI's row puts the button as text before a
+// dash ("R - Equip to I"); after a glyph, none.
+constexpr std::string_view EquipText(bool second, bool dash) noexcept {
+  constexpr std::array<std::string_view, 4> kTexts{"- Equip to I", "- Equip to II", "Equip to I", "Equip to II"};
+  return kTexts[(dash ? 0U : 2U) + (second ? 1U : 0U)];
 }
 
 // The prompts of `page` (empty for None) and where they go.
@@ -175,15 +167,13 @@ inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
         {{{{Glyph::Round, "B"}, {}}}, "Return"},
     }};
     if (controls.Sideways) {
-      // Its own buttons as glyphs ("<stick> + Y Equip to R").
-      l.Row[3] = {{{glyph(controls.EquipI), {}}}, EquipText(controls.ItemI, crossed, false, false)};
-      l.Row[4] = {{{glyph(controls.EquipII), {}}}, EquipText(controls.ItemII, crossed, true, false)};
+      // Its own buttons as glyphs ("<stick> + Y Equip to I").
+      l.Row[3] = {{{glyph(controls.EquipI), {}}}, EquipText(false, false)};
+      l.Row[4] = {{{glyph(controls.EquipII), {}}}, EquipText(true, false)};
     } else {
-      // SariaUI's row: the slots' buttons as text ("R - Equip to R").
-      l.Row[3] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}},
-                  EquipText(controls.ItemI, crossed, false, true)};
-      l.Row[4] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}},
-                  EquipText(controls.ItemII, crossed, true, true)};
+      // SariaUI's row: the slots' buttons as text ("R - Equip to I").
+      l.Row[3] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, EquipText(false, true)};
+      l.Row[4] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, EquipText(true, true)};
     }
     l.RowCount = kRowCount;
     break;

@@ -809,10 +809,9 @@ void TestPrompts() {
   Require(tabs.Text == "Change tab" && tabs.Buttons[0].Shape == Glyph::Shoulder && tabs.Buttons[0].Label == "ZL" &&
               tabs.Buttons[1].Label == "ZR",
           "ZL / ZR Change tab");
-  Require(items.Row[3].Buttons[0].Label == "R" && items.Row[3].Text == "- Equip to R" &&
-              items.Row[4].Buttons[0].Label == "L" && items.Row[4].Text == "- Equip to L",
-          "R - Equip to R, L - Equip to L: the slots go by the HUD's R and L, not I and II");
-  Require(triggers.ItemI == B::RightTrigger && triggers.ItemII == B::LeftTrigger, "items I/II: the game's ZR/ZL");
+  Require(items.Row[3].Buttons[0].Label == "R" && items.Row[3].Text == "- Equip to I" &&
+              items.Row[4].Buttons[0].Label == "L" && items.Row[4].Text == "- Equip to II",
+          "R - Equip to I, L - Equip to II: the slot bar's names");
   const auto map = LayoutFor(Page::Map, triggers);
   Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1 && map.ArrowButton.Label == "ZL",
           "Map: the column, < ZL Items");
@@ -821,17 +820,18 @@ void TestPrompts() {
       {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Bumpers, true);
   const auto original = LayoutFor(Page::Gear, bumpers);
   Require(original.Row[0].Buttons[0].Label == "L" && original.Row[0].Buttons[1].Label == "R" &&
-              original.Row[3].Buttons[0].Label == "ZL" && original.Row[3].Text == "- Equip to R" &&
-              original.Row[4].Buttons[0].Label == "ZR" && original.Row[4].Text == "- Equip to L",
-          "Bumpers: L / R Change tab, ZL - Equip to R, ZR - Equip to L");
+              original.Row[3].Buttons[0].Label == "ZL" && original.Row[3].Text == "- Equip to I" &&
+              original.Row[4].Buttons[0].Label == "ZR" && original.Row[4].Text == "- Equip to II",
+          "Bumpers: L / R Change tab, ZL - Equip to I, ZR - Equip to II");
   Require(LayoutFor(Page::Items, bumpers).ArrowButton.Label == "R" && LayoutFor(Page::Map, bumpers).ArrowButton.Label == "L",
           "Bumpers: R > Map, < L Items");
-  // Swap shoulders / triggers: the items on ZR / ZL, as the HUD's labels.
+  // Swap shoulders / triggers: the buttons follow the swap, the slots stay I / II.
   const auto swapped = LayoutFor(Page::Items, ResolveSariaPauseControls({B::LeftTrigger, B::RightTrigger, B::LeftShoulder,
                                                                           B::RightShoulder},
                                                                          SariaPauseButtons::Triggers, true));
-  Require(swapped.Row[3].Text == "- Equip to ZR" && swapped.Row[4].Text == "- Equip to ZL",
-          "swapped: Equip to ZR / ZL");
+  Require(swapped.Row[3].Buttons[0].Label == "L" && swapped.Row[3].Text == "- Equip to I" &&
+              swapped.Row[4].Buttons[0].Label == "R" && swapped.Row[4].Text == "- Equip to II",
+          "swapped: the swapped buttons, Equip to I / II");
   const auto face = ResolveSariaPauseControls({B::X, B::Y, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
   Require(LayoutFor(Page::Items, face).Row[0].Buttons[0].Shape == Glyph::Round, "a face button's glyph");
 
@@ -845,9 +845,9 @@ void TestPrompts() {
   Require(is(joyCon.Row[0].Buttons[0], Glyph::Shoulder, "SL", false) &&
               is(joyCon.Row[0].Buttons[1], Glyph::Shoulder, "SR", false) && is(joyCon.ArrowButton, Glyph::Shoulder, "SR", false),
           "sideways: SL / SR Change tab, SR > Map");
-  Require(is(joyCon.Row[3].Buttons[0], Glyph::Round, "Y", true) && joyCon.Row[3].Text == "Equip to R" &&
-              is(joyCon.Row[4].Buttons[0], Glyph::Round, "X", true) && joyCon.Row[4].Text == "Equip to L",
-          "sideways: stick click + Y Equip to R, stick click + X Equip to L (MapSidewaysJoyCon)");
+  Require(is(joyCon.Row[3].Buttons[0], Glyph::Round, "Y", true) && joyCon.Row[3].Text == "Equip to I" &&
+              is(joyCon.Row[4].Buttons[0], Glyph::Round, "X", true) && joyCon.Row[4].Text == "Equip to II",
+          "sideways: stick click + Y Equip to I, stick click + X Equip to II (MapSidewaysJoyCon)");
   Require(is(LayoutFor(Page::Map, sideways).ArrowButton, Glyph::Shoulder, "SL", false), "sideways: < SL Items");
   for (const auto &p : joyCon.Row)
     for (const auto &b : p.Buttons)
@@ -858,9 +858,9 @@ void TestPrompts() {
   Require(is(joyConBumpers.Row[0].Buttons[0], Glyph::Round, "X", true) &&
               is(joyConBumpers.Row[0].Buttons[1], Glyph::Round, "Y", true) &&
               is(joyConBumpers.Row[3].Buttons[0], Glyph::Shoulder, "SL", false) &&
-              joyConBumpers.Row[3].Text == "Equip to R" &&
+              joyConBumpers.Row[3].Text == "Equip to I" &&
               is(joyConBumpers.Row[4].Buttons[0], Glyph::Shoulder, "SR", false),
-          "sideways, Bumpers: stick + X / Y Change tab, SL Equip to R, SR Equip to L");
+          "sideways, Bumpers: stick + X / Y Change tab, SL Equip to I, SR Equip to II");
   m.Words[kItems + 0x34U] = 0U;
   Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
