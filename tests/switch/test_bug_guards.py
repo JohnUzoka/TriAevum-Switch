@@ -575,6 +575,12 @@ GUARDS = [
     Guard("LAN link: a session is left and closed before its transport is replaced (the session sends through it)",
           "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
           r'mSession\.reset\(\);\s+mTransport\.reset\(\);.*?EndSession\(\);\s+mTransport = std::move\(transport\);'),
+    Guard("split screen join: player 2's LAN session reads no Wi-Fi settings on the game thread (the join's link step "
+          "took ~40 ms: its config/lan_* reads waited behind the log writers' SD card writes)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
+          r'playerTwo\.Lan = Oot3dNativeGame::LanMultiplayer::CreateLinked\(',
+          test="oot3d_lan_multiplayer_tests",
+          forbid=r'std::make_unique<Oot3dNativeGame::LanMultiplayer>'),
     Guard("split screen drop-in: the frame begin places the halves or takes them away as the game thread's layout "
           "says (captured with the frame, not read across threads), each half with its player's fill",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",

@@ -323,6 +323,25 @@ if (WIN32)
 endif()
 oot3d_target_defaults(oot3d_lan_session_tests FOLDER Tests)
 
+# LAN multiplayer (oot3d_lan_multiplayer.h) at split screen's join: player
+# 1's session links to player 2's, which reads no Wi-Fi settings (no SD card
+# access on the game thread at the join); both connect, a rejoin too.
+add_executable(oot3d_lan_multiplayer_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
+    tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_multiplayer_tests.cpp
+)
+target_link_libraries(oot3d_lan_multiplayer_tests PRIVATE oot3d_native_a32_process)
+if (WIN32)
+    target_link_libraries(oot3d_lan_multiplayer_tests PRIVATE ws2_32 iphlpapi)
+endif()
+oot3d_target_defaults(oot3d_lan_multiplayer_tests FOLDER Tests)
+
 # LAN multiplayer test peer (developer tool): finds, joins or hosts a game as
 # a player without the game, mirrors poses and sends progress events.
 add_executable(oot3d_lan_peer_tool EXCLUDE_FROM_ALL

@@ -300,12 +300,6 @@ void NativeA32WindowSession::OpenSplitLog() {
 }
 
 void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
-#if defined(__SWITCH__)
-  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
-#else
-  const std::filesystem::path gameConfig =
-      std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
-#endif
   const auto started = std::chrono::steady_clock::now();
   OpenSplitLog();
   const auto &options = splitOptions;
@@ -355,16 +349,16 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.JoyConTest = options.JoyConTest;
   playerTwo.Controls = controlConfigRuntime;
   // The in-process LAN link (link=on): player 1's session hosts it, player
-  // 2's joins; a new wire at each join.
+  // 2's joins; a new wire at each join. Player 2's reads no settings (no SD
+  // card access on this thread: LanMultiplayer::CreateLinked).
   const auto linkStart = std::chrono::steady_clock::now();
   if (view && options.Link && lanMultiplayer) {
     auto link = Oot3dNativeGame::Lan::CreateInProcessLink();
     lanMultiplayer->Link(std::move(link[0]), std::nullopt, "P1");
-    playerTwo.Lan = std::make_unique<Oot3dNativeGame::LanMultiplayer>(gameConfig);
-    playerTwo.Lan->Link(std::move(link[1]),
-                        Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0),
-                                                      Oot3dNativeGame::Lan::kDefaultGamePort},
-                        "P2");
+    playerTwo.Lan = Oot3dNativeGame::LanMultiplayer::CreateLinked(
+        std::move(link[1]),
+        Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0), Oot3dNativeGame::Lan::kDefaultGamePort},
+        "P2");
   }
   const auto playerTwoStart = std::chrono::steady_clock::now();
   // Its hooks go on the instance's config on the instance's thread

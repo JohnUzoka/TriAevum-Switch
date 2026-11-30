@@ -56,7 +56,16 @@ public:
     bool Linked = false;
   };
 
+  // Reads the Wi-Fi settings in `config` (name, last and known hosts) and,
+  // without a name, the console's nickname.
   explicit LanMultiplayer(std::filesystem::path config);
+  // Split screen's player 2: linked (Link) as `name` joining `host` from the
+  // start, for its whole life (Unlink does nothing). It never plays over
+  // Wi-Fi, so nothing is read: no SD card, no system call. It is made on
+  // player 1's game thread at the join, where reading those files waited
+  // behind the log writers' SD writes (the join's link step took ~40 ms).
+  static std::unique_ptr<LanMultiplayer> CreateLinked(std::unique_ptr<Lan::Transport> transport,
+                                                      Lan::Address host, std::string name);
   ~LanMultiplayer();
   LanMultiplayer(const LanMultiplayer &) = delete;
   LanMultiplayer &operator=(const LanMultiplayer &) = delete;
@@ -93,7 +102,8 @@ public:
   // remembered. Window frame loop's thread (or before the first Tick).
   void Link(std::unique_ptr<Lan::Transport> transport, std::optional<Lan::Address> host, std::string name);
   // Player 2 left: the linked session is left (its leave sent) and closed,
-  // and Wi-Fi play is back. Window frame loop's thread.
+  // and Wi-Fi play is back (not on CreateLinked's). Window frame loop's
+  // thread.
   void Unlink();
 
   // Window frame loop, between guest refreshes.
@@ -104,6 +114,7 @@ public:
   void AttachGhosts(LinkGhostRuntime *ghosts) noexcept { mGhosts = ghosts; }
 
 private:
+  LanMultiplayer() = default; // CreateLinked
   enum class Command : std::uint8_t { Host, Join, Leave };
   struct PendingCommand {
     Command Kind;
@@ -147,6 +158,8 @@ private:
   // Split screen (Link): the in-process session, its host (none: this side
   // hosts), its name and when Idle may next try again.
   bool mLinked = false;
+  // CreateLinked's: no Wi-Fi settings were read, so it stays linked.
+  bool mLinkOnly = false;
   std::optional<Lan::Address> mLinkHost;
   std::string mLinkName;
   std::uint64_t mLinkRetryMs = 0U;
