@@ -3448,7 +3448,8 @@ GUARDS = [
     Guard("the sensor PollSwitchMotion starts is the selector's pick of this poll (aim.gyro_joycon), not a "
           "right-else-left choice of its own",
           "tools/oot3d/native_game_runtime/oot3d_switch_motion.cpp",
-          r'provider\.Available = provider\.Selector\.Select\(ReadDevices\(provider\), joyCon, NowMicroseconds\(\)\);'
+          r'provider\.Available = provider\.Selector\.Select\(PlayerOneMotionDevices\(ReadDevices\(provider\), '
+          r'handheldOnly\), joyCon,\s*NowMicroseconds\(\)\);'
           r'.*?const MotionSource target = wanted && inFocus \? provider\.Available : MotionSource::None;',
           "oot3d_switch_motion_tests (TestSourceSelector)",
           forbid=r'IsRightConnected\) != 0\) return MotionSource::JoyDualRight'),
@@ -3457,10 +3458,19 @@ GUARDS = [
           r'ReadNamedField\(aim, "gyro_joycon", &parsed\.GyroJoyCon,.*?'
           r'\{"gyro_joycon", NativeGyroJoyConName\(config\.GyroJoyCon\)\}',
           "oot3d_native_a32_input_tests"),
-    Guard("the input poll picks the motion sensor with the player's gyro Joy-Con",
+    Guard("the input poll picks the motion sensor with the player's gyro Joy-Con; split screen's pad override "
+          "reads the handheld's sensor alone (int.2: player 2's Pro Controller on No1 aimed player 1)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
-          r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon\);',
+          r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon, '
+          r'pollingState\.PadOverride != nullptr\);',
           "oot3d_switch_motion_tests (TestSourceSelector)"),
+    Guard("split screen showed \"P1\" on player 2's map and gear pages (int.2, 11/30): the LAN names are projected "
+          "only in gameplay, not while the pause, save menu or Game Over menu is up",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'if \(SariaPauseDetail::PauseActive\(memory\) \|\| SariaPauseDetail::SaveMenuActive\(memory\) \|\|\s*'
+          r'SariaPauseDetail::DeathMenuActive\(memory\)\)\s*return std::nullopt;.*?'
+          r'const auto camera = session && mGhosts != nullptr \? ReadLanTagCamera\(process\.Memory\(\)\)',
+          "oot3d_lan_multiplayer_tests (TestTagCamera)"),
     Guard("sys-autopilot's virtual Pro Controller (npad No1) pressed buttons but its stick never moved Link "
           "(11/28, LAN/HUD/rando sessions): SDL pad 0 is libnx's handheld + No1 pad, whose padUpdate takes "
           "each stick from the handheld unless it rests at exactly (0, 0). Player 1's sticks are the "
