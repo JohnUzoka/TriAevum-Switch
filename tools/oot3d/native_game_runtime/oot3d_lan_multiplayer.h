@@ -150,6 +150,9 @@ private:
   std::optional<Lan::Address> mLinkHost;
   std::string mLinkName;
   std::uint64_t mLinkRetryMs = 0U;
+  // The linked session's time: a pause of both games (the shared settings
+  // menu) is not counted, so neither side times the other out.
+  Lan::LinkPauseClock mLinkClock;
 
   // Shared with the panel.
   mutable std::mutex mMutex;

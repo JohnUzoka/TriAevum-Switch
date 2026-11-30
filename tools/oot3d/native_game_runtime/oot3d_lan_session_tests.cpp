@@ -618,6 +618,62 @@ void TestRealLoopback() {
                         : discovered ? "ok" : "skipped (the sandbox blocks broadcast)");
 }
 
+// Split screen's settings menu pauses both games for as long as it is open
+// (joycon.4: 47 s): on the link's clock (LinkPauseClock) neither side times
+// the other out; a client that did time out joins again from the same
+// in-process address and the host takes it at once (no "the session is
+// full" while its old link waits out the timeout).
+void TestLinkPause() {
+  LinkPauseClock clock;
+  Require(clock.Now(1000U) == 1000U && clock.Now(1016U) == 1016U, "frames count");
+  Require(clock.Now(48016U) == 1516U, "a 47 s gap counts as kCountedGapMs");
+  Require(clock.Now(48032U) == 1532U && clock.Now(48000U) == 1532U, "then on, never back");
+
+  auto link = CreateInProcessLink();
+  {
+    auto first = link[1]->Open(0, false);
+    const std::uint16_t port = first->LocalPort();
+    first.reset();
+    auto again = link[1]->Open(0, false);
+    Require(again && again->LocalPort() == port, "a client's socket opened again takes the same port");
+  }
+  Session host(*link[0]);
+  Session client(*link[1]);
+  LinkPauseClock hostClock, clientClock;
+  Require(host.Host("P1", 2) && client.Join({InProcessLinkIp(0), kDefaultGamePort}, "P2"), "link up");
+  std::uint64_t wall = 10000U;
+  const auto pollBoth = [&](bool paused) {
+    std::vector<Event> events;
+    for (Session *side : {&host, &client}) {
+      LinkPauseClock &clock = side == &host ? hostClock : clientClock;
+      for (const Event &e : side->Poll(paused ? wall : clock.Now(wall))) events.push_back(e);
+    }
+    return events;
+  };
+  for (int i = 0; i < 20; ++i, wall += 16U) (void)pollBoth(false);
+  Require(host.Players().size() == 2U && client.State() == SessionState::Client, "joined");
+  wall += 47000U; // the menu open: neither game polls
+  for (int i = 0; i < 20; ++i, wall += 16U)
+    for (const Event &e : pollBoth(false))
+      Require(e.Type != EventType::Disconnected && e.Type != EventType::PlayerLeft, "no time-out over the pause");
+  Require(host.Players().size() == 2U && client.State() == SessionState::Client, "still linked after it");
+  // On the wall clock (before LinkPauseClock) the client timed out first,
+  // the host still holding its link; it joins again at once and is taken
+  // back.
+  wall += 6000U;
+  bool full = false;
+  (void)client.Poll(wall);
+  Require(client.State() == SessionState::Idle && host.Players().size() == 2U, "the client timed out first");
+  Require(client.Join({InProcessLinkIp(0), kDefaultGamePort}, "P2"), "joins again");
+  // The host on its own clock (its old link not timed out): the Hello comes
+  // from the old address and replaces it.
+  for (int i = 0; i < 20; ++i, wall += 16U) {
+    for (const Event &e : host.Poll(hostClock.Now(wall))) Require(e.Type != EventType::PlayerLeft || i < 2, "one leave");
+    for (const Event &e : client.Poll(wall)) full = full || (e.Type == EventType::Disconnected && e.Disconnect == DisconnectReason::Full);
+  }
+  Require(!full && client.State() == SessionState::Client && host.Players().size() == 2U, "taken back, never full");
+}
+
 // Split screen's in-process link (CreateInProcessLink): the wire's sockets,
 // then a session per side, each polled on its own thread as the game and the
 // second instance do: join, a 16 KiB reliable snapshot each way and poses.
@@ -941,6 +997,7 @@ int main() {
   TestLocalAddresses();
   TestRealLoopback();
   TestInProcessLink();
+  TestLinkPause();
   std::printf("oot3d_lan_session_tests: ok\n");
   return 0;
 }

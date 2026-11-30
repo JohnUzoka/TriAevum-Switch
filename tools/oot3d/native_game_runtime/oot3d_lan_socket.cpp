@@ -316,7 +316,6 @@ struct InProcessWire {
   };
   std::mutex Mutex;
   std::vector<Endpoint *> Bound;
-  std::uint16_t NextEphemeral = 49152U;
 
   // Under Mutex.
   bool Taken(const Address &address) const {
@@ -375,11 +374,11 @@ public:
   std::unique_ptr<DatagramSocket> Open(std::uint16_t port, bool) override {
     const std::lock_guard lock(mWire->Mutex);
     if (port == 0U) {
-      for (std::uint32_t tries = 0U; tries < 16384U && port == 0U; ++tries) {
-        const std::uint16_t candidate = mWire->NextEphemeral;
-        mWire->NextEphemeral = candidate == 65535U ? 49152U : static_cast<std::uint16_t>(candidate + 1U);
-        if (!mWire->Taken({mIp, candidate})) port = candidate;
-      }
+      // The lowest free one: a client that joins again (its session timed
+      // out) comes from the same address, so the host replaces its old link
+      // at once instead of refusing it as a third player until that times out.
+      for (std::uint32_t candidate = 49152U; candidate <= 65535U && port == 0U; ++candidate)
+        if (!mWire->Taken({mIp, static_cast<std::uint16_t>(candidate)})) port = static_cast<std::uint16_t>(candidate);
       if (port == 0U) return nullptr;
     } else if (mWire->Taken({mIp, port})) {
       return nullptr;

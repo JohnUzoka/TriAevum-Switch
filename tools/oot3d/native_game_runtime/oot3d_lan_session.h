@@ -122,6 +122,25 @@ void BroadcastTargets(std::span<const Subnet> subnets, std::uint16_t port, std::
 // at most kMaxSweepAddresses in all.
 std::vector<std::uint32_t> SweepTargets(std::span<const Subnet> subnets);
 
+// Split screen's in-process link: the time both games' sessions are polled
+// at. A gap between two polls longer than kCountedGapMs (neither game ran:
+// the shared settings menu pauses both) counts as kCountedGapMs only, so
+// neither side times the other out (TimeoutMs) over a pause.
+class LinkPauseClock {
+public:
+  static constexpr std::uint64_t kCountedGapMs = 500U;
+  // The session's time at the wall clock `wallMs` (non-decreasing).
+  std::uint64_t Now(std::uint64_t wallMs) noexcept {
+    if (mLastWallMs != 0U && wallMs > mLastWallMs + kCountedGapMs) mSkippedMs += wallMs - mLastWallMs - kCountedGapMs;
+    if (wallMs > mLastWallMs) mLastWallMs = wallMs;
+    return mLastWallMs - mSkippedMs;
+  }
+
+private:
+  std::uint64_t mLastWallMs = 0U;
+  std::uint64_t mSkippedMs = 0U;
+};
+
 // A host seen by StartBrowsing.
 struct SessionInfo {
   Address Host; // beacon source IP and its game port: pass to Join

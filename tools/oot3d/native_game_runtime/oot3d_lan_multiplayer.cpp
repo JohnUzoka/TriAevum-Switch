@@ -534,7 +534,9 @@ void LanMultiplayer::Tick(NativeA32Process &process) {
     RunLobby(NowMs());
   }
   if (mSession) {
-    HandleEvents(mSession->Poll());
+    // The in-process link on its pause-free clock (both games pause under
+    // split screen's settings menu); Wi-Fi play on the wall clock.
+    HandleEvents(mLinked ? mSession->Poll(mLinkClock.Now(NowMs())) : mSession->Poll());
     const auto state = mSession->State();
     if (state == Lan::SessionState::Host || state == Lan::SessionState::Client) {
       SyncProgress(process);
