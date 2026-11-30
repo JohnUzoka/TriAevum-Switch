@@ -3424,6 +3424,19 @@ GUARDS = [
           r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
           r'.*?if \(copied != bytes\)',
           "oot3d_splitscreen_probe_tests (p2file copy)"),
+    Guard("split screen's player 2 had no SariaUI bubbles, A or B (shud.1, 11/30): its HUD draws carried no "
+          "composition, so the renderer drew SariaUI's HUD view on the old canvas above the half. Player 2 runs "
+          "the pica_composition hooks with its own tracker, its UI spans only reaching the renderer",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"pica_composition",.*?return span\.Attribution\.Layer != Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui;'
+          r'.*?instance\.PicaCompositionProvider = &mUiComposition;',
+          "console (split.15)"),
+    Guard("split screen's SariaUI item preview drew larger and further right than its page (shud.1, 11/30): a "
+          "scene model at the scene's scale in the half; PreviewMatrix scales it to the page's",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
+          r'sariaPause\.SetPreviewViewScale\(previewScale\);',
+          "oot3d_saria_pause_tests (TestPreviewViewScale)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
