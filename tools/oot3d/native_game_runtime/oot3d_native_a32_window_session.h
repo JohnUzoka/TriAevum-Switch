@@ -43,6 +43,7 @@
 #include "oot3d_native_a32_scene_view.h"
 #include "oot3d_native_actor_interactions.h"
 #include "fast/oot3d/grass_interaction_bridge.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_timing_probe.h"
 #include "oot3d_native_compiled_functions.h"
 #include "oot3d_native_guest_profile.h"
@@ -318,11 +319,15 @@ private:
   Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
   // A TopScreen HUD's primitives placed on its canvas (player 1's, and
   // player 2's in split screen): SariaUI's (`saria`: its GameplayHud with
-  // that interface on) on the 16:9 canvas, over the whole half with
-  // fill=tall/zoom once the halves are placed; the others on the native
-  // 400x240. `width`: the HUD's (a half once the halves are placed).
+  // that interface on) on the 16:9 canvas, or on the half's HUD canvas
+  // (SplitHalfHudCanvas) with fill=tall/zoom once the halves are placed;
+  // the others on the native 400x240. `width`: the HUD's (a half once the
+  // halves are placed).
   oot3d::ui::N64UiCanvasMode PlaceTopScreenHud(std::vector<oot3d::ui::UiPrimitive> &primitives,
                                                bool saria, uint32_t width, uint32_t height) const;
+  // Split screen: SariaUI's HUD canvas in a half of the window
+  // (Fast::Oot3d::PlanSplitHudCanvas), in native units.
+  Fast::Oot3d::SplitHudCanvas SplitHalfHudCanvas() const;
   // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
   // for this host frame's poll.
   void UpdateSplitScreenPads();
