@@ -8057,10 +8057,9 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     640x720 per view too.
   - Under both, placed UI (UI-domain draws, orthographic panels: the games' own HUD, text boxes,
     menus) goes on the native canvas scaled whole into the half's width and centred
-    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384), and player 1's SariaUI HUD takes the
-    corners of the whole half (`PlaceSariaHudOnTallCanvas`: the lower half of its rows moves to
-    the bottom; `N64UiCanvasMode::Widescreen16x9FullHeight`). The HUD touch targets still map
-    the centred 400x240 canvas.
+    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384); SariaUI's HUD and pause pages have their
+    own canvas per half ("Split screen's HUD at the half's scale" below). The HUD touch targets
+    still map the centred 400x240 canvas.
 - **Save writes off the guest's thread (11/29).** `CtrSaveWriter`
   (`oot3d_native_a32_ctr_save_writer.h`, `NativeA32CtrHostConfig::AsyncSaveWrites`, on for the
   game and instance 2): a save file's Write/SetSize/Flush/Close, svcCloseHandle and
@@ -8185,6 +8184,29 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
   no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
   TestSettingText, TestFileCopy).
+- **Split screen's HUD at the half's scale (11/30, SariaUI, fill=tall/zoom).** The user (split.13):
+  the pause pages cut off on the left, the item icons outside their bubbles, the HUD and D-pad
+  small. Seen on the console (`runs/splithud/a-01-idle.jpg`, `b-05-pause-b.jpg`): the game's HUD
+  and pause views went on the 400-unit placed-UI canvas (1.6 px a unit, 168 px down, SariaUI's
+  16:9 parts past the 400 units clipped) while the host HUD took the 16:9 width at 1.5 px a unit
+  from the top; player 2 had no hearts, magic, rupees or counts (its renderer lacked SariaUI's
+  styled textures: "UI semantic is not a native localized texture"); player 1's pause prompts
+  were placed on the whole window and ran into player 2's half.
+  - One HUD canvas per half (`Fast::Oot3d::PlanSplitHudCanvas`): a full-height screen's scale
+    where the half's width allows, else 320 units across (the longest heart row and the button
+    diamond still apart): 2 px a unit, 320x360 units in a 640x720 half, centred on the native
+    (200,120). The player's layout moves its corners there through SariaUI's own padding
+    (`SplitHalfUserLayout`, `Padding` now float), so the game's parts (bubbles, A, minimap,
+    timer) and ours move alike. Player 1's layout follows the halves (`UpdateSplitHudLayout`,
+    placed or not); player 2's is always the half's.
+  - deko3d (`PlanPicaSplitHudView`): the HUD view (0x0042B9F4) at that scale about the middle,
+    its projection widened to reach the corners (`WidenGlProjectionView`); SariaUI's pause view
+    (return 0x00300560) fits the 16:9 width whole. The host HUD lands on the same canvas
+    (`PlaceSariaHudOnSplitHalf`); the pause prompts take player 1's half.
+  - Single Screen (SariaUI off) is unchanged: its HUD and pages stay whole and aligned on the
+    640x384 canvas (`runs/splithud/grid-c.jpg`), at 1.6 px a unit.
+  - Tests: `oot3d_saria_hud_tests` (TestSplitHalf), `oot3d_deko3d_backend_tests` (HUD and pause
+    views, projection rows).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
