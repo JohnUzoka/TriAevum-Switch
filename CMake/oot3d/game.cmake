@@ -197,6 +197,8 @@ target_include_directories(oot3d_saria_hud_tests PRIVATE
     tools/oot3d/ui_n64
     runtime/three_ds_recomp/include)
 target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
+# A sideways Joy-Con's SL/SR (AppendTopScreenShiftDpadSides) on its buttons.
+target_link_libraries(oot3d_saria_hud_tests PRIVATE oot3d_ui_topscreen)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a

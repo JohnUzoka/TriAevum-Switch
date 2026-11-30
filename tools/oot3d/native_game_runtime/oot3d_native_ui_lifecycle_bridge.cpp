@@ -548,22 +548,39 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       shiftFaces |= AppendTopScreenShiftFaces(mShiftFlip, shiftFaceInputs,
                                               itemIcons.value_or(oot3d::ui::UiTextureIdentity{}),
                                               shiftUiAtlas, output);
-      // SL and SR beside the lanes they sit by in Single Screen's diamond
-      // (Y and item I), moved with them as RelocateSariaHudControls moves
-      // the HUD's own.
+      // SL and SR in the R/L bubbles' places, which a sideways Joy-Con's
+      // half leaves out (PlaceSariaShiftSides).
       if (!shiftSides.empty()) {
-        const auto anchors = mSariaHud->ControlAnchorsNow(mMemory);
+        const auto &sources = kTopScreenShiftDpadSides;
+        PlaceSariaShiftSides(shiftSides, {{{sources[0].X, sources[0].Y}, {sources[1].X, sources[1].Y}}},
+                             (sources[0].X + sources[1].X) * 0.5F, mSariaHud->ControlAnchorsNow(mMemory));
         const std::size_t sidesStart = output.size();
         for (auto &side : shiftSides) {
-          const auto &d = side.destination;
-          const auto &anchor = anchors[d.x + d.width * 0.5F < 358.0F ? SariaLaneY : SariaLaneI];
-          if (anchor.Hidden) continue;
-          MoveWithSariaAnchor(side, anchor);
+          if (!side.visible) continue;
           side.color.alpha *= opacity;
           output.push_back(std::move(side));
         }
         (void)SariaHudStyle::StyleAmmoCounts(output, sidesStart, mSariaHud->Layout().Hud.Style);
       }
+      // Its letters last, over the icons and counts (SariaUI's draw order):
+      // items I and II read R and L as Single Screen's lanes do (their
+      // custom_ui01 letters; ZR/ZL after Swap shoulders / triggers).
+      std::array<SariaHudButtons::ShoulderLabel, 2> shoulders{};
+      if (mTopScreenUiAtlasAvailable) {
+        const auto labels = BuildTopScreenTouchLabelsGeometry(1.0F, mTopScreenSwappedItemLabels[0],
+                                                              mTopScreenSwappedItemLabels[1]);
+        for (std::size_t i = 0; i < shoulders.size(); ++i) {
+          const auto &q = labels.Quads[i];
+          shoulders[i].Texture.semantic_name = kTopScreen30UiAtlasSemantic;
+          shoulders[i].Uv = {q.AtlasOrigin.X / 512.0F, q.AtlasOrigin.Y / 256.0F, q.AtlasSize.X / 512.0F,
+                             q.AtlasSize.Y / 256.0F};
+          shoulders[i].Aspect = q.Size.X / q.Size.Y;
+        }
+      }
+      (void)mSariaHud->AppendLetters(
+          NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::Cursor)
+              .value_or(oot3d::ui::UiTextureIdentity{}),
+          shoulders, opacity, output);
     } else {
       output.insert(output.end(), std::make_move_iterator(shiftSides.begin()),
                     std::make_move_iterator(shiftSides.end()));
@@ -717,9 +734,12 @@ float Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
   }
   // Our D-pad keeps Single Screen's on-screen size (its HUD scale).
   mSariaHud->SetSingleScreenHudScale(mTopScreenConfig.HudScale);
-  // The game draws SariaUI's own bubbles, letters and sword when its pass
-  // draw did last frame (oot3d_saria_hud_buttons.h): ours then keep only
-  // the item icons and counts, in its HD numbers.
+  // A sideways Joy-Con (no D-pad, no R/L): no item I/II bubbles.
+  mSariaHud->SetShoulderItemsShown(mDpadShown);
+  // The game draws SariaUI's own bubbles and sword when its pass draw did
+  // last frame (oot3d_saria_hud_buttons.h; the letters are appended after
+  // the icons): ours then keep only the item icons and counts, in its HD
+  // numbers.
   RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory), mSariaHud->Buttons().Drawn());
   (void)SariaHudStyle::StyleAmmoCounts(output, 0U, mSariaHud->Layout().Hud.Style);
   const SariaHudAtlases textures{
@@ -1005,6 +1025,8 @@ Oot3dNativeUiLifecycleBridge::HudTexturesAhead(bool topScreen,
       if (style.HdNumbers && enabled)
         identities.push_back(SariaHudStyle::Derived(glyphs, NumberSemantic(variant, glyphs.semantic_name)));
   }
+  // SariaUI's button letters (menu_cursor00, AppendLetters).
+  if (mSariaHud != nullptr) add(Slot::Cursor);
   if (topScreen) {
     if (mTopScreenUiAtlasAvailable) {
       oot3d::ui::UiTextureIdentity uiAtlas;
