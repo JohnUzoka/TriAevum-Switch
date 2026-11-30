@@ -331,8 +331,10 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
 #if defined(__SWITCH__)
   // SDL pad 0 is player 1 plus handheld. Its sensors come from
   // oot3d_switch_motion.h, which devkitPro's SDL does not report; of a
-  // detached Joy-Con pair, the one of aim.gyro_joycon.
-  const auto availableMotion = SwitchMotionAvailableSource(config.GyroJoyCon);
+  // detached Joy-Con pair, the one of aim.gyro_joycon. Split screen's pad
+  // override (player 1 on its own npad: the console's controls while
+  // controller 1 is player 2's, or a lone Joy-Con): the handheld's alone.
+  const auto availableMotion = SwitchMotionAvailableSource(config.GyroJoyCon, pollingState.PadOverride != nullptr);
   if (availableMotion != SwitchMotionSource::None) {
     for (auto &device : selectedController.Devices) {
       if (device.InstanceId == 0) device.HasGyroscope = device.HasAccelerometer = true;
