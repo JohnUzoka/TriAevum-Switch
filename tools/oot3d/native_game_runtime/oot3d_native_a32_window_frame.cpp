@@ -5618,7 +5618,8 @@ void NativeA32WindowSession::DrawSariaSongsPrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
   const auto prompts = sariaSongs.Prompts();
-  if (prompts.Alpha <= 0.0F) return;
+  // The fade advances in the upper pass; none once the ocarina is away.
+  if (prompts.Alpha <= 0.0F || !sariaSongs.OcarinaOut(processStorage->Memory())) return;
   const auto grid = Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha);
   if (grid.Visible) {
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
