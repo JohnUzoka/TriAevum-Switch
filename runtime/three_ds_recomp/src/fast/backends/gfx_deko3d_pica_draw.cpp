@@ -25,6 +25,7 @@
 
 #include <switch.h>
 
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -55,6 +56,79 @@ static_assert(DkPrimitive_Triangles == 4 && DkPrimitive_TriangleStrip == 5 && Dk
 // Keys of the built-in scanout stages in the ShaderStore (not text hashes).
 constexpr uint64_t kScanoutVertexKey = 0xDE0C3D5CA0000001ULL;
 constexpr uint64_t kScanoutFragmentKey = 0xDE0C3D5CA0000002ULL;
+
+// SetNativePicaDrawTiming: each lap adds the time since the previous one (or
+// the start) to a part of GfxNativePicaDrawTimes; a draw or transfer of
+// kSlowTimedDrawNs or more is logged with its laps (logs/deko3d.txt).
+class PicaDrawLaps {
+  public:
+    static constexpr uint64_t kSlowTimedDrawNs = 8'000'000U;
+    PicaDrawLaps(bool on, GfxNativePicaDrawTimes& times, const char* what) noexcept
+        : mOn(on), mTimes(times), mWhat(what) {
+        if (mOn) mStart = mLast = std::chrono::steady_clock::now();
+    }
+    PicaDrawLaps(const PicaDrawLaps&) = delete;
+    PicaDrawLaps& operator=(const PicaDrawLaps&) = delete;
+    ~PicaDrawLaps() {
+        if (!mOn) return;
+        const auto total = std::chrono::duration<double, std::milli>(mLast - mStart).count();
+        if (total * 1.0e6 < static_cast<double>(kSlowTimedDrawNs)) return;
+        std::string parts;
+        for (size_t index = 0U; index < mCount; ++index) {
+            char text[48];
+            std::snprintf(text, sizeof(text), " %s=%.1f", mLaps[index].first, mLaps[index].second);
+            parts += text;
+        }
+        Log("timed %s: %.1f ms:%s%s", mWhat, total, parts.c_str(), mDetail.c_str());
+    }
+    void Lap(uint64_t GfxNativePicaDrawTimes::*part, const char* name) noexcept {
+        if (!mOn) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - mLast).count();
+        mTimes.*part += static_cast<uint64_t>(ns);
+        if (mCount < mLaps.size()) mLaps[mCount++] = {name, static_cast<double>(ns) / 1.0e6};
+        mLast = now;
+    }
+    // Timed and over kSlowTimedDrawNs at the last lap: logged, with a Detail.
+    [[nodiscard]] bool On() const noexcept { return mOn; }
+    [[nodiscard]] bool Slow() const noexcept {
+        return mOn && static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(mLast - mStart)
+                                                .count()) >= kSlowTimedDrawNs;
+    }
+    void Detail(std::string detail) { mDetail = std::move(detail); }
+
+  private:
+    bool mOn;
+    GfxNativePicaDrawTimes& mTimes;
+    const char* mWhat;
+    std::chrono::steady_clock::time_point mStart{}, mLast{};
+    std::array<std::pair<const char*, double>, 8> mLaps{};
+    size_t mCount = 0U;
+    std::string mDetail;
+};
+
+// SetNativePicaDrawTiming: a transfer, scanout or fill's time (its scope) to
+// GfxNativePicaDrawTimes::TransferNs.
+class PicaTransferTime {
+  public:
+    PicaTransferTime(bool on, GfxNativePicaDrawTimes& times) noexcept : mOn(on), mTimes(times) {
+        if (mOn) mStart = std::chrono::steady_clock::now();
+    }
+    PicaTransferTime(const PicaTransferTime&) = delete;
+    PicaTransferTime& operator=(const PicaTransferTime&) = delete;
+    ~PicaTransferTime() {
+        if (!mOn) return;
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mStart);
+        mTimes.TransferNs += static_cast<uint64_t>(ns.count());
+        if (static_cast<uint64_t>(ns.count()) >= PicaDrawLaps::kSlowTimedDrawNs)
+            Log("timed transfer: %.1f ms", static_cast<double>(ns.count()) / 1.0e6);
+    }
+
+  private:
+    bool mOn;
+    GfxNativePicaDrawTimes& mTimes;
+    std::chrono::steady_clock::time_point mStart{};
+};
 
 std::optional<std::string> ReadFirstLine(const char* path) {
     std::ifstream file(path);
@@ -410,6 +484,8 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     if (draw.FramebufferWidth == 0U || draw.FramebufferHeight == 0U) {
         return reject("PICA framebuffer has zero extent");
     }
+    PicaDrawLaps laps(mPicaDrawTiming, mPicaDrawTimes, "draw");
+    mPicaDrawTimes.Draws += mPicaDrawTiming ? 1U : 0U;
     // A draw sampling the copy still reading back takes it first (before the
     // frame and target state below: the take may submit the frame).
     if (mPendingCopy != nullptr && Deko3d::PicaTexturesReferenceCopy(draw.Textures, mPendingCopyId)) {
@@ -418,6 +494,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     EnsureFrame();
     Deko3d::GrassObserveDraw(draw, mDevice.Frame()); // config/grass
     ObservePlayerShadowDraw(draw);                   // config/simple_shadow
+    laps.Lap(&GfxNativePicaDrawTimes::FrameNs, "frame");
 
     const PicaTargetKey key = MakePicaTargetKey(draw);
     bool created = false;
@@ -433,6 +510,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         mBoundTarget = target; // bound by the logical clear
     }
     ApplyPendingPicaFills(key, *target);
+    laps.Lap(&GfxNativePicaDrawTimes::TargetNs, created ? "target_made" : "target");
     if (draw.FragmentOperationMode == 3U) {
         // Shadow2D producer: writes an R32UI image through image stores,
         // which no packed program declares yet. Its consumers read the
@@ -464,9 +542,12 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
             DrawGrass(key, *target, *point);
         }
     }
+    laps.Lap(&GfxNativePicaDrawTimes::OverlayNs, "overlay");
 
     const uint64_t shadersLoadedBefore = mShaders.Stats().Loaded;
     const PicaProgram program = ResolvePicaProgram(draw);
+    laps.Lap(&GfxNativePicaDrawTimes::ProgramNs,
+             mShaders.Stats().Loaded != shadersLoadedBefore ? "program_loaded" : "program");
     if (program.Vertex == nullptr || program.Fragment == nullptr) {
         ++mCounters.PicaDrawsSkipped;
         return true;
@@ -532,6 +613,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         }
     }
     std::string why;
+    const PicaResourceStats resourcesBefore = laps.On() ? mResources.Stats() : PicaResourceStats{};
     if (!mResources.Prepare(draw, vertexUniforms, mDrawResources, &why)) {
         if (mCounters.PicaDrawsRejected++ < 10U) {
             Deko3d::Log("draw rejected: %s", why.c_str());
@@ -547,12 +629,30 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         }
         return true;
     }
+    laps.Lap(&GfxNativePicaDrawTimes::PrepareNs, "prepare");
     ++mCounters.PicaDrawsPrepared;
     mDevice.Checkpoint("prepare", mCalls.Draws, draw.VertexCount);
     if (RecordPicaDraw(draw, program, key, *target)) {
         ++mCounters.PicaDrawsIssued;
     }
     mDevice.Checkpoint("draw", mCalls.Draws, draw.VertexCount);
+    laps.Lap(&GfxNativePicaDrawTimes::RecordNs, "record");
+    if (laps.Slow()) {
+        const auto& after = mResources.Stats();
+        char detail[192];
+        std::snprintf(detail, sizeof(detail),
+                      " (ns %llu, target %ux%u, %zu textures: made %llu, predecoded %llu, decoded %llu in %.1f ms, "
+                      "pack %llu)",
+                      static_cast<unsigned long long>(draw.RenderTargetNamespace), target->Extent.Width,
+                      target->Extent.Height, draw.Textures.size(),
+                      static_cast<unsigned long long>(after.TexturesCreated - resourcesBefore.TexturesCreated),
+                      static_cast<unsigned long long>(after.TexturesPredecoded - resourcesBefore.TexturesPredecoded),
+                      static_cast<unsigned long long>(after.TexturesDecoded - resourcesBefore.TexturesDecoded),
+                      static_cast<double>(after.TextureDecodeNanoseconds - resourcesBefore.TextureDecodeNanoseconds) /
+                          1.0e6,
+                      static_cast<unsigned long long>(after.TextureReplacements - resourcesBefore.TextureReplacements));
+        laps.Detail(detail);
+    }
     if (mDevice.TakeSyncFailure()) {
         LogFailedPicaDraw(draw, mDrawResources, *target, mShaders.Stats().Loaded - shadersLoadedBefore);
     }
@@ -960,6 +1060,7 @@ void GfxRenderingAPIDeko3d::LogPicaResetDraw(const GfxNativePicaDrawView& draw,
 
 bool GfxRenderingAPIDeko3d::SubmitPicaDisplayTransfer(const GfxNativePicaDisplayTransferView& transfer,
                                                       std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     const auto reject = [&](const char* why) {
         if (mCounters.PicaTransfersRejected++ < 10U) {
             Deko3d::Log("transfer rejected: %s", why);
@@ -1382,6 +1483,7 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
 
 bool GfxRenderingAPIDeko3d::ClearPicaRenderTarget(uint64_t renderTargetNamespace, uint32_t colorPhysicalAddress,
                                                   std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     if (mCalls.Clears++ == 0U) {
         Deko3d::Log("pica: first render-target clear (ns %llu, colour %08x)",
                     static_cast<unsigned long long>(renderTargetNamespace), colorPhysicalAddress);
@@ -1415,6 +1517,7 @@ bool GfxRenderingAPIDeko3d::ClearPicaRenderTarget(uint64_t renderTargetNamespace
 }
 
 bool GfxRenderingAPIDeko3d::SubmitPicaMemoryFill(const GfxNativePicaMemoryFillView& fill, std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     if (mCalls.Fills++ == 0U) {
         Deko3d::Log("pica: first memory fill (ns %llu, %08x-%08x, control %04x)",
                     static_cast<unsigned long long>(fill.RenderTargetNamespace), fill.StartPhysicalAddress,

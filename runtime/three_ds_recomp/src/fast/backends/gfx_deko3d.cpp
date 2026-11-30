@@ -350,7 +350,43 @@ GfxNativePicaBackendStats GfxRenderingAPIDeko3d::GetNativePicaBackendStats() con
     stats.Available = mDeviceReady;
     stats.GeometryCacheEnabled = mGeometryCacheEnabled;
     stats.SkippedDraws = mCounters.PicaDrawsSkipped;
+    // frame_spikes' tex_new and prog_new (totals; prog: shader stages loaded).
+    stats.TexturesCreated = mResources.Stats().TexturesCreated;
+    stats.ProgramsLive = mShaders.Stats().Loaded;
     return stats;
+}
+
+GfxNativePicaDrawTimes GfxRenderingAPIDeko3d::TakeNativePicaDrawTimes() noexcept {
+    const auto& resources = mResources.Stats();
+    const auto& targets = mTargets.Stats();
+    const auto& device = mDevice.Stats();
+    GfxNativePicaDrawTimes counts;
+    counts.TargetsCreated = targets.TargetsCreated;
+    counts.DisplaysCreated = targets.DisplaysCreated;
+    counts.StagesLoaded = mShaders.Stats().Loaded;
+    counts.TexturesCreated = resources.TexturesCreated;
+    counts.TexturesPredecoded = resources.TexturesPredecoded;
+    counts.TexturesDecoded = resources.TexturesDecoded;
+    counts.TextureDecodeNs = resources.TextureDecodeNanoseconds;
+    counts.PackUploads = resources.TextureReplacements;
+    counts.MemoryBlocks = device.MemoryBlocks;
+    counts.MemoryBlockNs = device.MemoryBlockNanoseconds;
+    GfxNativePicaDrawTimes taken = mPicaDrawTimes;
+    const auto since = [](uint64_t now, uint64_t before) { return now >= before ? now - before : now; };
+    const auto& before = mPicaDrawCountsTaken;
+    taken.TargetsCreated = since(counts.TargetsCreated, before.TargetsCreated);
+    taken.DisplaysCreated = since(counts.DisplaysCreated, before.DisplaysCreated);
+    taken.StagesLoaded = since(counts.StagesLoaded, before.StagesLoaded);
+    taken.TexturesCreated = since(counts.TexturesCreated, before.TexturesCreated);
+    taken.TexturesPredecoded = since(counts.TexturesPredecoded, before.TexturesPredecoded);
+    taken.TexturesDecoded = since(counts.TexturesDecoded, before.TexturesDecoded);
+    taken.TextureDecodeNs = since(counts.TextureDecodeNs, before.TextureDecodeNs);
+    taken.PackUploads = since(counts.PackUploads, before.PackUploads);
+    taken.MemoryBlocks = since(counts.MemoryBlocks, before.MemoryBlocks);
+    taken.MemoryBlockNs = since(counts.MemoryBlockNs, before.MemoryBlockNs);
+    mPicaDrawCountsTaken = counts;
+    mPicaDrawTimes = {};
+    return taken;
 }
 
 void GfxRenderingAPIDeko3d::SetNativePicaGeometryCacheEnabled(bool enabled) noexcept {

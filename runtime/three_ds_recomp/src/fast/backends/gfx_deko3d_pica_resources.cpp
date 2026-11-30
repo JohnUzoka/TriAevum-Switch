@@ -885,8 +885,12 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     if (decoded != nullptr) {
         ++mStats.TexturesPredecoded;
     } else {
+        const auto started = std::chrono::steady_clock::now();
         decoded = Oot3d::DecodePicaTextureMips(view.NativeFormat, view.Width, view.Height, view.MaxMipLevel,
                                                view.NativeBytes);
+        ++mStats.TexturesDecoded;
+        mStats.TextureDecodeNanoseconds += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
     }
     if (decoded == nullptr || decoded->Mips.size() != levels) {
         if (mStats.TextureFailures++ < 10U) {

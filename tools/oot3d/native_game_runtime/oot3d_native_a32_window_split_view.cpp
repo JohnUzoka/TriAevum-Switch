@@ -551,6 +551,12 @@ void NativeA32WindowSession::PresentSplitView() {
     if (rendererFrameSkipped || !splitRegionsSet) return;
     const auto replayStarted = std::chrono::steady_clock::now();
     auto &api = *apiPointer;
+    // Where a slow replay goes: the scheduler's parts and the backend's
+    // (only player 2's draws are timed).
+    if (!splitViewScheduler.Timings().Enabled) splitViewScheduler.SetTimingEnabled(true);
+    const auto schedulerBefore = splitViewScheduler.Timings();
+    (void)api.TakeNativePicaDrawTimes();
+    api.SetNativePicaDrawTiming(true);
     splitViewScheduler.BeginPresentation(serial);
     const auto &closed = frames->Closed;
     if (!closed.empty()) splitViewCopyReferences = std::move(frames->CopyReferences);
@@ -583,6 +589,9 @@ void NativeA32WindowSession::PresentSplitView() {
       splitViewScheduler.Reset();
       splitViewShown.reset();
     }
+    api.SetNativePicaDrawTiming(false);
+    const auto backend = api.TakeNativePicaDrawTimes();
+    const auto &scheduler = splitViewScheduler.Timings();
     // Its HUD over its picture (scanned out above), in the right half.
     const auto hudStarted = std::chrono::steady_clock::now();
     if (hud != nullptr && splitViewShown.has_value() &&
@@ -607,12 +616,36 @@ void NativeA32WindowSession::PresentSplitView() {
       const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
         return std::chrono::duration<double, std::milli>(to - from).count();
       };
-      char text[192];
-      std::snprintf(text, sizeof(text),
-                    "splitscreen_probe: slow view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu "
-                    "frames), hud %.1f",
-                    ms(started, finished), ms(started, replayStarted), prepared, ms(replayStarted, hudStarted),
-                    closed.size(), ms(hudStarted, finished));
+      const auto part = [](double after, double before) { return (after - before) * 1000.0; };
+      const auto nsMs = [](uint64_t ns) { return static_cast<double>(ns) / 1.0e6; };
+      char text[768];
+      std::snprintf(
+          text, sizeof(text),
+          "splitscreen_probe: slow view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu frames: "
+          "validate %.1f, prepare %.1f, uniforms %.1f, views %.1f, backend %.1f, transfers %.1f, existing %.1f; "
+          "%llu draws: frame %.1f, target %.1f, overlay %.1f, program %.1f, prepare %.1f, record %.1f, "
+          "transfers %.1f; made: targets %llu, displays %llu, stages %llu, textures %llu (predecoded %llu, "
+          "decoded %llu in %.1f ms, pack %llu), memory blocks %llu in %.1f ms), hud %.1f",
+          ms(started, finished), ms(started, replayStarted), prepared, ms(replayStarted, hudStarted), closed.size(),
+          part(scheduler.ValidationSeconds, schedulerBefore.ValidationSeconds),
+          part(scheduler.DrawPreparationSeconds, schedulerBefore.DrawPreparationSeconds),
+          part(scheduler.DrawUniformPackingSeconds, schedulerBefore.DrawUniformPackingSeconds),
+          part(scheduler.DrawViewConstructionSeconds, schedulerBefore.DrawViewConstructionSeconds),
+          part(scheduler.DrawBackendSubmissionSeconds, schedulerBefore.DrawBackendSubmissionSeconds),
+          part(scheduler.SnapshotTransferSeconds + scheduler.PresentTransferSeconds + scheduler.MemoryFillSeconds,
+               schedulerBefore.SnapshotTransferSeconds + schedulerBefore.PresentTransferSeconds +
+                   schedulerBefore.MemoryFillSeconds),
+          part(scheduler.PresentExistingSeconds, schedulerBefore.PresentExistingSeconds),
+          static_cast<unsigned long long>(backend.Draws), nsMs(backend.FrameNs), nsMs(backend.TargetNs),
+          nsMs(backend.OverlayNs), nsMs(backend.ProgramNs), nsMs(backend.PrepareNs), nsMs(backend.RecordNs),
+          nsMs(backend.TransferNs), static_cast<unsigned long long>(backend.TargetsCreated),
+          static_cast<unsigned long long>(backend.DisplaysCreated),
+          static_cast<unsigned long long>(backend.StagesLoaded),
+          static_cast<unsigned long long>(backend.TexturesCreated),
+          static_cast<unsigned long long>(backend.TexturesPredecoded),
+          static_cast<unsigned long long>(backend.TexturesDecoded), nsMs(backend.TextureDecodeNs),
+          static_cast<unsigned long long>(backend.PackUploads), static_cast<unsigned long long>(backend.MemoryBlocks),
+          nsMs(backend.MemoryBlockNs), ms(hudStarted, finished));
       WriteSplitScreenLine(text);
     }
   });

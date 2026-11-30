@@ -11,6 +11,8 @@
 #include "oot3d_tunic_colors.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <iterator>
 #include <string_view>
 #include <utility>
@@ -20,6 +22,11 @@
 #endif
 
 namespace Oot3dA32Window {
+
+namespace {
+// A HUD build (AfterRefresh) of this long or more is logged with its parts.
+constexpr double kSlowHudMs = 20.0;
+} // namespace
 
 // One npad (or the handheld) read straight through libnx; nothing elsewhere.
 // A lone Joy-Con (single assignment) is read sideways.
@@ -472,22 +479,45 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
 
 void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) {
     if (!mBridge.has_value()) return;
+    // Where a slow one goes (the runner's slow refresh after=): one game log
+    // line past kSlowHudMs.
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
     // Player 1 observes once per host frame, before its refresh's draws
     // (SariaUI's pages keep the game's art).
     if (mTextureOverrides.has_value()) mTextureOverrides->Observe(*mBridge, !mConfig.Saria.has_value());
+    const auto observed = Clock::now();
     // SariaUI's prompts of the closed frame (the session draws them).
     if (frameClosed && mConfig.Saria.has_value()) PublishSariaPrompts(instance.Process().Memory());
     if (!frameClosed || !mRenderer.has_value()) return;
+    const auto prompted = Clock::now();
     auto& bridge = *mBridge;
     bridge.BeginHostFrame(++mHudFrames);
+    const auto begun = Clock::now();
     auto gameplay = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::GameplayHud);
     Oot3dNativeGame::AppendTopScreenFreeCameraOptionPresentation(mDispatch.TopScreenCamera.Camera, gameplay);
+    const auto built = Clock::now();
     auto ocarina = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::TouchControls);
     mOcarinaText->Append(ocarina);
+    const auto builtOcarina = Clock::now();
     auto prepared = mRenderer->PrepareTextures(gameplay);
     auto preparedOcarina = mRenderer->PrepareTextures(ocarina);
+    const auto preparedAt = Clock::now();
     prepared.insert(prepared.end(), std::make_move_iterator(preparedOcarina.begin()),
                     std::make_move_iterator(preparedOcarina.end()));
+    const auto ms = [](Clock::time_point from, Clock::time_point to) {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+    };
+    if (ms(started, preparedAt) >= kSlowHudMs) {
+        char text[256];
+        std::snprintf(text, sizeof(text),
+                      "splitscreen_probe: player 2's HUD %u took %.1f ms: observe %.1f, prompts %.1f, begin %.1f, "
+                      "gameplay %.1f, ocarina %.1f, prepare %.1f (%zu textures)",
+                      mHudFrames, ms(started, preparedAt), ms(started, observed), ms(observed, prompted),
+                      ms(prompted, begun), ms(begun, built), ms(built, builtOcarina), ms(builtOcarina, preparedAt),
+                      prepared.size());
+        Oot3dNativeGame::WriteGameLog(text);
+    }
     // SariaUI's HUD on the wide canvas as player 1's (GlWideHudView).
     const bool saria = bridge.SariaHudActive() && Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
     const std::scoped_lock lock(mHudMutex);

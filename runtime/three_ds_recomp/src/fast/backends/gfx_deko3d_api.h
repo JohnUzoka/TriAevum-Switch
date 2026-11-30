@@ -143,6 +143,11 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
                                      bool can_extract_depth) override;
     GfxNativePicaBackendStats GetNativePicaBackendStats() const noexcept override;
     void SetNativePicaGeometryCacheEnabled(bool enabled) noexcept override;
+    // Split screen's slow view presents: where player 2's replay went.
+    void SetNativePicaDrawTiming(bool enabled) noexcept override {
+        mPicaDrawTiming = enabled;
+    }
+    GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept override;
 
     bool SubmitPicaDraw(const GfxNativePicaDrawView& draw, std::string* error = nullptr) override;
     bool SubmitPicaDisplayTransfer(const GfxNativePicaDisplayTransferView& transfer,
@@ -416,6 +421,11 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     std::vector<uint64_t> mCompletions;
     Deko3dBackendCounters mCounters{};
     Deko3dPicaCalls mCalls{};
+    // SetNativePicaDrawTiming: the timed draws' parts, and the backend's
+    // counts at the previous TakeNativePicaDrawTimes.
+    bool mPicaDrawTiming = false;
+    GfxNativePicaDrawTimes mPicaDrawTimes{};
+    GfxNativePicaDrawTimes mPicaDrawCountsTaken{};
 
     // config/grass = draw (gfx_deko3d_grass.cpp). mGrassDraws is false in
     // every other case, and then nothing below is touched.

@@ -266,9 +266,15 @@ DkMemBlock Device::MakeBlock(uint32_t size, uint32_t flags, const char* what) {
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, mDevice, AlignUp(size, DK_MEMBLOCK_ALIGNMENT));
     maker.flags = flags;
+    const uint64_t started = NowNanoseconds();
     DkMemBlock block = dkMemBlockCreate(&maker);
+    const uint64_t took = NowNanoseconds() - started;
+    ++mStats.MemoryBlocks;
+    mStats.MemoryBlockNanoseconds += took;
     if (block == nullptr) {
         Log("memory block for %s (%u KiB) failed", what, size >> 10);
+    } else if (took >= 5'000'000U) {
+        Log("memory block for %s (%u KiB) took %.1f ms", what, size >> 10, static_cast<double>(took) / 1.0e6);
     }
     return block;
 }

@@ -37,6 +37,8 @@ struct PicaResourceStats {
     uint64_t TextureBytes = 0;     // live
     uint64_t TextureUploadBytes = 0;
     uint64_t TexturesPredecoded = 0; // mips from the plan worker
+    uint64_t TexturesDecoded = 0;    // mips decoded at their first draw, and their time
+    uint64_t TextureDecodeNanoseconds = 0;
     uint64_t TextureFailures = 0;    // decode/allocation failures (fallback used)
     uint64_t ShadowFallbacks = 0;    // Shadow2D textures (not in the first version)
     uint64_t CopiedTextures = 0;     // textures over a raw copy, with its captured bytes (gfx_deko3d_pica_copies.h)
