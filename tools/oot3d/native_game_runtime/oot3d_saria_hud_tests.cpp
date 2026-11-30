@@ -606,6 +606,32 @@ void TestStyle() {
               native.rgba8[((6U * 4U) * 1024U + 18U * 4U) * 4U + 3U] > 200U &&
               native.rgba8[((60U * 4U) * 1024U + 18U * 4U) * 4U + 3U] == 0U,
           "native-layout HD numbers: '1' in its own cell, an empty row stays empty");
+  // Split screen: the second game takes the first's atlas (the same shared
+  // pixels, never built again); another style or base is its own; off,
+  // each call builds as before.
+  {
+    oot3d::ui::UiTexturePixels first, second, other, plain;
+    ShareNumberAtlases(true);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, first) &&
+                SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, second) &&
+                first.shared_rgba8 != nullptr && first.shared_rgba8 == second.shared_rgba8 &&
+                first.rgba8.empty() && second.width == hd.width && second.height == hd.height &&
+                *second.shared_rgba8 == hd.rgba8,
+            "shared HD numbers: the first build's pixels, handed on");
+    auto outlined = style;
+    outlined.Outline.Enabled = !outlined.Outline.Enabled;
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, outlined), outlined, other) &&
+                other.shared_rgba8 != first.shared_rgba8,
+            "shared HD numbers: another style builds its own");
+    oot3d::ui::UiTexturePixels sharedNative;
+    Require(SharedNativeLayoutNumberAtlas(base, LookOf(NumberVariant::Timer, style), style, sharedNative) &&
+                sharedNative.shared_rgba8 != nullptr && *sharedNative.shared_rgba8 == native.rgba8,
+            "shared native-layout numbers: the same pixels");
+    ShareNumberAtlases(false);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, plain) &&
+                plain.shared_rgba8 == nullptr && plain.rgba8 == hd.rgba8,
+            "unshared HD numbers: built as before");
+  }
   std::vector<std::uint8_t> encoded(256U * 128U * 2U, 0U);
   encoded[2] = 0x0F; // texel (1,0) of the first tile: alpha only
   oot3d::ui::UiTexturePixels decoded;

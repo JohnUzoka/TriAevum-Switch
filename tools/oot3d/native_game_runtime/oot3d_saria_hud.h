@@ -955,9 +955,11 @@ public:
     }
     mNumberSurface = surface;
     mNumberSample = sample;
+    // Split screen: the other game's atlas when it built the same one
+    // (SharedNativeLayoutNumberAtlas; 0.7 s of CPU otherwise).
     oot3d::ui::UiTexturePixels native, hd;
     if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
-        !SariaHudTextures::BuildNativeLayoutNumberAtlas(
+        !SariaHudTextures::SharedNativeLayoutNumberAtlas(
             native, SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style), style, hd))
       return;
     auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
@@ -968,7 +970,8 @@ public:
     auto &r = substitution->Replacement;
     r.Width = r.SourceWidth = hd.width;
     r.Height = r.SourceHeight = hd.height;
-    r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+    r.Rgba8 = hd.shared_rgba8 != nullptr ? hd.shared_rgba8
+                                         : std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
     substitution->Revision = ++mNumberRevision;
     Oot3d::Renderer::PublishTextureSubstitution(std::move(substitution));
   }
