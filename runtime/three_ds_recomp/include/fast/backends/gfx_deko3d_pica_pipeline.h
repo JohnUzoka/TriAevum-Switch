@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -315,6 +316,42 @@ struct PicaTargetExtent {
     extent.Height = std::min(alloc.Height, std::max<uint32_t>(1U, scaledHeight));
     extent.ScaleY = static_cast<float>(extent.Height) / static_cast<float>(height);
     return extent;
+}
+
+// Split screen (SetPicaScanoutRegion): the top-screen shape of a namespace's
+// targets in its region: its presented-width factor (1 = the 3DS aspect;
+// < 1 narrower than 5:3, Tall) and its placed-UI canvas factor
+// (PicaTargetExtent::CanvasFactor). Nothing: the backend's widescreen (no
+// region, or a widened Fit). A namespace whose shape changes has its
+// top-screen targets made again in the new one (the live switch between
+// full screen and the halves).
+struct PicaTopShape {
+    float WidthFactor = 1.0F;
+    float CanvasFactor = 1.0F;
+
+    bool operator==(const PicaTopShape&) const = default;
+};
+
+[[nodiscard]] inline std::optional<PicaTopShape> PlanPicaTopShape(
+    const std::optional<Renderer3ds::PicaRenderBackend::PicaScanoutRegion>& region) noexcept {
+    using Fill = Renderer3ds::PicaRenderBackend::PicaScanoutRegion::Fill;
+    if (!region.has_value() || region->Width == 0U || region->Height == 0U) {
+        return std::nullopt;
+    }
+    const float aspect = static_cast<float>(region->Width) / static_cast<float>(region->Height) /
+                         Oot3d::kNativeTopScreenAspect;
+    switch (region->Mode) {
+    case Fill::Fit:
+        if (region->Widened) {
+            return std::nullopt;
+        }
+        return PicaTopShape{};
+    case Fill::Tall:
+        return PicaTopShape{aspect, std::min(aspect, 1.0F)};
+    case Fill::Crop:
+        return PicaTopShape{1.0F, std::min(aspect, 1.0F)};
+    }
+    return std::nullopt;
 }
 
 struct PicaRect {

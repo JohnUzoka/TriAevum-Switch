@@ -1283,27 +1283,14 @@ bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
     } else {
         mPicaScanoutRegions.emplace_back(renderTargetNamespace, *region);
     }
-    // The top-screen shape of its targets: the backend's widescreen (no
-    // region, or a widened Fit), the 3DS aspect (unwidened Fit), the
-    // region's shape (Tall) or the 3DS aspect cropped (Crop); under Tall and
-    // Crop the placed UI fits the region's width.
-    std::optional<PicaTargets::TopShape> shape;
-    if (region.has_value() && region->Width != 0U && region->Height != 0U) {
-        const float aspect = static_cast<float>(region->Width) / static_cast<float>(region->Height) /
-                             Oot3d::kNativeTopScreenAspect;
-        switch (region->Mode) {
-        case PicaScanoutRegion::Fill::Fit:
-            if (!region->Widened) shape = PicaTargets::TopShape{};
-            break;
-        case PicaScanoutRegion::Fill::Tall:
-            shape = PicaTargets::TopShape{aspect, std::min(aspect, 1.0F)};
-            break;
-        case PicaScanoutRegion::Fill::Crop:
-            shape = PicaTargets::TopShape{1.0F, std::min(aspect, 1.0F)};
-            break;
-        }
+    // The top-screen shape of its targets (PlanPicaTopShape): the backend's
+    // widescreen (no region, or a widened Fit), the 3DS aspect (unwidened
+    // Fit), the region's shape (Tall) or the 3DS aspect cropped (Crop);
+    // under Tall and Crop the placed UI fits the region's width. A change
+    // drops the namespace's top-screen targets, made again at their next draw.
+    if (mTargets.SetTopShape(renderTargetNamespace, PlanPicaTopShape(region)) != 0U) {
+        mBoundTarget = nullptr;
     }
-    mTargets.SetTopShape(renderTargetNamespace, shape);
     return true;
 }
 

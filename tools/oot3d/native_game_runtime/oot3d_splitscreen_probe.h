@@ -1,29 +1,33 @@
 #pragma once
 
 // Split screen (L3+R3 > Game > Split screen, oot3d_split_screen_panel.h;
-// config/split_screen, read at start, so a change applies at the next start;
-// SWITCH_PORT.md "Split-screen probe"): a second game instance
-// (oot3d_native_headless_instance.h) boots beside the game and runs on its
-// own host thread at the 3DS's 60 Hz refresh, with its own save folder
-// (savedata-p2) and no sound, drawn by the game's renderer in the right half
-// of the screen (player 1 in the left half) with player 2's own controller.
-// With that controller (input=pad, mode=view) player 2 drops in: the right
-// half shows a join panel and the instance boots when player 2 presses A,
-// and closes when player 2 leaves (oot3d_split_screen_join.h); one runner
-// per join. Otherwise it boots with the game.
+// config/split_screen; SWITCH_PORT.md "Split-screen probe"): a second game
+// instance (oot3d_native_headless_instance.h) boots beside the game and runs
+// on its own host thread at the 3DS's 60 Hz refresh, with its own save
+// folder (savedata-p2) and no sound, drawn by the game's renderer in the
+// right half of the screen (player 1 in the left half) with player 2's own
+// controller. With that controller (input=pad, mode=view: the default)
+// player 2 drops in: player 1 plays in full screen with nothing of split
+// screen running; another controller is offered the join (a toast), its A
+// splits the screen live and boots the instance, and it closes when player 2
+// leaves, the screen whole again (oot3d_split_screen_join.h); one runner per
+// join. Headless and scripted input (test words) boot it with the game.
 // logs/splitscreen_probe.txt gets one line per window (guest ms per refresh,
-// pacing, heap, where its game is), the joins and leaves, the game log the
-// start, every change of its game state and the end. Desktop:
-// TRIAEVUM_SPLITSCREEN_PROBE, when set, replaces the file's text.
+// pacing, heap, where its game is), the offers, joins, layout changes and
+// leaves, the game log the start, every change of its game state and the
+// end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE, when set, replaces the file's
+// text.
 //
-// The file's text, words separated by spaces (all optional). The panel
-// writes split=, p2file=, fill=, link= and controllers= and keeps every other
-// word (the test words below):
-//   split=on|off  split screen with the game (default off)
+// The file's text, words separated by spaces (all optional; no file: the
+// defaults). The panel writes split= and p2file= (both live) and keeps every
+// other word (the hidden and test words below):
+//   split=on|off  drop-in split screen (default on); headless and scripted
+//                 input: player 2 starts with the game
 //   p2file=own|1|2|3  player 2's files: its own (savedata-p2, default), or a
 //                 copy of player 1's file N, made at each join in
 //                 savedata-p2-copy (as each of its three files; player 2
 //                 never writes player 1's saves)
+// Hidden words (kept, not in the panel): fill=, link=, controllers=.
 // Test words (sys-autopilot sessions, measurements):
 //   minutes=N     stop after N minutes (default 0 = until the game exits)
 //   core=1|2|any  the host cores it may run on (default 1, as the
@@ -41,22 +45,24 @@
 //                 test; never on the player's folder); pad: player 2's own
 //                 controller (pad=), sticks included, with player 1's
 //                 button bindings
-//   pad=N         input=pad: the controller number of player 2 (default 2:
-//                 the second controller; player 1 keeps the handheld and
-//                 controller 1). 1 is a test mode for sys-autopilot's
-//                 virtual controller, which is controller 1: it plays player
-//                 1 until player 1 is in gameplay, then player 2 only, and
-//                 player 1 keeps the handheld controls alone (not with
-//                 controllers=joycons, where controller 1 is player 1's)
+//   pad=N         input=pad: pins the controller offered to player 2 to
+//                 number N (default any: the first controller that is not
+//                 player 1's, oot3d_split_screen_join.h Offer). 1 is the
+//                 test mode for sys-autopilot's virtual controller, which is
+//                 controller 1 on the Lite: it plays player 1 until player 1
+//                 is in gameplay, then it is the second controller (offered,
+//                 player 2's after its A) and player 1 keeps the handheld
+//                 controls alone (not with controllers=joycons, where
+//                 controller 1 is player 1's)
 //   controllers=separate|joycons  how the two players hold their
 //                 controllers. separate (default): player 1 has the handheld
-//                 and controller 1 (through SDL), player 2 controller pad=.
+//                 and controller 1 (through SDL), player 2 the other one.
 //                 joycons: one Joy-Con each, held sideways: each detached
 //                 pair of controllers 1 and 2 is split into two lone Joy-Cons
 //                 (single assignment; joined again at exit), player 1 reads
 //                 controller 1 (the left Joy-Con of the first pair) and
-//                 player 2 controller pad= (the right one, which Horizon puts
-//                 on the next free controller number: 2 with one pair). A
+//                 player 2 the right one (which Horizon puts on the next
+//                 free controller number: 2 with one pair). A
 //                 lone Joy-Con of either player is read sideways
 //                 (MapSidewaysJoyCon, oot3d_native_a32_input.h); any other
 //                 controller as it is, so a Pro Controller per player works
@@ -76,10 +82,10 @@
 //                 frontend and queue into the right half
 //                 (oot3d_native_guest_pica_view.h); headless: no picture
 //   fill=letterbox|tall|zoom  mode=view: how each picture fills its 640x720
-//                 half. letterbox (default): the whole frame fitted, bars
-//                 above and below. tall: an 8:9 picture, the 3DS's
-//                 horizontal view and more above and below (both games'
-//                 frustums taller, Vert+). zoom: the middle 8:9 of the 16:9
+//                 half. letterbox: the whole frame fitted, bars above and
+//                 below. tall: an 8:9 picture, the 3DS's horizontal view and
+//                 more above and below (both games' frustums taller,
+//                 Vert+). zoom (default): the middle 8:9 of the 16:9
 //                 picture (cropped at the sides). In tall and zoom the
 //                 games' placed UI keeps its shape inside the half.
 //
@@ -107,8 +113,9 @@ struct SplitScreenProbeOptions {
     enum class Input : uint8_t { Idle, Menu, Save, Pad };
     enum class Mode : uint8_t { Headless, View };
     enum class Fill : uint8_t { Letterbox, Tall, Zoom };
-    // split=: player 2 starts with the game.
-    bool On = false;
+    // split=: drop-in on (input=pad); player 2 starts with the game
+    // (headless, scripted input).
+    bool On = true;
     // p2file=: 0 = player 2's own files, 1-3 = a copy of player 1's file N.
     uint8_t PlayerTwoFile = 0U;
     uint32_t Minutes = 0U;
@@ -118,8 +125,8 @@ struct SplitScreenProbeOptions {
     std::string SaveFolder = "savedata-p2";
     Mode Presentation = Mode::View;
     Fill Layout = Fill::Zoom;
-    // input=pad: player 2's controller number (1-8).
-    uint32_t Pad = 2U;
+    // input=pad: the controller offered to player 2 (1-8), 0 = any.
+    uint32_t Pad = 0U;
     // Its host thread's priority; 0 = the guest_instance role's.
     uint32_t Priority = 0U;
     // controllers=: one controller each, or one Joy-Con each held sideways.
@@ -165,8 +172,8 @@ inline constexpr const char* kSplitScreenFileCopyFolder = "savedata-p2-copy";
 // or nothing when there is none.
 std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& configDirectory);
 
-// `text` with the panel's words (split=, p2file=, fill=, link=,
-// controllers=) set from `setting`; every other word kept as it is.
+// `text` with the panel's words (split=, p2file=) set from `setting`; every
+// other word kept as it is.
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting);
 
 // p2file=N: player 1's file N (savedata/save0{N-1}.bin) copied as each of

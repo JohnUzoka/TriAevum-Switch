@@ -166,16 +166,44 @@ void PicaTargets::BeginFrame(uint64_t frame) {
     mRetired.erase(keep, mRetired.end());
 }
 
-void PicaTargets::SetTopShape(uint64_t targetNamespace, std::optional<TopShape> shape) {
+uint32_t PicaTargets::SetTopShape(uint64_t targetNamespace, std::optional<PicaTopShape> shape) {
     const auto found = std::find_if(mTopShapes.begin(), mTopShapes.end(),
                                     [&](const auto& entry) { return entry.first == targetNamespace; });
+    const std::optional<PicaTopShape> before =
+        found != mTopShapes.end() ? std::optional<PicaTopShape>(found->second) : std::nullopt;
+    if (before == shape) {
+        return 0U;
+    }
     if (!shape.has_value()) {
-        if (found != mTopShapes.end()) mTopShapes.erase(found);
+        mTopShapes.erase(found);
     } else if (found != mTopShapes.end()) {
         found->second = *shape;
     } else {
         mTopShapes.emplace_back(targetNamespace, *shape);
     }
+    // The namespace's top-screen targets in the old shape go: the frames in
+    // flight may still draw or sample them, so their memory is retired like
+    // a display image's; the next draw makes each again in the new shape.
+    uint32_t dropped = 0U;
+    for (auto it = mTargets.begin(); it != mTargets.end();) {
+        const PicaTargetKey& key = it->first;
+        if (key.Namespace != targetNamespace || key.Width != kTopScreenPhysicalWidth ||
+            key.Height != kTopScreenPhysicalHeight) {
+            ++it;
+            continue;
+        }
+        if (it->second.Memory != nullptr) {
+            mStats.TargetBytes -= std::min<uint64_t>(mStats.TargetBytes, dkMemBlockGetSize(it->second.Memory));
+            mRetired.push_back({it->second.Memory, PicaResources::kMaxImages, mFrame});
+        }
+        it = mTargets.erase(it);
+        ++dropped;
+    }
+    mStats.TargetsReshaped += dropped;
+    Log("targets: ns %llu reshaped (%s): %u top-screen target%s made again at their next draw",
+        static_cast<unsigned long long>(targetNamespace), shape.has_value() ? "region" : "widescreen", dropped,
+        dropped == 1U ? "" : "s");
+    return dropped;
 }
 
 PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {

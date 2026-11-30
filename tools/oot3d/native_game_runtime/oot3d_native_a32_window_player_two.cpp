@@ -26,10 +26,11 @@ namespace Oot3dA32Window {
 struct SplitScreenNpad {
     // libnx HidNpadButton bits.
     static constexpr uint64_t kA = 1ULL << 0U, kPlus = 1ULL << 10U, kMinus = 1ULL << 11U;
-    // The last Read's buttons as the controller reports them (upright), and
-    // whether it is a lone right Joy-Con.
+    // The last Read's buttons as the controller reports them (upright),
+    // whether it is a lone right Joy-Con and whether it is connected.
     uint64_t RawButtons = 0U;
     bool LoneRight = false;
+    bool Connected = false;
 #if defined(__SWITCH__)
     PadState State{};
     explicit SplitScreenNpad(uint64_t idMask) { padInitializeWithMask(&State, idMask); }
@@ -40,9 +41,11 @@ struct SplitScreenNpad {
         Oot3dNativeGame::NativeSwitchPadSample sample;
         RawButtons = 0U;
         LoneRight = false;
+        Connected = false;
 #if defined(__SWITCH__)
         padUpdate(&State);
         if (!padIsConnected(&State)) return sample;
+        Connected = true;
         sample.Buttons = padGetButtons(&State);
         RawButtons = sample.Buttons;
         const auto clamp = [](s32 value) {
@@ -95,10 +98,8 @@ constexpr std::array<std::string_view, 14> kPlayerTwoHookSources{
 } // namespace
 
 SplitScreenSeats::SplitScreenSeats(Config config) : mConfig(config) {
-    mPlayerTwo = std::make_unique<SplitScreenNpad>(1ULL << (mConfig.PadNumber - 1U));
     if (mConfig.JoyCons) {
         mPlayerOne = std::make_unique<SplitScreenNpad>(kController1IdMask);
-        mHint = "The second Joy-Con, held sideways";
 #if defined(__SWITCH__)
         // One Joy-Con per player: the pairs on controllers 1 and 2 become
         // lone Joy-Cons (the right one takes the next free number), held
@@ -109,11 +110,8 @@ SplitScreenSeats::SplitScreenSeats(Config config) : mConfig(config) {
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No1);
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No2);
 #endif
-    } else if (PadTestMode()) {
-        mPlayerOne = std::make_unique<SplitScreenNpad>(kHandheldIdMask);
-        mHint = "Controller 1 (test mode: once player 1 plays)";
     } else {
-        mHint = "Controller " + std::to_string(mConfig.PadNumber);
+        mPlayerOne = std::make_unique<SplitScreenNpad>(kHandheldIdMask);
     }
 }
 
@@ -129,17 +127,54 @@ SplitScreenSeats::~SplitScreenSeats() {
 #endif
 }
 
-Oot3dNativeGame::NativeSwitchPadSample SplitScreenSeats::PlayerOnePad() {
-    return mPlayerOne != nullptr ? mPlayerOne->Read() : Oot3dNativeGame::NativeSwitchPadSample{};
+Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_t watched) {
+#if defined(__SWITCH__)
+    // The connections: a style set per npad in HID's shared memory (no
+    // service call), looked at four times a second.
+    if (mLookedAt < 0.0 || now - mLookedAt >= 0.25) {
+        mLookedAt = now;
+        mPadsSeen.Handheld = hidGetNpadStyleSet(HidNpadIdType_Handheld) != 0U;
+        uint8_t connected = 0U;
+        for (uint32_t index = 0U; index < 8U; ++index) {
+            if (hidGetNpadStyleSet(static_cast<HidNpadIdType>(HidNpadIdType_No1 + index)) != 0U)
+                connected |= static_cast<uint8_t>(1U << index);
+        }
+        mPadsSeen.Connected = connected;
+    }
+#else
+    (void)now;
+#endif
+    auto pads = mPadsSeen;
+    pads.Pressed = 0U;
+    mButtons = {};
+    for (uint32_t index = 0U; index < 8U; ++index) {
+        const auto bit = static_cast<uint8_t>(1U << index);
+        if (!(watched & bit)) continue;
+        auto &pad = mPads[index];
+        if (pad == nullptr) pad = std::make_unique<SplitScreenNpad>(1ULL << index);
+        const auto sample = pad->Read();
+        // Each frame for the watched ones (a disconnect is seen at once).
+        if (pad->Connected) mPadsSeen.Connected |= bit;
+        else mPadsSeen.Connected &= static_cast<uint8_t>(~bit);
+        pads.Connected = mPadsSeen.Connected;
+        if (pad->RawButtons != 0U) pads.Pressed |= bit;
+        mButtons[index].Join = (sample.Buttons & SplitScreenNpad::kA) != 0U;
+        mButtons[index].Leave = (pad->RawButtons & SplitScreenNpad::kMinus) != 0U ||
+                                (pad->LoneRight && (pad->RawButtons & SplitScreenNpad::kPlus) != 0U);
+    }
+    return pads;
 }
 
-SplitScreenSeats::Buttons SplitScreenSeats::ReadPlayerTwo() {
-    const auto pad = mPlayerTwo->Read();
-    Buttons buttons;
-    buttons.Join = (pad.Buttons & SplitScreenNpad::kA) != 0U;
-    buttons.Leave = (mPlayerTwo->RawButtons & SplitScreenNpad::kMinus) != 0U ||
-                    (mPlayerTwo->LoneRight && (mPlayerTwo->RawButtons & SplitScreenNpad::kPlus) != 0U);
-    return buttons;
+SplitScreenSeats::Buttons SplitScreenSeats::Read(uint32_t number) const noexcept {
+    return number >= 1U && number <= 8U ? mButtons[number - 1U] : Buttons{};
+}
+
+Oot3dNativeGame::NativeSwitchPadSample SplitScreenSeats::PlayerOnePad() {
+    return mPlayerOne->Read();
+}
+
+std::string SplitScreenSeats::Name(uint32_t number) const {
+    return "Controller " + std::to_string(number);
 }
 
 SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)

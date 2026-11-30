@@ -1172,6 +1172,25 @@ static void TestSplitScreenFill() {
   Require(!PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).Wide &&
               PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).CanvasFactor == 1.0F,
           "letterbox: the 3DS target as before");
+  // Drop-in's live switch: the shape a namespace's targets take with each
+  // region; a different shape makes them again (PicaTargets::SetTopShape).
+  using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
+  Require(!PlanPicaTopShape(std::nullopt).has_value() &&
+              !PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Fit}).has_value(),
+          "full screen and a widened letterbox: the backend's widescreen");
+  const auto cropShape = PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Crop});
+  Require(cropShape.has_value() && cropShape->WidthFactor == 1.0F && std::abs(cropShape->CanvasFactor - half) < 1e-6F,
+          "zoom half: the 3DS's 5:3, the canvas the half's width");
+  const auto tallShape = PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Tall});
+  Require(tallShape.has_value() && std::abs(tallShape->WidthFactor - half) < 1e-6F &&
+              std::abs(tallShape->CanvasFactor - half) < 1e-6F,
+          "tall half: the half's 8:9");
+  Require(PlanPicaTopShape(Region{640U, 0U, 640U, 720U, false, Region::Fill::Fit}) == PicaTopShape{} &&
+              !PlanPicaTopShape(Region{0U, 0U, 0U, 720U, true, Region::Fill::Crop}).has_value(),
+          "unwidened letterbox: the 3DS aspect; an empty region: none");
+  Require(cropShape != PlanPicaTopShape(std::nullopt) && cropShape == PlanPicaTopShape(Region{
+                                                                         0U, 0U, 640U, 720U, true, Region::Fill::Crop}),
+          "full screen to the half changes the shape; the same region each frame does not");
 }
 
 int main() {
