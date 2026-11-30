@@ -477,7 +477,19 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
     return frame.Hid;
 }
 
-void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) {
+void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed,
+                                        const Oot3dNativeGame::NativeHeadlessGuestView& view) {
+    // fill=tall: a new scene (its first frames black) picks tall or zoom;
+    // zoom is its game's own frustum, as fill=zoom (no presentation, no FOV).
+    if (mConfig.TallPresentation.has_value() && mFill.Observe(view.Valid ? view.Scene : -1)) {
+        const bool zoom = mFill.Shown() == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom;
+        mProjection.Projection.Presentation =
+            zoom ? Fast::Oot3d::ScenePresentationPolicy{} : *mConfig.TallPresentation;
+        mProjection.Projection.FovMultiplier = zoom ? 1.0F : mConfig.FovMultiplier;
+        if (mConfig.Saria.has_value())
+            mSariaPause.SetPreviewViewScale(zoom ? mConfig.SariaZoomPreviewViewScale : mConfig.SariaPreviewViewScale);
+        mZoomed.store(zoom, std::memory_order_relaxed);
+    }
     if (!mBridge.has_value()) return;
     // Where a slow one goes (the runner's slow refresh after=): one game log
     // line past kSlowHudMs.

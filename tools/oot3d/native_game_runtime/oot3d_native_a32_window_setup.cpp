@@ -2296,9 +2296,10 @@ void NativeA32WindowSession::UpdateScenePresentation() {
   using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
   if (splitFill != SplitFill::Letterbox && splitRegionsPlaced.load(std::memory_order_relaxed)) {
     // Split screen: fill=tall draws the half's 8:9 shape (a taller
-    // frustum), fill=zoom the 3DS's 5:3 the half crops.
+    // frustum), fill=zoom (and tall's zoom rooms) the 3DS's 5:3 the half
+    // crops.
     widescreenProjection.Projection.Presentation =
-        splitFill == SplitFill::Tall
+        splitPlayerOneFill.Shown() == SplitFill::Tall
             ? SplitHalfPresentation()
             : Fast::Oot3d::ResolveScenePresentationPolicy(Fast::Oot3d::kNativeTopScreenLogicalWidth,
                                                           Fast::Oot3d::kNativeTopScreenLogicalHeight);

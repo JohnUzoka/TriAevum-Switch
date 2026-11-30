@@ -343,9 +343,12 @@ private:
   void OpenSplitLog();
   // Split screen (oot3d_native_a32_window_split_view.cpp), render thread at
   // a frame's begin: the scanout halves when `halves`, else none (full
-  // screen); a change rebuilds player 1's top-screen targets for the new
-  // shape (SetPicaScanoutRegion) and is timed (splitLayoutTiming).
-  void ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves);
+  // screen), each half filled as `fills` (player 1's, player 2's: fill=tall
+  // zooms in its zoom rooms); a change rebuilds that half's top-screen
+  // targets for the new shape (SetPicaScanoutRegion) and is timed
+  // (splitLayoutTiming).
+  void ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves,
+                               std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> fills);
   void PresentSplitView();
   // fill=tall: the scene presentation of a half's shape (the 3DS's
   // horizontal view, a taller frustum), for both games' frustum hooks.
@@ -369,10 +372,12 @@ private:
   // view): the preview's scale and SariaPauseRuntime::SetSplitHalf follow.
   bool SplitPagesOnHalf(bool onHalf) const;
   // The SariaUI item preview's scale (SariaPauseRuntime::SetPreviewViewScale)
-  // in a half when `onHalf` under fill=tall/zoom, 1 elsewhere: both players'.
-  float SplitPreviewViewScale(bool onHalf) const;
+  // in a half when `onHalf` under fill=tall/zoom (`fill`: the half's as
+  // shown), 1 elsewhere: both players'.
+  float SplitPreviewViewScale(bool onHalf, Oot3dNativeGame::SplitScreenProbeOptions::Fill fill) const;
   // Game thread, each host frame: player 1's SariaUI layout follows the
-  // halves (placed or not, as the join and leave change them).
+  // halves (placed or not, as the join and leave change them) and its
+  // half's fill (tall's zoom rooms).
   void UpdateSplitHudLayout();
   // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
   // for this host frame's poll.
@@ -650,9 +655,12 @@ private:
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
   // config/saria_hud.ini as read at setup; whether sariaHud has it on a
-  // split-screen half's canvas now (UpdateSplitHudLayout).
+  // split-screen half's canvas now and the half's fill it took
+  // (UpdateSplitHudLayout).
   Oot3dNativeGame::SariaHud::UserLayout sariaUserLayout;
   bool sariaHudOnHalf = false;
+  Oot3dNativeGame::SplitScreenProbeOptions::Fill sariaHudFill =
+      Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
   // Its file select and name entry (oot3d_saria_file_select.h).
   Oot3dNativeGame::SariaFilesRuntime sariaFiles;
@@ -1201,6 +1209,10 @@ private:
   // tall, zoom); set before the instance starts, read by every thread after.
   Oot3dNativeGame::SplitScreenProbeOptions::Fill splitFill =
       Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
+  // Player 1's half as shown (game thread): fill=tall zooms in its zoom
+  // rooms, decided as its scene loads (PublishNativeSceneView's scene id).
+  Oot3dNativeGame::SplitScreenFillFollower splitPlayerOneFill{
+      Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox};
   // config/split_screen as read at start (each join's instance and player 2
   // are made from it).
   Oot3dNativeGame::SplitScreenProbeOptions splitOptions;
