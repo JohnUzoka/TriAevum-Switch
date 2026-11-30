@@ -70,6 +70,23 @@ Fast::Oot3d::SplitHudCanvas NativeA32WindowSession::SplitHalfHudCanvas() const {
                                          static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight())));
 }
 
+Oot3dNativeGame::SariaHud::Resolved NativeA32WindowSession::SplitHudSariaLayout(bool onHalf) const {
+  if (!onHalf || splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox ||
+      !Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed))
+    return Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout);
+  const auto canvas = SplitHalfHudCanvas();
+  return Oot3dNativeGame::SariaHud::Resolve(
+      Oot3dNativeGame::SplitHalfUserLayout(sariaUserLayout, canvas.Width, canvas.Height));
+}
+
+void NativeA32WindowSession::UpdateSplitHudLayout() {
+  if (!sariaInterface) return;
+  const bool onHalf = splitRegionsPlaced.load(std::memory_order_relaxed);
+  if (onHalf == sariaHudOnHalf) return;
+  sariaHudOnHalf = onHalf;
+  sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
+}
+
 oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
     std::vector<oot3d::ui::UiPrimitive> &primitives, bool saria, uint32_t width,
     uint32_t height) const {

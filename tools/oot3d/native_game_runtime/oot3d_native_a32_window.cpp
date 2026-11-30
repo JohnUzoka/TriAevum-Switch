@@ -256,15 +256,6 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
   const bool view = options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
   if (view) splitFill = options.Layout;
-  // SariaUI's HUD in a half (fill=tall/zoom; its view on the deko3d
-  // backend): the player's layout with its corners moved to the half's HUD
-  // canvas (PlanSplitHudCanvas), for both players (player 2 takes a copy).
-  if (view && sariaInterface && splitFill != Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox &&
-      Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed)) {
-    const auto canvas = SplitHalfHudCanvas();
-    sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(Oot3dNativeGame::SplitHalfUserLayout(
-        Oot3dNativeGame::SariaHud::ReadUserLayout(gameConfig), canvas.Width, canvas.Height)));
-  }
   // Player 2: the TopScreen profile on its half (HUD, pages, item buttons,
   // free camera, ocarina lane; mode=view) and its pad (input=pad); fill=tall
   // makes its frustum the half's shape.
@@ -275,7 +266,9 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   playerTwo.UiAtlasAvailable =
       topScreenTextureOverridePackPointer != nullptr &&
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
-  if (sariaInterface) playerTwo.Saria = sariaHud.Layout();
+  // Its SariaUI HUD is always on a half: its HUD canvas's layout
+  // (SplitHudSariaLayout; player 1's follows the halves, UpdateSplitHudLayout).
+  if (sariaInterface) playerTwo.Saria = SplitHudSariaLayout(view);
   playerTwo.TexturePack = topScreenTextureOverridePackPointer;
   playerTwo.CustomTextures = uiCustomTextureSource;
   playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;

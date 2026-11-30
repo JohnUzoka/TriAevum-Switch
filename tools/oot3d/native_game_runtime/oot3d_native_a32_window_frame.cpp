@@ -1137,6 +1137,7 @@ bool NativeA32WindowSession::RunFrame() {
   nativeControlPollingState.HudOnLeftHalf =
       splitRegionsPlaced.load(std::memory_order_relaxed);
   UpdateSplitScreenPads();
+  UpdateSplitHudLayout();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,

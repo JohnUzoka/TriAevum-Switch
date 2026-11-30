@@ -328,6 +328,13 @@ private:
   // Split screen: SariaUI's HUD canvas in a half of the window
   // (Fast::Oot3d::PlanSplitHudCanvas), in native units.
   Fast::Oot3d::SplitHudCanvas SplitHalfHudCanvas() const;
+  // The player's SariaUI layout, with its corners moved to a half's HUD
+  // canvas when `onHalf` under fill=tall/zoom (SplitHalfUserLayout; only
+  // where the game's HUD view is drawn that way, GlWideHudView).
+  Oot3dNativeGame::SariaHud::Resolved SplitHudSariaLayout(bool onHalf) const;
+  // Game thread, each host frame: player 1's SariaUI layout follows the
+  // halves (placed or not, as the join and leave change them).
+  void UpdateSplitHudLayout();
   // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
   // for this host frame's poll.
   void UpdateSplitScreenPads();
@@ -587,6 +594,10 @@ private:
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  // config/saria_hud.ini as read at setup; whether sariaHud has it on a
+  // split-screen half's canvas now (UpdateSplitHudLayout).
+  Oot3dNativeGame::SariaHud::UserLayout sariaUserLayout;
+  bool sariaHudOnHalf = false;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
