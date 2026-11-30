@@ -8453,10 +8453,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     versions an earlier join left in the renderer are never hit. `LanMultiplayer::Link` now
     leaves and closes any session before replacing its transport (the old session sent through
     the transport it replaced).
-  - *Before player 2 joins: full screen* (optional): not done. The renderer's top-screen targets
-    take a namespace's shape when they are created (`PicaTargets::SetTopShape`) and keep it, so
-    going from player 1's full 16:9 to the half's zoom/tall shape at a join (and back at a leave)
-    would need its targets recreated mid-game; player 1 stays in its half with the panel beside.
+  - *Before player 2 joins: full screen*: done by drop-in (below, 11/30).
   - Headless and scripted input (`input=idle|menu|save`) boot with the game as before (no panel).
   - logs/splitscreen_probe.txt (now the session's writer, each join's runner appending): `join
     panel:`, `pad=1: player 1 is in gameplay`, `join N: player 2 joins`, `first frame X s after
@@ -8530,6 +8527,63 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     and the rejoin had 86 + 109 ms render hitches; player 2's Single Screen page shows clipped
     bits of its left-side parts at the half's left edge; the SariaUI header title ("…S") is cut
     at player 1's half's left edge; the Map page's art spans the half's whole height.
+- **Drop-in split screen (11/30, `split-dropin`).** The user: full screen while player 1 plays
+  alone, nothing of split screen visible or running; a second controller is offered the join
+  with a small note; its A splits the screen live, its leave makes it whole again; the setting
+  becomes Drop-in on/off (default on) and player 2's file, both live.
+  - *Which controller* (`SplitScreenJoin::Offer`, `oot3d_split_screen_join.h`): never player 1's.
+    Player 1 is SDL's pad 0 (the console's own controls and controller 1 together), so the
+    console's controls are always player 1's, and controller 1 is when there are none (docked,
+    tabletop) or when it gave any input before player 1 reached gameplay (whoever started the
+    game with it; forgotten when it disconnects). The first other connected controller, from 1
+    up, is offered once player 1 is in gameplay (the title and file select are player 1's). While
+    controller 1 is offered to or played by player 2, player 1 reads the console's own controls
+    alone (`PlayerOneHandheldOnly`, the npad PadOverride pad=1 used), and the join is decided
+    before player 1's pad each frame, so its A never reaches player 1. Consequence: on a Lite,
+    a controller paired mid-game to play player 1 alone is offered, not player 1's (turn drop-in
+    off, or start the game with it). `SplitScreenSeats::Poll` (game thread) looks at the
+    connections four times a second (`hidGetNpadStyleSet`, shared memory) and reads only the
+    watched controllers' buttons each frame (the offered one; controller 1 before gameplay).
+    `pad=N` (test word) pins the offer; `pad=1` is the sys-autopilot test mode: its virtual
+    controller (controller 1 on the Lite) plays player 1 through the title and file select and
+    is offered once player 1 is in gameplay.
+  - *The toast:* "Player 2: press (A) to join" in a dark pill at the top centre (SariaUI's HUD
+    holds all four corners), our font, the round A glyph (`LayoutToast`); in 0.25 s, 5 s, out
+    0.6 s; shown again by any press of that controller and at each new offer (connect, after a
+    leave); not over the settings menu. A on it joins whether shown or not (a fresh press).
+  - *Live layout change* (`LayoutDip`): a 0.12 s dip to black, the layout changed at the
+    darkest, held 0.07 s, back over 0.2 s. The game thread's layout (`splitHalves`) is captured
+    by each frame's begin, which sets the three scanout regions or takes them away
+    (`ApplySplitScreenRegions`). deko3d: `SetPicaScanoutRegion` plans the namespace's top-screen
+    shape (`PlanPicaTopShape`: none for full screen, the 3DS's 5:3 with the half's canvas for
+    zoom) and `PicaTargets::SetTopShape` drops its top-screen targets made in another shape
+    (memory retired until the frames in flight are done, as display images are); the next draw
+    makes each again, cleared, in the new shape. Everything else already followed
+    `splitRegionsPlaced` (player 1's frustum, SariaUI HUD canvas and preview scale, touch
+    targets, LAN names, pause prompts). Player 2's frames are replayed only once the halves are
+    set. logs/splitscreen_probe.txt: `layout full screen -> halves: targets dropped in X ms at
+    the frame begin; next frame Y ms, longest of the next 6 Z ms`.
+  - *Leaving:* − held 2 s, the menu's Player 2 leaves, drop-in turned off, or player 2's
+    controller gone for 10 s. Decision for a disconnect: player 2's game goes on with nothing
+    held under a "Controller disconnected / Reconnect it, or player 2 leaves in N s" notice;
+    back within 10 s they play on, else they leave and player 1 is in full screen again. Chosen
+    over an open-ended pause: a Bluetooth drop or a battery swap shouldn't throw player 2's
+    unsaved progress away, and a friend who took the controller home shouldn't leave player 1
+    in half a screen until they find the menu; a real pause would need instance 2's clock and
+    its in-process LAN session stopped (the link would time out anyway).
+  - *Zero cost alone:* no instance, link, split log file or view until a join; the halves and
+    their draw paths only between a join and the leave's end; drop-in off reads no controller.
+    With drop-in on and nobody joined: four style-set reads a second and one npad read a frame
+    for the offered controller, one clock read per frame begin.
+  - *The setting:* L3+R3 > Game > Split screen: "Drop-in split screen" (split=, default on; no
+    file = on) and "Player 2's file" (p2file=), both stored in `SplitScreenJoin::Control` at
+    once (off: nothing is offered, a player 2 leaves; the file at the next join) and written to
+    config/split_screen. fill=, link=, controllers= are hidden words the panel keeps; the
+    "Applies at the next start" path is gone. Headless and scripted input (test words) still
+    boot with the game in the halves.
+  - Tests: `oot3d_splitscreen_probe_tests` (TestJoinDisconnectAndOff, TestOffer, TestLayoutDip,
+    TestToastLayout, TestSettingText, TestOptions), `oot3d_deko3d_backend_tests`
+    (TestSplitScreenFill: PlanPicaTopShape); guards in `test_bug_guards.py`.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
