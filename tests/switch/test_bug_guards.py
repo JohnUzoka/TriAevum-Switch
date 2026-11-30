@@ -3359,6 +3359,13 @@ GUARDS = [
           r'if \(!onFloor && decal\.LinkMasked && linkPixel\) return std::nullopt;.*?'
           r'up < kPlayerShadowDecalLinkTall && !decal\.LinkMasked &&',
           "oot3d_player_shadow_tests (TestDecal)"),
+    Guard("split screen's p2file=N never copied player 1's file on the console (11/30): devkitA64's "
+          "std::filesystem::copy_file fails on the SD card ('Function not implemented'), so player 2 got "
+          "savedata-p2's empty slots instead. The copy is a stream write read back and compared",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
+          r'.*?if \(copied != bytes\)',
+          "oot3d_splitscreen_probe_tests (p2file copy)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

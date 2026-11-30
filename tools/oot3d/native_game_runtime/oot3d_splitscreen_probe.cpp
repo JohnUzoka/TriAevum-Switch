@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <numeric>
 
 namespace Oot3dNativeGame {
@@ -214,12 +215,29 @@ bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
         if (error != nullptr) *error = "player 1 has no file " + std::to_string(file);
         return false;
     }
+    // A stream copy, read back and compared: devkitA64's std::filesystem::copy_file
+    // fails on the Switch's SD card ("Function not implemented"), as in
+    // oot3d_native_a32_ctr_save_safety.cpp's CopyBytes.
+    std::string bytes;
+    {
+        std::ifstream input(source, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        if (!input && !input.eof()) {
+            if (error != nullptr) *error = "reading " + source.string();
+            return false;
+        }
+    }
     std::filesystem::create_directories(copyDirectory, code);
     for (int slot = 0; slot < 3; ++slot) {
         const auto target = copyDirectory / ("save0" + std::to_string(slot) + ".bin");
-        if (!std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing,
-                                        code)) {
-            if (error != nullptr) *error = "copying to " + target.string() + ": " + code.message();
+        {
+            std::ofstream output(target, std::ios::binary | std::ios::trunc);
+            output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        std::ifstream check(target, std::ios::binary);
+        const std::string copied{std::istreambuf_iterator<char>(check), std::istreambuf_iterator<char>()};
+        if (copied != bytes) {
+            if (error != nullptr) *error = "copying to " + target.string() + ": the copy differs from the file";
             return false;
         }
     }
