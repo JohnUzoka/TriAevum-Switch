@@ -505,8 +505,19 @@ void TestSplitScreenSeatButtons() {
     for (const Case side : {Case{NativeJoyConSide::Left, kStickL, kMinus, kDown},
                             Case{NativeJoyConSide::Right, kStickR, kPlus, kX}}) {
         NativeSidewaysJoyConState state;
+        Require(NativeSidewaysJoyConButton(side.Side, kSplitScreenJoinFace) == side.Right,
+                "Joy-Con: the toast's lit button is not the one at the right");
         auto pad = read(side.Right, side.Side, state);
         Require(ResolveSplitScreenSeatButtons(pad, true).Join, "Joy-Con: A by position does not join");
+        // The toast pictures the button that joins: only the one it lights.
+        for (const auto face : {NativeSidewaysFace::Left, NativeSidewaysFace::Top, NativeSidewaysFace::Right,
+                                NativeSidewaysFace::Bottom}) {
+            NativeSidewaysJoyConState fresh;
+            Require(ResolveSplitScreenSeatButtons(read(NativeSidewaysJoyConButton(side.Side, face), side.Side, fresh),
+                                                  true)
+                            .Join == (face == kSplitScreenJoinFace),
+                    "Joy-Con: a button the toast does not light joins (or the lit one does not)");
+        }
         pad = read(side.Start, side.Side, state);
         Require(ResolveSplitScreenSeatButtons(pad, true).Leave && !pad.Menu,
                 "Joy-Con: its +/- held is not the leave");

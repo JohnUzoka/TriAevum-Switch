@@ -129,6 +129,10 @@ class SplitScreenSeats {
     // The leave button controller `number`'s pill shows: a sideways Joy-Con's
     // own button by its side ("+" right, "-" left), else "-".
     [[nodiscard]] std::string_view LeaveKey(uint32_t number) const noexcept;
+    // Controller `number` is read as a sideways Joy-Con (a lone one, or the
+    // joycon_test word): the join toast pictures its button at the right
+    // (kSplitScreenJoinFace), not A.
+    [[nodiscard]] bool ReadSideways(uint32_t number) const noexcept;
     // Player 1's controls read from their npad (the session's pad override):
     // controller 1 with Joy-Cons (sideways when a lone Joy-Con), else the
     // console's own controls (controller 1 is player 2's or offered).

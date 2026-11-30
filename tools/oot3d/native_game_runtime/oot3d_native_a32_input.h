@@ -127,6 +127,12 @@ struct NativeSwitchPadSample {
 // screen) as its npad reports it: buttons and stick as held upright.
 enum class NativeJoyConSide : uint8_t { Left, Right };
 
+// Where a sideways Joy-Con's four buttons sit (MapSidewaysJoyCon).
+enum class NativeSidewaysFace : uint8_t { Left, Top, Right, Bottom };
+// The libnx button bit (as held upright) of that Joy-Con's button at
+// `face`: at the right the left Joy-Con's Down, the right one's X.
+[[nodiscard]] uint64_t NativeSidewaysJoyConButton(NativeJoyConSide side, NativeSidewaysFace face) noexcept;
+
 // One Joy-Con's reads, for its shift layer: a button keeps the layer it was
 // pressed in until it is released (L3 let go before the button, or pressed
 // after it, changes nothing about that press).
@@ -178,6 +184,9 @@ struct SplitScreenSeatButtons {
     bool Leave = false;
 };
 SplitScreenSeatButtons ResolveSplitScreenSeatButtons(const NativeSwitchPadSample& pad, bool joyCon) noexcept;
+// The sideways Joy-Con button that joins (A by position), as the join
+// toast pictures it: its four buttons, this one lit.
+inline constexpr NativeSidewaysFace kSplitScreenJoinFace = NativeSidewaysFace::Right;
 
 // The pad as a binding source (keyboard and mouse never held).
 class NativeSwitchPadButtonSource final

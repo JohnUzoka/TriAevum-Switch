@@ -206,6 +206,8 @@ std::string_view SplitScreenSeats::LeaveKey(uint32_t number) const noexcept {
     return SeenSide(mPads, number) == Oot3dNativeGame::NativeJoyConSide::Right ? "+" : "-";
 }
 
+bool SplitScreenSeats::ReadSideways(uint32_t number) const noexcept { return SeenSide(mPads, number).has_value(); }
+
 SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
     : mConfig(std::move(config)),
       mSariaHud(mConfig.Saria.value_or(Oot3dNativeGame::SariaHud::Resolve())) {

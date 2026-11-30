@@ -418,13 +418,36 @@ NativeControlHostInputState MapNativeSwitchPadHostInput(
     return host;
 }
 
+namespace {
+
+// The libnx HidNpadButton index of a sideways Joy-Con's button at `face`.
+// Sideways, the left Joy-Con is turned a quarter counter-clockwise (its
+// Down button on the right) and the right one clockwise (its X on the
+// right).
+constexpr int SidewaysFaceIndex(NativeJoyConSide side, NativeSidewaysFace face) noexcept {
+    const bool left = side == NativeJoyConSide::Left;
+    switch (face) {
+    case NativeSidewaysFace::Right: return left ? 15 : 2;  // Down, X
+    case NativeSidewaysFace::Bottom: return left ? 12 : 0; // Left, A
+    case NativeSidewaysFace::Top: return left ? 14 : 3;    // Right, Y
+    case NativeSidewaysFace::Left: break;
+    }
+    return left ? 13 : 1; // Up, B
+}
+
+} // namespace
+
+uint64_t NativeSidewaysJoyConButton(NativeJoyConSide side, NativeSidewaysFace face) noexcept {
+    return uint64_t{1} << SidewaysFaceIndex(side, face);
+}
+
 NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
                                         NativeJoyConSide side,
                                         NativeSidewaysJoyConState& state) noexcept {
     // libnx HidNpadButton bits.
     constexpr int kA = 0, kB = 1, kX = 2, kY = 3, kStickL = 4, kStickR = 5, kL = 6, kR = 7, kZl = 8,
-                  kZr = 9, kPlus = 10, kMinus = 11, kLeft = 12, kUp = 13, kRight = 14, kDown = 15,
-                  kLeftSl = 24, kLeftSr = 25, kRightSl = 26, kRightSr = 27;
+                  kZr = 9, kPlus = 10, kMinus = 11, kLeft = 12, kRight = 14, kLeftSl = 24, kLeftSr = 25,
+                  kRightSl = 26, kRightSr = 27;
     const uint64_t raw = upright.Buttons;
     const auto bit = [](int index) { return uint64_t{1} << index; };
     const bool left = side == NativeJoyConSide::Left;
@@ -434,13 +457,11 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
     state.PreviousRaw = raw;
     const auto base = [&](int index) { return (raw & ~state.Shifted & bit(index)) != 0U; };
     const auto shifted = [&](int index) { return (state.Shifted & bit(index)) != 0U; };
-    // Sideways, the left Joy-Con is turned a quarter counter-clockwise (its
-    // Down button on the right) and the right one clockwise (its X on the
-    // right): the buttons at right, bottom, top and left.
-    const int right = left ? kDown : kX;
-    const int bottom = left ? kLeft : kA;
-    const int top = left ? kRight : kY;
-    const int leftmost = left ? kUp : kB;
+    // The buttons at right, bottom, top and left (SidewaysFaceIndex).
+    const int right = SidewaysFaceIndex(side, NativeSidewaysFace::Right);
+    const int bottom = SidewaysFaceIndex(side, NativeSidewaysFace::Bottom);
+    const int top = SidewaysFaceIndex(side, NativeSidewaysFace::Top);
+    const int leftmost = SidewaysFaceIndex(side, NativeSidewaysFace::Left);
     const int start = left ? kMinus : kPlus;
     NativeSwitchPadSample pad;
     const auto set = [&](bool on, int index) {

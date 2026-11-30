@@ -525,7 +525,28 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     draw->AddRect(from, to, colour(150, 200, 185, toast * 0.45F), rounding, 0, 1.5F);
     text(t.TextSize, t.LabelX, t.TextY, Join::kToastLabel, 170, 215, 195, toast);
     text(t.TextSize, t.PressX, t.TextY, Join::kToastPress, 255, 255, 255, toast);
-    button(t.GlyphX, t.GlyphY, t.GlyphRadius, "A", toast);
+    if (splitSeats != nullptr && splitSeats->ReadSideways(splitOffer.Offered())) {
+      // A sideways Joy-Con joins with its button at the right
+      // (kSplitScreenJoinFace): its four buttons as a diamond on the light
+      // face, that one filled (as the Switch pictures a sideways Joy-Con's).
+      const float cx = t.GlyphX, cy = t.GlyphY, radius = t.GlyphRadius;
+      draw->AddCircleFilled(ImVec2(cx + radius * 0.08F, cy + radius * 0.08F), radius, colour(0, 0, 0, toast * 0.55F),
+                            40);
+      draw->AddCircleFilled(ImVec2(cx, cy), radius, colour(236, 236, 236, toast), 40);
+      const ImU32 ink = colour(40, 40, 40, toast);
+      const float spread = radius * 0.5F, dot = radius * 0.2F;
+      // Left, top, right, bottom (NativeSidewaysFace's order).
+      constexpr std::array<std::array<float, 2>, 4> kAt{{{-1.0F, 0.0F}, {0.0F, -1.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}}};
+      for (std::size_t at = 0U; at < kAt.size(); ++at) {
+        const ImVec2 centre(cx + kAt[at][0] * spread, cy + kAt[at][1] * spread);
+        if (at == static_cast<std::size_t>(Oot3dNativeGame::kSplitScreenJoinFace))
+          draw->AddCircleFilled(centre, dot * 1.15F, ink, 16);
+        else
+          draw->AddCircle(centre, dot, ink, 16, std::max(1.0F, radius * 0.07F));
+      }
+    } else {
+      button(t.GlyphX, t.GlyphY, t.GlyphRadius, "A", toast);
+    }
     text(t.TextSize, t.JoinX, t.TextY, Join::kToJoin, 255, 255, 255, toast);
   }
   const float centreX = half.X + half.Width * 0.5F;
