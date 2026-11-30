@@ -138,6 +138,14 @@ LanMultiplayer::LanMultiplayer(std::filesystem::path config) : mConfig(std::move
   mStatus.LastHost = mLastHost;
 }
 
+std::unique_ptr<LanMultiplayer> LanMultiplayer::CreateLinked(std::unique_ptr<Lan::Transport> transport,
+                                                             Lan::Address host, std::string name) {
+  std::unique_ptr<LanMultiplayer> lan(new LanMultiplayer());
+  lan->mLinkOnly = true;
+  lan->Link(std::move(transport), host, std::move(name));
+  return lan;
+}
+
 LanMultiplayer::~LanMultiplayer() {
   if (mSession && mSession->State() != Lan::SessionState::Idle) {
     mSession->Leave();
@@ -498,7 +506,7 @@ void LanMultiplayer::Link(std::unique_ptr<Lan::Transport> transport, std::option
 }
 
 void LanMultiplayer::Unlink() {
-  if (!mLinked) return;
+  if (!mLinked || mLinkOnly) return;
   EndSession();
   mLinked = false;
   mLinkHost.reset();

@@ -1,0 +1,140 @@
+// LAN multiplayer (oot3d_lan_multiplayer.h) at split screen's join: player
+// 1's session (its Wi-Fi settings read from config/) links to player 2's
+// CreateLinked one over the in-process link, which reads none of them; the
+// two connect through Tick, player 2 stays linked, and a second join after
+// player 2 left connects again. Neither side writes a settings file.
+
+#include "oot3d_lan_multiplayer.h"
+#include "oot3d_lan_socket.h"
+#include "oot3d_native_a32_process.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <thread>
+
+namespace {
+
+using namespace Oot3dNativeGame;
+
+void Require(bool condition, const char *message) {
+  if (!condition) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    std::exit(1);
+  }
+}
+
+// A guest with nothing mapped: no gameplay, so Tick only runs the session.
+class NoServices final : public NativeA32HostServices {
+public:
+  NativeA32HostResult HandleSvc(uint32_t, oot3d::recomp::a32::GuestState &, NativeA32Memory &,
+                                NativeA32HostContext &) override {
+    return {};
+  }
+};
+
+std::map<std::string, std::string> ReadFolder(const std::filesystem::path &folder) {
+  std::map<std::string, std::string> files;
+  for (const auto &entry : std::filesystem::directory_iterator(folder)) {
+    std::ifstream file(entry.path(), std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    files[entry.path().filename().string()] = text.str();
+  }
+  return files;
+}
+
+void WriteFile(const std::filesystem::path &path, const std::string &text) {
+  std::ofstream file(path, std::ios::trunc | std::ios::binary);
+  file << text;
+}
+
+bool Connected(const LanMultiplayer::Status &status, Lan::SessionState state) {
+  return status.State == state && status.Players.size() == 2U;
+}
+
+// Both games tick (player 1 first, as the window's frame loop and player
+// 2's thread do) until each sees the other, at most 3 s.
+bool TickUntilConnected(LanMultiplayer &one, LanMultiplayer &two, NativeA32Process &processOne,
+                        NativeA32Process &processTwo) {
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - start < std::chrono::seconds(3)) {
+    one.Tick(processOne);
+    two.Tick(processTwo);
+    if (Connected(one.Snapshot(), Lan::SessionState::Host) && Connected(two.Snapshot(), Lan::SessionState::Client))
+      return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
+std::unique_ptr<LanMultiplayer> Join(LanMultiplayer &one) {
+  auto link = Lan::CreateInProcessLink();
+  one.Link(std::move(link[0]), std::nullopt, "P1");
+  return LanMultiplayer::CreateLinked(std::move(link[1]),
+                                      Lan::Address{Lan::InProcessLinkIp(0), Lan::kDefaultGamePort}, "P2");
+}
+
+void TestSplitScreenJoin() {
+  std::error_code error;
+  const auto config = std::filesystem::temp_directory_path() /
+                      ("oot3d_lan_multiplayer_tests_" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(config, error);
+  Require(!error, "a config folder");
+  WriteFile(config / kLanNameConfigName, "Wifi name\n");
+  WriteFile(config / kLanLastHostConfigName, "192.168.1.5:47131\n");
+  WriteFile(config / kLanKnownHostsConfigName, "192.168.1.5\n");
+  const auto before = ReadFolder(config);
+
+  const oot3d::recomp::a32::Registry registry{};
+  NoServices services;
+  NativeA32Process processOne(registry, services, NativeA32GuestWindowClaim::Leave);
+  NativeA32Process processTwo(registry, services, NativeA32GuestWindowClaim::Leave);
+
+  LanMultiplayer one(config);
+  Require(one.Snapshot().Name == "Wifi name" && one.Snapshot().LastHost == "192.168.1.5:47131",
+          "player 1 reads its Wi-Fi settings");
+
+  auto two = Join(one);
+  const auto linked = two->Snapshot();
+  Require(linked.Linked && linked.Name == "P2" && linked.LastHost.empty(),
+          "player 2 is linked as P2 at once and read no settings");
+  Require(one.Snapshot().Linked && one.Snapshot().Name == "P1", "player 1 is linked as P1");
+  Require(TickUntilConnected(one, *two, processOne, processTwo), "join 1: both games see each other");
+  const auto players = one.Snapshot().Players;
+  Require(players[0].Name == "P1" && players[1].Name == "P2", "the host's roster: P1 and P2");
+
+  two->Unlink();
+  Require(two->Snapshot().Linked, "player 2 stays linked (it has no Wi-Fi play to go back to)");
+  two->Tick(processTwo);
+  Require(two->Snapshot().State == Lan::SessionState::Client, "and keeps its session");
+
+  // Player 2 leaves: its session is closed with it, player 1 unlinks.
+  two.reset();
+  one.Unlink();
+  Require(!one.Snapshot().Linked && one.Snapshot().Name == "Wifi name", "player 1 is back on its Wi-Fi name");
+
+  two = Join(one);
+  Require(TickUntilConnected(one, *two, processOne, processTwo), "join 2: both games see each other again");
+  two.reset();
+  one.Unlink();
+
+  Require(ReadFolder(config) == before, "no settings file written or changed");
+  std::filesystem::remove_all(config, error);
+}
+
+} // namespace
+
+int main() {
+  TestSplitScreenJoin();
+  std::printf("oot3d_lan_multiplayer_tests: ok\n");
+  return 0;
+}

@@ -194,7 +194,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         uint32_t PadNumber = 2U;
         std::shared_ptr<Oot3dNativeGame::NativeControlConfigRuntime> Controls;
         // The in-process LAN link: player 2's session, its link set up
-        // (LanMultiplayer::Link); null without the link.
+        // (LanMultiplayer::CreateLinked); null without the link.
         std::unique_ptr<Oot3dNativeGame::LanMultiplayer> Lan;
     };
 

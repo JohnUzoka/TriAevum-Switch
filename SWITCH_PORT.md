@@ -8617,6 +8617,23 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - Tests: `oot3d_splitscreen_probe_tests` (TestJoinDisconnectAndOff, TestOffer, TestLayoutDip,
     TestToastLayout, TestSettingText, TestOptions), `oot3d_deko3d_backend_tests`
     (TestSplitScreenFill: PlanPicaTopShape); guards in `test_bug_guards.py`.
+  - *The join's link step (split-int.1, 11/30):* `join N: player 2 joins (game thread ...)` was
+    44.5/41.7 ms (link 41.4/38.9) against split.16's 8.9/7.8 (link 6.0/5.0); the split-dropin build
+    had 42.5/40.3. The link step's code is the same in both: player 1's `Link` (its Wi-Fi session
+    left: none in these runs, `Tick` drops an idle one) and player 2's `LanMultiplayer`, whose
+    constructor read `config/lan_name`, `lan_last_host`, `lan_known_hosts` (none on the console)
+    and the console's nickname (setsys). What changed is the SD card traffic around it: drop-in
+    writes `join N: controller N pressed A; the screen splits` just before, so the split log's
+    writer (open, append, close) and the game log's thread write to the SD card as those reads
+    run, and (inferred, not timed on the console) the reads wait behind them. split.16 wrote
+    nothing at that moment (link 5-6 ms); its one join made at start-up, among the boot's SD
+    reads, also took 29.9 ms. Fix: player 2's session is
+    `LanMultiplayer::CreateLinked` (linked for its whole life, Unlink does nothing): it never
+    plays over Wi-Fi, so it reads no settings at all: no SD access and no system call on the game
+    thread at the join. Player 1's link (Wi-Fi session left first), the link's pause-free clock
+    and the rejoin's reused port are unchanged. Test: `oot3d_lan_multiplayer_tests` (player 2
+    linked as P2 reading none of a config folder player 1 reads, both connected through `Tick`,
+    a second join after the leave, no settings file written).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
