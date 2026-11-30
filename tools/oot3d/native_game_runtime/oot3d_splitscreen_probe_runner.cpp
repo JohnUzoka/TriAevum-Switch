@@ -271,6 +271,7 @@ void SplitScreenProbeRunner::Run() {
 #endif
 
         const NativeHeadlessGuestView view = instance->ReadGuestView();
+        if (view.Valid && view.Scene >= 0) mInScene.store(true, std::memory_order_release);
         if (!SameView(view, lastView)) {
             char text[256];
             std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f refresh=%llu %s", seconds(),

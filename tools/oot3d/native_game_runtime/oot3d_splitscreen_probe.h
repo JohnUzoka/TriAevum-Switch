@@ -225,6 +225,9 @@ class SplitScreenProbeRunner {
     // Its thread is over (stopped, out of minutes or failed to boot): the
     // client is no longer called and the instance is gone.
     [[nodiscard]] bool Finished() const noexcept { return mFinished.load(std::memory_order_acquire); }
+    // Its game has loaded a scene (the title's, a file's): what it draws
+    // from then on is more than the boot's black and loading frames.
+    [[nodiscard]] bool InScene() const noexcept { return mInScene.load(std::memory_order_acquire); }
 
   private:
     void Run();
@@ -238,6 +241,7 @@ class SplitScreenProbeRunner {
     SplitScreenProbeClient* mClient;
     std::atomic<bool> mStop{false};
     std::atomic<bool> mFinished{false};
+    std::atomic<bool> mInScene{false};
     std::thread mThread;
 };
 

@@ -136,7 +136,8 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   in.LeaveHeld = buttons.Leave && !hostGuiVisible;
   in.MenuLeave = splitJoinControl->LeaveRequested.exchange(false, std::memory_order_acq_rel);
   in.Shown = splitScreenProbe != nullptr &&
-             splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin;
+             splitReveal.Ready(in.Now, splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin,
+                               splitScreenProbe->InScene());
   in.Stopped = splitScreenProbe != nullptr && splitScreenProbe->Finished();
   if (splitJoin.Current() == Join::Phase::Closing) in.Released = AdvanceSplitScreenClose();
   const auto before = splitJoin.Current();
@@ -155,7 +156,7 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   }
   if (after == before) return;
   if (after == Join::Phase::Revealing) {
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: first frame %.2f s after A; the panel fades out",
+    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out",
                   splitJoin.Joins(), in.Now - splitJoinStartedAt);
     WriteSplitScreenLine(text);
   } else if (after == Join::Phase::Playing) {
@@ -288,21 +289,28 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
   // Over player 2's game: the leave hold's progress, or for a while after
   // the reveal how to leave.
   const std::string_view key = splitSeats->Settings().JoyCons ? "+" : "-";
-  const float size = half.Height * 0.03F, radius = size * 0.6F, pad = size * 0.5F;
-  const std::string_view words = leave > 0.0F ? "Leaving" : "Hold to leave";
-  const float a = leave > 0.0F ? 1.0F : leaveHint;
-  const float wordsWidth = width(words, size);
-  const float boxWidth = pad * 3.0F + radius * 2.0F + wordsWidth + (leave > 0.0F ? size * 4.0F + pad : 0.0F);
+  const float size = half.Height * 0.03F, radius = size * 0.6F, pad = size * 0.5F, gap = size * 0.3F;
+  const bool leaving = leave > 0.0F;
+  const float a = leaving ? 1.0F : leaveHint;
+  // "(−) Leaving [bar]" while held, else "Hold (−) to leave".
+  const std::string_view before = leaving ? std::string_view() : std::string_view("Hold");
+  const std::string_view after = leaving ? std::string_view("Leaving") : std::string_view("to leave");
+  const float beforeWidth = before.empty() ? 0.0F : width(before, size) + gap;
+  const float afterWidth = width(after, size), barW = size * 4.0F;
+  const float boxWidth = pad * 2.0F + beforeWidth + radius * 2.0F + gap + afterWidth + (leaving ? gap + barW : 0.0F);
   const float boxHeight = size * 1.7F;
   const float boxX = centreX - boxWidth * 0.5F, boxY = half.Y + half.Height * 0.86F;
   draw->AddRectFilled(ImVec2(boxX, boxY), ImVec2(boxX + boxWidth, boxY + boxHeight), colour(8, 18, 22, a * 0.72F),
                       boxHeight * 0.5F);
   const float cy = boxY + boxHeight * 0.5F;
-  button(boxX + pad + radius, cy, radius, key, a);
-  const float textX = boxX + pad * 2.0F + radius * 2.0F;
-  text(size, textX, cy - size * 0.55F, words, 255, 255, 255, a);
-  if (leave > 0.0F) {
-    const float barX = textX + wordsWidth + pad, barW = size * 4.0F, barH = size * 0.32F;
+  float x = boxX + pad;
+  if (!before.empty()) text(size, x, cy - size * 0.55F, before, 255, 255, 255, a);
+  x += beforeWidth;
+  button(x + radius, cy, radius, key, a);
+  x += radius * 2.0F + gap;
+  text(size, x, cy - size * 0.55F, after, 255, 255, 255, a);
+  if (leaving) {
+    const float barX = x + afterWidth + gap, barH = size * 0.32F;
     draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW, cy + barH * 0.5F),
                         colour(255, 255, 255, 0.25F), barH * 0.5F);
     draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW * leave, cy + barH * 0.5F),

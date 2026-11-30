@@ -343,6 +343,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   }
   const uint32_t join = std::max<uint32_t>(1U, splitJoin.Joins());
   splitViewFramesAtJoin = splitViewStats.Frames.load(std::memory_order_relaxed);
+  splitReveal.Reset();
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
       options, std::move(instance), *splitLog, join, splitPlayerTwo.get());
   splitView = splitScreenProbe->View();

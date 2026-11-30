@@ -8195,15 +8195,29 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - *Join:* A on player 2's controller (pad=N; with `controllers=joycons` the second Joy-Con,
     read sideways; with `pad=1` controller 1 after the hand-off) boots instance 2 then: a fresh
     press only (an A held through the hand-off, a leave or player 1's last file-select A does not
-    join), not while the settings menu is open. "Joining..." shows until its first frame is on
-    screen, then the panel fades out over 0.6 s onto player 2's title. Booting at the join, not at
-    launch: a leave must close the instance anyway (its memory, save writer, link), so a rejoin
-    boots again either way, and an instance booted at launch would cost ~143 MB and core 1 while
-    nobody plays. The boot runs on the instance's own thread (the game thread only builds player
-    2's hooks and the link: `join N: player 2 joins (game thread X ms)`).
+    join), not while the settings menu is open. "Joining..." shows until its game is worth
+    revealing (`RevealGate`: its first scene, the title, loaded 1 s ago; or 8 s after its first
+    frame without one), then the panel fades out over 0.6 s onto player 2's title. Booting at the
+    join, not at launch: a leave must close the instance anyway (its memory, save writer, link),
+    so a rejoin boots again either way, an instance booted at launch would cost ~130 MB and core 1
+    while nobody plays, and the boot is short (below). The boot runs on the instance's own thread
+    (the game thread only builds player 2's hooks and the link: `join N: player 2 joins (game
+    thread X ms)`).
+  - *Console, split.14 (11/30, pad=1, Link's house):* join panel `runs/splitjoin/j-01-panel.jpg`;
+    A: game thread 6.8 ms (9.7 at the rejoin), instance 2 booted in 461 ms (469), heap arena
+    1205.7 -> 1335.0 MB at the first boot and 1412.5 -> 1412.5 at the rejoin (no growth per
+    join), first frame 0.62 s after A. split.14 faded out at that first frame, which is the
+    boot's black, then the loading triangle; the title came ~2 s after A (`j-02-join-01..06`,
+    `m-01-rejoin-02.jpg` mid-fade with "Joining..."), hence the RevealGate above (after
+    split.14, host-tested only). Player 2's title and file select `j-03-p2-title.jpg`,
+    `j-07-p2.jpg`. Player 1: 60.00 fps (GPU 14.7 ms, busy 5.7) before the join, 59.99 (min
+    59.94; 15.6, 7.9) with player 2 at the title, 60.00 (14.7, 4.9) after the leave. − held:
+    "Leaving" bar `n-01-leave-progress.jpg`; covered and closed 0.3-0.4 s after the 2 s hold
+    (instance closed in 4.8 and 8.8 ms on its thread), panel back `k-03-panel-back.jpg`; leave,
+    rejoin and leave again each worked; the link's "P1/P2 joined" came back at the rejoin.
   - *Leave:* − held 2 s on player 2's controller (a lone right Joy-Con has only +: + held 2 s),
     with a "Leaving" bar after 0.25 s, or L3+R3 > Game > Split screen > Player 2 leaves (the tab
-    shows player 2's state). For 6 s after each join a pill with the − glyph and "Hold to leave"
+    shows player 2's state). For 6 s after each join a pill "Hold (−) to leave" (split.14: "(−) Hold to leave")
     shows at the bottom of player 2's half. The panel fades in over 0.35 s, then instance 2's thread stops
     after its refresh and closes the instance itself (save writer drained; `join N: instance 2
     closed in X ms heap_arena_mb=`), the render thread forgets its frames (scheduler, snapshot,

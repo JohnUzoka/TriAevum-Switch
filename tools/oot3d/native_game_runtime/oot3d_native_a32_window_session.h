@@ -1133,6 +1133,7 @@ private:
   Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
   std::chrono::steady_clock::time_point splitClockStart = std::chrono::steady_clock::now();
   uint64_t splitViewFramesAtJoin = 0U;
+  Oot3dNativeGame::SplitScreenJoin::RevealGate splitReveal;
   double splitJoinStartedAt = 0.0;
   // Closing: the render thread has been asked to forget player 2's frames
   // and HUD (splitReleasing) and has done so (splitViewReleased).

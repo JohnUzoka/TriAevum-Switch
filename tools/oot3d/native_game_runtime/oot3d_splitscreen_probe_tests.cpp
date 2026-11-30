@@ -423,6 +423,27 @@ void TestJoinLayout() {
     Require(Machine::Pulse(0.0) < 0.01F && Machine::Pulse(kPulseSeconds * 0.5) > 0.99F, "pulse");
 }
 
+// The reveal waits for the title (its scene plus kSceneSettleSeconds), not
+// the boot's first black frames; without a scene, after
+// kRevealAnywaySeconds.
+void TestJoinReveal() {
+    using namespace SplitScreenJoin;
+    RevealGate gate;
+    Require(!gate.Ready(0.0, false, false), "nothing drawn yet");
+    Require(!gate.Ready(0.6, true, false), "first frame (black): not yet");
+    Require(!gate.Ready(1.0, true, true), "scene loaded: not yet (the title fades in)");
+    Require(!gate.Ready(1.0 + kSceneSettleSeconds - 0.05, true, true), "still settling");
+    Require(gate.Ready(1.0 + kSceneSettleSeconds, true, true), "the title: reveal");
+    gate.Reset();
+    Require(!gate.Ready(0.0, false, true), "a scene without a frame on screen: not yet");
+    Require(!gate.Ready(0.5, true, true), "first frame after the scene: settling from the scene's time");
+    Require(gate.Ready(1.0, true, true), "settled since the scene");
+    gate.Reset();
+    Require(!gate.Ready(2.0, true, false) && !gate.Ready(2.0 + kRevealAnywaySeconds - 0.1, true, false),
+            "no scene: waits");
+    Require(gate.Ready(2.0 + kRevealAnywaySeconds, true, false), "no scene: revealed anyway");
+}
+
 } // namespace
 
 int main() {
@@ -436,6 +457,7 @@ int main() {
     TestJoinPhases();
     TestJoinMenuLeaveAndFailure();
     TestJoinLayout();
+    TestJoinReveal();
     std::puts("oot3d_splitscreen_probe_tests: ok");
     return 0;
 }

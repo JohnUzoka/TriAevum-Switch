@@ -36,6 +36,30 @@ inline constexpr double kLeaveProgressDelaySeconds = 0.25;
 inline constexpr double kPulseSeconds = 1.6;
 // After the reveal, how long the "Hold − to leave" hint stays.
 inline constexpr double kLeaveHintSeconds = 6.0;
+// The reveal waits for its game's first scene (the title) plus this: the
+// boot's first frames are black, then the loading triangle, and the title
+// fades in from black (console, split.14: first frame 0.6 s after A, scene
+// at 1.0 s, the title drawn at ~2 s).
+inline constexpr double kSceneSettleSeconds = 1.0;
+// Without a scene this long after its first frame, it is revealed anyway.
+inline constexpr double kRevealAnywaySeconds = 8.0;
+
+// When player 2's game is worth revealing (the session's Input::Shown).
+class RevealGate {
+  public:
+    void Reset() noexcept { mFirstFrame = mScene = -1.0; }
+    // `frameShown`: a frame of this join is on screen; `inScene`: its game
+    // has loaded a scene.
+    [[nodiscard]] bool Ready(double now, bool frameShown, bool inScene) noexcept {
+        if (frameShown && mFirstFrame < 0.0) mFirstFrame = now;
+        if (inScene && mScene < 0.0) mScene = now;
+        if (mFirstFrame < 0.0) return false;
+        return (mScene >= 0.0 && now - mScene >= kSceneSettleSeconds) || now - mFirstFrame >= kRevealAnywaySeconds;
+    }
+
+  private:
+    double mFirstFrame = -1.0, mScene = -1.0;
+};
 
 // One host frame of player 2's seat.
 struct Input {
@@ -45,7 +69,7 @@ struct Input {
     bool JoinHeld = false;   // A
     bool LeaveHeld = false;  // −, or + on a lone right Joy-Con
     bool MenuLeave = false;  // L3+R3 > Game > Split screen > Player 2 leaves
-    bool Shown = false;      // instance 2's first frame is on screen
+    bool Shown = false;      // instance 2's game is on screen (RevealGate)
     bool Stopped = false;    // instance 2's thread is over (it failed to boot)
     bool Released = false;   // the closing is done: instance, player 2 and link gone
 };
