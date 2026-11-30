@@ -327,8 +327,9 @@ template <typename M> std::optional<std::array<Rect, 2>> Backgrounds(M &m, const
   return out;
 }
 
-// A composition made in the draw has its rows split over kComposeWorkers
-// threads (the emulation thread and two more: a game has three cores).
+// A composition made in the draw, or the clouds' made ahead (the pause can
+// reach the map in a few frames), has its rows split over kComposeWorkers
+// threads: a game has three cores.
 inline constexpr unsigned kComposeWorkers = 3U;
 // Milliseconds since `start`, for the log.
 inline std::string MillisecondsSince(std::chrono::steady_clock::time_point start) {
@@ -1356,7 +1357,7 @@ private:
     mCloudLighting.Start(std::move(key), [scene = std::move(*scene), atlas = std::move(*atlas), l]()
                                              -> std::optional<std::shared_ptr<const Lighting>> {
       const auto start = std::chrono::steady_clock::now();
-      auto lighting = ComposeClouds(scene, atlas, l, 1U);
+      auto lighting = ComposeClouds(scene, atlas, l, kComposeWorkers);
       WriteGameLog("saria_maps: clouds composed ahead in " + MillisecondsSince(start) + " ms");
       return lighting;
     });
