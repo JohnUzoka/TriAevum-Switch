@@ -3651,6 +3651,14 @@ GUARDS = [
           r'Oot3d::IsSplitPageCover\(draw\.Composition\.SourcePc, draw\.Composition\.NativeValue,.*?'
           r'mSplitHudView = PlanPicaSplitPageCover\(',
           "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen: one 50-67 ms frame of player 1's ~1.8 s after A at every join (int2, split-int; "
+          "tex_new=0): player 2's title's first frame, a 44-56 ms refresh on core 1, kept the plan worker off core 1 "
+          "while player 1's render thread waited for a plan slot it had started (plan_slot_wait_ms); from the "
+          "instance's boot to its close the worker may also run on core 2",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'PlaceSwitchPlanWorkerForSecondInstance\(true\);\s+struct PlanWorkerBack \{\s+'
+          r'~PlanWorkerBack\(\) \{ PlaceSwitchPlanWorkerForSecondInstance\(false\); \}',
+          "oot3d_switch_thread_layout_tests (TestSecondInstancePlan)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
