@@ -129,6 +129,29 @@ class SplitScreenSeats {
     std::string mHint;
 };
 
+// Player 2's composition spans as its renderer sees them: its UI views only
+// (the HUD, pause and other 2D views: the split HUD canvas and SariaUI's
+// bubbles, A and B need their source PC, PlanPicaSplitHudView). Its world
+// spans (CMB passes, atmosphere, light bindings) are dropped: the
+// renderer's world effects (per-pixel lighting, shadows, grass) follow
+// player 1's scene, so player 2's world stays unattributed as before.
+class SplitScreenUiComposition final : public Oot3dNativeGame::Oot3dPicaCommandListCompositionProvider {
+  public:
+    explicit SplitScreenUiComposition(Oot3dNativeGame::Oot3dNativePicaCompositionTracker& tracker)
+        : mTracker(tracker) {}
+    bool TakeCommandListCompositionSpans(uint32_t commandListAddress, uint32_t commandListSize,
+                                         std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans,
+                                         std::string* error = nullptr) override;
+    bool TakeCommandListPassSpans(uint32_t commandListAddress, uint32_t commandListSize,
+                                  std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans) override;
+    [[nodiscard]] uint32_t CurrentWriteGeneration() const noexcept override {
+        return mTracker.CurrentWriteGeneration();
+    }
+
+  private:
+    Oot3dNativeGame::Oot3dNativePicaCompositionTracker& mTracker;
+};
+
 class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClient {
   public:
     struct Config {
@@ -216,6 +239,12 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::vector<uint32_t> mBlockEntryPcs;
     std::vector<uint32_t> mObservableExitPcs;
     NativeWidescreenProjectionState mProjection;
+    // Its PICA composition (player 1's tracker and hooks, TopScreen only):
+    // the domain its command lists go out in (Unknown, Ui from its HUD
+    // phase) and its UI spans for the renderer.
+    Oot3dNativeGame::Oot3dNativePicaCompositionTracker mComposition;
+    SplitScreenUiComposition mUiComposition{mComposition};
+    Oot3dNativeGame::Oot3dPicaCompositionDomain mCompositionDomain = Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
     NativeCandidateDispatchState mDispatch;
     TopScreenGuestInputPlayer mTopScreenInput;
     Oot3dNativeGame::SariaHudRuntime mSariaHud;

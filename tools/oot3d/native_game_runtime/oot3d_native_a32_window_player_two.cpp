@@ -72,7 +72,8 @@ constexpr uint64_t kHandheldIdMask = 1ULL << 0x20U;
 constexpr uint64_t kController1IdMask = 1ULL << 0U;
 
 // Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources).
-constexpr std::array<std::string_view, 9> kPlayerTwoHookSources{
+constexpr std::array<std::string_view, 10> kPlayerTwoHookSources{
+    "pica_composition",
     "ui_lifecycle",
     "top_screen",
     "top_screen_source_port",
@@ -162,6 +163,26 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
 
 SplitScreenPlayerTwo::~SplitScreenPlayerTwo() = default;
 
+bool SplitScreenUiComposition::TakeCommandListCompositionSpans(
+    uint32_t commandListAddress, uint32_t commandListSize,
+    std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans, std::string* error) {
+    if (!mTracker.TakeCommandListCompositionSpans(commandListAddress, commandListSize, spans, error)) return false;
+    std::erase_if(spans, [](const Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan& span) {
+        return span.Attribution.Layer != Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui;
+    });
+    return true;
+}
+
+bool SplitScreenUiComposition::TakeCommandListPassSpans(
+    uint32_t commandListAddress, uint32_t commandListSize,
+    std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans) {
+    // The tracker's pass spans are consumed (else they pile up to its
+    // limit) and none is handed on: they are world.
+    mTracker.TakeCommandListPassSpans(commandListAddress, commandListSize, spans);
+    spans.clear();
+    return false;
+}
+
 void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) {
     // Its frustum: the half's 8:9 shape (only the frustum PC; its actor
     // culling stays the game's own).
@@ -187,6 +208,13 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
     if (mBlockEntryPcs.empty()) return;
     instance.BlockEntry = {&ApplyNativeWidescreenProjectionPolicy, &mProjection, mBlockEntryPcs};
     if (!mConfig.TopScreen) return;
+    // Its composition tracker on its hooks; the domain flips to Ui at its HUD
+    // phase (the policy's UI lifecycle observation) and back before each
+    // refresh (Input).
+    mProjection.PicaCompositionTracker = &mComposition;
+    mProjection.PicaCompositionDomain = &mCompositionDomain;
+    instance.PicaCompositionDomain = &mCompositionDomain;
+    instance.PicaCompositionProvider = &mUiComposition;
     auto blocks = BuildTopScreenHookBlocks();
 #if defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
     // The product's source port (player 1's lists, checked against the title
@@ -328,6 +356,8 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
         frame.Hid = scripted;
     }
     if (!mBridge.has_value()) return frame.Hid;
+    // A new refresh: its lists are no longer in the last one's HUD phase.
+    mCompositionDomain = Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
     // As player 1's SampleGuestRefreshInput and UpdateGuestServicesForRefresh
     // (oot3d_native_a32_window_frame.cpp), on its game: START's latch and
     // routing, the title's version choice, then the TopScreen step.

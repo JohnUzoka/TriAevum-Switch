@@ -154,6 +154,8 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     host.RomFsOverlay = config.RomFsOverlay;
     if (config.PicaView != nullptr) {
         host.PicaFrontend = &config.PicaView->Frontend();
+        host.PicaCompositionDomain = config.PicaCompositionDomain;
+        host.PicaCompositionProvider = config.PicaCompositionProvider;
     } else {
         host.PicaBridge = &pica;
     }

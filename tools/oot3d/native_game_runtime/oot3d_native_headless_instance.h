@@ -85,6 +85,11 @@ struct NativeHeadlessInstanceConfig {
     // Draw through this view (owned by the caller, outliving the instance)
     // instead of HeadlessPicaBridge.
     NativeGuestPicaView* PicaView = nullptr;
+    // With a view: the composition domain each command list is submitted in
+    // and the provider of its spans (split screen: player 2's tracker, as
+    // player 1's on the session's host). None by default.
+    const Oot3dPicaCompositionDomain* PicaCompositionDomain = nullptr;
+    Oot3dPicaCommandListCompositionProvider* PicaCompositionProvider = nullptr;
     // Its game's block-entry hook (split screen: the widening projection
     // hook with this instance's own state), called on the instance's thread
     // at `Pcs` (whole-AOT hook gates) with `User`. None by default.
