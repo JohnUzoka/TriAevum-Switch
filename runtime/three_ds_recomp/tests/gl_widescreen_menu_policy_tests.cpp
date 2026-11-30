@@ -252,6 +252,17 @@ TEST(GlWidescreenMenuPolicy, WideHudViewShowsPastTheNativeUnits) {
     EXPECT_FALSE(GlWideHudView().load());
 }
 
+// The spans presented that way: the HUD draw, SariaUI's routed pause pages
+// (PauseUi_Draw returning to 0x00300560) and its Game Over menu (the native
+// upper draw 0x00427A3C); Single Screen's page draws keep their canvas.
+TEST(GlWidescreenMenuPolicy, WideHudViewSpans) {
+    EXPECT_TRUE(IsGlWideHudView(kGlWideHudViewSourcePc, 0U));
+    EXPECT_TRUE(IsGlWideHudView(kGlWidePauseViewSourcePc, kGlWidePauseViewReturnPc));
+    EXPECT_TRUE(IsGlWideHudView(0x00427A3CU, 0U));
+    EXPECT_FALSE(IsGlWideHudView(kGlWidePauseViewSourcePc, 0x00419830U));
+    EXPECT_FALSE(IsGlWideHudView(0x0042CB54U, 0U));
+}
+
 TEST(GlWidescreenMenuPolicy, CompensatesWidenedPerspectiveUi) {
     auto model = FullViewport();
     model.UiDomain = true;

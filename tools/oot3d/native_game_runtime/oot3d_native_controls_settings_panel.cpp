@@ -1,6 +1,7 @@
 #include "oot3d_key_hint.h"
 #include "oot3d_free_camera_smoothing_config.h"
 #include "oot3d_native_controls_settings_panel.h"
+#include "oot3d_saria_pause_buttons.h"
 #include "oot3d_top_screen_control_widgets.h"
 #include "fast/oot3d/config_writer.h"
 
@@ -210,6 +211,8 @@ class NativeControlsSettingsPanel final
       mFreeCameraSmoothing = ReadFreeCameraSmoothing(mConfigDirectory);
       LiveFreeCameraSmoothing().store(mFreeCameraSmoothing,
                                       std::memory_order_relaxed);
+      mSariaPauseButtons = ReadSariaPauseButtons(mConfigDirectory);
+      LiveSariaPauseButtons().store(mSariaPauseButtons, std::memory_order_relaxed);
     }
   }
 
@@ -250,11 +253,12 @@ class NativeControlsSettingsPanel final
         const auto gamepad = [&](NativeControlAction action) {
           return mControlDraft.Bindings[static_cast<std::size_t>(action)].Gamepad;
         };
-        if (mTopScreen)
+        if (mTopScreen) {
           DrawTopScreenActionBindings(
               mTopDraft, gamepad(NativeControlAction::Zr) == NativeGamepadButton::RightShoulder,
               gamepad(NativeControlAction::Zl) == NativeGamepadButton::LeftShoulder);
-        else ImGui::TextDisabled("TopScreen profile is not active");
+          DrawSariaPauseButtons();
+        } else ImGui::TextDisabled("TopScreen profile is not active");
       });
       ImGui::EndTabBar();
     }
@@ -710,6 +714,30 @@ class NativeControlsSettingsPanel final
     ImGui::TextDisabled("Off: the camera stops as soon as you let go of the stick. Applies at once.");
   }
 
+  // SariaUI's pause pages (oot3d_saria_pause_buttons.h): its own file,
+  // applied and saved at once like the smoothing.
+  void DrawSariaPauseButtons() {
+    ImGui::SeparatorText("SariaUI pause menu");
+    constexpr const char* labels[]{"Triggers change tabs (default)", "Bumpers change tabs (SariaUI original)"};
+    int choice = mSariaPauseButtons == SariaPauseButtons::Bumpers ? 1 : 0;
+    if (ControlWidgets::Combo("SariaUI pause buttons", &choice, labels, 2)) {
+      mSariaPauseButtons = choice == 1 ? SariaPauseButtons::Bumpers : SariaPauseButtons::Triggers;
+      LiveSariaPauseButtons().store(mSariaPauseButtons, std::memory_order_relaxed);
+      if (!mConfigDirectory.empty()) {
+        Fast::Oot3d::SettingsConfigWriter().Submit(
+            kSariaPauseButtonsConfigName,
+            [config = mConfigDirectory, buttons = mSariaPauseButtons] {
+              return SaveSariaPauseButtons(config, buttons);
+            });
+      }
+    }
+    if (Fast::Oot3d::SettingsConfigWriter().Failed(kSariaPauseButtonsConfigName))
+      ImGui::TextWrapped("Could not write config/%s.", kSariaPauseButtonsConfigName);
+    ImGui::TextDisabled("With HUD > Interface: SariaUI and the default bindings. Applies at once.");
+    ImGui::TextDisabled("Triggers: ZL/ZR change tabs, R/L equip to I/II.");
+    ImGui::TextDisabled("Bumpers: L/R change tabs, ZL/ZR equip to I/II.");
+  }
+
   void DrawCalibration() {
     const auto calibration = mControls->CalibrationStatus();
     const auto motion = mControls->MotionStatus();
@@ -821,6 +849,7 @@ class NativeControlsSettingsPanel final
   std::shared_ptr<TopScreenUiConfigRuntime> mTopScreen;
   std::filesystem::path mConfigDirectory;
   bool mFreeCameraSmoothing = true;
+  SariaPauseButtons mSariaPauseButtons = SariaPauseButtons::Triggers;
   NativeControlConfig mControlDraft;
   TopScreenUiConfig mTopDraft;
   NativeControlConfig mSavedControls;

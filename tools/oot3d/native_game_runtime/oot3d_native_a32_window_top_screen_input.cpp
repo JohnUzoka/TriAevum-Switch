@@ -125,7 +125,9 @@ void UpdateTopScreenGuestInput(Oot3dNativeGame::NativeA32Process &process,
   sampledTopScreenInput.DpadUpHeld =
       (inputFrame.Hid.Buttons & topScreenButton(Oot3dNativeGame::NativeA32HidButton::DpadUp)) != 0U;
   sampledTopScreenInput.DpadItemHeld = topScreenDpadItemHeld;
-  if (ocarinaOwnsDpad) {
+  // SariaUI's song list (oot3d_saria_songs.h) moves through the stones with
+  // the D-pad: the game keeps it.
+  if (ocarinaOwnsDpad && !uiLifecycleBridge.SariaSongsActive()) {
     inputFrame.Hid.Buttons &=
         ~(topScreenButton(Oot3dNativeGame::NativeA32HidButton::DpadLeft) |
           (ocarinaOwner.Page == 12 ? topScreenButton(Oot3dNativeGame::NativeA32HidButton::DpadUp) : 0U) |

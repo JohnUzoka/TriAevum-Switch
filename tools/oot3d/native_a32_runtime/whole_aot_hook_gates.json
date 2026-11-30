@@ -114,6 +114,7 @@
     "0x002D9490",
     "0x002D9664",
     "0x002DBCBC",
+    "0x002DF4C4",
     "0x002E25F0",
     "0x002E278C",
     "0x002E27C0",
@@ -154,6 +155,7 @@
     "0x002F182C",
     "0x002F19AC",
     "0x002F2280",
+    "0x002F2D7C",
     "0x002F8B80",
     "0x002F9934",
     "0x002FAD44",
@@ -187,6 +189,7 @@
     "0x0030055C",
     "0x00300560",
     "0x00300588",
+    "0x00300620",
     "0x00300AA8",
     "0x003025C0",
     "0x0030AB9C",
@@ -206,6 +209,7 @@
     "0x0032EEB4",
     "0x0032F75C",
     "0x0033187C",
+    "0x003339E8",
     "0x0033632C",
     "0x0033C1B8",
     "0x0033C20C",
@@ -216,6 +220,7 @@
     "0x00340B60",
     "0x00340F44",
     "0x00341CD8",
+    "0x0034783C",
     "0x0034807C",
     "0x003494F4",
     "0x00349504",
@@ -233,6 +238,7 @@
     "0x0035BFB4",
     "0x0035D190",
     "0x0035D4C0",
+    "0x0035E04C",
     "0x0036759C",
     "0x0036F59C",
     "0x00372170",
@@ -245,6 +251,7 @@
     "0x003BC5DC",
     "0x003C49CC",
     "0x003CC298",
+    "0x003F9680",
     "0x003FB5EC",
     "0x003FB910",
     "0x003FB984",
@@ -279,6 +286,9 @@
     "0x004198B0",
     "0x00419904",
     "0x0041AFAC",
+    "0x0041C97C",
+    "0x0041C9AC",
+    "0x0041CE38",
     "0x0041DDC8",
     "0x0041DEF0",
     "0x0041E968",
@@ -306,6 +316,15 @@
     "0x004252BC",
     "0x00425878",
     "0x00425930",
+    "0x00425B2C",
+    "0x00425CC8",
+    "0x00425CFC",
+    "0x00426640",
+    "0x00426664",
+    "0x0042676C",
+    "0x00426780",
+    "0x00426AE0",
+    "0x00426FF4",
     "0x00427A3C",
     "0x00427CE4",
     "0x0042A278",
@@ -321,6 +340,10 @@
     "0x0042CF04",
     "0x0042CF60",
     "0x0042D0E4",
+    "0x0042D350",
+    "0x0042D388",
+    "0x0042D55C",
+    "0x0042D574",
     "0x0042DA14",
     "0x0042DB18",
     "0x0042DDA8",
@@ -375,6 +398,8 @@
     "0x0045ACCC",
     "0x0045C25C",
     "0x0045D3E8",
+    "0x0045DA60",
+    "0x0045DB0C",
     "0x0045DC34",
     "0x0045FE28",
     "0x0045FEB0",
@@ -437,6 +462,7 @@
     "0x0048B5D8",
     "0x00490D60",
     "0x00492CB8",
+    "0x00494EDC",
     "0x004BA8CC",
     "0x004BC080",
     "0x004BF6D8",
@@ -783,6 +809,9 @@
     "0x002DBCBC": [
       "extended_diagnostics"
     ],
+    "0x002DF4C4": [
+      "saria_text"
+    ],
     "0x002E25F0": [
       "pica_composition"
     ],
@@ -905,11 +934,15 @@
     "0x002F2280": [
       "master_quest_mirror"
     ],
+    "0x002F2D7C": [
+      "saria_text"
+    ],
     "0x002F8B80": [
       "saria_pause"
     ],
     "0x002F9934": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x002FAD44": [
       "saria_pause"
@@ -966,7 +999,8 @@
       "pica_composition"
     ],
     "0x00300520": [
-      "top_screen_source_port"
+      "top_screen_source_port",
+      "saria_files"
     ],
     "0x00300524": [
       "pica_composition"
@@ -1000,10 +1034,14 @@
       "top_screen_source_port"
     ],
     "0x00300560": [
-      "pica_composition"
+      "pica_composition",
+      "saria_songs"
     ],
     "0x00300588": [
       "top_screen"
+    ],
+    "0x00300620": [
+      "saria_save"
     ],
     "0x00300AA8": [
       "base"
@@ -1036,7 +1074,8 @@
       "ui_lifecycle"
     ],
     "0x00317D1C": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x00322054": [
       "typed_gameplay_exits"
@@ -1061,6 +1100,9 @@
     ],
     "0x0033187C": [
       "ui_lifecycle"
+    ],
+    "0x003339E8": [
+      "saria_save"
     ],
     "0x0033632C": [
       "saria_rumble"
@@ -1091,6 +1133,9 @@
     ],
     "0x00341CD8": [
       "actor_visibility"
+    ],
+    "0x0034783C": [
+      "saria_shops"
     ],
     "0x0034807C": [
       "roll_dash"
@@ -1144,8 +1189,12 @@
     "0x0035D4C0": [
       "saria_rumble"
     ],
+    "0x0035E04C": [
+      "saria_shops"
+    ],
     "0x0036759C": [
-      "saria_pause"
+      "saria_pause",
+      "saria_files"
     ],
     "0x0036F59C": [
       "saria_rumble"
@@ -1180,11 +1229,16 @@
     "0x003CC298": [
       "actor_visibility"
     ],
+    "0x003F9680": [
+      "saria_maps"
+    ],
     "0x003FB5EC": [
       "pica_composition"
     ],
     "0x003FB910": [
-      "saria_hud"
+      "saria_hud",
+      "saria_files",
+      "saria_songs"
     ],
     "0x003FB984": [
       "pica_composition"
@@ -1284,6 +1338,15 @@
     "0x0041AFAC": [
       "pica_composition"
     ],
+    "0x0041C97C": [
+      "saria_death"
+    ],
+    "0x0041C9AC": [
+      "saria_death"
+    ],
+    "0x0041CE38": [
+      "saria_death"
+    ],
     "0x0041DDC8": [
       "top_screen_source_port"
     ],
@@ -1370,6 +1433,34 @@
     "0x00425930": [
       "pica_composition"
     ],
+    "0x00425B2C": [
+      "saria_songs"
+    ],
+    "0x00425CC8": [
+      "saria_songs"
+    ],
+    "0x00425CFC": [
+      "saria_songs"
+    ],
+    "0x00426640": [
+      "saria_songs"
+    ],
+    "0x00426664": [
+      "saria_songs"
+    ],
+    "0x0042676C": [
+      "pica_composition",
+      "saria_songs"
+    ],
+    "0x00426780": [
+      "saria_songs"
+    ],
+    "0x00426AE0": [
+      "saria_death"
+    ],
+    "0x00426FF4": [
+      "saria_death"
+    ],
     "0x00427A3C": [
       "pica_composition",
       "top_screen"
@@ -1418,6 +1509,18 @@
     ],
     "0x0042D0E4": [
       "ui_lifecycle"
+    ],
+    "0x0042D350": [
+      "saria_maps"
+    ],
+    "0x0042D388": [
+      "saria_maps"
+    ],
+    "0x0042D55C": [
+      "saria_maps"
+    ],
+    "0x0042D574": [
+      "saria_maps"
     ],
     "0x0042DA14": [
       "ui_lifecycle"
@@ -1581,6 +1684,12 @@
     ],
     "0x0045D3E8": [
       "pica_composition"
+    ],
+    "0x0045DA60": [
+      "saria_files"
+    ],
+    "0x0045DB0C": [
+      "saria_files"
     ],
     "0x0045DC34": [
       "actor_profile"
@@ -1773,6 +1882,9 @@
     ],
     "0x00492CB8": [
       "saria_rumble"
+    ],
+    "0x00494EDC": [
+      "saria_death"
     ],
     "0x004BA8CC": [
       "gameplay_options"

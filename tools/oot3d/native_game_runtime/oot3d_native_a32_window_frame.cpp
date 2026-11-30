@@ -1117,9 +1117,7 @@ bool NativeA32WindowSession::RunFrame() {
           : Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
   picaRefreshCompositionDomain = picaCompositionDomain;
   bool topScreenStartRoutingEligible =
-      uiLifecycleBridge.NativeGameplayPresentationActive() &&
-      topScreenGameplayInputMode &&
-      Oot3dNativeGame::IsTopScreenStartRoutingMode(topScreenNativeGameMode);
+      TopScreenStartRoutingEligible(topScreenGameplayInputMode, topScreenNativeGameMode);
   Oot3dNativeGame::NativeAimProfileTransform aimProfileTransform;
   if (nativeCandidateDispatch.TopScreenUiProfile) {
     const auto topScreenAim =
@@ -1444,7 +1442,8 @@ bool NativeA32WindowSession::RunFrame() {
       Oot3dNativeGame::AppendTopScreenFreeCameraOptionPresentation(
           nativeCandidateDispatch.TopScreenCamera.Camera, primitives);
     }
-    if (topScreenPresentation && subsystem == oot3d::ui::UiSubsystem::TouchControls) {
+    if (topScreenPresentation && subsystem == oot3d::ui::UiSubsystem::TouchControls &&
+        !uiLifecycleBridge.SariaSongsActive()) {
       ocarinaText.Append(primitives);
     }
     if (topScreenPresentation) {
@@ -1536,6 +1535,9 @@ bool NativeA32WindowSession::RunFrame() {
     DrawSplitScreenJoinPanel();
     DrawLanOverlay();
     DrawSariaPausePrompts();
+    DrawSariaFilesPrompts();
+    DrawSariaSongsPrompts();
+    DrawSariaDeathPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -2863,6 +2865,14 @@ bool NativeA32WindowSession::RunFrame() {
   return true;
 }
 
+bool NativeA32WindowSession::TopScreenStartRoutingEligible(bool gameplayInputMode, uint32_t gameMode) {
+  // With SariaUI's song list Start belongs to the ocarina (its list), not to
+  // Single Screen's pause routing: on every refresh, the first included.
+  return uiLifecycleBridgeStorage->NativeGameplayPresentationActive() && gameplayInputMode &&
+         Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode) &&
+         !(sariaInterface && sariaSongs.OcarinaOut(processStorage->Memory()));
+}
+
 // The guest input of one refresh: touch and TopScreen routing state, the input timeline or the polled
 // frame. False when the input asked to close the window.
 bool NativeA32WindowSession::SampleGuestRefreshInput(
@@ -2886,9 +2896,7 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
         Oot3dNativeGame::IsTopScreenGameplayInputMode(
             topScreenNativeGameMode);
     topScreenStartRoutingEligible =
-        uiLifecycleBridge.NativeGameplayPresentationActive() &&
-        refreshedTopScreenGameplayInputMode &&
-        Oot3dNativeGame::IsTopScreenStartRoutingMode(topScreenNativeGameMode);
+        TopScreenStartRoutingEligible(refreshedTopScreenGameplayInputMode, topScreenNativeGameMode);
     picaCompositionDomain =
         refreshedTopScreenGameplayInputMode
             ? Oot3dNativeGame::Oot3dPicaCompositionDomain::Scene
@@ -2916,29 +2924,42 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
     uiLifecycleBridge.RevealNativeVersionChoice();
   }
   if (sariaInterface) {
-    // SariaUI's pause pages: L/R step Gear <-> Items <-> Map by a tab touch,
-    // ZL/ZR the I/II slots (oot3d_saria_pause.h SariaPauseMenuInput).
+    // SariaUI's pause pages: the game's L/R step Gear <-> Items <-> Map by a
+    // tab touch, its ZR/ZL the I/II slots; L3+R3 > Controls > "SariaUI pause
+    // buttons" picks the controller's pair for the pages
+    // (oot3d_saria_pause_buttons.h, oot3d_saria_pause.h SariaPauseMenuInput).
     using Oot3dNativeGame::NativeControlAction;
-    using Oot3dNativeGame::NativeGamepadButton;
     const auto controls = controlConfigRuntime->Snapshot();
-    const auto on = [&](NativeControlAction action, NativeGamepadButton button) {
-      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad == button;
+    const auto gamepad = [&](NativeControlAction action) {
+      return controls.Config.Bindings[static_cast<std::size_t>(action)].Gamepad;
     };
-    // The buttons labelled ZL/ZR are SDL's shoulders on the Switch
-    // (oot3d_message_button_glyphs.h).
-    constexpr bool crossed = Oot3dNativeGame::kGamepadShouldersAreZlZr;
-    const auto zl = crossed ? NativeGamepadButton::LeftShoulder : NativeGamepadButton::LeftTrigger;
-    const auto zr = crossed ? NativeGamepadButton::RightShoulder : NativeGamepadButton::RightTrigger;
-    const auto l = crossed ? NativeGamepadButton::LeftTrigger : NativeGamepadButton::LeftShoulder;
-    const auto r = crossed ? NativeGamepadButton::RightTrigger : NativeGamepadButton::RightShoulder;
-    const bool remap = on(NativeControlAction::L, zl) && on(NativeControlAction::R, zr) &&
-                       on(NativeControlAction::Zl, l) && on(NativeControlAction::Zr, r);
+    sariaPauseControls = Oot3dNativeGame::ResolveSariaPauseControls(
+        {gamepad(NativeControlAction::L), gamepad(NativeControlAction::R), gamepad(NativeControlAction::Zl),
+         gamepad(NativeControlAction::Zr)},
+        Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
+        Oot3dNativeGame::kGamepadShouldersAreZlZr);
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
-                                                       !sariaPause.CodeDiffers(), remap)) {
+                                                       !sariaPause.CodeDiffers(), sariaPauseControls.Remap)) {
       inputFrame.Hid.TouchX = *touchX;
       inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
       inputFrame.Hid.TouchPressed = true;
     }
+    // Its song list: Start opens the list, B returns to the notes.
+    sariaSongs.FilterButtons(process.Memory(), inputFrame.Hid.Buttons);
+    // Its controller messages name the buttons in use (oot3d_saria_text.h):
+    // the item slots, the pages', START, and SELECT or the D-pad of each age.
+    Oot3dNativeGame::SariaText::LabelInputs labelInputs;
+    labelInputs.Item1 = gamepad(NativeControlAction::Zr);
+    labelInputs.Item2 = gamepad(NativeControlAction::Zl);
+    labelInputs.Pause = gamepad(NativeControlAction::Start);
+    labelInputs.Select = gamepad(NativeControlAction::Select);
+    labelInputs.PauseControls = sariaPauseControls;
+    labelInputs.ShouldersAreZlZr = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    labelInputs.SelectAction = activeTopScreenConfig.SelectAction;
+    labelInputs.Dpad = activeTopScreenConfig.ChildDpad;
+    const auto child = Oot3dNativeGame::SariaText::ResolveLabels(labelInputs);
+    labelInputs.Dpad = activeTopScreenConfig.AdultDpad;
+    sariaText.SetLabels(child, Oot3dNativeGame::SariaText::ResolveLabels(labelInputs));
   }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
@@ -3299,6 +3320,10 @@ void NativeA32WindowSession::RunGuestRefresh() {
         Oot3dNativeGame::ShouldSuppressTopScreenFrontendBackdrop(
             launch.UiProfile,
             uiLifecycleBridge.NativeFrontendPresentationActive());
+    // SariaUI's file select drew its backdrop in the upper pass
+    // (oot3d_saria_file_select.h): the menu's own is left out.
+    const bool menuBackdropEnabled = Oot3dNativeGame::TopScreenMenuBackdropEnabled() &&
+                                     !(sariaInterface && sariaFiles.ReplacesBackdrop());
     // The native menu backdrops TopScreen removes: the shared
     // CommonBackground00 of File Select and Name Entry, and the version
     // choice's own background.
@@ -3512,13 +3537,14 @@ void NativeA32WindowSession::RunGuestRefresh() {
                       });
       const bool isOpaqueTargetInitialization =
           IsNativeFrontendOpaqueTargetInitializationDraw(draw);
-      // The menu's own backdrop stays (config/topscreen_menu_backdrop); only
-      // its canvas clear is removed so the upper sky stays beside the menu.
+      // The menu's own backdrop stays (config/topscreen_menu_backdrop) unless
+      // SariaUI's file select drew its own; the canvas clear is always
+      // removed so the upper sky stays beside the menu.
       const bool suppressNativeFrontendBackdropDraw =
           Oot3dNativeGame::OmitTopScreenFrontendMenuDraw(
               suppressTopScreenFrontendBackdrop, targetsFrontendBackdrop,
               usesCommonBackground, isOpaqueTargetInitialization,
-              Oot3dNativeGame::TopScreenMenuBackdropEnabled());
+              menuBackdropEnabled);
       if (deferredPlans != nullptr && offload.Plan) {
         // config/offload_plan: the placeholder is written where the
         // accumulator keeps it; no plan is built, moved or copied here.
@@ -5274,23 +5300,85 @@ void NativeA32WindowSession::DrawLanOverlayIn(const Oot3dNativeGame::LanMultipla
 void NativeA32WindowSession::DrawSariaPausePrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen() || !sariaPause.CodeMatches(processStorage->Memory())) return;
-  const auto layout = Prompts::LayoutFor(Prompts::CurrentPage(processStorage->Memory()));
-  if (layout.RowCount == 0U && layout.ColumnCount == 0U) return;
+  auto &memory = processStorage->Memory();
+  const auto page = Prompts::CurrentPage(memory);
+  // The save menu's fade with its prompt box (the pages' are opaque).
+  DrawSariaPrompts(Prompts::LayoutFor(page, sariaPauseControls), Prompts::Opacity(memory, page));
+}
+
+// SariaUI's file select and name entry prompts (oot3d_saria_file_select.h),
+// drawn as the pause pages' are.
+void NativeA32WindowSession::DrawSariaFilesPrompts() {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F);
+}
+
+// SariaUI's song list prompts (oot3d_saria_songs.h): its corner vignette,
+// then "Songs +" over "Back B" (or "Cancel B" in the notes), drawn as the
+// pause pages' are and fading with the ocarina.
+void NativeA32WindowSession::DrawSariaSongsPrompts() {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  const auto prompts = sariaSongs.Prompts();
+  // The fade advances in the upper pass; none once the ocarina is away.
+  if (prompts.Alpha <= 0.0F || !sariaSongs.OcarinaOut(processStorage->Memory())) return;
+  const auto grid = Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha);
+  if (grid.Visible) {
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+    // The prompts' area; the grid is in its units of 240.
+    const auto area = SariaPromptArea();
+    const float left = area.Left, top = area.Top, height = area.Height;
+    const float unit = height / 240.0F;
+    const auto black = [](float a) { return IM_COL32(0, 0, 0, static_cast<int>(std::clamp(a, 0.0F, 1.0F) * 255.0F + 0.5F)); };
+    for (unsigned y = 0; y < 12U; ++y)
+      for (unsigned x = 0; x < 12U; ++x) {
+        const ImVec2 a(left + (grid.Left + float(x) * grid.CellWidth) * unit, top + (grid.Top + float(y) * grid.CellHeight) * unit);
+        const ImVec2 b(a.x + grid.CellWidth * unit, a.y + grid.CellHeight * unit);
+        draw->AddRectFilledMultiColor(a, b, black(grid.Alpha[y * 13U + x]), black(grid.Alpha[y * 13U + x + 1U]),
+                                      black(grid.Alpha[(y + 1U) * 13U + x + 1U]), black(grid.Alpha[(y + 1U) * 13U + x]));
+      }
+  }
+  DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha);
+}
+
+// SariaUI's Game Over prompt (oot3d_saria_death.h): "A Select" with the
+// stones' fade, while its route draws the menu.
+void NativeA32WindowSession::DrawSariaDeathPrompts() {
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity());
+}
+
+NativeA32WindowSession::SariaPromptRect NativeA32WindowSession::SariaPromptArea() const {
+  // The routed pages (and the file select's backdrop) are presented over the
+  // 16:9 view; in split screen over the 16:9 width of player 1's half,
+  // centred (letterbox shows its 16:9 picture there, tall and zoom fit its
+  // pages there: PlanPicaSplitHudView).
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
-  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
-  ImFont *font = ImGui::GetFont();
-  // The routed pages are presented over the 16:9 view; in split screen over
-  // the 16:9 width of player 1's half, centred (letterbox shows its 16:9
-  // picture there, tall and zoom fit its pages there: PlanPicaSplitHudView).
   const bool split = splitRegionsPlaced.load(std::memory_order_relaxed);
   const float areaWidth = split ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
   const float width = std::min(areaWidth, viewport->Size.y * 16.0F / 9.0F);
   const float height = split ? width * 9.0F / 16.0F : viewport->Size.y;
-  const float left = viewport->Pos.x + (areaWidth - width) * 0.5F;
-  const float top = viewport->Pos.y + (viewport->Size.y - height) * 0.5F;
+  return {viewport->Pos.x + (areaWidth - width) * 0.5F, viewport->Pos.y + (viewport->Size.y - height) * 0.5F,
+          width, height};
+}
+
+void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout,
+                                              float opacity) {
+  namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+  if ((layout.RowCount == 0U && layout.ColumnCount == 0U) || opacity <= 0.0F) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  const auto area = SariaPromptArea();
+  const float left = area.Left, top = area.Top, width = area.Width, height = area.Height;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
-  const ImU32 white = IM_COL32(255, 255, 255, 255), shadow = IM_COL32(0, 0, 0, 170);
-  const ImU32 face = IM_COL32(232, 232, 232, 240), ink = IM_COL32(48, 48, 48, 255);
+  const auto faded = [opacity](int r, int g, int b, int a) {
+    return IM_COL32(r, g, b, static_cast<int>(static_cast<float>(a) * opacity + 0.5F));
+  };
+  const ImU32 white = faded(255, 255, 255, 255), shadow = faded(0, 0, 0, 170);
+  const ImU32 face = faded(232, 232, 232, 240), ink = faded(48, 48, 48, 255);
   const auto textWidth = [&](std::string_view s, float fontSize) {
     return font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, s.data(), s.data() + s.size()).x;
   };
@@ -5378,8 +5466,8 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
     prompt(right - promptWidth(p), bottom - float(layout.ColumnCount - 1U - i) * size * 1.6F, p);
   }
   if (layout.Arrow != 0) {
-    // The page arrow: an orange triangle beside the shoulder, the page below.
-    const Prompts::Button shoulder{Prompts::Glyph::Shoulder, layout.ArrowButton};
+    // The page arrow: an orange triangle beside the page button, the page below.
+    const Prompts::Button &shoulder = layout.ArrowButton;
     const float sw = glyphWidth(shoulder), tri = size * 0.8F, y = top + height * Prompts::kArrowY;
     const float groupWidth = sw + gap + tri;
     const float gx = layout.Arrow > 0 ? right - groupWidth : left + height * Prompts::kSideMargin;

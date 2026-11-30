@@ -2773,6 +2773,64 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
           "oot3d_native_block_entry_hooks_tests"),
+    # --- 11/29: SariaUI maps (oot3d_saria_maps.h) at the model draw's entry ---
+    Guard("SariaUI maps: the product title module must start a block at each of its hooks",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaMapsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI maps: their hooks reach the pause runtime (the model draw's entry is no pause pc)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
+          "oot3d_saria_pause_tests (TestMaps)"),
+    # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
+    Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaSongsHookPcs\.begin\(\),.*?'
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaShopsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI songs: Single Screen's song lane, browser and D-pad take-over stand down under its list "
+          "(two song menus at once otherwise, and the list could not be browsed)",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'if \(ocarinaLane && SariaSongsActive\(\)\) \{\s+return output;.*?'
+          r'if \(!SariaSongsActive\(\) && ReadTopScreenOcarinaState\(mMemory, &state\)\)',
+          "oot3d_saria_songs_tests"),
+    Guard("SariaUI songs: the routed list draw (0x0042676C returning to 0x00300560) is a UI view over the 16:9 view",
+          "runtime/three_ds_recomp/include/fast/oot3d/gl_widescreen_menu_policy.h",
+          r'\(sourcePc == kGlWidePauseViewSourcePc \|\| sourcePc == kGlWideSongsViewSourcePc\) &&\s+'
+          r'nativeValue == kGlWidePauseViewReturnPc',
+          "oot3d_saria_songs_tests (TestRoute)"),
+    Guard("SariaUI songs: Plus did not open the song list with the ocarina out (english.6 on the console): the "
+          "first refresh of a frame kept Single Screen's Start routing, which took Start before the list's "
+          "filter; every refresh's eligibility now comes from one helper that stands down for the ocarina",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'bool topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(topScreenGameplayInputMode, topScreenNativeGameMode\);.*?'
+          r'bool NativeA32WindowSession::TopScreenStartRoutingEligible\(bool gameplayInputMode, uint32_t gameMode\) \{.*?'
+          r'!\(sariaInterface && sariaSongs\.OcarinaOut\(processStorage->Memory\(\)\)\);.*?'
+          r'topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(refreshedTopScreenGameplayInputMode, topScreenNativeGameMode\);',
+          "",
+          forbid=r'IsTopScreenStartRoutingMode\(topScreenNativeGameMode\)'),
+    # --- 11/29: SariaUI dialogue (oot3d_saria_text.h, oot3d_saria_messages.h) ---
+    Guard("SariaUI text: the product title module must start a block at the message lookup and pane step",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::SariaText::kHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI text: the controller messages change eu.qm only under SariaUI (Single Screen keeps the "
+          "game's text) and never stop the game when no catalog matches",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'if \(sariaInterface && !manifest->RomFsImagePath\.empty\(\)\) \{.*?'
+          r'FindRomFsFile\(readView, viewSize, "message/eu/eu\.qm"\).*?'
+          r'BuildTable\(.*?if \(!table\) \{\s+line \+= "game text kept \(" \+ error \+ "\)";.*?'
+          r'hostConfig\.RomFsOverlay = std::move\(overlay\);.*?sariaText\.Install\(std::move\(\*table\)\);',
+          "oot3d_saria_text_tests (TestBuildTable, TestOverlay)"),
+    Guard("SariaUI text: its textbox pose stands down for the pause pages' description (their own pose) "
+          "and the HUD's model view is then not applied",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'if \(runtime\.SariaText != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView\) \{.*?'
+          r'sariaPauseView = memory\.Read32\(state\.r\[4\] \+ 0x354U, &model\) &&\s+'
+          r'runtime\.SariaText->TransformModelView\(',
+          "oot3d_saria_text_tests (TestTextboxPose)"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

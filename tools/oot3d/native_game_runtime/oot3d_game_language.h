@@ -20,6 +20,9 @@ DetectGameLanguages(const std::filesystem::path &romfs, uint64_t offset = 0,
                     uint64_t size = 0);
 nlohmann::json GameLanguageDocument(const std::vector<GameLanguage> &languages,
                                     const std::string &selected = "en");
+// The RomFS menu folders of a language code, the EUR code's (EU) first
+// ("en": 02_EU_ENGLISH, then 01_US_ENGLISH).
+std::vector<std::string> GameLanguageMenuDirectories(const std::string &code);
 
 class GameLanguageSettings {
 public:

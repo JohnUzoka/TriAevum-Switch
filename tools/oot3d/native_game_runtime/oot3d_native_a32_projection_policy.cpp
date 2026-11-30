@@ -76,7 +76,9 @@ void ApplyNativeWidescreenProjectionPolicy(
           !runtime.UiLifecycleBridge->AdvanceTopScreenViewIcon())
         throw std::runtime_error("TopScreen copy latch: native update failed");
     }
-    if (runtime.UiLifecycleBridge != nullptr && runtime.OcarinaText != nullptr) {
+    // The song lane's text, not drawn under SariaUI's song list.
+    if (runtime.UiLifecycleBridge != nullptr && runtime.OcarinaText != nullptr &&
+        !runtime.UiLifecycleBridge->SariaSongsActive()) {
       Oot3dNativeGame::TopScreenOcarinaGeometry geometry;
       std::string textError;
       if (!runtime.UiLifecycleBridge->ReadOcarinaGeometry(geometry, &textError) ||
@@ -98,9 +100,12 @@ void ApplyNativeWidescreenProjectionPolicy(
   if (pc == Oot3dNativeGame::kTopScreenSystemPageBoundary &&
       runtime.PicaCompositionTracker != nullptr)
     runtime.PicaCompositionTracker->ObserveBlockEntry(pc, state, memory);
-  // SariaUI's routed pause draw returned (oot3d_saria_pause.h).
+  // SariaUI's routed pause draw or song list returned (oot3d_saria_pause.h,
+  // oot3d_saria_songs.h).
   if (pc == Oot3dNativeGame::kSariaPauseRouteResumePc && runtime.SariaPause != nullptr)
     runtime.SariaPause->EndRoute();
+  if (pc == Oot3dNativeGame::kSariaSongsRouteResumePc && runtime.SariaSongs != nullptr)
+    runtime.SariaSongs->EndRoute();
   // The camera update entry resolves the FOV owner of 0x00478EB8, which
   // 2.1.1 scales and clamps at every percentage, so it is observed whenever
   // the TopScreen profile is active, not only for the free camera.
@@ -307,6 +312,7 @@ void ApplyNativeWidescreenProjectionPolicy(
         const bool sariaPause = runtime.SariaPause != nullptr &&
                                 runtime.SariaPause->Routable(*runtime.TraceMemory);
         if (runtime.SariaPause != nullptr) runtime.SariaPause->ObserveTarget(state.r[1], sariaPause);
+        if (runtime.SariaSongs != nullptr) runtime.SariaSongs->ObserveTarget(state.r[1]);
         if (state.r[1] == 0x400U && runtime.SystemPage != nullptr)
           runtime.SystemPage->Prepare(false);
         if (Oot3dNativeGame::ReadTopScreenPauseDrawInputs(*runtime.TraceMemory,
@@ -686,17 +692,90 @@ void ApplyNativeWidescreenProjectionPolicy(
   // screen; register and memory edits only, the block then runs natively.
   if (runtime.SariaTitle != nullptr && Oot3dNativeGame::IsSariaTitleHookPc(pc))
     runtime.SariaTitle->Execute(pc, state, memory);
+  // Its Game Over menu (oot3d_saria_death.h): while its route draws (from
+  // 0x00427A3C, candidate dispatch) its parts' poses at the model draw's
+  // view (then no other) and their opacity for the material upload; the
+  // menu's own hooks at their blocks.
+  bool sariaDeathView = false;
+  if (runtime.SariaDeath != nullptr) {
+    if (pc == Oot3dNativeGame::kSariaHudModelViewPc) {
+      uint32_t model = 0U;
+      sariaDeathView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                       runtime.SariaDeath->TransformModelView(memory, state.r[13] + 0x20U, model);
+    } else if (pc == Oot3dNativeGame::kSariaHudMaterialPc) {
+      runtime.SariaDeath->MaterialEntry(memory, state.r[0]);
+    } else if (pc == Oot3dNativeGame::kSariaHudMaterialEndPc) {
+      runtime.SariaDeath->MaterialEnd(memory, state.r[4]);
+    } else if (Oot3dNativeGame::SariaDeath::IsHookPc(pc)) {
+      if (const auto exitPc = runtime.SariaDeath->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+        Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+        Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+      }
+    }
+  }
+  // Its file select and name entry (oot3d_saria_file_select.h): the text and
+  // cursor models' poses at the model draw's view (then neither the pause
+  // pages' nor the HUD's), the board's and name atlases' uploads (before the
+  // pause pages see them) and the title scene's logo and caption skipped.
+  bool sariaFilesView = sariaDeathView;
+  if (runtime.SariaFiles != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaDeathView) {
+    uint32_t model = 0U;
+    sariaFilesView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                     runtime.SariaFiles->TransformModelView(memory, state.r[13] + 0x20U, model);
+  }
+  if (runtime.SariaFiles != nullptr && Oot3dNativeGame::IsSariaFilesHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaFiles->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
+  // Its song list (oot3d_saria_songs.h): inside its routed draw the cursor's
+  // and the name lettering's views; the list draw's mesh, its atlas skipped,
+  // the owner's update (toggles, entrance, navigation) at their entries. Its
+  // shop prompts (oot3d_saria_shops.h): the sprite rectangle, the bracket.
+  bool sariaSongsView = false;
+  if (runtime.SariaSongs != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaFilesView) {
+    uint32_t model = 0U;
+    sariaSongsView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                     runtime.SariaSongs->TransformModelView(memory, state.r[13] + 0x20U, model);
+  }
+  if (runtime.SariaSongs != nullptr && Oot3dNativeGame::IsSariaSongsHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaSongs->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
+  if (runtime.SariaShops != nullptr && Oot3dNativeGame::IsSariaShopsHookPc(pc)) {
+    if (const auto exitPc = runtime.SariaShops->Execute(pc, state, memory, wholeAotExecutionActive)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   // Its pause pages (oot3d_saria_pause.h): at the model draw's view, the
   // routed page's view, the page title and the description (the HUD's then
   // not applied); the uploads, the stacked background, the gear panels, the
-  // preview and the cursor directions at their own entries.
-  bool sariaPauseView = false;
-  if (runtime.SariaPause != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc) {
+  // preview and the cursor directions at their own entries; its maps
+  // (oot3d_saria_maps.h) at the model draw's entry and the maps' states.
+  bool sariaPauseView = sariaFilesView || sariaSongsView;
+  if (runtime.SariaPause != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView) {
     uint32_t model = 0U;
     sariaPauseView = memory.Read32(state.r[4] + 0x354U, &model) &&
                      runtime.SariaPause->TransformModelView(memory, state.r[13] + 0x20U, model);
   }
-  if (runtime.SariaPause != nullptr && Oot3dNativeGame::IsSariaPauseHookPc(pc)) {
+  if (runtime.SariaPause != nullptr &&
+      (Oot3dNativeGame::IsSariaPauseHookPc(pc) || Oot3dNativeGame::IsSariaMapsHookPc(pc))) {
     if (const auto exitPc = runtime.SariaPause->Execute(pc, state, memory, wholeAotExecutionActive)) {
 #if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
       Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
@@ -705,6 +784,18 @@ void ApplyNativeWidescreenProjectionPolicy(
 #endif
     }
   }
+  // Its dialogue (oot3d_saria_text.h): the textbox's parts at the model
+  // draw's view (outside the pause, whose description has its own pose), the
+  // plate's opening step and the controller messages' lookup; register and
+  // memory edits only.
+  if (runtime.SariaText != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView) {
+    uint32_t model = 0U;
+    sariaPauseView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                     runtime.SariaText->TransformModelView(memory, state.r[13] + 0x20U, model);
+  }
+  if (runtime.SariaText != nullptr &&
+      (pc == Oot3dNativeGame::SariaText::kMessageLookupPc || pc == Oot3dNativeGame::SariaText::kPaneStepPc))
+    runtime.SariaText->Execute(pc, state, memory);
   // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
   // fresh view, the loading icon's rectangle, model material alphas, and at
   // the HUD draw's entry (after the composition tracker opened its UI view)

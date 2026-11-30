@@ -76,10 +76,16 @@
 #include "oot3d_link_ghost.h"
 #include "oot3d_lan_multiplayer.h"
 #include "oot3d_lan_panel.h"
+#include "oot3d_saria_death.h"
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_interface.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_pause_buttons.h"
 #include "oot3d_saria_rumble.h"
+#include "oot3d_saria_shops.h"
+#include "oot3d_saria_songs.h"
+#include "oot3d_saria_text.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
@@ -435,6 +441,19 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::SariaRumble::Runtime *SariaRumble = nullptr;
   // Its pause pages (oot3d_saria_pause.h).
   Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
+  // Its file select and name entry (oot3d_saria_file_select.h): uploads,
+  // model views and the title scene's logo and caption.
+  Oot3dNativeGame::SariaFilesRuntime *SariaFiles = nullptr;
+  // Its song list (oot3d_saria_songs.h): the list draw, the owner's update
+  // and the model views; its shop prompts (oot3d_saria_shops.h).
+  Oot3dNativeGame::SariaSongsRuntime *SariaSongs = nullptr;
+  Oot3dNativeGame::SariaShopsRuntime *SariaShops = nullptr;
+  // Its Game Over menu (oot3d_saria_death.h): its hooks, model views and
+  // material alphas.
+  Oot3dNativeGame::SariaDeathRuntime *SariaDeath = nullptr;
+  // Its dialogue (oot3d_saria_text.h): the textbox's parts at the model
+  // view, its opening step and the controller messages' lookup.
+  Oot3dNativeGame::SariaTextRuntime *SariaText = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).
@@ -522,6 +541,12 @@ struct NativeCandidateDispatchState {
   // SariaUI's pause pages (oot3d_saria_pause.h): their route at the System
   // page's boundary 0x0030055C.
   Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
+  // Its file select's backdrop, motes and shadows at the scene-7 call.
+  Oot3dNativeGame::SariaFilesRuntime *SariaFiles = nullptr;
+  // Its song list (oot3d_saria_songs.h), routed at the same boundary.
+  Oot3dNativeGame::SariaSongsRuntime *SariaSongs = nullptr;
+  // Its Game Over menu at the native upper draw 0x00427A3C.
+  Oot3dNativeGame::SariaDeathRuntime *SariaDeath = nullptr;
   Oot3dNativeGame::TopScreenItemDescriptionRuntime *ItemDescription = nullptr;
   Oot3dNativeGame::TopScreenWideItemsRuntime *WideItems = nullptr;
   // Sorted TopScreen entries the product hook owns (product builds only).

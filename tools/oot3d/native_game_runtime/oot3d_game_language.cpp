@@ -141,6 +141,16 @@ std::vector<GameLanguage> DetectGameLanguages(const std::filesystem::path &path,
   return result;
 }
 
+std::vector<std::string> GameLanguageMenuDirectories(const std::string &code) {
+  std::vector<std::string> eu, others;
+  for (const auto &lang : kLanguages)
+    if (lang.Code == code)
+      (std::string_view(lang.Directory).find("_EU_") != std::string_view::npos ? eu : others)
+          .emplace_back(lang.Directory);
+  eu.insert(eu.end(), others.begin(), others.end());
+  return eu;
+}
+
 nlohmann::json GameLanguageDocument(const std::vector<GameLanguage> &languages,
                                     const std::string &selected) {
   if (languages.empty())

@@ -7,6 +7,7 @@
 #include "three_ds_sdl_controller.h"
 #include "oot3d_prebackend_budget.h"
 #include "oot3d_cpu_phase_probe.h"
+#include "oot3d_saria_pause_prompts.h"
 #include "fast/renderer/frame_time_distribution.h"
 #include "fast/renderer/slow_frame_samples.h"
 #include "fast/renderer3ds/pica_program_preparation.h"
@@ -303,6 +304,10 @@ private:
   bool UpdateGuestServicesForRefresh(
       bool &topScreenStartRoutingEligible,
       Oot3dNativeGame::NativeA32InputFrame &inputFrame);
+  // Single Screen's Start routing (Start opens the last pause page) for a
+  // refresh: gameplay in a routing mode, and not while SariaUI's ocarina is
+  // out (its song list takes Start, oot3d_saria_songs.h).
+  bool TopScreenStartRoutingEligible(bool gameplayInputMode, uint32_t gameMode);
   // dspAudioFrames frames: HLE mix, DSP interrupt, then (runGuest) the guest
   // threads it woke on the game thread, then the host audio output.
   void DeliverDspAudioFrames(uint32_t dspAudioFrames, bool runGuest = true);
@@ -408,6 +413,15 @@ private:
                         const Oot3dNativeGame::LanOverlay::Rect &picture,
                         const Fast::Oot3d::ScenePresentationPolicy *presentation, float fovMultiplier);
   void DrawSariaPausePrompts();
+  void DrawSariaFilesPrompts();
+  void DrawSariaSongsPrompts();
+  void DrawSariaDeathPrompts();
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity);
+  // Where the SariaUI prompts go: the 16:9 view, or player 1's half's.
+  struct SariaPromptRect {
+    float Left, Top, Width, Height;
+  };
+  SariaPromptRect SariaPromptArea() const;
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -620,7 +634,18 @@ private:
   Oot3dNativeGame::SariaHud::UserLayout sariaUserLayout;
   bool sariaHudOnHalf = false;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
+  // Its file select and name entry (oot3d_saria_file_select.h).
+  Oot3dNativeGame::SariaFilesRuntime sariaFiles;
+  // Its song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h).
+  Oot3dNativeGame::SariaSongsRuntime sariaSongs;
+  Oot3dNativeGame::SariaShopsRuntime sariaShops;
+  // Its Game Over menu (oot3d_saria_death.h).
+  Oot3dNativeGame::SariaDeathRuntime sariaDeath;
+  // Its dialogue: textbox layout and controller messages (oot3d_saria_text.h).
+  Oot3dNativeGame::SariaTextRuntime sariaText;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
+  // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
+  Oot3dNativeGame::SariaPauseControls sariaPauseControls;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
   Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
   std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
