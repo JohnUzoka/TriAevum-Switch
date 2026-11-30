@@ -1115,9 +1115,7 @@ bool NativeA32WindowSession::RunFrame() {
           : Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
   picaRefreshCompositionDomain = picaCompositionDomain;
   bool topScreenStartRoutingEligible =
-      uiLifecycleBridge.NativeGameplayPresentationActive() &&
-      topScreenGameplayInputMode &&
-      Oot3dNativeGame::IsTopScreenStartRoutingMode(topScreenNativeGameMode);
+      TopScreenStartRoutingEligible(topScreenGameplayInputMode, topScreenNativeGameMode);
   Oot3dNativeGame::NativeAimProfileTransform aimProfileTransform;
   if (nativeCandidateDispatch.TopScreenUiProfile) {
     const auto topScreenAim =
@@ -2838,6 +2836,14 @@ bool NativeA32WindowSession::RunFrame() {
   return true;
 }
 
+bool NativeA32WindowSession::TopScreenStartRoutingEligible(bool gameplayInputMode, uint32_t gameMode) {
+  // With SariaUI's song list Start belongs to the ocarina (its list), not to
+  // Single Screen's pause routing: on every refresh, the first included.
+  return uiLifecycleBridgeStorage->NativeGameplayPresentationActive() && gameplayInputMode &&
+         Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode) &&
+         !(sariaInterface && sariaSongs.OcarinaOut(processStorage->Memory()));
+}
+
 // The guest input of one refresh: touch and TopScreen routing state, the input timeline or the polled
 // frame. False when the input asked to close the window.
 bool NativeA32WindowSession::SampleGuestRefreshInput(
@@ -2860,13 +2866,8 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
                                 &topScreenNativeGameMode) &&
         Oot3dNativeGame::IsTopScreenGameplayInputMode(
             topScreenNativeGameMode);
-    // With SariaUI's song list Start belongs to the ocarina (its list), not
-    // to Single Screen's pause routing.
     topScreenStartRoutingEligible =
-        uiLifecycleBridge.NativeGameplayPresentationActive() &&
-        refreshedTopScreenGameplayInputMode &&
-        Oot3dNativeGame::IsTopScreenStartRoutingMode(topScreenNativeGameMode) &&
-        !(sariaInterface && sariaSongs.OcarinaOut(process.Memory()));
+        TopScreenStartRoutingEligible(refreshedTopScreenGameplayInputMode, topScreenNativeGameMode);
     picaCompositionDomain =
         refreshedTopScreenGameplayInputMode
             ? Oot3dNativeGame::Oot3dPicaCompositionDomain::Scene

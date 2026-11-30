@@ -2702,6 +2702,18 @@ GUARDS = [
           r'\(sourcePc == kGlWidePauseViewSourcePc \|\| sourcePc == kGlWideSongsViewSourcePc\) &&\s+'
           r'nativeValue == kGlWidePauseViewReturnPc',
           "oot3d_saria_songs_tests (TestRoute)"),
+    Guard("SariaUI songs: Plus did not open the song list with the ocarina out (english.6 on the console): the "
+          "first refresh of a frame kept Single Screen's Start routing, which took Start before the list's "
+          "filter; every refresh's eligibility now comes from one helper that stands down for the ocarina",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'bool topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(topScreenGameplayInputMode, topScreenNativeGameMode\);.*?'
+          r'bool NativeA32WindowSession::TopScreenStartRoutingEligible\(bool gameplayInputMode, uint32_t gameMode\) \{.*?'
+          r'!\(sariaInterface && sariaSongs\.OcarinaOut\(processStorage->Memory\(\)\)\);.*?'
+          r'topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(refreshedTopScreenGameplayInputMode, topScreenNativeGameMode\);',
+          "",
+          forbid=r'IsTopScreenStartRoutingMode\(topScreenNativeGameMode\)'),
     # --- 11/29: SariaUI dialogue (oot3d_saria_text.h, oot3d_saria_messages.h) ---
     Guard("SariaUI text: the product title module must start a block at the message lookup and pane step",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",

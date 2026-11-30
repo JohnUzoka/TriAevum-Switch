@@ -300,6 +300,10 @@ private:
   bool UpdateGuestServicesForRefresh(
       bool &topScreenStartRoutingEligible,
       Oot3dNativeGame::NativeA32InputFrame &inputFrame);
+  // Single Screen's Start routing (Start opens the last pause page) for a
+  // refresh: gameplay in a routing mode, and not while SariaUI's ocarina is
+  // out (its song list takes Start, oot3d_saria_songs.h).
+  bool TopScreenStartRoutingEligible(bool gameplayInputMode, uint32_t gameMode);
   // dspAudioFrames frames: HLE mix, DSP interrupt, then (runGuest) the guest
   // threads it woke on the game thread, then the host audio output.
   void DeliverDspAudioFrames(uint32_t dspAudioFrames, bool runGuest = true);
