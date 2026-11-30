@@ -857,7 +857,7 @@ public:
     const bool flags[] = {mReturn.Hidden,     mReturn.Seen,        mReturn.Returning,      mPaused,
                           GameplayReady(m, play), drawn,           mTraceNative > 0.0F,    mTraceVertex > 0.0F,
                           mActionCapture.value_or(0.0F) > 0.0F,     SaveMenuActive(m),       OcarinaState(m) != 0U,
-                          mPagesOpen,         MinigameActive(m)};
+                          mPagesOpen,         SariaHudDetail::MinigameActive(m)};
     std::string out = "HSRPYAnvcMOGg";
     for (std::size_t i = 0; i < out.size(); ++i)
       if (!flags[i]) out[i] = '-';
