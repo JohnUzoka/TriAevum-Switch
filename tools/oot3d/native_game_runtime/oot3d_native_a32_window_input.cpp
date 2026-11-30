@@ -672,6 +672,8 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   frame.ViewHeld = shortcutHeld[0];
   frame.OcarinaHeld = shortcutHeld[1];
   frame.ShiftHeld = padOverride != nullptr && config.ControllerEnabled && padOverride->Shift;
+  // Its controller itself, menu or not (the D-pad stays hidden under it).
+  frame.NoDpad = pollingState.PadOverride != nullptr && pollingState.PadOverride->Sideways;
   return frame;
 }
 

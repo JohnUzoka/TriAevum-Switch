@@ -39,8 +39,10 @@ public:
                        "join.");
     ImGui::TextWrapped("A Joy-Con held sideways: the stick moves, the four buttons are A, B, X and Y where "
                        "they sit, SL/SR are L (target) and R (shield), + or - is START. Hold the stick in "
-                       "for the touchscreen's buttons: Y item I, X item II, A Ocarina, B View; stick in + "
-                       "(+ or -) opens this menu, which pauses both games.");
+                       "for the touchscreen's buttons and the D-pad's sides: Y item I, X item II, A Ocarina, "
+                       "B View, SL and SR the D-pad's left and right (an adult's boots by default); stick in "
+                       "+ (+ or -) opens this menu, which pauses both games. A Joy-Con has no D-pad, so that "
+                       "player's HUD shows none.");
     ImGui::EndDisabled();
     if (setting.On != mSetting.On || setting.PlayerTwoFile != mSetting.PlayerTwoFile) {
       mSetting = setting;

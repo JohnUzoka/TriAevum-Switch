@@ -26,6 +26,11 @@ constexpr float kAmmoScale = 0.5F;
 constexpr float kAmmoOffsetX = kIconSize / 2 - 21.0F * kAmmoScale;
 constexpr float kAmmoOffsetY = 1.0F;
 
+// Left and right are directions 2 and 3.
+bool Drawn(TopScreenDpadDraw draw, std::size_t direction) {
+  return draw == TopScreenDpadDraw::Whole || (draw == TopScreenDpadDraw::Sides && direction >= 2U);
+}
+
 std::optional<ItemId> ResolveItem(TopScreenDpadAction action,
                                   const TopScreenDpadPresentationState &s) {
   const auto equipped = [&](unsigned shift) {
@@ -133,7 +138,7 @@ std::size_t AppendTopScreenDpadPresentation(
     const TopScreenAuxiliaryTouchInputs &viewState, float alpha,
     const oot3d::ui::UiTextureIdentity &itemIcons,
     const oot3d::ui::UiTextureIdentity &uiAtlas,
-    std::vector<oot3d::ui::UiPrimitive> &output) {
+    std::vector<oot3d::ui::UiPrimitive> &output, TopScreenDpadDraw draw) {
   if (!config.RenderHud || !(alpha > 0) ||
       (viewState.PauseState >= 12U && viewState.PauseState <= 19U) ||
       viewState.PauseState == 23U)
@@ -166,10 +171,12 @@ std::size_t AppendTopScreenDpadPresentation(
             view.AtlasSize.X / 512.0F, view.AtlasSize.Y / 256.0F};
     output.push_back(std::move(p));
   };
-  if (config.RenderDpadIcons && firstView != actions.end()) {
+  const bool icons = config.RenderDpadIcons && draw != TopScreenDpadDraw::NaviOnly;
+  if (icons && firstView != actions.end()) {
     for (std::size_t direction = 0; direction < actions.size(); ++direction)
-      if (actions[direction] == TopScreenDpadAction::View) appendView(direction, true);
-  } else if (navi) {
+      if (actions[direction] == TopScreenDpadAction::View && Drawn(draw, direction))
+        appendView(direction, true);
+  } else if (navi && draw != TopScreenDpadDraw::Sides) {
     // 005D77E0 / 005D9054: unmapped Navi is centered at (30,45).
     // With display disabled, use the FIRST mapped center, without +1/+2.
     const auto direction = firstView == actions.end()
@@ -178,10 +185,10 @@ std::size_t AppendTopScreenDpadPresentation(
   }
   // Unused 38..41 slots are parked at (500,300) with alpha 0 in the payload;
   // host presentation is rebuilt each frame, so simply omit those slots.
-  if (!config.RenderDpadIcons) return output.size() - start;
+  if (!icons) return output.size() - start;
   const auto itemSlots = TopScreenDpadItemSlots(config, state.Child);
   for (std::size_t direction = 0; direction < actions.size(); ++direction) {
-    if (actions[direction] == TopScreenDpadAction::View) continue;
+    if (actions[direction] == TopScreenDpadAction::View || !Drawn(draw, direction)) continue;
     oot3d::ui::UiPrimitive p;
     p.subsystem = oot3d::ui::UiSubsystem::GameplayHud;
     p.role = oot3d::ui::UiPrimitiveRole::ActionButton;
@@ -237,6 +244,7 @@ std::size_t AppendTopScreenDpadPresentation(
     const auto action = actions[direction];
     if ((action != TopScreenDpadAction::SwordToggle &&
          action != TopScreenDpadAction::AllBootsToggle) ||
+        !Drawn(draw, direction) ||
         !ResolveItem(action, state) || uiAtlas.semantic_name.empty())
       continue;
     oot3d::ui::UiPrimitive p;
@@ -261,8 +269,9 @@ std::size_t AppendTopScreenDpadItemAmmo(
     const TopScreenDpadPresentationState &state,
     const TopScreenAuxiliaryTouchInputs &viewState, float alpha,
     const oot3d::ui::UiTextureIdentity &numberGlyphs,
-    std::vector<oot3d::ui::UiPrimitive> &output) {
-  if (!config.RenderHud || !config.RenderDpadIcons || !(alpha > 0) ||
+    std::vector<oot3d::ui::UiPrimitive> &output, TopScreenDpadDraw draw) {
+  if (!config.RenderHud || !config.RenderDpadIcons || draw == TopScreenDpadDraw::NaviOnly ||
+      !(alpha > 0) ||
       numberGlyphs.semantic_name.empty() ||
       (viewState.PauseState >= 12U && viewState.PauseState <= 19U) ||
       viewState.PauseState == 23U)
@@ -273,7 +282,7 @@ std::size_t AppendTopScreenDpadItemAmmo(
   const auto slots = TopScreenDpadItemSlots(config, state.Child);
   for (std::size_t direction = 0; direction < slots.size(); ++direction) {
     const auto slot = slots[direction];
-    if (slot > 14U || (kAmmoSlots & (1U << slot)) == 0U ||
+    if (!Drawn(draw, direction) || slot > 14U || (kAmmoSlots & (1U << slot)) == 0U ||
         TopScreenDpadSlotItem(state.Inventory, slot) == kTopScreenNoItem)
       continue;
     const auto first = output.size();
@@ -288,6 +297,35 @@ std::size_t AppendTopScreenDpadItemAmmo(
                           (state.ItemUsable[direction] ? 1.0F : kRefusedItemAlpha);
     for (auto index = first; index < output.size(); ++index)
       output[index].color = {shade, shade, shade, opacity};
+  }
+  return output.size() - start;
+}
+
+std::size_t AppendTopScreenShiftDpadSides(
+    const TopScreenShiftFlip &shift, const TopScreenUiConfig &config,
+    const TopScreenDpadPresentationState &state,
+    const TopScreenAuxiliaryTouchInputs &viewState, float alpha,
+    const oot3d::ui::UiTextureIdentity &itemIcons,
+    const oot3d::ui::UiTextureIdentity &uiAtlas,
+    const oot3d::ui::UiTextureIdentity &numberGlyphs,
+    std::vector<oot3d::ui::UiPrimitive> &output) {
+  if (!shift.Swapped()) return 0U;
+  const auto start = output.size();
+  (void)AppendTopScreenDpadPresentation(config, state, viewState, alpha, itemIcons, uiAtlas, output,
+                                        TopScreenDpadDraw::Sides);
+  (void)AppendTopScreenDpadItemAmmo(config, state, viewState, alpha, numberGlyphs, output,
+                                    TopScreenDpadDraw::Sides);
+  // Each from its D-pad direction (the one nearer its centre) to its side,
+  // the icon grown to the side's size about it.
+  constexpr float kGrow = kTopScreenShiftDpadSideIcon / kIconSize;
+  constexpr float kMiddleX = (kCenterX[2] + kCenterX[3]) * 0.5F;
+  for (auto index = start; index < output.size(); ++index) {
+    auto &d = output[index].destination;
+    const std::size_t side = d.x + d.width * 0.5F < kMiddleX ? 0U : 1U;
+    const auto &to = kTopScreenShiftDpadSides[side];
+    d = {to.X + (d.x - kCenterX[2 + side]) * kGrow, to.Y + (d.y - kCenterY[2 + side]) * kGrow, d.width * kGrow,
+         d.height * kGrow};
+    SqueezeTopScreenPrimitives(std::span(&output[index], 1U), to.X, shift.Width());
   }
   return output.size() - start;
 }

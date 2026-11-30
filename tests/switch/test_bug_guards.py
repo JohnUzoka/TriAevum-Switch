@@ -2808,6 +2808,8 @@ GUARDS = [
           r'if \(saria\) \{\s+if \(mSariaHud->TransformActionGroup\(.*?return true;\s+\}\s+'
           r'context\.HudScale = mTopScreenConfig\.HudScale;.*?'
           r'if \(saria\) \{\s+const float opacity = ComposeSariaHud\(output, \*texture, naviCalling\);.*?\} else \{\s+'
+          r'output\.insert\(output\.end\(\), std::make_move_iterator\(shiftSides\.begin\(\)\),\s+'
+          r'std::make_move_iterator\(shiftSides\.end\(\)\)\);\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
     # --- 11/30: a sideways Joy-Con's shift layer turns the HUD's face buttons (split-joycon) ---
@@ -2818,6 +2820,34 @@ GUARDS = [
           r'\+\+mStats\.topscreen_quest_transforms;\s+if \(mShiftActionLabelWidth < 1\.0F\) '
           r'\(void\)SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);',
           "oot3d_top_screen_hud_touch_tests"),
+    # --- 11/30: a sideways Joy-Con has no D-pad: SL/SR under its shift, no D-pad on its HUD half ---
+    Guard("an adult on a sideways Joy-Con could not use the boots (the D-pad's left/right): under the stick "
+          "click SL/SR are the D-pad's left and right (whatever the D-pad assignment holds), without it the "
+          "game's L/R",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_input.cpp",
+          r'set\(base\(sl\), kZl\);\s+set\(base\(sr\), kZr\);\s+'
+          r'set\(shifted\(sl\), kLeft\);\s+set\(shifted\(sr\), kRight\);',
+          "oot3d_native_a32_input_tests (TestSidewaysJoyConDpadSides)"),
+    Guard("a sideways Joy-Con's HUD half showed a D-pad it does not have, or a full controller's half lost its "
+          "D-pad: the cross, icons and ammo go only for the player whose controller has none",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'const auto dpadDraw = mDpadShown \? TopScreenDpadDraw::Whole : TopScreenDpadDraw::NaviOnly;\s+'
+          r'if \(!mTopScreenConfig\.RenderDpadIcons \|\| dpadDraw == TopScreenDpadDraw::NaviOnly\) \{\s+'
+          r'touchGeometry\.Alpha\[5\] = 0\.0F;.*?'
+          r'items, uiAtlas, output, dpadDraw\);.*?\*numberGlyphs, output, dpadDraw\);',
+          "oot3d_top_screen_mod_profile_tests (D-pad presentation)"),
+    Guard("the D-pad's hiding follows each player's own controller (player 1's pad override even under the "
+          "menu, player 2's pad), set at every TopScreen input step",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
+          r'uiLifecycleBridge\.SetShiftLayerHeld\(inputFrame\.ShiftHeld\);\s+'
+          r'uiLifecycleBridge\.SetDpadShown\(!inputFrame\.NoDpad\);'),
+    Guard("player 1's D-pad came back on its sideways Joy-Con while the menu was open (the pad override reads "
+          "as no pad then)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
+          r'frame\.NoDpad = pollingState\.PadOverride != nullptr && pollingState\.PadOverride->Sideways;'),
+    Guard("player 2's sideways Joy-Con half kept the D-pad",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'frame\.ShiftHeld = pad\.Shift;\s+frame\.NoDpad = pad\.Sideways;'),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",

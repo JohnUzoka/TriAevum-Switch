@@ -130,6 +130,10 @@ public:
   // last HUD frame could turn (any thread); the shift hint shows the others.
   void SetShiftLayerHeld(bool held) noexcept { mShiftHeld = held; }
   std::uint8_t ShiftFacesShown() const noexcept { return mShiftFaces.load(std::memory_order_relaxed); }
+  // The player's controller has a D-pad (NativeA32InputFrame::NoDpad: not a
+  // sideways Joy-Con): the HUD's D-pad cross, icons and their ammo are left
+  // out without one (the shift layer's SL/SR show its left and right).
+  void SetDpadShown(bool shown) noexcept { mDpadShown = shown; }
   // SariaUI interface (oot3d_saria_hud.h): its HUD placement over the Single
   // Screen compositor and the A atlas hook; null while the interface is off.
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
@@ -238,6 +242,7 @@ private:
   SariaHudRuntime *mSariaHud = nullptr;
   TopScreenShiftFlip mShiftFlip;
   bool mShiftHeld = false;
+  bool mDpadShown = true;
   std::optional<std::chrono::steady_clock::time_point> mShiftLast;
   // A's action word's width at the A atlas hook (1: untouched).
   float mShiftActionLabelWidth = 1.0F;

@@ -399,6 +399,9 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   mShiftFlip.Advance(mShiftHeld, shiftSeconds);
   std::uint8_t shiftFaces = 0U;
   TopScreenShiftFaceInputs shiftFaceInputs;
+  // The shift layer's SL and SR (the D-pad's left and right), in the
+  // 400-unit canvas; placed with the face buttons below.
+  std::vector<oot3d::ui::UiPrimitive> shiftSides;
   oot3d::ui::UiTextureIdentity shiftUiAtlas;
   if (mTopScreenUiAtlasAvailable) shiftUiAtlas.semantic_name = kTopScreen30UiAtlasSemantic;
   if (compositorGateKnown && compositorGate.Draw &&
@@ -433,7 +436,10 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       }
       shiftFaceInputs.Alpha = touchState.Alpha;
       auto touchGeometry = BuildTopScreenTouchClusterGeometry(touchState.Alpha);
-      if (!mTopScreenConfig.RenderDpadIcons) {
+      // No D-pad on the player's controller (a sideways Joy-Con): no cross,
+      // icons or ammo; Navi's call still shows (TopScreenDpadDraw::NaviOnly).
+      const auto dpadDraw = mDpadShown ? TopScreenDpadDraw::Whole : TopScreenDpadDraw::NaviOnly;
+      if (!mTopScreenConfig.RenderDpadIcons || dpadDraw == TopScreenDpadDraw::NaviOnly) {
         touchGeometry.Alpha[5] = 0.0F;
       }
       // Button circles, D-pad cross and touch labels: custom_ui01, which
@@ -483,15 +489,23 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
         (void)ReadTopScreenDpadItemUsability(
             mMemory, TopScreenDpadItemSlots(mTopScreenConfig, true),
             TopScreenDpadItemSlots(mTopScreenConfig, false), &dpadState.ItemUsable);
+        const auto items = itemIcons.value_or(oot3d::ui::UiTextureIdentity{});
+        const auto numberGlyphs =
+            NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs);
         (void)AppendTopScreenDpadPresentation(
             mTopScreenConfig, dpadState, auxiliaryInputs, mTopScreenViewAlpha,
-            itemIcons.value_or(oot3d::ui::UiTextureIdentity{}), uiAtlas, output);
-        if (const auto numberGlyphs = NativePauseSharedTextureIdentity(
-                oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs);
-            numberGlyphs.has_value())
+            items, uiAtlas, output, dpadDraw);
+        if (numberGlyphs.has_value())
           (void)AppendTopScreenDpadItemAmmo(mTopScreenConfig, dpadState,
                                             auxiliaryInputs, mTopScreenViewAlpha,
-                                            *numberGlyphs, output);
+                                            *numberGlyphs, output, dpadDraw);
+        if (itemIcons.has_value() && mTopScreenConfig.RenderDpadIcons) {
+          shiftFaces |= kTopScreenShiftFaceSl | kTopScreenShiftFaceSr;
+          (void)AppendTopScreenShiftDpadSides(mShiftFlip, mTopScreenConfig, dpadState, auxiliaryInputs,
+                                              mTopScreenViewAlpha, items, uiAtlas,
+                                              numberGlyphs.value_or(oot3d::ui::UiTextureIdentity{}),
+                                              shiftSides);
+        }
       }
       if (const auto numberGlyphs = NativePauseSharedTextureIdentity(
               oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs);
@@ -534,7 +548,25 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       shiftFaces |= AppendTopScreenShiftFaces(mShiftFlip, shiftFaceInputs,
                                               itemIcons.value_or(oot3d::ui::UiTextureIdentity{}),
                                               shiftUiAtlas, output);
+      // SL and SR beside the lanes they sit by in Single Screen's diamond
+      // (Y and item I), moved with them as RelocateSariaHudControls moves
+      // the HUD's own.
+      if (!shiftSides.empty()) {
+        const auto anchors = mSariaHud->ControlAnchorsNow(mMemory);
+        const std::size_t sidesStart = output.size();
+        for (auto &side : shiftSides) {
+          const auto &d = side.destination;
+          const auto &anchor = anchors[d.x + d.width * 0.5F < 358.0F ? SariaLaneY : SariaLaneI];
+          if (anchor.Hidden) continue;
+          MoveWithSariaAnchor(side, anchor);
+          side.color.alpha *= opacity;
+          output.push_back(std::move(side));
+        }
+        (void)SariaHudStyle::StyleAmmoCounts(output, sidesStart, mSariaHud->Layout().Hud.Style);
+      }
     } else {
+      output.insert(output.end(), std::make_move_iterator(shiftSides.begin()),
+                    std::make_move_iterator(shiftSides.end()));
       ApplyTopScreenHudScale(output, mTopScreenConfig);
       const std::size_t bCopiesStart = output.size();
       if (itemIcons.has_value()) {

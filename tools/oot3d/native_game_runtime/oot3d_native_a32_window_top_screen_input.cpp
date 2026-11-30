@@ -101,6 +101,7 @@ void UpdateTopScreenGuestInput(Oot3dNativeGame::NativeA32Process &process,
   player.ShortcutViewHeld = inputFrame.ViewHeld;
   player.ShortcutOcarinaHeld = inputFrame.OcarinaHeld;
   uiLifecycleBridge.SetShiftLayerHeld(inputFrame.ShiftHeld);
+  uiLifecycleBridge.SetDpadShown(!inputFrame.NoDpad);
   if (dispatch.TopScreenUiProfile && startRoutingEligible && !ocarinaOwnsDpad) {
     bool childLink = false;
     std::string childLinkError;

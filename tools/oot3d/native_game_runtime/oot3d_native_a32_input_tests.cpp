@@ -1,4 +1,5 @@
 #include "oot3d_native_a32_input.h"
+#include "oot3d_top_screen_controls.h"
 #include "oot3d_top_screen_hud_touch.h"
 #include "oot3d_top_screen_mod_profile.h"
 #include "oot3d_top_screen_page_layout.h"
@@ -294,13 +295,13 @@ void TestSidewaysJoyCon() {
         const auto plain = mapped(side.Right | side.Bottom | side.Start, side.Which);
         Require(!plain.Ocarina && !plain.View && !plain.Menu && !plain.Shift,
                 "without the stick click a shift-layer action fired");
-        // The SL shoulder and the stick work under the shift too.
+        // The stick works under the shift too; SL is the D-pad's left there.
         NativeSwitchPadSample tilted;
         tilted.Buttons = side.Stick | (side.Which == Left ? kLeftSl : kRightSl);
         tilted.LeftX = tilted.RightX = 32767;
         NativeSidewaysJoyConState state;
         const auto shifted = MapSidewaysJoyCon(tilted, side.Which, state);
-        Require(shifted.Buttons == kZl && shifted.LeftY != 0, "SL or the stick stopped under the shift");
+        Require(shifted.Buttons == kLeft && shifted.LeftY != 0, "SL or the stick stopped under the shift");
     }
     // A press keeps its layer until released.
     {
@@ -375,6 +376,98 @@ void TestSidewaysJoyCon() {
     frame = MapNativeControlInput(config,
                                   MapNativeSwitchPadHostInput(config, MapSidewaysJoyCon(press, Right, pressState)));
     Require(frame.Hid.Buttons == NativeA32HidButtonMask(NativeA32HidButton::Zl), "shift + X is not item II (ZL)");
+}
+
+// A sideways Joy-Con's SL and SR: the game's L and R, under the stick click
+// the D-pad's left and right, so the action there for Link's age (the
+// player's D-pad assignment) runs; a full controller is read as it is.
+void TestSidewaysJoyConDpadSides() {
+    constexpr uint64_t kStickL = 1ULL << 4, kStickR = 1ULL << 5, kZl = 1ULL << 8, kZr = 1ULL << 9,
+                       kLeft = 1ULL << 12, kRight = 1ULL << 14, kLeftSl = 1ULL << 24, kLeftSr = 1ULL << 25,
+                       kRightSl = 1ULL << 26, kRightSr = 1ULL << 27;
+    struct Side {
+        NativeJoyConSide Which;
+        uint64_t Stick, Sl, Sr;
+    };
+    for (const Side side : {Side{NativeJoyConSide::Left, kStickL, kLeftSl, kLeftSr},
+                            Side{NativeJoyConSide::Right, kStickR, kRightSl, kRightSr}}) {
+        NativeSidewaysJoyConState state;
+        NativeSwitchPadSample read;
+        const auto step = [&](uint64_t bits) {
+            read.Buttons = bits;
+            return MapSidewaysJoyCon(read, side.Which, state);
+        };
+        Require(step(side.Sl).Buttons == kZl && step(0U).Buttons == 0U && step(side.Sr).Buttons == kZr,
+                "without the stick click SL/SR are not the game's L/R (ZL/ZR)");
+        step(0U);
+        auto pad = step(side.Stick | side.Sl);
+        Require(pad.Buttons == kLeft && pad.Shift, "stick click + SL is not the D-pad's left");
+        step(0U);
+        pad = step(side.Stick | side.Sr);
+        Require(pad.Buttons == kRight && pad.Shift, "stick click + SR is not the D-pad's right");
+        // Each press keeps its layer until released.
+        pad = step(side.Sr);
+        Require(pad.Buttons == kRight, "letting go of the stick first turned the D-pad's right into R");
+        step(0U);
+        step(side.Sl);
+        pad = step(side.Sl | side.Stick);
+        Require(pad.Buttons == kZl, "a held SL became the D-pad's left when the stick was clicked");
+        step(0U);
+        Require(step(side.Stick | side.Sl | side.Sr).Buttons == (kLeft | kRight), "both sides under the shift");
+    }
+    // A full controller: L3 changes nothing about its own D-pad and
+    // shoulders, and it is not sideways (its HUD keeps the D-pad).
+    {
+        NativeSidewaysJoyConState state;
+        NativeSwitchPadSample upright;
+        upright.Buttons = kStickL | kLeft | kZl | kZr;
+        const auto pad = ReadSplitScreenPad(upright, std::nullopt, state);
+        Require(pad.Buttons == upright.Buttons && !pad.Sideways && !pad.Shift,
+                "a full controller's D-pad or shoulders changed under L3");
+        upright.Buttons = kRightSl;
+        Require(ReadSplitScreenPad(upright, std::nullopt, state).Buttons == kRightSl &&
+                    ReadSplitScreenPad(upright, NativeJoyConSide::Right, state).Sideways,
+                "a lone Joy-Con is not read sideways, or a full controller is");
+    }
+    // Through the controller bindings to the TopScreen D-pad step: the
+    // action on the D-pad's left/right for Link's age, defaults and a
+    // player's own assignment.
+    const auto controls = NativeControlPreset(NativeControlProfile::Controller);
+    const auto actions = [&](uint64_t bits, bool child, const TopScreenUiConfig& dpad) {
+        NativeSwitchPadSample upright;
+        upright.Buttons = bits;
+        NativeSidewaysJoyConState state;
+        const auto frame = MapNativeControlInput(
+            controls, MapNativeSwitchPadHostInput(controls, MapSidewaysJoyCon(upright, NativeJoyConSide::Left, state)));
+        TopScreenDpadPhysicalState physical;
+        physical.ChildLink = child;
+        physical.Held[2] = physical.Pressed[2] =
+            (frame.Hid.Buttons & NativeA32HidButtonMask(NativeA32HidButton::DpadLeft)) != 0U;
+        physical.Held[3] = physical.Pressed[3] =
+            (frame.Hid.Buttons & NativeA32HidButtonMask(NativeA32HidButton::DpadRight)) != 0U;
+        return ResolveTopScreenDpadActions(dpad, physical);
+    };
+    const TopScreenUiConfig defaults;
+    const auto adultLeft = actions(kStickL | kLeftSl, false, defaults);
+    const auto adultRight = actions(kStickL | kLeftSr, false, defaults);
+    Require(adultLeft.WasPressed(TopScreenDpadAction::IronBoots) &&
+                !adultLeft.IsHeld(TopScreenDpadAction::HoverBoots) &&
+                adultRight.WasPressed(TopScreenDpadAction::HoverBoots) &&
+                !adultRight.IsHeld(TopScreenDpadAction::IronBoots),
+            "adult: stick click + SL/SR are not the iron/hover boots");
+    Require(actions(kStickL | kLeftSl, true, defaults).WasPressed(TopScreenDpadAction::ItemZr) &&
+                actions(kStickL | kLeftSr, true, defaults).WasPressed(TopScreenDpadAction::ItemZl),
+            "child: stick click + SL/SR are not the D-pad's left/right items");
+    const auto plain = actions(kLeftSl | kLeftSr, false, defaults);
+    Require(!plain.IsHeld(TopScreenDpadAction::IronBoots) && !plain.IsHeld(TopScreenDpadAction::HoverBoots),
+            "SL/SR without the stick click ran a D-pad action");
+    TopScreenUiConfig custom;
+    custom.AdultDpad[2] = TopScreenDpadAction::TunicToggle;
+    custom.AdultDpad[3] = TopScreenDpadAction::MinimapToggle;
+    Require(actions(kStickL | kLeftSl, false, custom).WasPressed(TopScreenDpadAction::TunicToggle) &&
+                actions(kStickL | kLeftSr, false, custom).WasPressed(TopScreenDpadAction::MinimapToggle) &&
+                !actions(kStickL | kLeftSl, false, custom).IsHeld(TopScreenDpadAction::IronBoots),
+            "stick click + SL/SR do not follow the player's D-pad assignment");
 }
 
 // Split screen's reading of a player's controller: a lone Joy-Con sideways,
@@ -702,6 +795,7 @@ int main(int argc, char** argv) {
     TestSwitchPageTouchLandsOnTheTappedElement();
     TestSwitchPadSample();
     TestSidewaysJoyCon();
+    TestSidewaysJoyConDpadSides();
     TestSplitScreenSeatButtons();
     TestSwitchDungeonMapTapLandsOnTheDrawnColumns();
     TestQuickSwitchMapTapReachesEitherUpdatePhase();

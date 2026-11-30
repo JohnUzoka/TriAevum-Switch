@@ -43,6 +43,9 @@ struct NativeA32InputFrame : ThreeDsRecomp::Input::InputFrame {
     // That shift layer held (L3 on the Joy-Con): the HUD's face buttons turn
     // to its actions (Oot3dNativeUiLifecycleBridge::SetShiftLayerHeld).
     bool ShiftHeld = false;
+    // The player's controller has no D-pad (a sideways Joy-Con): their HUD
+    // leaves out the D-pad (Oot3dNativeUiLifecycleBridge::SetDpadShown).
+    bool NoDpad = false;
 };
 
 bool ResolveNativeGameplayMouseOwnership(
@@ -115,8 +118,8 @@ struct NativeSwitchPadSample {
     bool View = false;
     bool Ocarina = false;
     bool Menu = false;
-    // Read sideways (MapSidewaysJoyCon): no D-pad, its stick is the only
-    // direction (SplitScreenMenuPad).
+    // Read sideways (MapSidewaysJoyCon): no D-pad (its HUD shows none), its
+    // stick is the only direction (SplitScreenMenuPad).
     bool Sideways = false;
 };
 
@@ -146,8 +149,8 @@ struct NativeSidewaysJoyConState {
 // - its Minus or Plus is Plus (START);
 // - its stick click held is the shift layer (Shift): the 3DS touchscreen's
 //   buttons on the four buttons, left (Y) R (item I), top (X) L (item II),
-//   right (A) Ocarina, bottom (B) View, and its Minus or Plus the settings
-//   menu (Menu, no START);
+//   right (A) Ocarina, bottom (B) View, SL and SR the D-pad's left and
+//   right, and its Minus or Plus the settings menu (Menu, no START);
 // - its own trigger (ZL/ZR) and bumper (L/R) do nothing (awkward sideways).
 NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
                                         NativeJoyConSide side,

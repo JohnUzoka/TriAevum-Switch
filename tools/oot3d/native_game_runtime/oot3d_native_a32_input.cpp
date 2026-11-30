@@ -461,8 +461,15 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
     pad.Menu = shifted(start);
     pad.Shift = shift;
     pad.Sideways = true;
-    set((raw & bit(left ? kLeftSl : kRightSl)) != 0U, kZl);
-    set((raw & bit(left ? kLeftSr : kRightSr)) != 0U, kZr);
+    // SL and SR: the game's L and R; under the shift the D-pad's left and
+    // right (the adult's boots by default), whatever the player's D-pad
+    // assignment holds there for Link's age (the D-pad is a 3DS button like
+    // any other, its actions resolved by UpdateTopScreenGuestInput).
+    const int sl = left ? kLeftSl : kRightSl, sr = left ? kLeftSr : kRightSr;
+    set(base(sl), kZl);
+    set(base(sr), kZr);
+    set(shifted(sl), kLeft);
+    set(shifted(sr), kRight);
     const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
     if (left) {
         pad.LeftX = negate(upright.LeftY);

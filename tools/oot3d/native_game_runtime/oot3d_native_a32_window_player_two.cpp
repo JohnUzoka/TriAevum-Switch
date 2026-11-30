@@ -433,6 +433,7 @@ Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
     frame.ViewHeld = pad.View;
     frame.OcarinaHeld = pad.Ocarina;
     frame.ShiftHeld = pad.Shift;
+    frame.NoDpad = pad.Sideways;
     return frame;
 }
 

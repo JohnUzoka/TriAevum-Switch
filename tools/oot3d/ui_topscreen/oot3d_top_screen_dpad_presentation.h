@@ -28,6 +28,12 @@ struct TopScreenDpadPresentationState {
 bool ReadTopScreenDpadPresentationState(NativeA32Memory &memory,
                                         TopScreenDpadPresentationState *state);
 
+// How much of the D-pad a HUD draws: all of it; none for a controller
+// without a D-pad (a sideways Joy-Con: Navi's call still shows where View
+// sits, as with the D-pad icons off); or only its left and right (the shift
+// layer's SL and SR, AppendTopScreenShiftDpadSides).
+enum class TopScreenDpadDraw : std::uint8_t { Whole, NaviOnly, Sides };
+
 // Emits mapped action icons and their native cycle marks. The cross, face buttons and global
 // HUD scale remain owned by the existing HUD compositor.
 std::size_t AppendTopScreenDpadPresentation(
@@ -37,7 +43,8 @@ std::size_t AppendTopScreenDpadPresentation(
     const oot3d::ui::UiTextureIdentity &itemIcons,
     // custom_ui01 (kTopScreen30UiAtlasSemantic): the View eye, Navi and camera.
     const oot3d::ui::UiTextureIdentity &uiAtlas,
-    std::vector<oot3d::ui::UiPrimitive> &output);
+    std::vector<oot3d::ui::UiPrimitive> &output,
+    TopScreenDpadDraw draw = TopScreenDpadDraw::Whole);
 
 // The ammo of each D-pad item button holding sticks, nuts, bombs, the bow,
 // the slingshot, bombchus or beans, at the bottom right of its icon.
@@ -45,6 +52,25 @@ std::size_t AppendTopScreenDpadItemAmmo(
     const TopScreenUiConfig &config,
     const TopScreenDpadPresentationState &state,
     const TopScreenAuxiliaryTouchInputs &viewState, float alpha,
+    const oot3d::ui::UiTextureIdentity &numberGlyphs,
+    std::vector<oot3d::ui::UiPrimitive> &output,
+    TopScreenDpadDraw draw = TopScreenDpadDraw::Whole);
+
+// A sideways Joy-Con's shift layer (TopScreenShiftFlip): SL and SR are the
+// D-pad's left and right, so its icons (and their ammo) as the D-pad draws
+// them, the player's assignment for Link's age dimmed the same way, show
+// beside the face buttons in the 400-unit canvas before the HUD scale: SL
+// above-left (between Y and X), SR above-right (between X and item I), where
+// the shoulders sit on the Joy-Con held sideways; turning in after the
+// middle as the face buttons' contents.
+inline constexpr std::array<TopScreenVec2, 2> kTopScreenShiftDpadSides{{{330.0F, 16.0F}, {386.0F, 16.0F}}};
+inline constexpr float kTopScreenShiftDpadSideIcon = 18.0F;
+std::size_t AppendTopScreenShiftDpadSides(
+    const TopScreenShiftFlip &shift, const TopScreenUiConfig &config,
+    const TopScreenDpadPresentationState &state,
+    const TopScreenAuxiliaryTouchInputs &viewState, float alpha,
+    const oot3d::ui::UiTextureIdentity &itemIcons,
+    const oot3d::ui::UiTextureIdentity &uiAtlas,
     const oot3d::ui::UiTextureIdentity &numberGlyphs,
     std::vector<oot3d::ui::UiPrimitive> &output);
 

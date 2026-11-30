@@ -391,8 +391,9 @@ float ResolveTopScreenDpadGroupAlpha(const TopScreenNativeItemOpacity &lanes,
 bool ReadTopScreenPlayerNestedOwner(NativeA32Memory &memory, bool *nestedOwner);
 
 // A sideways Joy-Con's shift layer (L3 held) on the HUD's face buttons: Y
-// shows item I, X item II, A the Ocarina and B View. Each button's contents
-// turn like a card, the shifted ones from the middle of the turn on.
+// shows item I, X item II, A the Ocarina and B View; SL and SR the D-pad's
+// left and right beside them (AppendTopScreenShiftDpadSides). Each button's
+// contents turn like a card, the shifted ones from the middle of the turn on.
 struct TopScreenShiftFlip {
   // One turn, either way.
   static constexpr float kTurnSeconds = 0.18F;
@@ -407,12 +408,15 @@ struct TopScreenShiftFlip {
   // The unshifted contents' width (0 once swapped).
   float NativeWidth() const noexcept { return Swapped() ? 0.0F : Width(); }
 };
-// The face buttons the HUD turns (the shift hint shows the others).
+// The buttons the HUD shows the shift layer's actions on (the shift hint
+// shows the others).
 enum TopScreenShiftFace : std::uint8_t {
   kTopScreenShiftFaceY = 1U,
   kTopScreenShiftFaceX = 2U,
   kTopScreenShiftFaceA = 4U,
   kTopScreenShiftFaceB = 8U,
+  kTopScreenShiftFaceSl = 16U,
+  kTopScreenShiftFaceSr = 32U,
 };
 
 // Item regions of kNativeItemIconRegions: 0 Item I, 1 X, 2 Y, 3 Item II,

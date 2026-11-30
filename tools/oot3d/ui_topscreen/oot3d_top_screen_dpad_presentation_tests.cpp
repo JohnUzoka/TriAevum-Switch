@@ -157,5 +157,76 @@ void RunTopScreenDpadPresentationTests() {
   view.PlayerHudMode = 0;
   require(viewQuad().source_quad == 0, "D-pad icons off must hide the View eye");
   config.RenderDpadIcons = true;
+
+  // A controller without a D-pad (a sideways Joy-Con): no icons, cycle
+  // marks or ammo, Navi's call still shows; a full controller's HUD keeps
+  // the whole D-pad. The shift layer's SL/SR: only its left and right.
+  {
+    const TopScreenUiConfig dpad; // adult: View, Ocarina, iron and hover boots
+    TopScreenDpadPresentationState adult = state;
+    adult.Child = false;
+    adult.OwnedEquipment = 0x7777;
+    const auto draw = [&](TopScreenDpadDraw mode, const TopScreenAuxiliaryTouchInputs &aux) {
+      std::vector<oot3d::ui::UiPrimitive> result;
+      AppendTopScreenDpadPresentation(dpad, adult, aux, 1, items, page, result, mode);
+      return result;
+    };
+    require(draw(TopScreenDpadDraw::Whole, {}).size() == 4, "a full controller's HUD lost its D-pad");
+    require(draw(TopScreenDpadDraw::NaviOnly, {}).empty(), "a Joy-Con's HUD still draws the D-pad");
+    TopScreenAuxiliaryTouchInputs naviCall = view;
+    naviCall.PlayerHudMode = 0x0123;
+    const auto calling = draw(TopScreenDpadDraw::NaviOnly, naviCall);
+    require(calling.size() == 1 && calling[0].source_quad == 38U && at(calling[0], 30 - 7, 45 - 7, 14, 14),
+            "without the D-pad Navi's call must still show where View sits");
+    const auto sides = draw(TopScreenDpadDraw::Sides, naviCall);
+    require(sides.size() == 2 && sides[0].source_quad == 2U && sides[1].source_quad == 3U,
+            "the D-pad's sides must be its left and right only, without Navi");
+    TopScreenUiConfig ammoConfig;
+    ammoConfig.AdultDpad[2] = TopScreenDpadAction::Item;
+    ammoConfig.AdultDpadItemSlots[2] = 1U;
+    adult.Inventory.fill(0xFFU);
+    adult.Inventory[1] = 0x01U; // nuts
+    adult.Ammo[1] = 5U;
+    oot3d::ui::UiTextureIdentity glyphs;
+    glyphs.semantic_name = "number-glyphs";
+    std::vector<oot3d::ui::UiPrimitive> ammo;
+    require(AppendTopScreenDpadItemAmmo(ammoConfig, adult, {}, 1, glyphs, ammo) == 1U &&
+                AppendTopScreenDpadItemAmmo(ammoConfig, adult, {}, 1, glyphs, ammo,
+                                            TopScreenDpadDraw::NaviOnly) == 0U,
+            "a Joy-Con's HUD still draws the D-pad's ammo");
+
+    // SL/SR beside the face buttons: from the middle of the turn on, the
+    // left's icon at SL's place and the right's at SR's, grown to 18.
+    const auto shifted = [&](float progress, const TopScreenUiConfig &config) {
+      std::vector<oot3d::ui::UiPrimitive> result;
+      AppendTopScreenShiftDpadSides(TopScreenShiftFlip{progress}, config, adult, view, 1, items, page, glyphs,
+                                    result);
+      return result;
+    };
+    require(shifted(0.25F, dpad).empty(), "SL/SR shown before the middle of the turn");
+    const auto boots = shifted(1.0F, dpad);
+    const auto centred = [&](const oot3d::ui::UiPrimitive &p, const TopScreenVec2 &c, float size) {
+      return std::abs(p.destination.x + p.destination.width * 0.5F - c.X) < 0.001F &&
+             std::abs(p.destination.y + p.destination.height * 0.5F - c.Y) < 0.001F &&
+             std::abs(p.destination.width - size) < 0.001F;
+    };
+    require(boots.size() == 2 && boots[0].source_quad == 2U && boots[1].source_quad == 3U &&
+                centred(boots[0], kTopScreenShiftDpadSides[0], kTopScreenShiftDpadSideIcon) &&
+                centred(boots[1], kTopScreenShiftDpadSides[1], kTopScreenShiftDpadSideIcon),
+            "adult SL/SR must show the iron boots above-left and the hover boots above-right");
+    const auto *iron = oot3d::ui::Oot3dItemIconAtlasRegion(oot3d::ui::ItemId::ITEM_BOOTS_IRON);
+    require(boots[0].uv.x == iron->rect.x / 512.0F, "SL's icon is not the D-pad's left");
+    require(centred(shifted(0.75F, dpad)[0], kTopScreenShiftDpadSides[0], kTopScreenShiftDpadSideIcon * 0.5F),
+            "SL's icon must turn in about its own centre");
+    // The player's own assignment, its item dimmed when refused, its ammo
+    // under it.
+    adult.ItemUsable = {true, true, false, true};
+    const auto custom = shifted(1.0F, ammoConfig);
+    require(custom.size() == 3 && custom[0].color.alpha < 0.31F &&
+                centred(custom[0], kTopScreenShiftDpadSides[0], kTopScreenShiftDpadSideIcon) &&
+                std::abs(custom[2].destination.x - kTopScreenShiftDpadSides[0].X) < 10.0F &&
+                custom[2].color.alpha < 0.31F,
+            "SL must show the player's left item, dimmed as the D-pad's, with its ammo");
+  }
   std::cout << "TopScreen mapped D-pad presentation contracts passed\n";
 }

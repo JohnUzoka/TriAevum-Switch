@@ -587,14 +587,16 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
   const float left = halves ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
   const auto colour = [](int r, int g, int b, int a) { return IM_COL32(r, g, b, a); };
   // A pill under that half's item buttons (the HUD's top-right corner), for
-  // the shift layer's buttons the HUD did not turn to their actions
-  // (TopScreenShiftFace; the HUD hidden: all four): where each sits on the
-  // Joy-Con (a diamond of four, that one lit) and what it does: item I, item
-  // II, the Ocarina, View.
+  // the shift layer's buttons the HUD did not show their actions on
+  // (TopScreenShiftFace; the HUD hidden: all six): where each sits on the
+  // Joy-Con (a diamond of four, that one lit; SL/SR: the rail, that end lit)
+  // and what it does: item I, item II, the Ocarina, View, the D-pad's left
+  // and right.
   const auto hint = [&](float halfX, float halfWidth, std::uint8_t turned) {
-    constexpr std::array<std::uint8_t, 4> kFaces{
-        Oot3dNativeGame::kTopScreenShiftFaceY, Oot3dNativeGame::kTopScreenShiftFaceX,
-        Oot3dNativeGame::kTopScreenShiftFaceA, Oot3dNativeGame::kTopScreenShiftFaceB};
+    constexpr std::array<std::uint8_t, 6> kFaces{
+        Oot3dNativeGame::kTopScreenShiftFaceY,  Oot3dNativeGame::kTopScreenShiftFaceX,
+        Oot3dNativeGame::kTopScreenShiftFaceA,  Oot3dNativeGame::kTopScreenShiftFaceB,
+        Oot3dNativeGame::kTopScreenShiftFaceSl, Oot3dNativeGame::kTopScreenShiftFaceSr};
     std::size_t shown = 0U;
     for (const auto face : kFaces) shown += (turned & face) == 0U ? 1U : 0U;
     if (shown == 0U) return;
@@ -608,20 +610,29 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
     // Left (Y), top (X), right (A), bottom (B), as the D-pad's offsets.
     constexpr std::array<std::array<float, 2>, 4> kAt{{{-1.0F, 0.0F}, {0.0F, -1.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}}};
     std::size_t slot = 0U;
-    for (std::size_t entry = 0U; entry < kAt.size(); ++entry) {
+    for (std::size_t entry = 0U; entry < kFaces.size(); ++entry) {
       if ((turned & kFaces[entry]) != 0U) continue;
       const float cellX = x0 + pad + cell * static_cast<float>(slot++);
-      // The diamond.
       const float dx = cellX + size * 0.45F, dot = size * 0.13F, spread = size * 0.27F;
-      for (std::size_t at = 0U; at < kAt.size(); ++at) {
-        const ImVec2 centre(dx + kAt[at][0] * spread, cy + kAt[at][1] * spread);
-        if (at == entry) {
-          draw->AddCircleFilled(centre, dot * 1.25F, colour(255, 255, 255, 255), 12);
-        } else {
-          draw->AddCircle(centre, dot, colour(200, 210, 205, 150), 12, std::max(1.0F, size * 0.04F));
+      if (entry < kAt.size()) {
+        // The diamond.
+        for (std::size_t at = 0U; at < kAt.size(); ++at) {
+          const ImVec2 centre(dx + kAt[at][0] * spread, cy + kAt[at][1] * spread);
+          if (at == entry) {
+            draw->AddCircleFilled(centre, dot * 1.25F, colour(255, 255, 255, 255), 12);
+          } else {
+            draw->AddCircle(centre, dot, colour(200, 210, 205, 150), 12, std::max(1.0F, size * 0.04F));
+          }
         }
+      } else {
+        // The rail (the Joy-Con's top, held sideways), SL's or SR's end lit.
+        const float half = spread * 1.3F, thick = dot * 1.4F;
+        draw->AddRect(ImVec2(dx - half, cy - thick), ImVec2(dx + half, cy + thick), colour(200, 210, 205, 150),
+                      thick, 0, std::max(1.0F, size * 0.04F));
+        const float from = entry == 4U ? dx - half : dx;
+        draw->AddRectFilled(ImVec2(from, cy - thick), ImVec2(from + half, cy + thick), colour(255, 255, 255, 255),
+                            thick);
       }
-      // The icon.
       const ImVec2 icon(cellX + size * 1.45F, cy);
       const float r = size * 0.48F;
       if (entry < 2U) {
@@ -641,7 +652,7 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
                             colour(80, 150, 235, 255), r * 0.12F);
         draw->AddCircleFilled(ImVec2(icon.x - r * 0.35F, icon.y + r * 0.05F), r * 0.12F, colour(20, 40, 80, 255), 10);
         draw->AddCircleFilled(ImVec2(icon.x + r * 0.05F, icon.y + r * 0.35F), r * 0.12F, colour(20, 40, 80, 255), 10);
-      } else {
+      } else if (entry == 3U) {
         // View: an eye.
         const float thick = std::max(1.5F, size * 0.08F);
         constexpr float kPi = 3.14159265F;
@@ -650,6 +661,16 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
         draw->PathArcTo(ImVec2(icon.x, icon.y - r * 0.9F), r * 1.3F, kPi * 0.22F, kPi * 0.78F, 16);
         draw->PathStroke(colour(235, 235, 235, 255), 0, thick);
         draw->AddCircleFilled(icon, r * 0.32F, colour(235, 235, 235, 255), 16);
+      } else {
+        // The D-pad's left or right: a cross, that arm lit.
+        const float arm = r * 0.6F;
+        const ImU32 dim = colour(150, 160, 155, 200), lit = colour(255, 255, 255, 255);
+        draw->AddRectFilled(ImVec2(icon.x - arm * 0.5F, icon.y - arm * 1.5F),
+                            ImVec2(icon.x + arm * 0.5F, icon.y + arm * 1.5F), dim);
+        draw->AddRectFilled(ImVec2(icon.x - arm * 1.5F, icon.y - arm * 0.5F),
+                            ImVec2(icon.x + arm * 1.5F, icon.y + arm * 0.5F), dim);
+        const float armX = entry == 4U ? icon.x - arm * 1.5F : icon.x + arm * 0.5F;
+        draw->AddRectFilled(ImVec2(armX, icon.y - arm * 0.5F), ImVec2(armX + arm, icon.y + arm * 0.5F), lit);
       }
     }
   };

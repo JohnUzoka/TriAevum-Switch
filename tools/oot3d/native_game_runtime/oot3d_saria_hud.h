@@ -503,6 +503,15 @@ inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolv
   return anchors;
 }
 
+// One primitive moved with an anchor: its offset from the anchor's centre
+// kept in proportion to the anchor's size.
+inline void MoveWithSariaAnchor(oot3d::ui::UiPrimitive &p, const SariaHudControlAnchor &anchor) {
+  auto &d = p.destination;
+  const float f = anchor.TargetSize / anchor.SourceSize;
+  d = {anchor.TargetX + (d.x - anchor.SourceX) * f, anchor.TargetY + (d.y - anchor.SourceY) * f, d.width * f,
+       d.height * f};
+}
+
 // Moves each Single Screen control primitive with the nearest anchor, keeping
 // its offset from the anchor's centre in proportion to the anchor's size.
 // `guestBubbles`: SariaUI's own bubbles, letters and sword are drawn by the
@@ -528,9 +537,7 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
       p.visible = false;
       continue;
     }
-    const float f = nearest->TargetSize / nearest->SourceSize;
-    d = {nearest->TargetX + (d.x - nearest->SourceX) * f, nearest->TargetY + (d.y - nearest->SourceY) * f,
-         d.width * f, d.height * f};
+    MoveWithSariaAnchor(p, *nearest);
   }
 }
 

@@ -8380,7 +8380,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     (`MapSidewaysJoyCon`, `oot3d_native_a32_input.h`; RetroArch's rotation): the stick turned a
     quarter is the circle pad (no right stick, so no free camera); the four buttons by where they
     sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are the game's L/R (Z-target,
-    shield; labelled ZL/ZR, as player 1's SDL crosses the shoulders);
+    shield; labelled ZL/ZR, as player 1's SDL crosses the shoulders; under the shift layer the
+    D-pad's left/right, below);
     its Minus or Plus is START. Then the player's bindings apply as to any pad. Any other
     controller is read as it is, so a Pro Controller per player works under either setting.
   - *Sideways Joy-Con shift layer and menu chord (11/30, branch split-joycon):* the stick click
@@ -8408,6 +8409,29 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     npad (player 2's, or player 1's in pad=1/Joy-Con mode) has L3 + R3. Player 2's leave hold
     (`ResolveSplitScreenSeatButtons`) is that Joy-Con's + or − only as START, so the chord never
     starts it.
+  - *A sideways Joy-Con's D-pad sides and HUD (11/30, split-int):* a lone Joy-Con has no D-pad, so
+    an adult could not reach the boots on its left/right. Under the shift layer SL and SR are the
+    D-pad's left and right (`MapSidewaysJoyCon` sets the pad's D-pad bits, so the player's
+    bindings and then `UpdateTopScreenGuestInput`'s D-pad resolution run whatever their D-pad
+    assignment holds there for Link's age: by default the child's ZR/ZL items, the adult's iron
+    and hover boots); without it they stay the game's L/R, and each press keeps its layer as the
+    face buttons' do. While the stick click is held the HUD shows those two actions' icons
+    (`AppendTopScreenShiftDpadSides`: the D-pad's own left/right icons, dimming and ammo,
+    `TopScreenDpadDraw::Sides`) beside the face buttons where the shoulders sit sideways: SL
+    above-left (between Y and X), SR above-right (between X and item I), 18 units in Single
+    Screen's 400-unit canvas before its HUD scale, turning in with the face buttons; on
+    SariaUI's HUD moved with its Y and item I bubbles (`MoveWithSariaAnchor`). The shift hint pill
+    lists SL/SR (the rail with that end lit, a D-pad cross with that arm lit) when the HUD did not
+    show them (HUD or D-pad icons off). The half of a player whose controller is a sideways
+    Joy-Con draws no D-pad (cross, icons, ammo; `NativeA32InputFrame::NoDpad` →
+    `Oot3dNativeUiLifecycleBridge::SetDpadShown`, `TopScreenDpadDraw::NaviOnly`: Navi's call
+    still shows where View sits, as with the D-pad icons off), in SariaUI's HUD and Single
+    Screen's; player 1 in Joy-Con mode alone (full screen) too. It follows the controller each
+    frame: a full controller brings it back; Pro Controller and handheld halves keep it. Tests:
+    `oot3d_native_a32_input_tests` (TestSidewaysJoyConDpadSides: both sides, with and without the
+    shift, the latch, child/adult defaults and a custom assignment through the bindings and
+    `ResolveTopScreenDpadActions`, a full controller unchanged), `oot3d_top_screen_mod_profile_tests`
+    (D-pad presentation: Whole/NaviOnly/Sides, SL/SR placement, turn, dimming and ammo).
   - *The shared settings menu (11/30):* in split screen the menu is shared. A player's chord
     opens it for that player (`SplitScreenJoin::MenuOwner`); their controller then drives it
     (`Fast::Oot3d::DebugMenuPad`: the game thread publishes the seat's npad, mapped as SDL would
