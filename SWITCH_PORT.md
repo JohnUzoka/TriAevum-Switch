@@ -8515,6 +8515,21 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     english hud-delay2: 13.99 = 7.25 + 6.74). The work is `busy_ms`: split.14 before the join
     6.7 (the zoom half draws fewer pixels than full screen's 7.3-7.9), so nothing regressed.
   - Tests: `oot3d_saria_pause_tests` (TestPreviewViewScale).
+  - *Console, split.15 (11/30, `split=on p2file=3 input=pad pad=1`, then `input=menu` for player
+    1's pages; SariaUI on; `runs/splitmerge/`):* join panel beside player 1 (`j-01-panel.jpg`);
+    A: the fade lands on player 2's title, 2.05 s after A (2.15 at the rejoin; `grid-join.jpg`);
+    p2file=3's copy reaches all three of player 2's slots (`j-04-p2-after-plus.jpg`). Both HUDs
+    alike with SariaUI: bubbles, A "Check", B sword, X/Y/I icons in them, hearts, magic, rupees,
+    D-pad (`j-06-p2-game.jpg`, `q-02-game.jpg`). Player 1's Items page whole with its prompts
+    and the preview at the reference's place and size (`r-01-p1pause.jpg`, `r-02-...`), Map
+    `grid-p1-tabs.jpg`; player 2's Single Screen page whole (`p-01-p2pause.jpg`). − held 2.6 s
+    left at the first hold, rejoin and second leave worked (`grid-leave-rejoin.jpg`). Player 1:
+    60.00 fps before (busy 5.68 ms, gpu_ms 14.73), 60.00 (min 59.98) with player 2 in Link's
+    house (busy 9.07, gpu_ms 15.63), 60.00 after the leave (busy 5.99). Open: each join holds
+    the game thread 84-92 ms (split.14: 6.8; now the p2file copy, written and read back there)
+    and the rejoin had 86 + 109 ms render hitches; player 2's Single Screen page shows clipped
+    bits of its left-side parts at the half's left edge; the SariaUI header title ("…S") is cut
+    at player 1's half's left edge; the Map page's art spans the half's whole height.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
