@@ -494,6 +494,8 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
              gamepad(NativeControlAction::Zr)},
             Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
             Oot3dNativeGame::kGamepadShouldersAreZlZr);
+        // Its own controller: a sideways Joy-Con's prompts name its buttons.
+        mSariaPauseControls.Sideways = frame.NoDpad;
         if (const auto touchX = mSariaPauseMenuInput.Filter(process.Memory(), frame.Hid.Buttons,
                                                             !mSariaPause.CodeDiffers(), mSariaPauseControls.Remap)) {
             frame.Hid.TouchX = *touchX;

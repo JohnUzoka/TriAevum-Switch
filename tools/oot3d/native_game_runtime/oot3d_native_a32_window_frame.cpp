@@ -2990,6 +2990,9 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
          gamepad(NativeControlAction::Zr)},
         Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
         Oot3dNativeGame::kGamepadShouldersAreZlZr);
+    // A sideways Joy-Con's prompts name its own buttons, as its HUD leaves
+    // out the D-pad and R/L.
+    sariaPauseControls.Sideways = inputFrame.NoDpad;
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
                                                        !sariaPause.CodeDiffers(), sariaPauseControls.Remap)) {
       inputFrame.Hid.TouchX = *touchX;
@@ -5473,7 +5476,7 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     draw->AddText(font, size, ImVec2(x + 1.5F, y + 1.5F), shadow, s.data(), s.data() + s.size());
     draw->AddText(font, size, ImVec2(x, y), white, s.data(), s.data() + s.size());
   };
-  const auto glyphWidth = [&](const Prompts::Button &b) {
+  const auto shapeWidth = [&](const Prompts::Button &b) {
     switch (b.Shape) {
     case Prompts::Glyph::Round:
     case Prompts::Glyph::Stick: return size;
@@ -5482,9 +5485,12 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     }
     return 0.0F;
   };
-  // `y` the line's top; a glyph is centred on the line.
-  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
-    const float w = glyphWidth(b), cy = y + size * 0.55F;
+  // A held button: the stick, "+", then the button.
+  const float heldWidth = size + textWidth("+", size) + gap * 2.0F;
+  const auto glyphWidth = [&](const Prompts::Button &b) { return (b.Held ? heldWidth : 0.0F) + shapeWidth(b); };
+  // `y` the line's top; a shape is centred on the line.
+  const auto shape = [&](float x, float y, const Prompts::Button &b) {
+    const float w = shapeWidth(b), cy = y + size * 0.55F;
     const float labelSize = size * 0.72F;
     const auto label = [&](float cx) {
       const float lw = textWidth(b.Label, labelSize);
@@ -5512,7 +5518,14 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
       text(x, y, b.Label);
       break;
     }
-    return w;
+  };
+  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
+    if (b.Held) {
+      shape(x, y, {Prompts::Glyph::Stick, ""});
+      text(x + size + gap, y, "+");
+    }
+    shape(x + (b.Held ? heldWidth : 0.0F), y, b);
+    return glyphWidth(b);
   };
   const auto promptWidth = [&](const Prompts::Prompt &p) {
     float w = textWidth(p.Text, size) + gap * 1.5F;

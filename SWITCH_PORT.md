@@ -1786,9 +1786,20 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     hide the routed page's contents.
   - **Prompts** (`oot3d_saria_pause_prompts.h`, its `pause_prompts.h`): host UI over the game image
     with our font and drawn Switch glyphs, from the buttons in use: Items/Gear "ZL / ZR Change tab, A
-    Choose, B Return, R - Equip to I, L - Equip to II" by default (Bumpers: "L / R Change tab, ...,
-    ZL - Equip to I, ZR - Equip to II"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
+    Choose, B Return, R - Equip to R, L - Equip to L" by default (Bumpers: "L / R Change tab, ...,
+    ZL - Equip to R, ZR - Equip to L"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
     Map "< ZL Items"; Bumpers R / L).
+  - **Equip to R / L (11/30, pause-labels)**: SariaUI says "Equip to I / II"; the slots now go by the
+    buttons that use items I and II in play, as the HUD labels them (*Letters, R/L*): R and L, ZR and
+    ZL when Swap shoulders / triggers put the items there (`EquipText`, the game's ZR/ZL bindings in
+    `SariaPauseControls::ItemI/ItemII`). A player whose controller is a sideways Joy-Con (the HUD's
+    signal, `NativeA32InputFrame::NoDpad`; player 2's own pad in split screen) has no R, L, ZL or ZR:
+    its prompts name its own buttons (`SidewaysGlyphOf`, as `MapSidewaysJoyCon` maps them): "SL / SR
+    Change tab", "<stick> + Y Equip to R", "<stick> + X Equip to L", the arrows "SR > Map" and
+    "< SL Items" (Bumpers: stick + X / Y change tabs, SL and SR equip). A held button is drawn as the
+    stick glyph, "+", then the button. Not changed: the Items page's slot bar still shows the game's
+    I, X, Y, II art (no hook knows which of the page's quads are the I and II letters). Tests:
+    `oot3d_saria_pause_tests` (TestPrompts).
   - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
     heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
     dungeon floor stones are hidden behind the floor line since the maps' step (below).

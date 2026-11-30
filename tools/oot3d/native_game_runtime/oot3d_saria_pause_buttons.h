@@ -66,13 +66,19 @@ inline std::atomic<SariaPauseButtons> &LiveSariaPauseButtons() {
 
 // The open pages' controls: the controller buttons that change pages (left,
 // right) and equip to I / II, and whether the game's L/R and ZL/ZR swap
-// roles for that.
+// roles for that; the buttons that use items I and II in play (the game's
+// ZR and ZL), whose names the slots go by (R and L, as the HUD's,
+// oot3d_saria_pause_prompts.h EquipText).
 struct SariaPauseControls {
   using Button = ThreeDsRecomp::Input::GamepadButton;
   bool Remap = false;
   Button PageLeft = Button::None, PageRight = Button::None, EquipI = Button::None, EquipII = Button::None;
   // SDL's shoulders are the buttons labelled ZL/ZR (oot3d_message_button_glyphs.h).
   bool ShouldersAreZlZr = false;
+  Button ItemI = Button::None, ItemII = Button::None;
+  // The player's controller is a sideways Joy-Con (NativeA32InputFrame::
+  // NoDpad, as the HUD): the prompts name its own buttons.
+  bool Sideways = false;
 };
 
 // `bindings`: the controller buttons of the game's L, R, ZL and ZR. The
@@ -89,8 +95,8 @@ constexpr SariaPauseControls ResolveSariaPauseControls(const std::array<ThreeDsR
   };
   // The pair the game's L/R are on is the other one than chosen.
   const bool remap = choice == SariaPauseButtons::Triggers ? on(l, r, zl, zr) : on(zl, zr, l, r);
-  if (remap) return {true, bindings[2], bindings[3], bindings[0], bindings[1], shouldersAreZlZr};
-  return {false, bindings[0], bindings[1], bindings[3], bindings[2], shouldersAreZlZr};
+  if (remap) return {true, bindings[2], bindings[3], bindings[0], bindings[1], shouldersAreZlZr, bindings[3], bindings[2]};
+  return {false, bindings[0], bindings[1], bindings[3], bindings[2], shouldersAreZlZr, bindings[3], bindings[2]};
 }
 
 // A controller button's Switch label.
