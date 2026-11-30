@@ -514,7 +514,7 @@ GUARDS = [
           r'splitViewScheduler\.Execute\(\s+api, splitViewSample, kSplitViewRenderTargetNamespace,'),
     Guard("split screen: player 2's HUD textures are staged before a skipped renderer frame returns (each is prepared once)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);.*?if \(rendererFrameSkipped\) return;'),
+          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);.*?if \(rendererFrameSkipped \|\| !splitRegionsSet\) return;'),
     Guard("split screen: player 2's HUD is built on its own thread from its own memory, after a refresh that closed a frame",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
           r'auto& textures = mTextures\.emplace\(\*memory, mConfig\.TexturePack\);.*?'
