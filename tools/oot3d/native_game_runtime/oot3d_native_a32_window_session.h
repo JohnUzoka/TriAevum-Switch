@@ -335,6 +335,16 @@ private:
   // ImGui, under the settings menu: the join panel over player 2's half,
   // the disconnect notice, the toast over the full screen and the dip.
   void DrawSplitScreenJoinPanel();
+  // While a sideways Joy-Con's stick click is held: the shift layer's four
+  // icons next to that player's HUD (ImGui, under the settings menu).
+  void DrawSplitScreenShiftHints();
+  // The shared settings menu (SplitScreenJoin::MenuOwner): either player's
+  // menu chord opens it for them, their controller drives it
+  // (Fast::Oot3d::DebugMenuPad), and both games pause while it is open.
+  void UpdateSplitScreenMenu();
+  // Split screen's menu is open: neither game runs (RunFrame shows the
+  // menu on black instead).
+  [[nodiscard]] bool SplitScreenMenuPauses() const;
   [[nodiscard]] double SplitScreenSeconds() const;
   // A line in logs/splitscreen_probe.txt (t= the run's seconds; the file is
   // made at the first line) and the game log.
@@ -1247,6 +1257,9 @@ private:
   // Player 1's controls read from their npad this frame (controllers=joycons,
   // or controller 1 offered to or played by player 2: the handheld).
   Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
+  // Player 2's controller this frame (UpdateSplitScreenPads).
+  SplitScreenSeats::Buttons splitPlayerTwoButtons;
+  Oot3dNativeGame::SplitScreenJoin::MenuOwner splitMenuOwner;
   // logs/splitscreen_probe.txt (the session's and each join's instance's
   // lines; readable while the game runs), made at its first line. Before
   // splitScreenProbe.

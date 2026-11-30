@@ -316,7 +316,7 @@ GUARDS = [
           "oot3d_top_screen_mod_profile_tests"),
     Guard("B icon copies: captured around (248, 24) after the HUD transform, native quads moved off screen",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_mod_profile_quest.cpp",
-          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\);.*?'
+          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\),.*?'
           r'vertex\.X \+= 500\.0F - quadX;',
           "oot3d_top_screen_mod_profile_tests"),
     Guard("lower-screen controls (circles, rupees, D-pad) stayed on screen in cutscenes (6f478bcc: "
@@ -543,6 +543,19 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitScreenPads\(\);',
           test="oot3d_splitscreen_probe_tests (TestOffer)"),
+    # --- 11/30 (split screen, sideways Joy-Cons): shift layer, menu chord, shared menu ---
+    Guard("split screen Joy-Con: L3 + its +/- opened the menu and also started player 2's leave hold (or pressed START)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_input.cpp",
+          r'set\(base\(start\), kPlus\);.*?pad\.Menu = shifted\(start\);.*?'
+          r'buttons\.Leave = \(pad\.Buttons & \(joyCon \? kPlus : kMinus\)\) != 0U;',
+          test="oot3d_native_a32_input_tests (TestSplitScreenSeatButtons)"),
+    Guard("split screen: the shared settings menu let either game run on behind it",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(SplitScreenMenuPauses\(\)\) \{.*?presentationScheduler\.Restore\(presentationStateBeforeFrame',
+          test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
     # --- 11/29 (split screen drop-in join): player 2 boots on A and leaves on − held 2 s ---
     Guard("split screen join: only a fresh A joins (held through the hand-off, a leave or the file select's last A it does not)",
           "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
@@ -1919,7 +1932,7 @@ GUARDS = [
           "oot3d_debug_menu_tests"),
     Guard("L3+R3 didn't open the menu on Switch: the shortcut was only in module_host (outside the .nro)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
-          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\)\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
+          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\) && pollingState\.SdlMenuCombo\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
           "Eden: F+G (L3+R3) opens the debug menu"),
     Guard("Game received button presses with the debug menu open",
           "tools/oot3d/native_game_runtime/triaevum_oot3d_input_backend.cpp",
@@ -2776,9 +2789,17 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
           r'if \(saria\) \{\s+if \(mSariaHud->TransformActionGroup\(.*?return true;\s+\}\s+'
           r'context\.HudScale = mTopScreenConfig\.HudScale;.*?'
-          r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
+          r'if \(saria\) \{\s+const float opacity = ComposeSariaHud\(output, \*texture, naviCalling\);.*?\} else \{\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
+    # --- 11/30: a sideways Joy-Con's shift layer turns the HUD's face buttons (split-joycon) ---
+    Guard("shift layer: A's action word turns out after either A placement (SariaUI's and Single Screen's), "
+          "not only one of them",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'TransformActionGroup\(.*?SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);\s+return true;.*?'
+          r'\+\+mStats\.topscreen_quest_transforms;\s+if \(mShiftActionLabelWidth < 1\.0F\) '
+          r'\(void\)SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);',
+          "oot3d_top_screen_hud_touch_tests"),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",

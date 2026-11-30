@@ -236,8 +236,22 @@ void SplitScreenProbeRunner::Run() {
     // 2's controller is live (the session script waits for this line).
     bool inGameplay = false;
     bool padLive = false;
+    bool paused = false;
     while (!mStop.load(std::memory_order_acquire) &&
            (mOptions.Minutes == 0U || Clock::now() < end)) {
+        // Split screen's settings menu: no refresh, then on from now.
+        if (mPaused.load(std::memory_order_acquire) != paused) {
+            paused = !paused;
+            char text[96];
+            std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f %s", seconds(),
+                          paused ? "paused (settings menu)" : "goes on");
+            write(text);
+        }
+        if (paused) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            scheduled = Clock::now();
+            continue;
+        }
         const auto begin = Clock::now();
         const uint64_t cpuBefore = ThreadCpuTicks();
         const bool late = begin - scheduled > kRefreshPeriod;

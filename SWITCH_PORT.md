@@ -8379,12 +8379,54 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     reports a lone Joy-Con (style JoyLeft or JoyRight), in either setting, is read sideways
     (`MapSidewaysJoyCon`, `oot3d_native_a32_input.h`; RetroArch's rotation): the stick turned a
     quarter is the circle pad (no right stick, so no free camera); the four buttons by where they
-    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are L/R (Z-target, shield);
-    the stick click is ZR (item I), the Joy-Con's own trigger ZL (item II); its own bumper (L or
-    R) held turns the four buttons into the D-pad (D-pad items, View, Ocarina); its Minus or Plus
-    is START. Then the player's bindings apply as to any pad. Any other controller is read as it
-    is, so a Pro Controller per player works under either setting. Test:
-    `oot3d_native_a32_input_tests` (TestSidewaysJoyCon), `oot3d_splitscreen_probe_tests`.
+    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are the game's L/R (Z-target,
+    shield; labelled ZL/ZR, as player 1's SDL crosses the shoulders);
+    its Minus or Plus is START. Then the player's bindings apply as to any pad. Any other
+    controller is read as it is, so a Pro Controller per player works under either setting.
+  - *Sideways Joy-Con shift layer and menu chord (11/30, branch split-joycon):* the stick click
+    held is a shift layer (`NativeSwitchPadSample::Shift`): the four buttons become the 3DS
+    touchscreen's buttons, Y (left) R (item I), X (top) L (item II), A (right) Ocarina, B
+    (bottom) View. Ocarina and View are not D-pad directions but the D-pad *actions*
+    (`NativeA32InputFrame::OcarinaHeld/ViewHeld`, run by `UpdateTopScreenGuestInput` as
+    `TopScreenDpadAction::Ocarina/View`), so they work whatever the player put on the D-pad.
+    Each press keeps the layer it began in until it is released (`NativeSidewaysJoyConState`:
+    letting go of the stick first does not turn the Ocarina into an A press). The old mappings
+    to the Joy-Con's own top trigger (item II), bumper (D-pad while held) and stick click (item
+    I) are gone: awkward sideways. While a player holds the stick click their HUD's face buttons
+    turn to the shifted actions (`TopScreenShiftFlip`, a 0.18 s card turn each way, per player:
+    `NativeA32InputFrame::ShiftHeld` → `Oot3dNativeUiLifecycleBridge::SetShiftLayerHeld`): Y
+    shows item I's icon and count, X item II's (`AppendTopScreenNativeItemIconCopies`,
+    `ApplyTopScreenShiftFlipToAmmo`), A the Ocarina owned (its action word narrowed at the A
+    atlas hook, `SqueezeTopScreenActionLabel`; the icon over A's ring) and B the touchscreen's
+    View button (eye, Navi or camera; SariaUI's guest sword narrowed in
+    `SariaHudButtons::Runtime`, Single Screen's B copies squeezed), both from
+    `AppendTopScreenShiftFaces`, in SariaUI's HUD and Single Screen's. A small pill under that
+    half's item buttons (`DrawSplitScreenShiftHints`, ImGui) shows only the buttons the HUD
+    could not turn (no Ocarina owned, no HD UI atlas, the HUD hidden): a diamond with the
+    button's position lit and its icon (I, II, an ocarina, an eye). The stick click + the
+    Joy-Con's own + or − is the menu chord (`Menu`, no START); a full controller read from its
+    npad (player 2's, or player 1's in pad=1/Joy-Con mode) has L3 + R3. Player 2's leave hold
+    (`ResolveSplitScreenSeatButtons`) is that Joy-Con's + or − only as START, so the chord never
+    starts it.
+  - *The shared settings menu (11/30):* in split screen the menu is shared. A player's chord
+    opens it for that player (`SplitScreenJoin::MenuOwner`); their controller then drives it
+    (`Fast::Oot3d::DebugMenuPad`: the game thread publishes the seat's npad, mapped as SDL would
+    report it, and `FeedDeko3dGamepad` reads it instead of SDL's first pad; a sideways Joy-Con
+    has no D-pad and ImGui's stick only scrolls, so `SplitScreenMenuPad` gives the menu its stick
+    as the D-pad, past a dead zone, to move the selection), and only their chord
+    (or the window's X) closes it. SDL's own L3+R3 still opens it while player 1 is on SDL (no
+    seat then); it is ignored while player 1 reads its npad or player 2 has the menu. While it is
+    open both games pause: player 1's frame shows the menu on black with the guest clock held
+    (`SplitScreenMenuPauses`, as the preparation screen), instance 2's thread runs no refresh
+    (`SplitScreenProbeRunner::SetPaused`; `paused (settings menu)` / `goes on` in
+    logs/splitscreen_probe.txt, `settings menu opened by player N's chord` in both logs). With
+    player 2's game running, Exit game warns "Both players' progress since their last save will
+    be lost." The test word `joycon_test=left|right` reads player 2's controller as a lone
+    Joy-Con of that side whatever it is, so sys-autopilot's Pro Controller (pad=1) reaches the
+    sideways path (left: its D-pad is the four buttons, L3 the shift, − START; no SL/SR). Tests:
+    `oot3d_native_a32_input_tests` (TestSidewaysJoyCon: both sides, both layers, the latch;
+    TestSplitScreenSeatButtons: join, leave hold vs the chord), `oot3d_splitscreen_probe_tests`
+    (TestMenuOwner, TestOptions).
   - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
     any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
     view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is

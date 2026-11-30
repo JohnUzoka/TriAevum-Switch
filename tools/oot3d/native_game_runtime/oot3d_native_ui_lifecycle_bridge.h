@@ -14,6 +14,8 @@
 #include "oot3d_ui/ui_state_adapter.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -122,6 +124,12 @@ public:
   void SetTopScreenUiAtlasAvailable(bool available) noexcept {
     mTopScreenUiAtlasAvailable = available;
   }
+  // A sideways Joy-Con's shift layer (L3 held, NativeA32InputFrame::
+  // ShiftHeld): the HUD's face buttons turn to its actions
+  // (TopScreenShiftFlip). ShiftFacesShown: the TopScreenShiftFace bits the
+  // last HUD frame could turn (any thread); the shift hint shows the others.
+  void SetShiftLayerHeld(bool held) noexcept { mShiftHeld = held; }
+  std::uint8_t ShiftFacesShown() const noexcept { return mShiftFaces.load(std::memory_order_relaxed); }
   // SariaUI interface (oot3d_saria_hud.h): its HUD placement over the Single
   // Screen compositor and the A atlas hook; null while the interface is off.
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
@@ -186,9 +194,10 @@ public:
 
 private:
   // The Single Screen HUD primitives in `output`, moved and faded as
-  // SariaUI places them, and its copies of the native HUD quads appended.
-  void ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
-                       const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
+  // SariaUI places them, and its copies of the native HUD quads appended;
+  // returns the HUD's opacity.
+  float ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
+                        const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
   // The game log's "hud entry" line (oot3d_hud_entry_timing.h); `drawn`:
   // the HUD compositor drew this frame.
   void ObserveHudEntry(bool drawn, bool saria);
@@ -227,6 +236,12 @@ private:
   std::array<bool, 2> mTopScreenSwappedItemLabels{};
   TopScreenUiConfig mTopScreenConfig;
   SariaHudRuntime *mSariaHud = nullptr;
+  TopScreenShiftFlip mShiftFlip;
+  bool mShiftHeld = false;
+  std::optional<std::chrono::steady_clock::time_point> mShiftLast;
+  // A's action word's width at the A atlas hook (1: untouched).
+  float mShiftActionLabelWidth = 1.0F;
+  std::atomic<std::uint8_t> mShiftFaces{0U};
   SariaSongsRuntime *mSariaSongs = nullptr;
   HudEntryTiming mHudEntry;
 };

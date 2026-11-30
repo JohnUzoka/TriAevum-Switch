@@ -242,6 +242,10 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           ? " controllers=joycons"
                           : " controllers=separate") +
                      (options.Link ? " link=on" : " link=off") +
+                     (!options.JoyConTest.has_value() ? std::string()
+                      : *options.JoyConTest == Oot3dNativeGame::NativeJoyConSide::Left
+                          ? std::string(" joycon_test=left")
+                          : std::string(" joycon_test=right")) +
                      (options.PlayerTwoFile == 0U ? " p2file=own"
                                                   : " p2file=" + std::to_string(options.PlayerTwoFile));
   for (const auto &word : rejected) line += " rejected=" + word;
@@ -345,6 +349,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.FovMultiplier = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
   playerTwo.Pad = options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
   playerTwo.PadNumber = options.Pad;
+  playerTwo.JoyConTest = options.JoyConTest;
   playerTwo.Controls = controlConfigRuntime;
   // The in-process LAN link (link=on): player 1's session hosts it, player
   // 2's joins; a new wire at each join.

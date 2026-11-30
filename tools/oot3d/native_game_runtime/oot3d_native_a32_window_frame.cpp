@@ -1136,9 +1136,11 @@ bool NativeA32WindowSession::RunFrame() {
   nativeControlPollingState.HudOnLeftHalf =
       splitRegionsPlaced.load(std::memory_order_relaxed);
   // The join first: an A that joins this frame (controller 1's included)
-  // never reaches player 1, whose pad follows it.
+  // never reaches player 1, whose pad follows it; then either player's menu
+  // chord (both pads read).
   UpdateSplitScreenJoin(hostGuiVisible);
   UpdateSplitScreenPads();
+  UpdateSplitScreenMenu();
   UpdateSplitHudLayout();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
@@ -1288,6 +1290,25 @@ bool NativeA32WindowSession::RunFrame() {
       throw std::runtime_error("cannot restore the presentation clock during preparation: " + error);
     }
     preparationScreen.Draw(preparationStatus);
+    gui->EndDraw();
+    renderStream.Submit([&] { window.EndFrame(); }, true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    renderStream.Submit([&] { realtimePacer.ResetDeadline(); });
+    lastPresentationTime = std::chrono::steady_clock::now();
+    lastCompletedFrameTime = lastPresentationTime;
+    return true;
+  }
+  if (SplitScreenMenuPauses()) {
+    // Split screen's settings menu is shared: both games pause (instance
+    // 2's thread too, UpdateSplitScreenMenu) and the menu shows over the
+    // whole window, on black. The guest clock does not run meanwhile.
+    if (!presentationScheduler.Restore(presentationStateBeforeFrame, &error)) {
+      throw std::runtime_error("cannot restore the presentation clock under the menu: " + error);
+    }
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport))
+        ->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+                        IM_COL32(0, 0, 0, 255));
     gui->EndDraw();
     renderStream.Submit([&] { window.EndFrame(); }, true);
     std::this_thread::sleep_for(std::chrono::milliseconds(15));
@@ -1555,6 +1576,7 @@ bool NativeA32WindowSession::RunFrame() {
   // cover.
   if (!preparationScreen.CoversFrame()) {
     DrawSplitScreenJoinPanel();
+    DrawSplitScreenShiftHints();
     DrawLanOverlay();
     DrawSariaPausePrompts();
     DrawSariaFilesPrompts();

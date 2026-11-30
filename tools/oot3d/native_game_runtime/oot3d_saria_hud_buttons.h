@@ -211,6 +211,7 @@ public:
     if (const auto b = ButtonPose(layout, SariaHud::B, nativeB); b && layout.ShowItems) {
       const U32 main = GuestUi::Read(m, kMain + 4U).value_or(0U);
       if (GuestUi::Is(m, main, 92U)) mSword = IconQuad(m, main, 35U, *b, 30.0F, alpha, layout.ItemIcons);
+      SqueezeSword();
     }
     mSwordSampler = ReadSampler(m, GuestUi::Read(m, kMain + 0xCU).value_or(0U));
     mSwordMesh.OverrideSampler(mSwordSampler);
@@ -238,6 +239,9 @@ public:
   }
 
   bool Pending() const noexcept { return mCircles.Pending() || mSwordMesh.Pending() || mLetterMesh.Pending(); }
+  // A sideways Joy-Con's shift layer turns B's sword out (TopScreenShiftFlip):
+  // its width from the next draw on, 0 hiding it.
+  void SetSwordWidth(float width) noexcept { mSwordWidth = std::clamp(width, 0.0F, 1.0F); }
   // The bubbles were drawn in the last pass-5 draw (the Single Screen
   // circles and letters are hidden only then).
   bool Drawn() const noexcept { return mDrawn; }
@@ -255,6 +259,17 @@ public:
   }
 
 private:
+  void SqueezeSword() noexcept {
+    if (mSword.Count == 0U || mSwordWidth >= 1.0F) return;
+    if (mSwordWidth <= 0.0F) {
+      mSword = {};
+      return;
+    }
+    const float centre = (std::min({mSword.Positions[0], mSword.Positions[3], mSword.Positions[6], mSword.Positions[9]}) +
+                          std::max({mSword.Positions[0], mSword.Positions[3], mSword.Positions[6], mSword.Positions[9]})) *
+                         0.5F;
+    for (unsigned v = 0; v < 12U; v += 3U) mSword.Positions[v] = centre + (mSword.Positions[v] - centre) * mSwordWidth;
+  }
   template <typename M> std::optional<U32> Resume(M &m, oot3d::recomp::a32::GuestState &state) {
     if (mCircles.Pending()) {
       if (const auto exit = mCircles.Resume(m, state)) return exit;
@@ -295,6 +310,7 @@ private:
   std::vector<U32> mCursorPixels;
   U32 mCursorAddress = 0U, mSource = 0U, mReturnPc = 0U;
   bool mLettersReady = false, mDrawing = false, mDrawn = false;
+  float mSwordWidth = 1.0F;
   std::uint64_t mFrames = 0U;
 };
 

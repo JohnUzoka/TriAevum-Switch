@@ -35,6 +35,10 @@ public:
     ImGui::TextWrapped("Their own files are kept apart from yours (savedata-p2). A copy of one of yours is made "
                        "again each time player 2 joins; player 2 never writes your files. Applies at the next "
                        "join.");
+    ImGui::TextWrapped("A Joy-Con held sideways: the stick moves, the four buttons are A, B, X and Y where "
+                       "they sit, SL/SR are L (target) and R (shield), + or - is START. Hold the stick in "
+                       "for the touchscreen's buttons: Y item I, X item II, A Ocarina, B View; stick in + "
+                       "(+ or -) opens this menu, which pauses both games.");
     ImGui::EndDisabled();
     if (setting.On != mSetting.On || setting.PlayerTwoFile != mSetting.PlayerTwoFile) {
       mSetting = setting;

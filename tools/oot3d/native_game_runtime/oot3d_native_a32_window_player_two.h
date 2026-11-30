@@ -81,11 +81,13 @@
 #include "oot3d_top_screen_config.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Oot3dA32Window {
@@ -100,6 +102,9 @@ class SplitScreenSeats {
     struct Config {
         // controllers=joycons.
         bool JoyCons = false;
+        // joycon_test=left|right: player 2's controller read as a lone
+        // Joy-Con of that side (sys-autopilot's Pro Controller).
+        std::optional<Oot3dNativeGame::NativeJoyConSide> JoyConTest;
     };
     explicit SplitScreenSeats(Config config);
     ~SplitScreenSeats();
@@ -115,13 +120,19 @@ class SplitScreenSeats {
     struct Buttons {
         bool Join = false;
         bool Leave = false;
+        Oot3dNativeGame::NativeSwitchPadSample Pad;
     };
+    // Pad: the controller's sample as the last Poll read it (ReadSplitScreenPad:
+    // sideways when a lone Joy-Con, its shift layer and menu chord); Join and
+    // Leave from it (ResolveSplitScreenSeatButtons).
     [[nodiscard]] Buttons Read(uint32_t number) const noexcept;
-    // Whether player 1 reads PlayerOnePad instead of SDL's pad 0: with
-    // Joy-Cons, or when `handheldOnly` (controller 1 is player 2's or offered).
+    // The leave button controller `number`'s pill shows: a sideways Joy-Con's
+    // own button by its side ("+" right, "-" left), else "-".
+    [[nodiscard]] std::string_view LeaveKey(uint32_t number) const noexcept;
+    // Player 1's controls read from their npad (the session's pad override):
+    // controller 1 with Joy-Cons (sideways when a lone Joy-Con), else the
+    // console's own controls (controller 1 is player 2's or offered).
     [[nodiscard]] bool PlayerOneReadsNpad(bool handheldOnly) const noexcept { return mConfig.JoyCons || handheldOnly; }
-    // Player 1's controls read from their npad: controller 1 with Joy-Cons
-    // (sideways when a lone Joy-Con), else the console's own controls.
     [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad();
     [[nodiscard]] const Config& Settings() const noexcept { return mConfig; }
     // The panel's words for controller `number`: "Controller 2", "A Joy-Con
@@ -192,6 +203,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // input=pad: its controller number (1-8) and player 1's bindings.
         bool Pad = false;
         uint32_t PadNumber = 2U;
+        // joycon_test: read as a lone Joy-Con of that side (SplitScreenSeats).
+        std::optional<Oot3dNativeGame::NativeJoyConSide> JoyConTest;
         std::shared_ptr<Oot3dNativeGame::NativeControlConfigRuntime> Controls;
         // The in-process LAN link: player 2's session, its link set up
         // (LanMultiplayer::Link); null without the link.
@@ -229,6 +242,11 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     };
     // Game thread, once per host frame.
     [[nodiscard]] Hud TakeHud();
+    // Its HUD's face buttons the shift layer turns (TopScreenShiftFace bits,
+    // any thread): the shift hint shows the others.
+    [[nodiscard]] std::uint8_t ShiftFacesShown() const noexcept {
+        return mShiftFaces.load(std::memory_order_relaxed);
+    }
 
     // Its HUD's renderer (null before its first frame), for the session to
     // release on the render thread once the instance's thread is over.
@@ -317,6 +335,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
 
     std::mutex mHudMutex;
     Hud mHud;
+    std::atomic<std::uint8_t> mShiftFaces{0U};
     SariaPrompts mSariaPrompts;
 };
 

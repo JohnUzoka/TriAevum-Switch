@@ -1067,6 +1067,20 @@ public:
 
   // The bubbles' guest meshes (a state load or a new session: forgotten).
   const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
+  // A sideways Joy-Con's shift layer (TopScreenShiftFlip): B's sword turns
+  // out for View, drawn by the host where the sword sits: its centre and
+  // size while the last pass drew SariaUI's own B (not a native special B).
+  void SetShiftSwordWidth(float width) noexcept { mButtons.SetSwordWidth(width); }
+  template <typename M> std::optional<std::array<float, 3>> BItemPlace(M &m) const {
+    using namespace SariaHudDetail;
+    if (!mButtons.Drawn()) return std::nullopt;
+    const auto &l = mLayout.Buttons;
+    const auto p = SariaHudButtons::ButtonPose(l, SariaHud::B, SariaHudButtons::NativeBVisible(m, UsesBLayout(m)));
+    if (!p || !SariaHudButtons::ValidPose(l.ItemIcons)) return std::nullopt;
+    // SariaHudButtons::IconQuad's sword: 30 units at the item offset.
+    return std::array<float, 3>{p->X + l.ItemIcons.X * p->Scale, p->Y + (5.0F + l.ItemIcons.Y) * p->Scale,
+                                30.0F * p->Scale * l.ItemIcons.Scale};
+  }
   void Reset() {
     mButtons.Forget();
     mMaterialSaved = mMapForcedPending = false;

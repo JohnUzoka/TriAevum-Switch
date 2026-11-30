@@ -94,6 +94,13 @@ void UpdateTopScreenGuestInput(Oot3dNativeGame::NativeA32Process &process,
       dispatch.TopScreenUiProfile &&
       Oot3dNativeGame::ReadTopScreenOcarinaState(process.Memory(), &ocarinaOwner) &&
       ocarinaOwner.Active;
+  // A sideways Joy-Con's shift layer: the touchscreen's View and Ocarina,
+  // run as those D-pad actions wherever the D-pad assignment put them.
+  const bool shortcutViewPressed = inputFrame.ViewHeld && !player.ShortcutViewHeld;
+  const bool shortcutOcarinaPressed = inputFrame.OcarinaHeld && !player.ShortcutOcarinaHeld;
+  player.ShortcutViewHeld = inputFrame.ViewHeld;
+  player.ShortcutOcarinaHeld = inputFrame.OcarinaHeld;
+  uiLifecycleBridge.SetShiftLayerHeld(inputFrame.ShiftHeld);
   if (dispatch.TopScreenUiProfile && startRoutingEligible && !ocarinaOwnsDpad) {
     bool childLink = false;
     std::string childLinkError;
@@ -112,6 +119,13 @@ void UpdateTopScreenGuestInput(Oot3dNativeGame::NativeA32Process &process,
     }
     topScreenDpadActions = Oot3dNativeGame::ResolveTopScreenDpadActions(config, dpadPhysical);
     topScreenDpadItemHeld = Oot3dNativeGame::ResolveTopScreenDpadItemLanes(config, dpadPhysical).Held;
+    const auto shortcut = [&](Oot3dNativeGame::TopScreenDpadAction action, bool held, bool pressed) {
+      const auto index = static_cast<std::size_t>(action);
+      topScreenDpadActions.Held[index] = topScreenDpadActions.Held[index] || held;
+      topScreenDpadActions.Pressed[index] = topScreenDpadActions.Pressed[index] || pressed;
+    };
+    shortcut(Oot3dNativeGame::TopScreenDpadAction::View, inputFrame.ViewHeld, shortcutViewPressed);
+    shortcut(Oot3dNativeGame::TopScreenDpadAction::Ocarina, inputFrame.OcarinaHeld, shortcutOcarinaPressed);
   }
   const bool zrHeld = ThreeDsRecomp::Input::IsButtonHeld(inputFrame, ThreeDsRecomp::Input::Button::Zr);
   const bool zlHeld = ThreeDsRecomp::Input::IsButtonHeld(inputFrame, ThreeDsRecomp::Input::Button::Zl);

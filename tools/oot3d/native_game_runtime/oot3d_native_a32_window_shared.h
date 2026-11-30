@@ -638,8 +638,16 @@ struct NativeControlPollingState {
   // are this pad (the handheld) instead of SDL's pad 0, which also reads
   // controller 1 (player 2's then). Null otherwise.
   const Oot3dNativeGame::NativeSwitchPadSample *PadOverride = nullptr;
+  // PadOverride's shift layer (a sideways Joy-Con): View and Ocarina held
+  // at the last poll, and a press not yet taken by a refresh.
+  std::array<bool, 2> ShortcutHeld{};
+  std::array<bool, 2> ShortcutPending{};
 #if defined(__SWITCH__)
   Fast::Oot3d::DebugMenuCombo DebugMenuCombo;
+  // SDL pad 0's L3+R3 opens and closes the menu: not while player 1 reads
+  // its npad (PadOverride) or player 2 owns the menu (split screen's
+  // menu chords instead, NativeA32WindowSession::UpdateSplitScreenMenu).
+  bool SdlMenuCombo = true;
 #endif
   // The developer free camera's own physical sources, apart from the game's
   // bindings (the right mouse button is the game's R): mouse motion since it
@@ -740,6 +748,10 @@ struct TopScreenGuestInputPlayer {
   int DpadItemLogLines = 0;
   std::uint64_t LoggedDpadItemResolves = 0U;
   unsigned BootsAttemptLogLines = 0U;
+  // The shift layer's View and Ocarina held at the previous step (their
+  // press runs the D-pad action once).
+  bool ShortcutViewHeld = false;
+  bool ShortcutOcarinaHeld = false;
 };
 
 // The TopScreen step of one refresh of `process`'s game (the TopScreen UI
