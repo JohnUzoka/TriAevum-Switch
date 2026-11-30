@@ -1561,9 +1561,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   OmoteUraSelector queues PRESS START on render target 6, the lower screen, which this port never
   shows. After its `mov r1, #6` (0x002E7AA8) the hook sends only that sprite (the owner's +0x10C
   record, 208x32) to target 5, 70 units lower and 40 to the right (the 320-wide layout centred on
-  400). The draw at 0x0043FE14 (reached by fall-through, so hooked at 0x0043FE18) scales its alpha
-  by the copyright's, and both returns (0x0044016C, 0x00440194) restore the native word. SariaUI's
-  layout-editor offsets for the logo (its sites 0-2) and its HD-font prompt text are not ported.
+  400), at 0.55 times its size about its centre: SariaUI shows its own textbox-font PRESS START
+  (`title_prompt.h`, 86 units of ink at 0.75 units per pixel), and the native lettering spans 158
+  units, so 0.55 gives it SariaUI's width. The draw at 0x0043FE14 (reached by fall-through, so hooked
+  at 0x0043FE18) scales its alpha by the copyright's, and both returns (0x0044016C, 0x00440194)
+  restore the native word. SariaUI's layout-editor offsets for the logo (its sites 0-2, identity at
+  the default layout) and its font-drawn prompt mesh are not ported.
 - **Hooks:** 4 gates (`saria_title`), only with the interface on; 0x002E7AAC and 0x0043FE18 are
   observed sites (mid-block). The product refuses a title module without those block starts while
   the interface is on. The hooks check 12 EUR words (`kSariaTitleCode`) once and stay off if any
@@ -1708,19 +1711,26 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     under SariaUI. With the interface off nothing changes.
   - **Hooks:** 29 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
     439): no observed site or program change.
-  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): L/R step Gear <-> Items <-> Map without
-    wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the map).
-    With our default bindings (3DS L/R on ZL/ZR, the slots' ZR (I) / ZL (II) on R/L) the open pages
-    get SariaUI's controls: the controller's L/R change pages, ZL equips to I and ZR to II.
+  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): the game's L/R step Gear <-> Items <-> Map
+    without wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the
+    map); its ZR equips to I, its ZL to II. L3+R3 > Controls > Shortcuts > "SariaUI pause buttons"
+    (`oot3d_saria_pause_buttons.h`, `config/saria_pause_buttons` = `bumpers`, no file = triggers;
+    applied at once): **Triggers** (default, as in Single Screen) ZL/ZR change pages, R equips to I and
+    L to II (the slots the bumpers use in play); **Bumpers** (SariaUI's original) L/R change pages, ZL
+    equips to I and ZR to II. The choice swaps the open pages' roles of the game's L/R and ZL/ZR
+    (`Remap`) only while those sit on the controller's two shoulder pairs (the defaults or "Swap
+    shoulders / triggers"); with other bindings whatever is bound to the game's L/R changes pages.
+    A shoulder held across a changed mapping neither reaches the game nor pages until released.
   - **Header** (`pause_header.h`): after the page draws (0x0041EECC, inside the routed span) the green
     header (the Items atlas's crop, tiled across the 16:9 view, header_overlay tint) is a guest mesh,
     then the page title is drawn again over it; it slides in on opening and out on closing. The
     Items draw's entrance counter and icon delay (its sites 12/13, 0x00434CA4 / 0x00434CB0) no longer
     hide the routed page's contents.
   - **Prompts** (`oot3d_saria_pause_prompts.h`, its `pause_prompts.h`): host UI over the game image
-    with our font and drawn Switch glyphs: Items/Gear "L / R Change tab, A Choose, B Return, ZL - Equip
-    to I, ZR - Equip to II", Map "Move cursor, Return", the page arrows (Items "R > Map", Map
-    "< L Items").
+    with our font and drawn Switch glyphs, from the buttons in use: Items/Gear "ZL / ZR Change tab, A
+    Choose, B Return, R - Equip to I, L - Equip to II" by default (Bumpers: "L / R Change tab, ...,
+    ZL - Equip to I, ZR - Equip to II"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
+    Map "< ZL Items"; Bumpers R / L).
   - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
     heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
     dungeon floor stones are hidden behind the floor line since the maps' step (below).
@@ -1855,10 +1865,55 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     "B Cancel" on Options, fading with the box, none while the save is written.
   - **Hooks:** 2 `saria_save` gates (0x00300620, 0x003339E8), existing block starts (census 441); 13
     more EUR words checked with the pages'.
-  - **Not ported:** `save_loading.h` (SariaUI's own throbber while saving, drawn from the game's
-    loading icon texture); the Options page's help message ordering (pause_header.h foreground);
+  - **Not ported:** the Options page's help message ordering (pause_header.h foreground);
     SariaUI's `returning_from_options` (its own options screen); the editor.
   - **Tests:** `oot3d_saria_pause_tests` TestSaveMenu.
+- **Throbber while saving** (branch `saria-death`; `oot3d_saria_save_loading.h`, from SariaUI's
+  `save_loading.h` and `loading_icon_assets.h`): the game's own `misc/throbber.ctxb` (64x64 RGBA4,
+  read from the player's RomFS at start; log line `saria_save_loading: throbber ...`) as a guest UI
+  mesh, its three layers pulsing once per 0.4 s a third apart over one rectangle at the game's
+  upper-screen icon place (380, 220, half 8) moved by the HUD layout's LoadingIcon pose, fading in
+  over 80 ms while the menu writes and out over 100 ms. The save menu draws it in its routed page
+  pass after the pages (0x0041EECC, x scaled 0.8 for the page projection) while on its question,
+  in while states 8/9 write; the Game Over menu after its routed parts (below), in while states
+  5..7 write. SariaUI anchors it where the game's icon last was (its HUD site 5); here the icon's
+  usual place. **Console:** not seen: it shows only while a save is written, which is never done
+  on the user's files; host tests only (`oot3d_saria_pause_tests` TestThrobber).
+- **Game Over menu** (branch `saria-death`; `oot3d_saria_death.h`, from SariaUI's `death_menu.h`;
+  the EUR `misc/eu/english/gameover_*.qly` and `gameover.qan` are byte-identical to the USA ones,
+  so its pane, resource and animation numbers hold).
+  - **Design:** the native upper draw 0x00427A3C (called at 0x00300544; Single Screen's product
+    hook, where its Game Over route moves the whole lower screen into the upper one) is SariaUI's
+    route instead while the interface is on: the native draw runs (the Game Over title), then the
+    lower layout's routed panes are drawn one by one with the pane draw 0x002F1280, each call
+    returning to the entry, then the caller's registers come back and it returns to 0x00300548.
+    Single Screen's fade, renderer migration and auxiliary PauseUi_Draw are not run (its touch
+    clause keeps the Game Over touch blanked). Routed: the box (one guest UI mesh of the pane's nine
+    atlas slices with the save atlas' seams, short or tall from the bound resource; the native
+    pieces if the mesh fails), the message, the Save / Don't Save (Continue / Quit) stones and the
+    selection corners; not the brown page, the Visions stone or the pressed stone's border. Places:
+    the save menu's [SaveMenu] poses composed with its 0.8 about (200, 138) in upper-screen units
+    (the selected stone 5% larger in 0.1 s); poses at the model view (0x003FB910), opacity in the
+    material upload (0x003FB9AC / 0x003FBA10, the model's alpha set and put back): box and text
+    fade in, the stones fade in rising 18 over 4 native updates; linear filtering for each pane's
+    draw. The span (source 0x00427A3C) is presented over the wide view like the HUD
+    (`IsGlWideHudView`). "A Select" is host UI with the stones' fade.
+  - **SariaUI's other sites**, each at its block start (no observed site): 0x0041C97C (its site 2 at
+    0x0041C984: the title's exit animation 0x13, the block's call 0x00307840 made by the hook),
+    0x0041C9AC (site 3: the stones' entrance waits for it, then the title stays hidden), 0x00494EDC
+    (site 4 at 0x00494EF4: the routed panes' evaluated position/scale/rotation/UV/resource channels,
+    and the stones' grey, dropped in the evaluation's output before its copy), 0x0041CE38 (site 5 at
+    0x0041CE40: the box's pieces and the message bound to the state's text by 0x00344670, calls
+    returning to the block start), 0x00426AE0 (site 12: Visions unavailable), 0x00426FF4 (site 11:
+    B on the save question is Don't Save).
+  - **Not ported:** its sites 7-10 (A answered through the stones' touch callbacks; the Boss
+    Challenge's), 1 (the lower screen's own draw of the routed panes: not shown here), 6 (its 120 Hz
+    menu pacing and randomizer death count); touch on the moved stones; the layout editor and the
+    quit blackout's widescreen stretch (the wide view's covers already stretch).
+  - **Hooks:** 6 `saria_death` gates, all existing block starts (census 449): no observed site or
+    program change; 38 EUR words checked (a differing word leaves Single Screen's route).
+  - **Tests:** `oot3d_saria_pause_tests` TestDeathLayout, TestDeathRoute, TestDeathHooks;
+    `gl_widescreen_menu_policy_tests` WideHudViewSpans; hook lists, census.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;

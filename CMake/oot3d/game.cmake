@@ -200,8 +200,9 @@ target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a
-# moved upload, the routed view, the cursor steps and the layout; and their
-# maps (oot3d_saria_maps.h, the artwork in oot3d_saria_map_art.cpp).
+# moved upload, the routed view, the cursor steps, the layout and the pages'
+# buttons and prompts (oot3d_saria_pause_buttons.h); and their maps
+# (oot3d_saria_maps.h, the artwork in oot3d_saria_map_art.cpp).
 add_executable(oot3d_saria_pause_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_saria_pause_tests.cpp
     tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
@@ -209,7 +210,8 @@ add_executable(oot3d_saria_pause_tests EXCLUDE_FROM_ALL
 )
 target_include_directories(oot3d_saria_pause_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
-    tools/oot3d/native_game_runtime)
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
 target_compile_features(oot3d_saria_pause_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_pause_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
@@ -234,7 +236,8 @@ add_executable(oot3d_saria_file_select_tests EXCLUDE_FROM_ALL
 )
 target_include_directories(oot3d_saria_file_select_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
-    tools/oot3d/native_game_runtime)
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
 target_compile_features(oot3d_saria_file_select_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_file_select_tests NO_WARNING_OVERRIDE FOLDER Tests)
 

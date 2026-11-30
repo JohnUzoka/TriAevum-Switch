@@ -9,6 +9,7 @@
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
+#include "oot3d_saria_death.h"
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_pause.h"
@@ -193,6 +194,8 @@ std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &o
                            Oot3dNativeGame::kSariaFilesHookPcs.end());
     blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
                            Oot3dNativeGame::SariaSave::kHookPcs.end());
+    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaDeath::kHookPcs.begin(),
+                           Oot3dNativeGame::SariaDeath::kHookPcs.end());
   }
   std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
   blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),
@@ -265,7 +268,9 @@ void TestEveryConfigurationMatchesThePreviousInlineAssembly() {
              !std::binary_search(productList.begin(), productList.end(),
                                  Oot3dNativeGame::kSariaHudModelViewPc) &&
              !std::binary_search(productList.begin(), productList.end(),
-                                 Oot3dNativeGame::kSariaHudLoadingIconPc),
+                                 Oot3dNativeGame::kSariaHudLoadingIconPc) &&
+             !std::binary_search(productList.begin(), productList.end(),
+                                 Oot3dNativeGame::SariaDeath::kLayoutUpdatePc),
          "the SariaUI hooks exist only with the SariaUI interface");
   Expect(!std::binary_search(productList.begin(), productList.end(), 0x00442F38U),
          "0x00442F38 (dungeon map cursor) is never a hook");

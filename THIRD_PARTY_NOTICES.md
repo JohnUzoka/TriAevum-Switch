@@ -130,7 +130,10 @@ polygon test), with the world map outline points of its
 `src/oot3d/defaults/oot3d-world-map-outline.json` (SariaUI's own polygon, no
 game art); `oot3d_saria_save.h` adapts its `save_menu.h`,
 `save_quit_backdrop.h`, `stone_focus.h` and the save parts of
-`atlas_seams.h`. `oot3d_saria_file_select.h`,
+`atlas_seams.h`; `oot3d_saria_death.h` adapts its `death_menu.h` and
+`oot3d_saria_save_loading.h` its `save_loading.h` and
+`loading_icon_assets.h` (the throbber's art is read from the player's own
+RomFS at start). `oot3d_saria_file_select.h`,
 `oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h` and
 `oot3d_saria_file_select_assets.h` adapt its `file_select.h`,
 `file_select_timing.h` (the page exchanges), `stone_focus.h`,

@@ -4,7 +4,11 @@
 // slide and the close that waits for it, the shadows, the cards' pressed
 // looks, the arrow chooser's dim, the closing preview and the description;
 // the save menu routed with them (oot3d_saria_save.h): its parts, backdrop,
-// prompts, the native tint and the quit blackout.
+// prompts, the native tint, the quit blackout and the throbber
+// (oot3d_saria_save_loading.h); the Game Over menu (oot3d_saria_death.h):
+// its route at the native upper draw, its parts' places, fades and box, and
+// its hooks.
+#include "oot3d_saria_death.h"
 #include "oot3d_saria_pause_prompts.h"
 
 #include <cstdio>
@@ -595,15 +599,22 @@ void TestDescription() {
 } // namespace
 
 // pause_input.h: R from Items touches the hidden Map tab, the outward R on
-// the map is swallowed; with the default bindings the controller's L/R are
-// the pages' and its ZL/ZR the I (3DS ZR) / II (3DS ZL) slots.
+// the map is swallowed; remapped (the default bindings with Bumpers) the
+// controller's L/R are the pages' and its ZL/ZR the I (3DS ZR) / II (3DS ZL)
+// slots.
 void TestMenuInput() {
   using In = SariaPauseMenuInput;
   // The default bindings' bits of the controller's buttons.
   constexpr std::uint32_t kL = In::Zl, kR = In::Zr, kZl = In::L, kZr = In::R;
   auto m = PauseMemory();
   In input;
+  // The pages open with the shoulders up (a shoulder held as the mapping
+  // changes is held from the guest and does not page).
   std::uint32_t buttons = kR;
+  Require(!input.Filter(m, buttons, true, true) && buttons == 0U, "a shoulder held as the pages open");
+  buttons = 0U;
+  input.Filter(m, buttons, true, true);
+  buttons = kR;
   auto touch = input.Filter(m, buttons, true, true);
   Require(touch == std::optional<std::uint16_t>{170U} && buttons == 0U, "R from Items touches the Map tab");
   for (int i = 0; i < 9; ++i) buttons = kR, touch = input.Filter(m, buttons, true, true);
@@ -657,15 +668,103 @@ void TestHeader() {
           "the slide's travel");
 }
 
+// oot3d_saria_pause_buttons.h: which controller pair pages, on the Switch
+// (SDL's shoulders are ZL/ZR) and elsewhere.
+void TestPauseButtons() {
+  using B = ThreeDsRecomp::Input::GamepadButton;
+  using Choice = SariaPauseButtons;
+  // The game's L, R, ZL, ZR on the Switch defaults (L/R on ZL/ZR, ZL/ZR on L/R).
+  constexpr std::array<B, 4> defaults{B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger};
+  constexpr std::array<B, 4> swapped{B::LeftTrigger, B::RightTrigger, B::LeftShoulder, B::RightShoulder};
+  const auto labels = [](const SariaPauseControls &c) {
+    return std::array{SwitchButtonLabel(c.PageLeft, c.ShouldersAreZlZr), SwitchButtonLabel(c.PageRight, c.ShouldersAreZlZr),
+                      SwitchButtonLabel(c.EquipI, c.ShouldersAreZlZr), SwitchButtonLabel(c.EquipII, c.ShouldersAreZlZr)};
+  };
+  using L4 = std::array<std::string_view, 4>;
+  auto c = ResolveSariaPauseControls(defaults, Choice::Triggers, true);
+  Require(!c.Remap && labels(c) == L4{"ZL", "ZR", "R", "L"}, "default: the triggers page, R/L equip to I/II");
+  c = ResolveSariaPauseControls(defaults, Choice::Bumpers, true);
+  Require(c.Remap && labels(c) == L4{"L", "R", "ZL", "ZR"}, "Bumpers: SariaUI's L/R pages, ZL/ZR I/II");
+  c = ResolveSariaPauseControls(swapped, Choice::Triggers, true);
+  Require(c.Remap && labels(c) == L4{"ZL", "ZR", "L", "R"}, "swapped bindings, Triggers: still the triggers page");
+  c = ResolveSariaPauseControls(swapped, Choice::Bumpers, true);
+  Require(!c.Remap && labels(c) == L4{"L", "R", "ZR", "ZL"}, "swapped bindings, Bumpers: native");
+  // Elsewhere a shoulder is L/R and a trigger ZL/ZR.
+  constexpr std::array<B, 4> pc{B::LeftTrigger, B::RightTrigger, B::LeftShoulder, B::RightShoulder};
+  c = ResolveSariaPauseControls(pc, Choice::Triggers, false);
+  Require(!c.Remap && labels(c) == L4{"ZL", "ZR", "R", "L"}, "PC defaults: the triggers page");
+  // Other bindings: whatever is on the game's L/R pages, either choice.
+  constexpr std::array<B, 4> custom{B::X, B::Y, B::LeftTrigger, B::RightTrigger};
+  for (const auto choice : {Choice::Triggers, Choice::Bumpers}) {
+    c = ResolveSariaPauseControls(custom, choice, true);
+    Require(!c.Remap && labels(c) == L4{"X", "Y", "R", "L"}, "other bindings keep the game's L/R");
+  }
+
+  // The Triggers default through the input: no remap, the 3DS L/R (ZL/ZR)
+  // page and the 3DS ZR (R) reaches the guest as slot I's.
+  using In = SariaPauseMenuInput;
+  auto m = PauseMemory();
+  In input;
+  std::uint32_t buttons = In::R;
+  Require(input.Filter(m, buttons, true, false) == std::optional<std::uint16_t>{170U} && buttons == 0U,
+          "ZR from Items touches the Map tab");
+  In slots;
+  buttons = In::Zr;
+  Require(!slots.Filter(m, buttons, true, false) && buttons == In::Zr, "R is slot I's (3DS ZR)");
+  buttons = 0U;
+  slots.Filter(m, buttons, true, false);
+  buttons = In::Zl;
+  Require(!slots.Filter(m, buttons, true, false) && buttons == In::Zl, "L is slot II's (3DS ZL)");
+  // Switching to Bumpers while R is held: held until released.
+  buttons = In::Zl;
+  Require(!slots.Filter(m, buttons, true, true) && buttons == 0U, "a changed choice holds the shoulders");
+
+  // The file: "bumpers"; none, or anything else, the default.
+  const auto dir = std::filesystem::temp_directory_path() / "oot3d_saria_pause_buttons_test";
+  std::filesystem::remove_all(dir);
+  Require(ReadSariaPauseButtons(dir) == Choice::Triggers, "no file: Triggers");
+  Require(SaveSariaPauseButtons(dir, Choice::Bumpers) && ReadSariaPauseButtons(dir) == Choice::Bumpers,
+          "Bumpers saved");
+  Require(SaveSariaPauseButtons(dir, Choice::Triggers) &&
+              !std::filesystem::exists(dir / kSariaPauseButtonsConfigName) &&
+              ReadSariaPauseButtons(dir) == Choice::Triggers,
+          "Triggers removes the file");
+  Require(ParseSariaPauseButtons("x") == Choice::Triggers, "an unknown word is the default");
+  std::filesystem::remove_all(dir);
+}
+
 void TestPrompts() {
   using namespace SariaPausePrompts;
+  using B = ThreeDsRecomp::Input::GamepadButton;
   auto m = PauseMemory();
   Require(CurrentPage(m) == Page::Items, "the Items page's prompts");
-  const auto items = LayoutFor(Page::Items);
-  Require(items.RowCount == kRowCount && items.Arrow == 1 && items.ArrowText == "Map", "Items: the row, R > Map");
-  const auto map = LayoutFor(Page::Map);
-  Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1, "Map: the column, < L Items");
-  Require(LayoutFor(Page::Gear).Arrow == 0, "Gear: no arrow");
+  const auto triggers = ResolveSariaPauseControls(
+      {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
+  const auto items = LayoutFor(Page::Items, triggers);
+  Require(items.RowCount == kRowCount && items.Arrow == 1 && items.ArrowText == "Map" &&
+              items.ArrowButton.Shape == Glyph::Shoulder && items.ArrowButton.Label == "ZR",
+          "Items: the row, ZR > Map");
+  const auto &tabs = items.Row[0];
+  Require(tabs.Text == "Change tab" && tabs.Buttons[0].Shape == Glyph::Shoulder && tabs.Buttons[0].Label == "ZL" &&
+              tabs.Buttons[1].Label == "ZR",
+          "ZL / ZR Change tab");
+  Require(items.Row[3].Buttons[0].Label == "R" && items.Row[3].Text == "- Equip to I" &&
+              items.Row[4].Buttons[0].Label == "L" && items.Row[4].Text == "- Equip to II",
+          "R - Equip to I, L - Equip to II");
+  const auto map = LayoutFor(Page::Map, triggers);
+  Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1 && map.ArrowButton.Label == "ZL",
+          "Map: the column, < ZL Items");
+  Require(LayoutFor(Page::Gear, triggers).Arrow == 0, "Gear: no arrow");
+  const auto bumpers = ResolveSariaPauseControls(
+      {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Bumpers, true);
+  const auto original = LayoutFor(Page::Gear, bumpers);
+  Require(original.Row[0].Buttons[0].Label == "L" && original.Row[0].Buttons[1].Label == "R" &&
+              original.Row[3].Buttons[0].Label == "ZL" && original.Row[4].Buttons[0].Label == "ZR",
+          "Bumpers: L / R Change tab, ZL - Equip to I, ZR - Equip to II");
+  Require(LayoutFor(Page::Items, bumpers).ArrowButton.Label == "R" && LayoutFor(Page::Map, bumpers).ArrowButton.Label == "L",
+          "Bumpers: R > Map, < L Items");
+  const auto face = ResolveSariaPauseControls({B::X, B::Y, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
+  Require(LayoutFor(Page::Items, face).Row[0].Buttons[0].Shape == Glyph::Round, "a face button's glyph");
   m.Words[kItems + 0x34U] = 0U;
   Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
@@ -737,7 +836,8 @@ void TestSaveMenu() {
   Require(pause.Routable(m) && SariaPausePrompts::CurrentPage(m) == SariaPausePrompts::Page::Save &&
               SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 1.0F,
           "A Select / B Back");
-  Require(SariaPausePrompts::LayoutFor(SariaPausePrompts::Page::Save).ColumnCount == 2U, "stacked at the bottom right");
+  Require(SariaPausePrompts::LayoutFor(SariaPausePrompts::Page::Save, SariaPauseControls{}).ColumnCount == 2U,
+          "stacked at the bottom right");
   m.Words[kOwner + 0x24U] = 8U;
   Require(SariaPausePrompts::Opacity(m, SariaPausePrompts::Page::Save) == 0.0F, "no prompts while saving");
   m.Words[kOwner + 0x24U] = 3U;
@@ -812,12 +912,284 @@ void TestSaveMenu() {
   Require(Near(m.Float(kRect + 0xFCU), base + (1.0F - base) * 0.5F), "continuing from the menu's darkness");
 }
 
+// save_loading.h: the throbber's art, its three layers and its fade; the
+// save menu draws it while it writes.
+void TestThrobber() {
+  using namespace SariaSaveLoading;
+  std::vector<std::uint8_t> file(72U + 64U * 64U * 2U, 0U);
+  const auto put = [&](std::size_t at, std::uint32_t v) {
+    for (unsigned i = 0; i < 4U; ++i) file[at + i] = std::uint8_t(v >> (8U * i));
+  };
+  put(0, 0x62787463U), put(4, std::uint32_t(file.size())), put(8, 1U), put(20, 72U);
+  put(44, 64U | (64U << 16)), put(48, 0x80336752U), put(72, 0xA1B2C3D4U);
+  const auto pixels = MakePixels(file);
+  Require(pixels.size() == 2048U && pixels[0] == 0xA1B2C3D4U, "the throbber's RGBA4 words");
+  file.pop_back();
+  Require(MakePixels(file).empty(), "another file is refused");
+  const auto g = Draw(0, 1.0F, {});
+  Require(g.Count == 3U && Near(g.Positions[0], 372.0F) && Near(g.Positions[1], 212.0F) && Near(g.Positions[3], 388.0F) &&
+              Near(g.Positions[7], 228.0F),
+          "three layers over the game's icon rectangle");
+  Require(Near(g.Colors[3], 1.0F) && Near(g.Colors[16U + 3U], 0.0F) && Near(g.Colors[32U + 3U], 0.0F),
+          "staggered pulses");
+  Require(Near(g.Uvs[0], 0.5F / 64.0F) && Near(g.Uvs[1], 63.5F / 64.0F), "the small icon's cell");
+  const auto posed = Draw(0, 1.0F, {25.8F, 5.0F, 0.87F});
+  Require(Near(posed.Positions[0], 380.0F + 25.8F - 8.0F * 0.87F), "at the HUD layout's LoadingIcon pose");
+  Fade f;
+  Require(f.Advance(0, 1U, true, true) == 0.0F && Near(f.Advance(40000, 1U, true, true), 0.5F) &&
+              Near(f.Advance(80000, 1U, true, true), 1.0F),
+          "in over 80 ms");
+  Require(Near(f.Advance(130000, 1U, true, false), 0.5F) && f.Advance(140000, 1U, false, false) == 0.0F,
+          "out over 100 ms, gone with the menu");
+  // The save menu writing: the throbber in its routed page pass.
+  auto m = SaveMemory();
+  m.Words[SariaSave::kOwner + 4U] = kModel;
+  m.Words[kModel] = SariaPauseGuest::kModelVtable;
+  m.Words[kModel + 4U] = kMesh;
+  m.Words[kModel + 0x1DCU] = 0x084B0000U;
+  m.Words[SariaSave::kOwner + 0x24U] = 8U;
+  SariaPauseRuntime pause;
+  pause.SetThrobber(std::vector<std::uint32_t>(2048U, 0U), {});
+  oot3d::recomp::a32::GuestState state{};
+  oot3d::recomp::a32::ExecutionResult result{};
+  pause.ObserveTarget(0x400U, true);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  state.r[4] = 0x77U;
+  Require(!pause.Execute(kSariaPauseHeaderPc, state, m, true), "its fade starts at nothing");
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  Require(pause.Execute(kSariaPauseHeaderPc, state, m, true) == GuestUi::kLinearAllocate &&
+              state.r[14] == kSariaPauseHeaderPc,
+          "then its mesh, its calls returning after the page draws");
+  state.r[0] = 0U;
+  Require(!pause.Execute(kSariaPauseHeaderPc, state, m, true) && state.r[4] == 0x77U,
+          "a failed allocation ends it, the block runs with its registers");
+}
+
+// The Game Over menu (death_menu.h): the controller open in `menuState`
+// with the Save stone (pane 25), the message (90) and the title.
+constexpr std::uint32_t kDeathOwner = 0x08700000U, kDeathPlay = 0x08780000U, kTitlePane = 0x08790000U;
+constexpr std::uint32_t kStone = 0x08710000U, kText = 0x08711000U, kBox = 0x08712000U;
+constexpr std::uint32_t kStoneModel = 0x08720000U, kStoneMesh = 0x08721000U, kRenderer = 0x08722000U;
+constexpr std::uint32_t kBoxModel = 0x08723000U, kAsset = 0x08730000U;
+void PutDeathPane(FakeMemory &m, unsigned index, std::uint32_t at) {
+  using namespace SariaDeath;
+  m.Words[kDeathOwner + kPanes + index * 4U] = at;
+  m.Words[at + 4U] = kDeathOwner + kPaneResources;
+  m.Words[at + 0x6CU] = 1U;
+}
+FakeMemory DeathMemory(std::uint32_t menuState) {
+  using namespace SariaDeath;
+  FakeMemory m;
+  for (const auto &word : SariaDeath::kCode) m.Words[word.Address] = word.Word;
+  for (const auto &word : GuestUi::kGuestUiCode) m.Words[word.Address] = word.Word;
+  m.Words[kControllerPointer] = kDeathOwner;
+  m.Words[kDeathOwner + 4U] = kDeathPlay;
+  m.Words[kDeathPlay + 0x100U] = 3U;
+  m.Words[kDeathOwner + 8U] = menuState | (1U << 16);
+  m.Words[kDeathOwner + 0xCU] = 0U;
+  m.Words[kDeathOwner + 0x10U] = 0U;
+  m.Words[kDeathOwner + kLayout + 4U] = 1U;
+  PutDeathPane(m, 25U, kStone);
+  PutDeathPane(m, 90U, kText);
+  m.Words[kStone + 0x64U] = kStoneModel;
+  m.Words[kStone + 0x68U] = 0U;
+  m.Words[kStoneModel] = SariaDeath::kModelVtable;
+  m.Words[kStoneModel + 4U] = kStoneMesh;
+  m.Words[kStoneMesh + 0x13CU] = 0U;
+  m.Words[kStoneMesh + 0x140U] = 0U;
+  m.PutFloat(kStoneModel + 0xFCU, 1.0F);
+  const std::array<float, 12> matrix{1, 0, 0, 224, 0, 1, 0, 120, 0, 0, 1, 0};
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kStoneModel + 0xCU + 4U * i, matrix[i]);
+  m.PutFloat(kStone + 0x80U, 224.0F);
+  m.PutFloat(kStone + 0x84U, 120.0F);
+  m.PutFloat(kStone + 0x18U, 3.0F);  // the stones' clock
+  m.Words[kDeathOwner + kTitle] = kTitlePane;
+  m.Words[kTitlePane + 4U] = kDeathOwner + kPaneResources;
+  m.Words[kTitlePane + 0x6CU] = 0x101U;
+  m.Words[kRenderer + 0x354U] = kStoneModel;
+  return m;
+}
+
+void TestDeathLayout() {
+  using namespace SariaDeath;
+  const auto save = SariaSave::DefaultLayout();
+  const auto stone = SharedTransform(25U, 0U, save, {1.0F, 1.0F});
+  Require(Near(stone.X, 40.0F - 12.8F) && Near(stone.Y, 18.0F - 12.7F) && Near(stone.ScaleX, 0.8F * 0.91F) &&
+              stone.Anchored && stone.AnchorX == 224.0F && stone.AnchorY == 120.0F,
+          "the Save stone at the save menu's pose, in upper-screen units");
+  // The same composite as the save menu: 0.8 about (200, 138), then its pose.
+  const auto box = SharedTransform(5U, 0U, save, {1.0F, 1.0F});
+  const auto at = [](const Transform &t, float x, float y) {
+    return std::array<float, 2>{t.AnchorX + (x - t.AnchorX) * t.ScaleX + t.X, t.AnchorY + (y - t.AnchorY) * t.ScaleY + t.Y};
+  };
+  const auto corner = at(box, 12.0F, 4.0F);
+  const auto p = save.Parts[SariaSave::Prompt];
+  const auto page = SariaSave::Move(12.0F, 4.0F, SariaSave::Prompt, p);
+  Require(Near(corner[0], 200.0F + 0.8F * (page[0] - 160.0F)) && Near(corner[1], 138.0F + 0.8F * (page[1] - 120.0F)),
+          "the box where the save menu has its prompt");
+  // The focus is indexed like the save menu's stones: Don't Save, Save.
+  const auto focused = SharedTransform(30U, 1U, save, {1.05F, 1.0F});
+  Require(Near(focused.ScaleX, 0.8F * 0.91F * 1.05F), "the focused Don't Save stone grows");
+  Require(PaneTransform(40U, 0U, SharedLayout(save, {1.0F, 1.0F})).X == 40.0F, "other panes are only centred");
+  Require(RoutedPane(60U, 0U) && !RoutedPane(60U, 2U) && !RoutedPane(34U, 0U), "corners while a stone is chosen; no Visions");
+  // The box from the atlas' nine slices, with the save atlas' seams.
+  const auto short_ = MakePrompt(false), tall = MakePrompt(true);
+  Require(short_.Count == 6U && tall.Count == 9U, "short and tall boxes");
+  Require(Near(short_.Positions[0], -148.0F) && Near(short_.Positions[1], -20.0F) && Near(tall.Positions[1], -32.0F),
+          "centred on the pane");
+  Require(Near(short_.Uvs[1], 1.0F - 0.5F / 256.0F) && Near(short_.Uvs[2], 119.5F / 256.0F),
+          "the caps sampled inside their cells");
+  Require(Near(tall.Uvs[3U * 8U + 1U], 1.0F - 19.5F / 256.0F), "the middle row's one-texel caps");
+  // Fades and rise over 4 updates.
+  const auto opening = Animation(3U, 2.0F);
+  Require(Near(opening.Buttons, 0.875F) && Near(opening.Prompt, 0.875F) && Near(opening.Rise, 2.25F), "opening");
+  Require(Animation(4U, 0.0F).Buttons == 1.0F && Animation(7U, 4.0F).Buttons == 0.0F, "chosen, then saving");
+  Require(PromptResource(3U, false, 0U) == 200U && PromptResource(6U, true, 0U) == 201U &&
+              PromptResource(6U, false, 0U) == 204U && PromptResource(10U, false, 205U) == 205U,
+          "the state's message");
+  Require(SariaPausePrompts::DeathLayout().ColumnCount == 1U &&
+              SariaPausePrompts::DeathLayout().Column[0].Text == std::string_view("Select"),
+          "A Select only");
+}
+
+void TestDeathRoute() {
+  using namespace SariaDeath;
+  auto m = DeathMemory(3U);
+  SariaDeathRuntime death;
+  oot3d::recomp::a32::GuestState state{};
+  state.r[0] = kDeathOwner, state.r[1] = kDeathPlay, state.r[4] = 0x4444U, state.r[13] = 0x0FFFF000U;
+  state.r[14] = kTopReturn;
+  Require(death.CodeMatches(m), "the EUR words match");
+  Require(death.ExecuteTop(m, state, 1000) == kTopPc && state.r[14] == kTopPc, "the native draw first, returning here");
+  state.r[0] = 0x55U, state.r[2] = 0x66U;  // the native draw's scratch
+  Require(death.ExecuteTop(m, state, 2000) == kPaneDraw && state.r[0] == kStone && state.r[14] == kTopPc &&
+              state.r[1] == kDeathPlay && state.r[4] == 0x4444U,
+          "then the Save stone, from the entry's registers");
+  Require(m.Words[kStoneMesh + 0x13CU] == 1U && m.Words[kStoneMesh + 0x140U] == 3U, "linearly filtered");
+  PutIdentityView(m);
+  Require(death.TransformModelView(m, kView, kStoneModel), "the stone's view");
+  const auto t = SharedTransform(25U, 0U, SariaSave::DefaultLayout(), {1.0F, 1.0F});
+  const float rise = 18.0F * 0.125F;  // the clock's 2 updates of 4
+  Require(Near(m.Float(kView), t.ScaleX) && Near(m.Float(kView + 12U), t.X + 224.0F * (1.0F - t.ScaleX)) &&
+              Near(m.Float(kView + 20U), t.ScaleY) &&
+              Near(m.Float(kView + 28U), t.Y + rise * t.ScaleY + 120.0F * (1.0F - t.ScaleY)),
+          "at its place, rising");
+  death.MaterialEntry(m, kRenderer);
+  Require(Near(m.Float(kStoneModel + 0xFCU), 0.875F), "fading in");
+  death.MaterialEnd(m, kRenderer);
+  Require(Near(m.Float(kStoneModel + 0xFCU), 1.0F), "its own alpha back after the upload");
+  Require(death.ExecuteTop(m, state, 3000) == kPaneDraw && state.r[0] == kText, "then the message");
+  Require(m.Words[kStoneMesh + 0x13CU] == 0U && (m.Words[kText + 0x6CU] & 0x100U) != 0U,
+          "the stone's sampler back; the message shown with its box");
+  Require(death.ExecuteTop(m, state, 4000) == kTopReturn && state.r[15] == kTopReturn && state.r[14] == kTopReturn &&
+              state.r[0] == kDeathOwner && state.r[2] == 0U && state.r[4] == 0x4444U,
+          "then the caller's return with its registers");
+  Require(m.Words[kText + 0x6CU] == 1U && Near(death.PromptOpacity(), 0.875F), "A Select with the stones");
+  Require(!death.TransformModelView(m, kView, kStoneModel), "no pose outside the route");
+  // Closed: only the native draw.
+  m.Words[kDeathOwner + 8U] = 0U;
+  Require(death.ExecuteTop(m, state, 5000) == kTopPc && death.ExecuteTop(m, state, 6000) == kTopReturn &&
+              death.PromptOpacity() == 0.0F,
+          "the native draw alone while the menu is closed");
+  // The box: its mesh, or the native pieces when that fails.
+  auto boxed = DeathMemory(4U);
+  PutDeathPane(boxed, 5U, kBox);
+  boxed.Words[kBox + 0x78U] = 5U;
+  boxed.Words[kBox + 0x6CU] = 0x101U;
+  boxed.Words[kBox + 0xB0U] = 3U;
+  boxed.Words[kBox + 0x64U] = kBoxModel;
+  boxed.Words[kBoxModel] = SariaDeath::kModelVtable;
+  boxed.Words[kBoxModel + 4U] = kMesh;
+  boxed.Words[kMesh] = kDescriptor;
+  boxed.Words[kBoxModel + 0x1DCU] = 0x084B0000U;
+  SariaDeathRuntime box;
+  state.r[0] = kDeathOwner, state.r[1] = kDeathPlay, state.r[14] = kTopReturn;
+  Require(box.ExecuteTop(boxed, state, 1000) == kTopPc, "native first");
+  Require(box.ExecuteTop(boxed, state, 2000) == GuestUi::kLinearAllocate && state.r[14] == kTopPc,
+          "the box's mesh, its calls returning to the entry");
+  state.r[0] = 0U;
+  Require(box.ExecuteTop(boxed, state, 3000) == kPaneDraw && state.r[0] == kBox, "a failed box keeps the native piece");
+  // Another module: Single Screen's route.
+  auto other = DeathMemory(3U);
+  other.Words[kSaveQuestionPc] = 0U;
+  SariaDeathRuntime differs;
+  Require(!differs.ExecuteTop(other, state, 0) && differs.CodeDiffers() &&
+              !differs.Execute(kVisionsPc, state, other, true),
+          "a differing EUR word leaves the Game Over native");
+}
+
+void TestDeathHooks() {
+  using namespace SariaDeath;
+  auto m = DeathMemory(1U);
+  SariaDeathRuntime death;
+  oot3d::recomp::a32::GuestState state{};
+  state.r[4] = kDeathOwner, state.r[13] = 0x0FFFF000U;
+  m.Words[0x0FFFF000U] = 0U;
+  Require(death.Execute(kTitleNextPc, state, m, true) == kTitleNextCall && state.r[3] == 0x13U &&
+              state.r[2] == 1U && state.r[1] == 0U && state.r[0] == kDeathOwner + kLayout &&
+              state.r[14] == kTitleNextReturn && m.Words[0x0FFFF000U] == 1U,
+          "the title leaves with its exit animation");
+  m.Words[kDeathOwner + 8U] = 2U | (1U << 16);
+  m.Words[kTitlePane + 0xCU] = 1U;
+  m.PutFloat(kTitlePane + 0x18U, 5.0F);
+  m.PutFloat(kTitlePane + 0x1CU, 10.0F);
+  state.r[0] = 0U;
+  Require(death.Execute(kStoneEntrancePc, state, m, true) == kStoneEntranceSkip && state.r[0] == kDeathOwner,
+          "the stones wait for it");
+  m.PutFloat(kTitlePane + 0x18U, 10.0F);
+  Require(!death.Execute(kStoneEntrancePc, state, m, true) && (m.Words[kTitlePane + 0x6CU] & 255U) == 0U,
+          "then enter, the finished title hidden");
+  Require(!death.Execute(kTitleNextPc, state, m, false), "outside compiled code the native animation");
+  // The routed panes' evaluated channels.
+  m.Words[kDeathOwner + 8U] = 4U | (1U << 16);
+  state.r[4] = kStone;
+  m.Words[kStone + 0x24U] = 0xFFFFU;
+  (void)death.Execute(kPaneAnimationPc, state, m, true);
+  Require(m.Words[kStone + 0x24U] == 0xE000U, "a stone keeps neither its moves nor its grey");
+  state.r[4] = kText;
+  m.Words[kText + 0x24U] = 0xFFFFU;
+  (void)death.Execute(kPaneAnimationPc, state, m, true);
+  Require(m.Words[kText + 0x24U] == 0xFC00U, "the message keeps its colour channels");
+  // Visions off.
+  state.r[6] = kDeathOwner, state.r[0] = 1U;
+  Require(!death.Execute(kVisionsPc, state, m, true) && state.r[0] == 0U, "Visions unavailable");
+  // B declines saving.
+  state.r[4] = kDeathOwner, state.r[6] = 1U, state.r[1] = 2U;
+  m.Words[kDeathOwner + 0x113CU + 0x18U] = 0x10100U;
+  m.Words[kDeathOwner + 0x24U] = 0U;
+  Require(death.Execute(kSaveQuestionPc, state, m, true) == kSaveQuestionAccept && m.Words[kDeathOwner + 0x10U] == 1U,
+          "B on the save question is Don't Save");
+  m.Words[kDeathOwner + 0x10U] = 0U;
+  state.r[1] = 3U;
+  Require(!death.Execute(kSaveQuestionPc, state, m, true) && m.Words[kDeathOwner + 0x10U] == 0U, "A stays native");
+  // The message bound before the layout's evaluation.
+  m.Words[kDeathOwner + 8U] = 3U | (1U << 16);
+  m.Words[kText + 0x78U] = 204U;
+  m.Words[kText + 0x64U] = kStoneModel;
+  m.Words[kText + 0x68U] = kStoneModel;
+  m.Words[kStoneModel + 8U] = kRenderer;
+  m.Words[kDeathOwner + kPaneResources + 4U * 200U] = kAsset;
+  m.Words[kAsset + 4U] = kDescriptor;
+  m.Words[kAsset + 0x1BCU] = kDescriptor;
+  state = {};
+  state.r[4] = kDeathOwner, state.r[5] = 0x5555U;
+  Require(death.Execute(kLayoutUpdatePc, state, m, true) == kRebind && state.r[0] == kText && state.r[1] == 200U &&
+              state.r[14] == kLayoutUpdatePc,
+          "Save your progress? bound by the game's helper");
+  state.r[1] = 0U;
+  Require(!death.Execute(kLayoutUpdatePc, state, m, true) && state.r[5] == 0x5555U && state.r[4] == kDeathOwner &&
+              state.r[1] == 0U,
+          "then the evaluation runs with the block's registers");
+}
+
 int main() {
   TestRoute();
   TestItemsQuad();
   TestModelView();
   TestNavigationAndPanels();
   TestMenuInput();
+  TestPauseButtons();
   TestHeader();
   TestPrompts();
   TestSlide();
@@ -828,6 +1200,10 @@ int main() {
   TestDescription();
   TestMaps();
   TestSaveMenu();
+  TestThrobber();
+  TestDeathLayout();
+  TestDeathRoute();
+  TestDeathHooks();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }
