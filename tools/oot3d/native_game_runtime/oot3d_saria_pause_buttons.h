@@ -73,6 +73,9 @@ struct SariaPauseControls {
   Button PageLeft = Button::None, PageRight = Button::None, EquipI = Button::None, EquipII = Button::None;
   // SDL's shoulders are the buttons labelled ZL/ZR (oot3d_message_button_glyphs.h).
   bool ShouldersAreZlZr = false;
+  // The player's controller is a sideways Joy-Con (NativeA32InputFrame::
+  // NoDpad, as the HUD): the prompts name its own buttons.
+  bool Sideways = false;
 };
 
 // `bindings`: the controller buttons of the game's L, R, ZL and ZR. The

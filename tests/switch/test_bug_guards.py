@@ -2932,6 +2932,26 @@ GUARDS = [
           r'PlaceSariaShiftSides\(shiftSides, ',
           "oot3d_saria_hud_tests (TestShiftSides)",
           forbid=r'MoveWithSariaAnchor\(side'),
+    # --- 11/30: SariaUI pause help line; a sideways Joy-Con's own buttons (pause-labels) ---
+    Guard("SariaUI pause: the help line names the slots as the slot bar does (I and II; its R/L relabel is "
+          "deferred), with the buttons in use: 'R - Equip to I', 'L - Equip to II'",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
+          r'SwitchButtonLabel\(controls\.EquipI, crossed\)\}, \{\}\}\}, EquipText\(false, true\)\};\s+'
+          r'l\.Row\[4\] = \{\{\{\{Glyph::None, SwitchButtonLabel\(controls\.EquipII, crossed\)\}, \{\}\}\}, EquipText\(true, true\)\};',
+          "oot3d_saria_pause_tests (TestPrompts)",
+          forbid=r'"-? ?Equip to (R|L|ZR|ZL)"'),
+    Guard("SariaUI pause: a sideways Joy-Con has no R/L/ZL/ZR; its prompts name SL/SR and stick click + Y/X "
+          "(MapSidewaysJoyCon)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
+          r'if \(label == "ZL"\) return \{Glyph::Shoulder, "SL"\};\s+if \(label == "ZR"\) return \{Glyph::Shoulder, "SR"\};\s+'
+          r'if \(label == "R"\) return \{Glyph::Round, "Y", true\};\s+if \(label == "L"\) return \{Glyph::Round, "X", true\};',
+          "oot3d_saria_pause_tests (TestPrompts)"),
+    Guard("SariaUI pause: player 1's prompts follow its controller (sideways Joy-Con: no D-pad, as the HUD)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaPauseControls\.Sideways = inputFrame\.NoDpad;'),
+    Guard("SariaUI pause: player 2's prompts follow its own controller in split screen",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSariaPauseControls\.Sideways = frame\.NoDpad;'),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",

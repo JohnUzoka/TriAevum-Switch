@@ -12,7 +12,10 @@
 //    "B Return", "<I> - Equip to I", "<II> - Equip to II", the buttons
 //    SariaPauseMenuInput gives the pages (oot3d_saria_pause_buttons.h: by
 //    default "ZL / ZR Change tab", "R - Equip to I", "L - Equip to II";
-//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers);
+//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers). The slots keep the
+//    slot bar's names (its art still reads I and II). A sideways Joy-Con's
+//    player sees its own buttons (SidewaysGlyphOf): by default "SL / SR
+//    Change tab", "<stick> + Y Equip to I", "<stick> + X Equip to II";
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
 //  - the save menu (its pause_prompts.h SavePrompts): "A Select" over
 //    "B Back" at the bottom right, "A OK" / "B Cancel" on its Options page,
@@ -69,9 +72,12 @@ template <typename M> float Opacity(M &m, Page page) {
 
 // A glyph: a round face button, a shoulder or trigger, or the stick.
 enum class Glyph : std::uint8_t { None, Round, Shoulder, Stick };
+// `Held`: pressed while the stick is clicked (a sideways Joy-Con's shift
+// layer), drawn as the stick, "+", then the button.
 struct Button {
   Glyph Shape = Glyph::None;
   std::string_view Label;
+  bool Held = false;
 };
 // One prompt: up to two buttons ("L / R") and its text, the buttons before
 // the text unless `TextFirst`.
@@ -113,6 +119,26 @@ constexpr Button GlyphOf(ThreeDsRecomp::Input::GamepadButton button, bool should
   }
 }
 
+// What a sideways Joy-Con presses for a controller button
+// (oot3d_native_a32_input.cpp MapSidewaysJoyCon): SL and SR are its ZL and
+// ZR; under the stick click, Y (the left face) is its R and X (the top) its
+// L; the faces keep their places' names, as on its HUD.
+constexpr Button SidewaysGlyphOf(ThreeDsRecomp::Input::GamepadButton button, bool shouldersAreZlZr) noexcept {
+  const auto label = SwitchButtonLabel(button, shouldersAreZlZr);
+  if (label == "ZL") return {Glyph::Shoulder, "SL"};
+  if (label == "ZR") return {Glyph::Shoulder, "SR"};
+  if (label == "R") return {Glyph::Round, "Y", true};
+  if (label == "L") return {Glyph::Round, "X", true};
+  return GlyphOf(button, shouldersAreZlZr);
+}
+
+// The equip prompts' text: SariaUI's row puts the button as text before a
+// dash ("R - Equip to I"); after a glyph, none.
+constexpr std::string_view EquipText(bool second, bool dash) noexcept {
+  constexpr std::array<std::string_view, 4> kTexts{"- Equip to I", "- Equip to II", "Equip to I", "Equip to II"};
+  return kTexts[(dash ? 0U : 2U) + (second ? 1U : 0U)];
+}
+
 // The prompts of `page` (empty for None) and where they go.
 struct Layout {
   std::array<Prompt, kRowCount> Row{};  // the bottom row, right-aligned
@@ -126,25 +152,34 @@ struct Layout {
 };
 inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
   const bool crossed = controls.ShouldersAreZlZr;
+  const auto glyph = [&](ThreeDsRecomp::Input::GamepadButton button) {
+    return controls.Sideways ? SidewaysGlyphOf(button, crossed) : GlyphOf(button, crossed);
+  };
   Layout l;
   switch (page) {
   case Page::Items:
-    l.Arrow = 1, l.ArrowButton = GlyphOf(controls.PageRight, crossed), l.ArrowText = "Map";
+    l.Arrow = 1, l.ArrowButton = glyph(controls.PageRight), l.ArrowText = "Map";
     [[fallthrough]];
   case Page::Gear:
-    // SariaUI's row: the slots' buttons as text ("ZL - Equip to I").
     l.Row = {{
-        {{GlyphOf(controls.PageLeft, crossed), GlyphOf(controls.PageRight, crossed)}, "Change tab"},
+        {{glyph(controls.PageLeft), glyph(controls.PageRight)}, "Change tab"},
         {{{{Glyph::Round, "A"}, {}}}, "Choose"},
         {{{{Glyph::Round, "B"}, {}}}, "Return"},
-        {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, "- Equip to I"},
-        {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, "- Equip to II"},
     }};
+    if (controls.Sideways) {
+      // Its own buttons as glyphs ("<stick> + Y Equip to I").
+      l.Row[3] = {{{glyph(controls.EquipI), {}}}, EquipText(false, false)};
+      l.Row[4] = {{{glyph(controls.EquipII), {}}}, EquipText(true, false)};
+    } else {
+      // SariaUI's row: the slots' buttons as text ("R - Equip to I").
+      l.Row[3] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, EquipText(false, true)};
+      l.Row[4] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, EquipText(true, true)};
+    }
     l.RowCount = kRowCount;
     break;
   case Page::Map:
     l.Column = kMapColumn, l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
-    l.Arrow = -1, l.ArrowButton = GlyphOf(controls.PageLeft, crossed), l.ArrowText = "Items";
+    l.Arrow = -1, l.ArrowButton = glyph(controls.PageLeft), l.ArrowText = "Items";
     break;
   case Page::Save:
     l.Column = kSaveColumn, l.ColumnCount = static_cast<unsigned>(kSaveColumn.size());
