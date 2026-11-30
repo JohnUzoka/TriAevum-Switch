@@ -7,17 +7,21 @@
 // own host thread at the 3DS's 60 Hz refresh, with its own save folder
 // (savedata-p2) and no sound, drawn by the game's renderer in the right half
 // of the screen (player 1 in the left half) with player 2's own controller.
+// With that controller (input=pad, mode=view) player 2 drops in: the right
+// half shows a join panel and the instance boots when player 2 presses A,
+// and closes when player 2 leaves (oot3d_split_screen_join.h); one runner
+// per join. Otherwise it boots with the game.
 // logs/splitscreen_probe.txt gets one line per window (guest ms per refresh,
-// pacing, heap, where its game is), the game log the start, every change of
-// its game state and the end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE, when set,
-// replaces the file's text.
+// pacing, heap, where its game is), the joins and leaves, the game log the
+// start, every change of its game state and the end. Desktop:
+// TRIAEVUM_SPLITSCREEN_PROBE, when set, replaces the file's text.
 //
 // The file's text, words separated by spaces (all optional). The panel
 // writes split=, p2file=, fill=, link= and controllers= and keeps every other
 // word (the test words below):
-//   split=on|off  player 2 starts with the game (default off)
+//   split=on|off  split screen with the game (default off)
 //   p2file=own|1|2|3  player 2's files: its own (savedata-p2, default), or a
-//                 copy of player 1's file N, made at each start in
+//                 copy of player 1's file N, made at each join in
 //                 savedata-p2-copy (as each of its three files; player 2
 //                 never writes player 1's saves)
 // Test words (sys-autopilot sessions, measurements):

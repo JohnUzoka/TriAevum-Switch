@@ -8185,6 +8185,48 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
   no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
   TestSettingText, TestFileCopy).
+- **Drop-in join (11/29, `oot3d_split_screen_join.h`, `oot3d_native_a32_window_split_view.cpp`).**
+  With split screen on and player 2's controller (`input=pad`, the default), the halves are placed
+  from the start and player 2's half shows a dark tinted panel (deep teal over blue-black, a soft
+  glow breathing behind the prompt, the line between the halves): "Player 2", "Press (A) to
+  join" (a round Switch A glyph, our font, pulsing every 1.6 s) and the controller to use
+  ("Controller 2", "The second Joy-Con, held sideways", or pad=1's test mode). Player 1 plays in
+  the left half meanwhile; its names and feed stay in its half.
+  - *Join:* A on player 2's controller (pad=N; with `controllers=joycons` the second Joy-Con,
+    read sideways; with `pad=1` controller 1 after the hand-off) boots instance 2 then: a fresh
+    press only (an A held through the hand-off, a leave or player 1's last file-select A does not
+    join), not while the settings menu is open. "Joining..." shows until its first frame is on
+    screen, then the panel fades out over 0.6 s onto player 2's title. Booting at the join, not at
+    launch: a leave must close the instance anyway (its memory, save writer, link), so a rejoin
+    boots again either way, and an instance booted at launch would cost ~143 MB and core 1 while
+    nobody plays. The boot runs on the instance's own thread (the game thread only builds player
+    2's hooks and the link: `join N: player 2 joins (game thread X ms)`).
+  - *Leave:* − held 2 s on player 2's controller (a lone right Joy-Con has only +: + held 2 s),
+    with a "Leaving" bar after 0.25 s, or L3+R3 > Game > Split screen > Player 2 leaves (the tab
+    shows player 2's state). For 6 s after each join a pill with the − glyph and "Hold to leave"
+    shows at the bottom of player 2's half. The panel fades in over 0.35 s, then instance 2's thread stops
+    after its refresh and closes the instance itself (save writer drained; `join N: instance 2
+    closed in X ms heap_arena_mb=`), the render thread forgets its frames (scheduler, snapshot,
+    pinned copies) and releases its HUD's textures, and only then do player 2 (its LAN session
+    leaves the link) and player 1's link end (`LanMultiplayer::Unlink`: Wi-Fi play back). Player
+    2's copy save (`p2file=N`) is made again at each join; player 1's files are never written.
+  - Each join's view numbers its completions from its own base (2^40 + (join − 1)·2^36), so copy
+    versions an earlier join left in the renderer are never hit. `LanMultiplayer::Link` now
+    leaves and closes any session before replacing its transport (the old session sent through
+    the transport it replaced).
+  - *Before player 2 joins: full screen* (optional): not done. The renderer's top-screen targets
+    take a namespace's shape when they are created (`PicaTargets::SetTopShape`) and keep it, so
+    going from player 1's full 16:9 to the half's zoom/tall shape at a join (and back at a leave)
+    would need its targets recreated mid-game; player 1 stays in its half with the panel beside.
+  - Headless and scripted input (`input=idle|menu|save`) boot with the game as before (no panel).
+  - logs/splitscreen_probe.txt (now the session's writer, each join's runner appending): `join
+    panel:`, `pad=1: player 1 is in gameplay`, `join N: player 2 joins`, `first frame X s after
+    A`, `player 2 plays`, `player 2 leaves (held - 2 s|menu)`, `instance 2 closing`, the runner's
+    `end` and `closed` lines, `closed; the join panel waits again`.
+  - Tests: `oot3d_splitscreen_probe_tests` (TestJoinPhases: fresh press, hand-off, reveal, leave
+    hold and its reset, rejoin; TestJoinMenuLeaveAndFailure: failed boot, menu leave, cancelled
+    boot; TestJoinLayout: centred prompt, glyph between the words, label above, hint below,
+    shrunk to fit a narrow half); guards in `test_bug_guards.py`.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
