@@ -1684,8 +1684,9 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     whose controller is a sideways Joy-Con (no D-pad, no R/L: `SetShoulderItemsShown(mDpadShown)`)
     draws no R/L bubbles, labels, icons or counts: B, A, X and Y only. Its shift layer (L3 held)
     turns Y to item I, X to item II, A to the Ocarina and B to View as before, and puts SL and SR
-    (the D-pad's left and right) in L's and R's places (`PlaceSariaShiftSides`; SL where item II
-    was, SR where item I was) at the lanes' size, turning in with the faces; before, they were
+    (the D-pad's left and right) in R's and L's places in the rail's order held sideways
+    (`PlaceSariaShiftSides`; SL, the left shoulder, where item I was, SR where item II was, SL left of
+    SR) at the lanes' size, turning in with the faces; before, they were
     moved with Y and item I and sat behind X's and II's bubbles (int.2 e-11). Not changed: the
     Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
     draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
@@ -8438,7 +8439,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     `TopScreenDpadDraw::Sides`) beside the face buttons where the shoulders sit sideways: SL
     above-left (between Y and X), SR above-right (between X and item I), 18 units in Single
     Screen's 400-unit canvas before its HUD scale, turning in with the face buttons; on
-    SariaUI's HUD, whose sideways half has no R/L bubbles, in L's and R's places
+    SariaUI's HUD, whose sideways half has no R/L bubbles, in R's and L's places (SL left of SR)
     (`PlaceSariaShiftSides`, *Letters, R/L*). The shift hint pill
     lists SL/SR (the rail with that end lit, a D-pad cross with that arm lit) when the HUD did not
     show them (HUD or D-pad icons off). The half of a player whose controller is a sideways

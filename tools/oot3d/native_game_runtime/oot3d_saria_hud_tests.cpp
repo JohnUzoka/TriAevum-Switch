@@ -860,9 +860,10 @@ void TestLetters() {
 }
 
 // A sideways Joy-Con's SL and SR (L3 held) on SariaUI's buttons: in the R/L
-// bubbles' places (SL L's, SR R's), icon and ammo clear of every bubble and
-// letter its half draws, inside the canvas, full screen and in a split half
-// (fill=tall and zoom; 1280x360 halves too); gone when L3 is let go.
+// bubbles' places as the rail runs (SL R's, left; SR L's, right), icon and
+// ammo clear of every bubble and letter its half draws, inside the canvas,
+// full screen and in a split half (fill=tall and zoom; 1280x360 halves
+// too); gone when L3 is let go.
 void TestShiftSides() {
   TopScreenUiConfig config;
   config.AdultDpad[2] = config.AdultDpad[3] = TopScreenDpadAction::Item;
@@ -918,15 +919,18 @@ void TestShiftSides() {
     std::vector<UiPrimitive> letters;
     Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, Shoulders(), letters) == 2U,
             "fixture: the X and Y letters");
-    // Each side within the bubble it replaces: SL in L's (item II), SR in R's (I).
+    // Each side within the bubble it replaces, in the rail's order held
+    // sideways: SL (left shoulder) in R's (item I), SR in L's (item II), SL
+    // left of SR.
     const auto ii = SariaHud::ItemPose(b, SariaHud::II, pivot), itemI = SariaHud::ItemPose(b, SariaHud::I, pivot);
     const float f = SariaHud::BubbleWidth(SariaHud::I) * itemI.Scale / 32.0F;
-    Require(Near(sides[0].destination.x + sides[0].destination.width * 0.5F, ii.X) &&
-                Near(sides[0].destination.y + sides[0].destination.height * 0.5F, ii.Y) &&
-                Near(sides[1].destination.x + sides[1].destination.width * 0.5F, itemI.X) &&
-                Near(sides[1].destination.y + sides[1].destination.height * 0.5F, itemI.Y) &&
+    Require(Near(sides[0].destination.x + sides[0].destination.width * 0.5F, itemI.X) &&
+                Near(sides[0].destination.y + sides[0].destination.height * 0.5F, itemI.Y) &&
+                Near(sides[1].destination.x + sides[1].destination.width * 0.5F, ii.X) &&
+                Near(sides[1].destination.y + sides[1].destination.height * 0.5F, ii.Y) &&
                 Near(sides[0].destination.width, kTopScreenShiftDpadSideIcon * f),
-            "SL/SR must sit where the L and R bubbles were, at the lanes' size");
+            "SL/SR must sit where the R and L bubbles were, at the lanes' size");
+    Require(sides[0].destination.x < sides[1].destination.x, "SL must be left of SR, as on the Joy-Con's rail");
     unsigned icons = 0U;
     for (const auto &s : sides) {
       Require(s.visible, "SL/SR (or their ammo) hidden");

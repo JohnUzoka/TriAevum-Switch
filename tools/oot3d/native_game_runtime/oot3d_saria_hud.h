@@ -545,7 +545,8 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
 // (item I/II) bubbles (SariaHudRuntime::SetShoulderItemsShown), and the
 // shift layer's D-pad left and right (AppendTopScreenShiftDpadSides, each
 // centred on `sources[side]` in Single Screen's canvas, its ammo with it)
-// take their places: SL L's (item II), SR R's (item I). Sized with the lanes
+// take their places as the rail runs held sideways (SL the left shoulder):
+// SL R's (item I, below X), SR L's (item II, right of X). Sized with the lanes
 // (18 of Single Screen's 32-unit circle), so they keep within the bubble
 // they replace at any HUD scale. `middleX`: Single Screen's split between
 // the two sides. Hidden with the face buttons (a minigame, items off).
@@ -560,7 +561,7 @@ inline void PlaceSariaShiftSides(std::span<oot3d::ui::UiPrimitive> sides,
       p.visible = false;
       continue;
     }
-    const auto &to = anchors[side == 0U ? SariaLaneII : SariaLaneI];
+    const auto &to = anchors[side == 0U ? SariaLaneI : SariaLaneII];
     const float f = to.TargetSize / to.SourceSize;
     d = {to.TargetX + (d.x - sources[side][0]) * f, to.TargetY + (d.y - sources[side][1]) * f, d.width * f,
          d.height * f};

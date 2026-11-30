@@ -2879,9 +2879,9 @@ GUARDS = [
           r'mSariaHud->SetShoulderItemsShown\(mDpadShown\);\s+.*?RelocateSariaHudControls\(output, '
           r'mSariaHud->ControlAnchorsNow\(mMemory\)'),
     Guard("SariaUI HUD: a sideways Joy-Con's SL/SR (L3 held) sat behind X's bubble and II's (moved with Y and item "
-          "I); they take the L (item II) and R (item I) bubbles' places",
+          "I); they take the R (item I) and L (item II) bubbles' places in the rail's order, SL left of SR",
           "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
-          r'const auto &to = anchors\[side == 0U \? SariaLaneII : SariaLaneI\];',
+          r'const auto &to = anchors\[side == 0U \? SariaLaneI : SariaLaneII\];',
           "oot3d_saria_hud_tests (TestShiftSides)"),
     Guard("SariaUI HUD: SL/SR placed by PlaceSariaShiftSides, not moved with a face button's anchor",
           "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
