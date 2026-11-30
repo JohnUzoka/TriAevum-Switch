@@ -264,6 +264,19 @@ void NativeA32WindowSession::Setup() {
                                   (assets.Background.empty() ? "missing" : "common_bg01") + ", motes " +
                                   (assets.Particles.empty() ? "missing" : "acto_huyuchu1"));
     sariaFiles.SetAssets(std::move(assets.Background), std::move(assets.Particles));
+    // Its throbber while the save menu or the Game Over menu writes
+    // (oot3d_saria_save_loading.h): the game's misc/throbber.ctxb, at the
+    // HUD layout's LoadingIcon pose.
+    constexpr std::array<std::string_view, 1> kThrobber{Oot3dNativeGame::SariaSaveLoading::kRomFsPath};
+    auto throbber = Oot3dNativeGame::SariaSaveLoading::MakePixels(
+        Oot3dNativeGame::SariaFilesAssets::ReadRomFsFiles(manifest->RomFsImagePath, manifest->RomFsImageOffset,
+                                                         manifest->RomFsImageSize, kThrobber)[0]);
+    Oot3dNativeGame::WriteGameLog(std::string("saria_save_loading: throbber ") +
+                                  (throbber.empty() ? "missing" : "misc/throbber.ctxb"));
+    const auto icon = sariaHud.Layout().Hud[Oot3dNativeGame::SariaHud::LoadingIcon];
+    const Oot3dNativeGame::SariaSaveLoading::Pose pose{icon.X, icon.Y, icon.Scale};
+    sariaPause.SetThrobber(throbber, pose);
+    sariaDeath.SetThrobber(std::move(throbber), pose);
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -519,6 +532,7 @@ void NativeA32WindowSession::Setup() {
     widescreenProjection.SariaRumble = &sariaRumble;
     widescreenProjection.SariaPause = &sariaPause;
     widescreenProjection.SariaFiles = &sariaFiles;
+    widescreenProjection.SariaDeath = &sariaDeath;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -824,6 +838,8 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaFilesHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
                       Oot3dNativeGame::SariaSave::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::SariaDeath::kHookPcs.begin(),
+                      Oot3dNativeGame::SariaDeath::kHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1417,6 +1433,9 @@ void NativeA32WindowSession::Setup() {
   nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
   // Its file select's upper-pass layers at the scene-7 call.
   nativeCandidateDispatch.SariaFiles = sariaInterface ? &sariaFiles : nullptr;
+  // Its Game Over menu at the native upper draw (Single Screen's route then
+  // stands down there).
+  nativeCandidateDispatch.SariaDeath = sariaInterface ? &sariaDeath : nullptr;
   auto &itemDescription = itemDescriptionStorage.emplace(process.Memory());
   nativeCandidateDispatch.ItemDescription = &itemDescription;
   widescreenProjection.ItemDescription = &itemDescription;
