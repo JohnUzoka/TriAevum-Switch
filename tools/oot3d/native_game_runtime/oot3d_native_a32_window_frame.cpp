@@ -1530,7 +1530,8 @@ bool NativeA32WindowSession::RunFrame() {
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
   // Split screen's join panel, LAN multiplayer names and feed and SariaUI's
-  // pause prompts, under the preparation screen's cover.
+  // pause prompts (player 2's on its half), under the preparation screen's
+  // cover.
   if (!preparationScreen.CoversFrame()) {
     DrawSplitScreenJoinPanel();
     DrawLanOverlay();
@@ -1538,6 +1539,7 @@ bool NativeA32WindowSession::RunFrame() {
     DrawSariaFilesPrompts();
     DrawSariaSongsPrompts();
     DrawSariaDeathPrompts();
+    DrawPlayerTwoSariaPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -5303,7 +5305,8 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
   auto &memory = processStorage->Memory();
   const auto page = Prompts::CurrentPage(memory);
   // The save menu's fade with its prompt box (the pages' are opaque).
-  DrawSariaPrompts(Prompts::LayoutFor(page, sariaPauseControls), Prompts::Opacity(memory, page));
+  DrawSariaPrompts(Prompts::LayoutFor(page, sariaPauseControls), Prompts::Opacity(memory, page),
+                   SariaPromptArea(false));
 }
 
 // SariaUI's file select and name entry prompts (oot3d_saria_file_select.h),
@@ -5311,7 +5314,7 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
 void NativeA32WindowSession::DrawSariaFilesPrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
-  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F);
+  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F, SariaPromptArea(false));
 }
 
 // SariaUI's song list prompts (oot3d_saria_songs.h): its corner vignette,
@@ -5323,55 +5326,77 @@ void NativeA32WindowSession::DrawSariaSongsPrompts() {
   const auto prompts = sariaSongs.Prompts();
   // The fade advances in the upper pass; none once the ocarina is away.
   if (prompts.Alpha <= 0.0F || !sariaSongs.OcarinaOut(processStorage->Memory())) return;
-  const auto grid = Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha);
-  if (grid.Visible) {
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
-    // The prompts' area; the grid is in its units of 240.
-    const auto area = SariaPromptArea();
-    const float left = area.Left, top = area.Top, height = area.Height;
-    const float unit = height / 240.0F;
-    const auto black = [](float a) { return IM_COL32(0, 0, 0, static_cast<int>(std::clamp(a, 0.0F, 1.0F) * 255.0F + 0.5F)); };
-    for (unsigned y = 0; y < 12U; ++y)
-      for (unsigned x = 0; x < 12U; ++x) {
-        const ImVec2 a(left + (grid.Left + float(x) * grid.CellWidth) * unit, top + (grid.Top + float(y) * grid.CellHeight) * unit);
-        const ImVec2 b(a.x + grid.CellWidth * unit, a.y + grid.CellHeight * unit);
-        draw->AddRectFilledMultiColor(a, b, black(grid.Alpha[y * 13U + x]), black(grid.Alpha[y * 13U + x + 1U]),
-                                      black(grid.Alpha[(y + 1U) * 13U + x + 1U]), black(grid.Alpha[(y + 1U) * 13U + x]));
-      }
-  }
-  DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha);
+  const auto area = SariaPromptArea(false);
+  DrawSariaSongsVignette(
+      Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha), area);
+  DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha, area);
+}
+
+void NativeA32WindowSession::DrawSariaSongsVignette(const Oot3dNativeGame::SariaSongs::VignetteGrid &grid,
+                                                    const SariaPromptRect &area) {
+  if (!grid.Visible) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  // The grid is in the prompts' area's units of 240.
+  const float left = area.Left, top = area.Top, height = area.Height;
+  const float unit = height / 240.0F;
+  const auto black = [](float a) { return IM_COL32(0, 0, 0, static_cast<int>(std::clamp(a, 0.0F, 1.0F) * 255.0F + 0.5F)); };
+  for (unsigned y = 0; y < 12U; ++y)
+    for (unsigned x = 0; x < 12U; ++x) {
+      const ImVec2 a(left + (grid.Left + float(x) * grid.CellWidth) * unit, top + (grid.Top + float(y) * grid.CellHeight) * unit);
+      const ImVec2 b(a.x + grid.CellWidth * unit, a.y + grid.CellHeight * unit);
+      draw->AddRectFilledMultiColor(a, b, black(grid.Alpha[y * 13U + x]), black(grid.Alpha[y * 13U + x + 1U]),
+                                    black(grid.Alpha[(y + 1U) * 13U + x + 1U]), black(grid.Alpha[(y + 1U) * 13U + x]));
+    }
 }
 
 // SariaUI's Game Over prompt (oot3d_saria_death.h): "A Select" with the
 // stones' fade, while its route draws the menu.
 void NativeA32WindowSession::DrawSariaDeathPrompts() {
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
-  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity());
+  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity(),
+                   SariaPromptArea(false));
 }
 
-NativeA32WindowSession::SariaPromptRect NativeA32WindowSession::SariaPromptArea() const {
+// Split screen: player 2's SariaUI prompts, made on its thread from its game
+// (its pages' or save menu's, its song list's over the corner vignette),
+// drawn as player 1's on its half while it plays (the join panel, drawn
+// under these, covers the half otherwise).
+void NativeA32WindowSession::DrawPlayerTwoSariaPrompts() {
+  if (splitPlayerTwo == nullptr || !sariaInterface || Fast::Oot3d::DebugMenuOpen() ||
+      !splitRegionsPlaced.load(std::memory_order_relaxed) ||
+      (splitJoinPanel && splitJoin.Current() != Oot3dNativeGame::SplitScreenJoin::Phase::Playing))
+    return;
+  const auto prompts = splitPlayerTwo->NewestSariaPrompts();
+  const auto area = SariaPromptArea(true);
+  DrawSariaPrompts(prompts.Pause, prompts.PauseOpacity, area);
+  DrawSariaSongsVignette(prompts.Vignette, area);
+  DrawSariaPrompts(prompts.Songs, prompts.SongsOpacity, area);
+}
+
+NativeA32WindowSession::SariaPromptRect NativeA32WindowSession::SariaPromptArea(bool playerTwo) const {
   // The routed pages (and the file select's backdrop) are presented over the
-  // 16:9 view; in split screen over the 16:9 width of player 1's half,
+  // 16:9 view; in split screen over the 16:9 width of the player's half,
   // centred (letterbox shows its 16:9 picture there, tall and zoom fit its
-  // pages there: PlanPicaSplitHudView).
+  // pages there: PlanPicaSplitHudView). Player 2's half is the right one.
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   const bool split = splitRegionsPlaced.load(std::memory_order_relaxed);
-  const float areaWidth = split ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
+  const float leftHalf = std::floor(viewport->Size.x * 0.5F);
+  const float areaX = split && playerTwo ? leftHalf : 0.0F;
+  const float areaWidth = !split ? viewport->Size.x : playerTwo ? viewport->Size.x - leftHalf : leftHalf;
   const float width = std::min(areaWidth, viewport->Size.y * 16.0F / 9.0F);
   const float height = split ? width * 9.0F / 16.0F : viewport->Size.y;
-  return {viewport->Pos.x + (areaWidth - width) * 0.5F, viewport->Pos.y + (viewport->Size.y - height) * 0.5F,
+  return {viewport->Pos.x + areaX + (areaWidth - width) * 0.5F, viewport->Pos.y + (viewport->Size.y - height) * 0.5F,
           width, height};
 }
 
 void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout,
-                                              float opacity) {
+                                              float opacity, const SariaPromptRect &area) {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if ((layout.RowCount == 0U && layout.ColumnCount == 0U) || opacity <= 0.0F) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  const auto area = SariaPromptArea();
   const float left = area.Left, top = area.Top, width = area.Width, height = area.Height;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
   const auto faded = [opacity](int r, int g, int b, int a) {

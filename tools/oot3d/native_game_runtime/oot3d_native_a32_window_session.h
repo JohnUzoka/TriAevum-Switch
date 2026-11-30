@@ -358,6 +358,12 @@ private:
   // canvas when `onHalf` under fill=tall/zoom (SplitHalfUserLayout; only
   // where the game's HUD view is drawn that way, GlWideHudView).
   Oot3dNativeGame::SariaHud::Resolved SplitHudSariaLayout(bool onHalf) const;
+  // The SariaUI pages fit a half (`onHalf`, fill=tall/zoom, the wide HUD
+  // view): the preview's scale and SariaPauseRuntime::SetSplitHalf follow.
+  bool SplitPagesOnHalf(bool onHalf) const;
+  // The SariaUI item preview's scale (SariaPauseRuntime::SetPreviewViewScale)
+  // in a half when `onHalf` under fill=tall/zoom, 1 elsewhere: both players'.
+  float SplitPreviewViewScale(bool onHalf) const;
   // Game thread, each host frame: player 1's SariaUI layout follows the
   // halves (placed or not, as the join and leave change them).
   void UpdateSplitHudLayout();
@@ -412,16 +418,23 @@ private:
                         const Oot3dNativeGame::LanOverlay::Rect &area,
                         const Oot3dNativeGame::LanOverlay::Rect &picture,
                         const Fast::Oot3d::ScenePresentationPolicy *presentation, float fovMultiplier);
+  // Where the SariaUI prompts go: the 16:9 view, or the 16:9 band of a half
+  // (player 1's left, player 2's right).
+  struct SariaPromptRect {
+    float Left, Top, Width, Height;
+  };
+  SariaPromptRect SariaPromptArea(bool playerTwo) const;
   void DrawSariaPausePrompts();
   void DrawSariaFilesPrompts();
   void DrawSariaSongsPrompts();
   void DrawSariaDeathPrompts();
-  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity);
-  // Where the SariaUI prompts go: the 16:9 view, or player 1's half's.
-  struct SariaPromptRect {
-    float Left, Top, Width, Height;
-  };
-  SariaPromptRect SariaPromptArea() const;
+  // Split screen: player 2's (SplitScreenPlayerTwo::NewestSariaPrompts) on
+  // its half while it plays.
+  void DrawPlayerTwoSariaPrompts();
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity,
+                        const SariaPromptRect &area);
+  // The song list's corner vignette under its prompts.
+  void DrawSariaSongsVignette(const Oot3dNativeGame::SariaSongs::VignetteGrid &grid, const SariaPromptRect &area);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();

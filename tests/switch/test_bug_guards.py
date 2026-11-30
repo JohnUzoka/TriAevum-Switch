@@ -3437,6 +3437,26 @@ GUARDS = [
           r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
           r'sariaPause\.SetPreviewViewScale\(previewScale\);',
           "oot3d_saria_pause_tests (TestPreviewViewScale)"),
+    Guard("split screen's player 2 got Single Screen pause pages and song lane with SariaUI on (split.15, 11/30): "
+          "it runs player 1's saria_pause/maps/save/songs hooks with its own SariaPauseRuntime and "
+          "SariaSongsRuntime (player 1's art shared, the pages' layout left native, their L/R and Start/B filtered "
+          "in its input step)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"saria_pause",\s+"saria_maps",\s+"saria_save",\s+"saria_songs",.*?'
+          r'mSariaPause\.ShareArt\(\*mConfig\.SariaPauseArt\);.*?'
+          r'bridge\.SetSariaSongs\(mConfig\.Saria\.has_value\(\) \? &mSariaSongs : nullptr\);.*?'
+          r'mDispatch\.SariaPause = &mSariaPause;\s+mDispatch\.SariaSongs = &mSariaSongs;.*?'
+          r'ApplyTopScreenVerifiedLayout\(process\.Memory\(\), &layout, &patchError,\s+!mConfig\.Saria\.has_value\(\)\).*?'
+          r'mSariaPauseMenuInput\.Filter\(.*?mSariaSongs\.FilterButtons\(process\.Memory\(\), frame\.Hid\.Buttons\);\s+\}\s+'
+          r'UpdateTopScreenGuestInput\(',
+          "console"),
+    Guard("split screen: player 2's SariaUI prompts (pages, song list, vignette) are made on its thread and drawn by "
+          "the game thread's ImGui pass on its half, only while it plays",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'DrawSariaDeathPrompts\(\);\s+DrawPlayerTwoSariaPrompts\(\);.*?'
+          r'splitJoin\.Current\(\) != Oot3dNativeGame::SplitScreenJoin::Phase::Playing\)\)\s+return;\s+'
+          r'const auto prompts = splitPlayerTwo->NewestSariaPrompts\(\);\s+const auto area = SariaPromptArea\(true\);',
+          "console"),
     Guard("split screen's player 2 Single Screen Items page showed clipped bits (SELECT, 1, F) at its half's left "
           "edge and was smaller than player 1's (split.15, 11/30): the TopScreen layout patch's Items anchors only "
           "fit the widened page; both players' pages go on the half's 400-unit canvas, so both widen Items",

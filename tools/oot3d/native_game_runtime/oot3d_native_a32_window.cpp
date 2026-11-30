@@ -314,7 +314,16 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
   // Its SariaUI HUD is always on a half: its HUD canvas's layout
   // (SplitHudSariaLayout; player 1's follows the halves, UpdateSplitHudLayout).
-  if (sariaInterface) playerTwo.Saria = SplitHudSariaLayout(view);
+  // Its SariaUI pages and song list: player 1's art (the save throbber, the
+  // maps' composed images, taken at its construction here), the item preview
+  // at the half's scale, the page title only over the header on a tall/zoom
+  // half (SetSplitHalf).
+  if (sariaInterface) {
+    playerTwo.Saria = SplitHudSariaLayout(view);
+    playerTwo.SariaPauseArt = &sariaPause;
+    playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view);
+    playerTwo.SariaSplitHalf = SplitPagesOnHalf(view);
+  }
   playerTwo.TexturePack = topScreenTextureOverridePackPointer;
   playerTwo.CustomTextures = uiCustomTextureSource;
   playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;
