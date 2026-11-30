@@ -16,9 +16,10 @@
 //  - the same native quads (PauseTouchButtons' renderer at 0x0050AF34+4) and
 //    the native rupee and key counters are copied to host primitives and
 //    moved with SariaUI's own per-element math (SariaHudQuads, its Quads);
-//  - the Single Screen button circles, item icons, labels, counts and D-pad
-//    are moved and sized onto SariaUI's button diamond and D-pad
-//    (RelocateSariaHudControls); the cross stays our custom_ui01 one;
+//  - the Single Screen button circles, item icons, labels and counts are
+//    moved and sized onto SariaUI's button diamond, and its D-pad (our
+//    custom_ui01 cross and icons, at Single Screen's size) is moved into
+//    SariaUI's D-pad corner (RelocateSariaHudControls);
 //  - the guest-drawn parts keep SariaUI's guest edits: the A/B/arrows/clock
 //    atlas at the Single Screen hook 0x0042B884 (its HUD site 1), the
 //    minimap, timer, minigame, Shard of Agony and targeting models through
@@ -434,12 +435,25 @@ enum SariaHudControl : unsigned {
 };
 using SariaHudControlAnchors = std::array<SariaHudControlAnchor, SariaHudControlCount>;
 
-// The visible part of SariaUI's 104-texel cross (8..91) and of ours (the
-// 29-texel custom_ui01 cell drawn at 28).
-inline constexpr float kSariaDpadCrossVisible = 84.0F / 104.0F;
-inline constexpr float kSingleScreenDpadCross = 28.0F;
+// Our D-pad keeps Single Screen's on-screen size: the cross (28) and icons
+// (14) at its HUD scale, both canvases being 3 pixels a unit at 720p. The
+// player's D-pad and overall scale (config/saria_hud.ini) apply on top, as
+// SariaUI's group scale over its default. The group keeps the top-left
+// corner of SariaUI's own (its icon slots 20 out, 20 wide), so it grows away
+// from the screen edge and the magic meter.
+inline constexpr float kSingleScreenDpadX = 30.5F, kSingleScreenDpadY = 67.0F;
+inline constexpr float kSingleScreenDpadCross = 28.0F, kSingleScreenDpadIcon = 14.0F;
+// Ours: up, down, left, right.
+inline constexpr std::array<std::array<float, 2>, 4> kSingleScreenDpadIcons{
+    {{30.0F, 45.0F}, {29.0F, 90.0F}, {9.0F, 67.0F}, {51.0F, 67.0F}}};
+inline constexpr float kSingleScreenDpadLeft =
+    kSingleScreenDpadX - kSingleScreenDpadIcons[2][0] + kSingleScreenDpadIcon * 0.5F;
+inline constexpr float kSingleScreenDpadTop =
+    kSingleScreenDpadY - kSingleScreenDpadIcons[0][1] + kSingleScreenDpadIcon * 0.5F;
+inline constexpr float kSariaDpadExtent = 30.0F;
 
-inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolved &layout) {
+inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolved &layout,
+                                                         float singleScreenHudScale) {
   using namespace SariaHud;
   SariaHudControlAnchors anchors{};
   const auto &buttons = layout.Buttons;
@@ -458,20 +472,21 @@ inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolv
                          !b.Enabled};
   const auto &dpad = layout.Dpad;
   const auto &g = dpad.Group;
-  const float cx = kDpadCenterX + g.X, cy = kDpadCenterY + g.Y;
-  anchors[SariaDpadCross] = {30.5F, 67.0F, kSingleScreenDpadCross, cx, cy,
-                             18.0F * g.ScaleX * kSariaDpadCrossVisible, !dpad.Enabled};
-  // Ours: up, down, left, right. SariaUI's icon slots: up, right, left, down.
-  constexpr std::array<std::array<float, 2>, 4> kDirections{{{30.0F, 45.0F}, {29.0F, 90.0F}, {9.0F, 67.0F},
-                                                             {51.0F, 67.0F}}};
-  constexpr std::array<std::array<float, 2>, 4> kSlots{{{0.0F, -20.0F}, {0.0F, 20.0F}, {-20.0F, 0.0F},
-                                                        {20.0F, 0.0F}}};
+  const float base = Resolve().Dpad.Group.ScaleX;
+  const float sx = singleScreenHudScale * g.ScaleX / base, sy = singleScreenHudScale * g.ScaleY / base;
+  const float cx = kDpadCenterX + g.X - kSariaDpadExtent * g.ScaleX + kSingleScreenDpadLeft * sx;
+  const float cy = kDpadCenterY + g.Y - kSariaDpadExtent * g.ScaleY + kSingleScreenDpadTop * sy;
+  anchors[SariaDpadCross] = {kSingleScreenDpadX, kSingleScreenDpadY, kSingleScreenDpadCross, cx, cy,
+                             kSingleScreenDpadCross * sx, !dpad.Enabled};
+  // SariaUI's icon slots: up, right, left, down.
   constexpr std::array<unsigned, 4> kSlotIcons{0U, 3U, 2U, 1U};
   for (unsigned d = 0; d < 4U; ++d) {
     const auto &icon = dpad.Icons[kSlotIcons[d]];
-    anchors[SariaDpadUp + d] = {kDirections[d][0], kDirections[d][1], 14.0F,
-                                cx + (kSlots[d][0] + icon.X) * g.ScaleX, cy + (kSlots[d][1] + icon.Y) * g.ScaleY,
-                                20.0F * g.ScaleX * icon.ScaleX, !dpad.Enabled};
+    const auto &source = kSingleScreenDpadIcons[d];
+    anchors[SariaDpadUp + d] = {source[0], source[1], kSingleScreenDpadIcon,
+                                cx + (source[0] - kSingleScreenDpadX) * sx + icon.X * g.ScaleX,
+                                cy + (source[1] - kSingleScreenDpadY) * sy + icon.Y * g.ScaleY,
+                                kSingleScreenDpadIcon * sx * icon.ScaleX, !dpad.Enabled};
   }
   return anchors;
 }
@@ -601,11 +616,18 @@ template <typename M> bool SariaHudKeysShown(M &m) {
 class SariaHudRuntime final {
 public:
   explicit SariaHudRuntime(SariaHud::Resolved layout = SariaHud::Resolve())
-      : mLayout(layout), mAnchors(BuildSariaHudControlAnchors(layout)) {}
+      : mLayout(layout), mAnchors(BuildSariaHudControlAnchors(layout, mSingleScreenHudScale)) {}
   // Before the first frame (window setup): the player's layout.
   void SetLayout(const SariaHud::Resolved &layout) {
     mLayout = layout;
-    mAnchors = BuildSariaHudControlAnchors(layout);
+    mAnchors = BuildSariaHudControlAnchors(layout, mSingleScreenHudScale);
+  }
+  // Each frame, by the compositor: Single Screen's HUD scale
+  // (config/topscreen_ui.json), which sizes our D-pad.
+  void SetSingleScreenHudScale(float scale) {
+    if (scale == mSingleScreenHudScale || !(scale > 0.0F)) return;
+    mSingleScreenHudScale = scale;
+    mAnchors = BuildSariaHudControlAnchors(mLayout, scale);
   }
 
   const SariaHud::Resolved &Layout() const noexcept { return mLayout; }
@@ -1459,6 +1481,8 @@ private:
   };
 
   SariaHud::Resolved mLayout;
+  // The Switch default (kTopScreenHudScaleDefault) until the compositor's.
+  float mSingleScreenHudScale = 0.75F;
   SariaHudControlAnchors mAnchors;
   std::atomic<Code> mCode{Code::Unchecked};
   SariaHudFade mFade;

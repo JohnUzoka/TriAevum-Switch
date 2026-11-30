@@ -629,6 +629,8 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       primitive.color.alpha *= naviPulse;
     primitive.color.alpha *= opacity;
   }
+  // Our D-pad keeps Single Screen's on-screen size (its HUD scale).
+  mSariaHud->SetSingleScreenHudScale(mTopScreenConfig.HudScale);
   // The game draws SariaUI's own bubbles, letters and sword when its pass
   // draw did last frame (oot3d_saria_hud_buttons.h): ours then keep only
   // the item icons and counts, in its HD numbers.
