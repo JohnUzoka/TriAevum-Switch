@@ -147,6 +147,9 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     void SetNativePicaDrawTiming(bool enabled) noexcept override {
         mPicaDrawTiming = enabled;
     }
+    void SetNativePicaNewTextureCap(uint32_t maxTextures, uint64_t maxNanoseconds) noexcept override {
+        mResources.SetNewTextureCap(maxTextures, maxNanoseconds);
+    }
     GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept override;
 
     bool SubmitPicaDraw(const GfxNativePicaDrawView& draw, std::string* error = nullptr) override;

@@ -1193,6 +1193,14 @@ private:
     std::atomic<uint64_t> HudFailures{0U};
     // Presents of 20 ms or more (the first 32 logged with their parts).
     std::atomic<uint64_t> SlowPresents{0U};
+    // Faster presents of a covered join that made or left textures (the
+    // first 64 logged).
+    std::atomic<uint64_t> CoveredPresentLines{0U};
+    // The last present that ran a frame made every texture it drew (none
+    // left for later presents by the covered join's cap; RevealGate), and
+    // the draws so left over in all.
+    std::atomic<bool> TexturesSettled{false};
+    std::atomic<uint64_t> DeferredDraws{0U};
   } splitViewStats;
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;
@@ -1221,6 +1229,7 @@ private:
   Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
   std::chrono::steady_clock::time_point splitClockStart = std::chrono::steady_clock::now();
   uint64_t splitViewFramesAtJoin = 0U;
+  uint64_t splitViewDeferredAtJoin = 0U;
   Oot3dNativeGame::SplitScreenJoin::RevealGate splitReveal;
   double splitJoinStartedAt = 0.0;
   // Closing: the render thread has been asked to forget player 2's frames

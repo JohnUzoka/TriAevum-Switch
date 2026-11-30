@@ -133,6 +133,9 @@ struct GfxNativePicaDrawTimes {
     uint64_t TexturesDecoded = 0;     // decoded at their draw
     uint64_t TextureDecodeNs = 0;     // of those
     uint64_t PackUploads = 0;         // texture pack images uploaded
+    uint64_t TexturesDecodeReused = 0; // mips of another texture of the same content (no decode)
+    uint64_t TexturesDecodedHeld = 0;  // of those decoded: the content was on the GPU under another key
+    uint64_t TexturesDeferred = 0;     // draws over SetNativePicaNewTextureCap (fallback, made later)
     uint64_t MemoryBlocks = 0;        // dkMemBlockCreate calls
     uint64_t MemoryBlockNs = 0;
 };
@@ -265,6 +268,11 @@ class GfxRenderingAPI : public ::Fast::Renderer3ds::PicaRenderBackend {
     virtual void SetNativePicaGeometryCacheEnabled(bool) noexcept {
     }
     virtual void SetNativePicaDrawTiming(bool) noexcept {
+    }
+    // Split screen's covered join (deko3d): at most `maxTextures` new
+    // textures, none `maxNanoseconds` after the first, until the next call;
+    // (UINT32_MAX, UINT64_MAX) lifts it. The rest draw with the fallback.
+    virtual void SetNativePicaNewTextureCap(uint32_t, uint64_t) noexcept {
     }
     virtual GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept {
         return {};
