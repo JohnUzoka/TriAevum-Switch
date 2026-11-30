@@ -669,8 +669,36 @@ void Oot3dNativeUiLifecycleBridge::ObserveHudEntry(bool drawn, bool saria) {
     if (ReadTopScreenTouchDynamicState(mMemory, &touch, nullptr)) s.Native = touch.Alpha;
     s.Hud = drawn ? 1.0F : 0.0F;
   }
-  // D: the compositor gate draws the HUD.
+  // D: the compositor gate draws the HUD; then its parts
+  // (ReadTopScreenHudCompositorGate), each letter when it holds the HUD
+  // back: 1-4 a competing UI owner, t not type 3/2, h no health, x a player
+  // transition, r the runtime mode, y no player HUD readiness (nor the
+  // alternate owner), s suppressed, p the player's HUD state, c a cutscene.
   s.Flags.insert(0U, 1U, drawn ? 'D' : '-');
+  {
+    std::string gate = "/";
+    std::uint32_t word = 0U, player = 0U;
+    std::uint16_t half = 0U;
+    std::uint8_t byte = 0U;
+    const std::uint32_t owners[] = {0x0050446CU + 0x18U, 0x005066F8U + 0x34U, 0x00506CB0U + 0x38U,
+                                    0x0050A508U + 0x28U};
+    for (std::size_t i = 0; i < 4U; ++i) gate += mMemory.Read32(owners[i], &word) && word != 0U ? char('1' + i) : '-';
+    gate += (context & 0xFFFFU) != 0x0203U ? 't' : '-';
+    gate += mMemory.Read16(0x00587958U + 0x44U, &half) && half == 0U ? 'h' : '-';
+    gate += mMemory.Read16(play + 0x318CU, &half) && half != 0U ? 'x' : '-';
+    gate += mMemory.Read32(0x00588958U + 0x4E4U, &word) && word != 0U ? 'r' : '-';
+    std::uint32_t alternate = 0U;
+    (void)mMemory.Read32(0x004FC648U + 0x48U, &alternate);
+    gate += mMemory.Read16(play + 0x2E30U, &half) && half == 0U && alternate == 0U ? 'y' : '-';
+    gate += mMemory.Read8(play + 0x7F40U, &byte) && byte != 0U ? 's' : '-';
+    (void)mMemory.Read32(play + 0x20ACU, &player);
+    gate += player != 0U && mMemory.Read16(player + 0x224EU, &half) && half != 0U ? 'p' : '-';
+    bool cutscene = false;
+    gate += player != 0U && ReadTopScreenGameplayInCutsceneMode(mMemory, play, player, &cutscene, nullptr) && cutscene
+                ? 'c'
+                : '-';
+    s.Flags += gate;
+  }
   if (auto line = mHudEntry.Observe(s))
     WriteGameLog(std::move(*line) + (saria ? " (SariaUI)" : " (Single Screen)"));
 }
