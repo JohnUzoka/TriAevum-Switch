@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -146,11 +147,13 @@ public:
   static constexpr unsigned kAheadProvisionalPolls = 16U;
 
 private:
-  struct DigitsJob;
+  using Rgba8 = std::shared_ptr<const std::vector<std::uint8_t>>;
   struct MadeDigits {
     NumberVariant Variant = NumberVariant::Rupees;
     oot3d::ui::UiTexturePixels Base; // what it is made from (rgba8)
-    std::shared_ptr<DigitsJob> Job;
+    std::future<Rgba8> Job;          // valid while being made
+    Rgba8 Pixels;                    // once made (null: not buildable)
+    bool Made = false;
   };
   struct AheadDigits {
     oot3d::ui::UiTextureIdentity Identity; // the base's
@@ -160,7 +163,9 @@ private:
     bool Started = false;
   };
   // The atlas made (or being made) for `variant` from `base`; starts it.
-  const MadeDigits &Digits(NumberVariant variant, const oot3d::ui::UiTexturePixels &base) const;
+  MadeDigits &Digits(NumberVariant variant, const oot3d::ui::UiTexturePixels &base) const;
+  // Whether it is made (a finished job collected), never waiting.
+  static bool Collect(MadeDigits &made);
 
   const oot3d::ui::UiTextureProvider &mBase;
   SariaHud::Style mStyle{};

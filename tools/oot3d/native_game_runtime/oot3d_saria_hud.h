@@ -57,13 +57,14 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -970,19 +971,18 @@ public:
   // ahead of the HUD too (PrepareSariaHudAhead), from the title screen.
   template <typename M> void PublishHdNumbers(M &m, std::uint32_t surface) {
     using namespace SariaHudDetail;
-    if (mNumberJob && mNumberJob->Done.load(std::memory_order_acquire)) {
-      if (auto made = std::move(mNumberJob->Made)) {
+    if (mNumberJob.valid() && mNumberJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      if (auto made = mNumberJob.get()) {
         made->Revision = ++mNumberRevision;
         Oot3d::Renderer::PublishTextureSubstitution(std::move(made));
       }
-      mNumberJob.reset();
     }
     const auto &style = mLayout.Hud.Style;
     if (!CodeMatches(m) || !style.HdNumbers || !style.Timer.Enabled || !Pointer(surface, 0x10000U)) return;
     std::array<U32, 16> sample{};
     for (U32 i = 0; i < sample.size(); ++i) sample[i] = Read(m, surface + i * 0x1000U).value_or(0U);
     // One image at a time: a change during one is looked at after it.
-    if ((surface == mNumberSurface && sample == mNumberSample) || mNumberJob) return;
+    if ((surface == mNumberSurface && sample == mNumberSample) || mNumberJob.valid()) return;
     std::vector<std::uint8_t> bytes(0x10000U);
     for (U32 i = 0; i < 0x4000U; ++i) {
       const auto word = Read(m, surface + i * 4U);
@@ -991,29 +991,32 @@ public:
     }
     mNumberSurface = surface;
     mNumberSample = sample;
-    mNumberJob = std::make_shared<NumberJob>();
-    auto build = [job = mNumberJob, bytes = std::move(bytes),
-                  look = SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style), style]() mutable {
+    auto build = [bytes = std::move(bytes),
+                  look = SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style),
+                  style]() mutable -> std::shared_ptr<Oot3d::Renderer::TextureSubstitution> {
       oot3d::ui::UiTexturePixels native, hd;
-      if (SariaHudTextures::DecodeNumberAtlas(bytes, native) &&
-          SariaHudTextures::BuildNativeLayoutNumberAtlas(native, look, style, hd)) {
-        auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
-        substitution->NativeFormat = 4U; // RGBA4
-        substitution->Width = SariaHudTextures::kNumberAtlasWidth;
-        substitution->Height = SariaHudTextures::kNumberAtlasHeight;
-        substitution->NativeBytes = std::move(bytes);
-        auto &r = substitution->Replacement;
-        r.Width = r.SourceWidth = hd.width;
-        r.Height = r.SourceHeight = hd.height;
-        r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
-        job->Made = std::move(substitution);
-      }
-      job->Done.store(true, std::memory_order_release);
+      if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
+          !SariaHudTextures::BuildNativeLayoutNumberAtlas(native, look, style, hd))
+        return nullptr;
+      auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+      substitution->NativeFormat = 4U; // RGBA4
+      substitution->Width = SariaHudTextures::kNumberAtlasWidth;
+      substitution->Height = SariaHudTextures::kNumberAtlasHeight;
+      substitution->NativeBytes = std::move(bytes);
+      auto &r = substitution->Replacement;
+      r.Width = r.SourceWidth = hd.width;
+      r.Height = r.SourceHeight = hd.height;
+      r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+      return substitution;
     };
     try {
-      std::thread(build).detach();
+      mNumberJob = std::async(std::launch::async, build);
     } catch (...) {
-      build(); // no thread to be had: made here, as before
+      // No thread to be had: made here, as before.
+      if (auto made = build()) {
+        made->Revision = ++mNumberRevision;
+        Oot3d::Renderer::PublishTextureSubstitution(std::move(made));
+      }
     }
   }
   std::uint64_t HdNumberRevision() const noexcept { return mNumberRevision; }
@@ -1560,13 +1563,8 @@ private:
   std::uint32_t mNumberSurface = 0U;
   std::array<std::uint32_t, 16> mNumberSample{};
   std::uint64_t mNumberRevision = 0U;
-  // The HD numbers image being made (PublishHdNumbers): its thread sets
-  // Made, then Done.
-  struct NumberJob {
-    std::atomic<bool> Done{false};
-    std::shared_ptr<Oot3d::Renderer::TextureSubstitution> Made;
-  };
-  std::shared_ptr<NumberJob> mNumberJob;
+  // The HD numbers image being made (PublishHdNumbers).
+  std::future<std::shared_ptr<Oot3d::Renderer::TextureSubstitution>> mNumberJob;
 };
 
 } // namespace Oot3dNativeGame

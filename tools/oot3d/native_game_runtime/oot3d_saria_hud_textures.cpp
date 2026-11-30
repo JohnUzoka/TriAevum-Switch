@@ -6,12 +6,12 @@
 #include "oot3d_saria_number_glyphs_data.h"
 
 #include <algorithm>
-#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <charconv>
 #include <cmath>
+#include <future>
 #include <span>
-#include <thread>
 #include <vector>
 
 namespace Oot3dNativeGame::SariaHudTextures {
@@ -572,13 +572,6 @@ void BuildOval(float softness, UiTexturePixels &out) {
 
 // --- Provider ------------------------------------------------------------------
 
-// A digit atlas being made on its own thread (detached: dropping a job never
-// waits for it).
-struct SariaHudTextureProvider::DigitsJob {
-  std::atomic<bool> Done{false};
-  std::shared_ptr<const std::vector<std::uint8_t>> Pixels; // null: not buildable; set before Done
-};
-
 namespace {
 
 bool SamePixels(const UiTexturePixels &a, const UiTexturePixels &b) {
@@ -590,36 +583,44 @@ bool SamePixels(const UiTexturePixels &a, const UiTexturePixels &b) {
   return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size()) == 0;
 }
 
-// The jobs kept besides those running: each holds a 1584x624 atlas.
+// The atlases kept besides those being made: each holds a 1584x624 one.
 constexpr std::size_t kDigitsKept = 4U;
 
 } // namespace
 
-const SariaHudTextureProvider::MadeDigits &SariaHudTextureProvider::Digits(NumberVariant variant,
-                                                                          const UiTexturePixels &base) const {
-  for (const auto &made : mDigits)
+bool SariaHudTextureProvider::Collect(MadeDigits &made) {
+  if (!made.Made && made.Job.valid() && made.Job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    made.Pixels = made.Job.get();
+    made.Made = true;
+  }
+  return made.Made;
+}
+
+SariaHudTextureProvider::MadeDigits &SariaHudTextureProvider::Digits(NumberVariant variant,
+                                                                    const UiTexturePixels &base) const {
+  for (auto &made : mDigits)
     if (made.Variant == variant && SamePixels(made.Base, base)) return made;
   if (mDigits.size() >= kDigitsKept) {
-    // The oldest finished one goes (a running one stays: its thread owns it).
-    const auto done = std::find_if(mDigits.begin(), mDigits.end(),
-                                   [](const MadeDigits &m) { return m.Job->Done.load(std::memory_order_acquire); });
+    // The oldest made one goes (one being made stays: dropping its future
+    // would wait for it).
+    const auto done = std::find_if(mDigits.begin(), mDigits.end(), [](MadeDigits &m) { return Collect(m); });
     if (done != mDigits.end()) mDigits.erase(done);
   }
   auto &made = mDigits.emplace_back();
   made.Variant = variant;
   made.Base = base;
-  made.Job = std::make_shared<DigitsJob>();
   ++mDigitBuilds;
-  const auto build = [job = made.Job, base = made.Base, look = LookOf(variant, mStyle), style = mStyle] {
+  auto build = [base = made.Base, look = LookOf(variant, mStyle), style = mStyle]() -> Rgba8 {
     UiTexturePixels out;
-    if (BuildNumberAtlas(base, look, style, out))
-      job->Pixels = std::make_shared<const std::vector<std::uint8_t>>(std::move(out.rgba8));
-    job->Done.store(true, std::memory_order_release);
+    if (!BuildNumberAtlas(base, look, style, out)) return nullptr;
+    return std::make_shared<const std::vector<std::uint8_t>>(std::move(out.rgba8));
   };
   try {
-    std::thread(build).detach();
+    made.Job = std::async(std::launch::async, build);
   } catch (...) {
-    build(); // no thread to be had: made here, as before
+    // No thread to be had: made here, as before.
+    made.Pixels = build();
+    made.Made = true;
   }
   return made;
 }
@@ -647,19 +648,19 @@ bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identi
     std::array<long, 1> f{};
     UiTexturePixels base;
     if (ParseFields(name.substr(kDigits.size()), f, &baseName) && f[0] >= 0 && f[0] <= 4 && resolveBase(base)) {
-      const auto job = Digits(static_cast<NumberVariant>(f[0]), base).Job;
-      if (!job->Done.load(std::memory_order_acquire)) {
+      auto &made = Digits(static_cast<NumberVariant>(f[0]), base);
+      if (!Collect(made)) {
         // Still being made: the game's art stands in (held), asked again.
         ++mDigitHolds;
         Transparent(pixels);
         pixels.provisional = pixels.native_stand_in = true;
         return true;
       }
-      if (job->Pixels) {
+      if (made.Pixels) {
         pixels = {};
         pixels.width = static_cast<std::uint16_t>(kNumberHdWidth * kNumberScale);
         pixels.height = static_cast<std::uint16_t>(kNumberHdHeight * kNumberScale);
-        pixels.shared_rgba8 = job->Pixels;
+        pixels.shared_rgba8 = made.Pixels;
         pixels.provisional = base.provisional;
         pixels.native_stand_in = base.native_stand_in;
         built = true;
