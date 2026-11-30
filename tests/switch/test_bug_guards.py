@@ -2952,6 +2952,23 @@ GUARDS = [
     Guard("SariaUI pause: player 2's prompts follow its own controller in split screen",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
           r'mSariaPauseControls\.Sideways = frame\.NoDpad;'),
+    # --- 11/30 (int.3 h-02-L3): shift-layer items and SL/SR as the circles' own (hud-match) ---
+    Guard("shift layer: item I/II flipped into Y/X kept their source slot's larger native frame (off centre); "
+          "they take the target button's own native quad (or its region's frame)",
+          "tools/oot3d/ui_topscreen/oot3d_top_screen_mod_profile_hud.cpp",
+          r'd = output\[index\]\.destination;\s+\} else \{\s+'
+          r'const auto from = TopScreenNativeItemSlotFrame\(kLanes\[lane\]\[1\]\);',
+          "oot3d_top_screen_hud_touch_tests (TestShiftLayerFaces)",
+          forbid=r'copy\.destination\.x \+= static_cast<float>\(to\.DestinationCenterX - from\.DestinationCenterX\)'),
+    Guard("shift layer: SL/SR drew faint (the D-pad cross's group alpha); lit as the face buttons' items",
+          "tools/oot3d/ui_topscreen/oot3d_top_screen_dpad_presentation.cpp",
+          r'auto lit = state;\s+lit\.GroupAlpha = 1\.0F;',
+          "oot3d_top_screen_mod_profile_tests (D-pad sides)"),
+    Guard("SariaUI HUD: SL/SR were small with the D-pad's native ammo digits; sized as an item in X's circle, "
+          "their count a circle count in SariaUI's HD digits, at the face items' alpha",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'touchState\.Alpha, items, uiAtlas,.*?saria \? TopScreenShiftSideSize::FaceItem',
+          "oot3d_saria_hud_tests (TestShiftSides)"),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",

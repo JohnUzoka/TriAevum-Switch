@@ -500,11 +500,14 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
                                             auxiliaryInputs, mTopScreenViewAlpha,
                                             *numberGlyphs, output, dpadDraw);
         if (itemIcons.has_value() && mTopScreenConfig.RenderDpadIcons) {
+          // Lit and (SariaUI) sized as the face buttons' items.
           shiftFaces |= kTopScreenShiftFaceSl | kTopScreenShiftFaceSr;
           (void)AppendTopScreenShiftDpadSides(mShiftFlip, mTopScreenConfig, dpadState, auxiliaryInputs,
-                                              mTopScreenViewAlpha, items, uiAtlas,
+                                              touchState.Alpha, items, uiAtlas,
                                               numberGlyphs.value_or(oot3d::ui::UiTextureIdentity{}),
-                                              shiftSides);
+                                              shiftSides,
+                                              saria ? TopScreenShiftSideSize::FaceItem
+                                                    : TopScreenShiftSideSize::DpadIcon);
         }
       }
       if (const auto numberGlyphs = NativePauseSharedTextureIdentity(

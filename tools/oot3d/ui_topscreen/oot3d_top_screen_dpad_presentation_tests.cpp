@@ -227,6 +227,24 @@ void RunTopScreenDpadPresentationTests() {
                 std::abs(custom[2].destination.x - kTopScreenShiftDpadSides[0].X) < 10.0F &&
                 custom[2].color.alpha < 0.31F,
             "SL must show the player's left item, dimmed as the D-pad's, with its ammo");
+    // Lit as the face buttons' items: full when usable, whatever the D-pad
+    // cross's group alpha (int3 h-02-L3: the nuts and sticks were faint).
+    adult.ItemUsable = {true, true, true, true};
+    adult.GroupAlpha = 0.3F;
+    const auto lit = shifted(1.0F, ammoConfig);
+    require(lit.size() == 3 && lit[0].color.alpha > 0.99F && lit[2].color.alpha > 0.99F,
+            "a usable SL/SR item (or its ammo) dimmed by the D-pad cross's group alpha");
+    // SariaUI: an item in X's or Y's circle, its count a circle's count.
+    std::vector<oot3d::ui::UiPrimitive> face;
+    AppendTopScreenShiftDpadSides(TopScreenShiftFlip{1.0F}, ammoConfig, adult, view, 1, items, page, glyphs, face,
+                                  TopScreenShiftSideSize::FaceItem);
+    const auto ones = TopScreenNativeAmmoDigitRect(kTopScreenShiftDpadSides[0], 0U);
+    require(face.size() == 3 && centred(face[0], kTopScreenShiftDpadSides[0], TopScreenNativeItemSlotFrame(1U).Size) &&
+                face[2].role == oot3d::ui::UiPrimitiveRole::AmmoCounter &&
+                std::abs(face[2].destination.x - ones.x) < 0.001F && std::abs(face[2].destination.y - ones.y) < 0.001F &&
+                std::abs(face[2].destination.height - ones.height) < 0.001F,
+            "SariaUI's SL must be an item in a face button's circle, its ammo that circle's count");
+    adult.GroupAlpha = 1.0F;
   }
   std::cout << "TopScreen mapped D-pad presentation contracts passed\n";
 }

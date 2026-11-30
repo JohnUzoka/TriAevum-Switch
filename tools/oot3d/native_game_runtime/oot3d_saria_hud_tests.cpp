@@ -863,13 +863,16 @@ void TestLetters() {
 // bubbles' places as the rail runs (SL R's, left; SR L's, right), icon and
 // ammo clear of every bubble and letter its half draws, inside the canvas,
 // full screen and in a split half (fill=tall and zoom; 1280x360 halves
-// too); gone when L3 is let go.
+// too); gone when L3 is let go. As an item in X's circle (int3 h-02-L3: they
+// were smaller, faint, their ammo in the small native digits): its icon's
+// size, its count's HD digits at its count's size, full opacity when usable.
 void TestShiftSides() {
   TopScreenUiConfig config;
   config.AdultDpad[2] = config.AdultDpad[3] = TopScreenDpadAction::Item;
   config.AdultDpadItemSlots[2] = 1U; // nuts
   config.AdultDpadItemSlots[3] = 0U; // sticks
   TopScreenDpadPresentationState state;
+  state.GroupAlpha = 0.3F; // the D-pad cross's: not the sides'
   state.Inventory.fill(0xFFU);
   state.Inventory[0] = 0x00U, state.Inventory[1] = 0x01U;
   state.Ammo[0] = 10U, state.Ammo[1] = 20U;
@@ -884,7 +887,7 @@ void TestShiftSides() {
   const auto sidesAt = [&](float progress) {
     std::vector<UiPrimitive> sides;
     (void)AppendTopScreenShiftDpadSides(TopScreenShiftFlip{progress}, config, state, {}, 1.0F, items, atlas,
-                                        glyphs, sides);
+                                        glyphs, sides, TopScreenShiftSideSize::FaceItem);
     return sides;
   };
   Require(sidesAt(0.0F).empty() && sidesAt(0.25F).empty(), "SL/SR shown without the shift layer");
@@ -892,7 +895,9 @@ void TestShiftSides() {
     float Width, Height;
     bool Split;
   };
-  for (const auto canvas : {Canvas{400.0F, 240.0F, false}, Canvas{320.0F, 360.0F, true},
+  // Full screen: SariaUI's 16:9 canvas (its L bubble itself reaches past
+  // the 400-unit one, PlaceSariaHudOnWideCanvas).
+  for (const auto canvas : {Canvas{kSariaHudWideCanvasWidth, 240.0F, false}, Canvas{320.0F, 360.0F, true},
                             Canvas{1280.0F / 1.5F, 240.0F, true}}) {
     const auto layout = SariaHud::Resolve(canvas.Split ? SplitHalfUserLayout({}, canvas.Width, canvas.Height)
                                                        : SariaHud::UserLayout{});
@@ -928,9 +933,30 @@ void TestShiftSides() {
                 Near(sides[0].destination.y + sides[0].destination.height * 0.5F, itemI.Y) &&
                 Near(sides[1].destination.x + sides[1].destination.width * 0.5F, ii.X) &&
                 Near(sides[1].destination.y + sides[1].destination.height * 0.5F, ii.Y) &&
-                Near(sides[0].destination.width, kTopScreenShiftDpadSideIcon * f),
-            "SL/SR must sit where the R and L bubbles were, at the lanes' size");
+                Near(sides[0].destination.width, TopScreenNativeItemSlotFrame(1U).Size * f),
+            "SL/SR must sit where the R and L bubbles were, an item in X's circle's size");
     Require(sides[0].destination.x < sides[1].destination.x, "SL must be left of SR, as on the Joy-Con's rail");
+    // Their ammo as a native count in X's circle (moved and styled as
+    // ComposeSariaHud does): SariaUI's HD digits, the same size and place
+    // in the bubble; all at full opacity while usable.
+    std::vector<UiPrimitive> xCount;
+    (void)AppendTopScreenAmmoDigits(0x005C9940U, 0x1234U, 20U, 358.0F, 23.0F, 0.7F, glyphs, xCount);
+    for (auto &p : xCount) p.role = UiPrimitiveRole::AmmoCounter;
+    RelocateSariaHudControls(xCount, hud.ControlAnchorsNow(m), true);
+    (void)SariaHudStyle::StyleAmmoCounts(xCount, 0U, layout.Hud.Style);
+    const auto xPose = SariaHud::ItemPose(b, SariaHud::X, pivot);
+    Require(xCount.size() >= 2U && xCount[0].texture.semantic_name != glyphs.semantic_name,
+            "fixture: X's count in SariaUI's HD digits");
+    for (std::size_t digit = 0U; digit < 2U; ++digit) {
+      const auto &s = sides[2U + digit].destination, &n = xCount[digit].destination;
+      Require(sides[2U + digit].role == UiPrimitiveRole::AmmoCounter &&
+                  sides[2U + digit].texture.semantic_name == xCount[digit].texture.semantic_name &&
+                  Near(s.width, n.width) && Near(s.height, n.height) && Near(s.x - itemI.X, n.x - xPose.X) &&
+                  Near(s.y - itemI.Y, n.y - xPose.Y),
+              "SL's ammo must be a circle count: SariaUI's HD digits, its size and place");
+    }
+    for (std::size_t i = 0U; i < 6U; ++i)
+      Require(Near(sides[i].color.alpha, 1.0F), "a usable SL/SR item or its ammo dimmed");
     unsigned icons = 0U;
     for (const auto &s : sides) {
       Require(s.visible, "SL/SR (or their ammo) hidden");
@@ -947,14 +973,27 @@ void TestShiftSides() {
               "SL/SR or their ammo past the canvas's edge");
     }
     Require(icons == 2U, "both SL and SR icons");
-    // Within the replaced bubbles: no side reaches another lane's place.
+    // Within the replaced bubbles: no side reaches another lane's place;
+    // the icons inside it, the counts (and their backdrops) no further out
+    // than X's own count reaches from its bubble's centre.
+    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (const auto &n : xCount) {
+      const auto &d = n.destination;
+      left = std::min(left, d.x - xPose.X), top = std::min(top, d.y - xPose.Y);
+      right = std::max(right, d.x + d.width - xPose.X), bottom = std::max(bottom, d.y + d.height - xPose.Y);
+    }
     for (const auto &s : sides) {
       const auto &d = s.destination;
       const float cx = d.x + d.width * 0.5F;
       const auto &home = cx > (ii.X + itemI.X) * 0.5F ? ii : itemI;
       const float r = SariaHud::BubbleWidth(SariaHud::I) * 0.5F * home.Scale;
-      Require(d.x >= home.X - r && d.x + d.width <= home.X + r && d.y >= home.Y - r && d.y + d.height <= home.Y + r,
-              "SL/SR or their ammo spill out of the bubble's place");
+      if (s.texture.semantic_name == items.semantic_name)
+        Require(d.x >= home.X - r && d.x + d.width <= home.X + r && d.y >= home.Y - r && d.y + d.height <= home.Y + r,
+                "SL/SR spill out of the bubble's place");
+      else
+        Require(d.x - home.X >= left - 1e-3F && d.x + d.width - home.X <= right + 1e-3F &&
+                    d.y - home.Y >= top - 1e-3F && d.y + d.height - home.Y <= bottom + 1e-3F,
+                "SL/SR's ammo reaches further than a circle's count");
     }
   }
 }

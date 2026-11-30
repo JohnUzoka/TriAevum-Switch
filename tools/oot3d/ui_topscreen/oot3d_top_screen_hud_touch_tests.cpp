@@ -87,17 +87,20 @@ template <typename T> std::span<const std::uint8_t> Bytes(const T &values) {
 }
 
 // The native item renderer read by AppendTopScreenNativeItemIconCopies, with
-// one 48-unit icon in each lower-screen item slot of payload table 0x005D33C8
-// (sources 0-3: Item I, X, Y, Item II, at their slot corners) and source 4 in
-// the D-pad lane, which the bridge leaves out (render_dpad_icons off).
+// one icon in each lower-screen item slot of payload table 0x005D33C8
+// (sources 0-3: Item I, X, Y, Item II, at their slot corners, sized as the
+// game's: items I and II fill their 32-unit circles, X's and Y's 22 units,
+// TopScreenNativeItemSlotFrame) and source 4 (48 units) in the D-pad lane,
+// which the bridge leaves out (render_dpad_icons off).
 // itemIAlpha is the native alpha of source 0 (0: the game draws no Item I).
 // Each source has its own UVs (u from 0.1 x source); `actionSlot` puts
-// source 4 in the action region (5) instead; `shift`: the shift layer.
+// source 4 in the action region (5) instead; `shift`: the shift layer;
+// `parked`: a source the game parks off screen at (500,300) (none: 5).
 std::vector<oot3d::ui::UiPrimitive>
 NativeItemIcons(float alpha, float itemIAlpha = 1.0F,
                 TopScreenNativeItemOpacity *opacity = nullptr,
                 const TopScreenShiftFlip *shift = nullptr,
-                bool actionSlot = false) {
+                bool actionSlot = false, std::uint32_t parked = 5U) {
   NativeA32Memory memory;
   std::string error;
   Require(memory.MapRegion({"hud-item-icons", 0x00500000U, 0x00040000U, true,
@@ -117,7 +120,9 @@ NativeItemIcons(float alpha, float itemIAlpha = 1.0F,
               memory.Write32(kRenderer + 0x18U, kColors) &&
               memory.Write32(kRenderer + 0x1CU, kTranslations),
           "could not seed the item renderer");
-  constexpr std::array<float, 12> kQuad{0, 0, 0, 48, 0, 0, 0, 48, 0, 48, 48, 0};
+  const auto quad = [](float size) {
+    return std::array<float, 12>{0, 0, 0, size, 0, 0, 0, size, 0, size, size, 0};
+  };
   std::array<float, 8> uv{0.0F, 0.8F, 0.1F, 0.8F, 0.0F, 0.6F, 0.1F, 0.6F};
   std::array<float, 16> white{};
   white.fill(1.0F);
@@ -127,11 +132,14 @@ NativeItemIcons(float alpha, float itemIAlpha = 1.0F,
   std::array<std::array<float, 2>, 5> slots{
       {{266, 2}, {282, 65}, {264, 107}, {266, 186}, {2, 186}}};
   if (actionSlot) slots[4] = {346, 191};
+  if (parked < slots.size()) slots[parked] = {500, 300};
   for (std::uint32_t source = 0; source < slots.size(); ++source) {
     const float u = 0.1F * static_cast<float>(source);
     uv[0] = uv[4] = u;
     uv[2] = uv[6] = u + 0.1F;
-    Require(memory.WriteBytes(kPositions + source * 0x30U, Bytes(kQuad)) &&
+    // The regions' scale is 0.6.
+    const float size = source < 4U ? TopScreenNativeItemSlotFrame(source).Size / 0.6F : 48.0F;
+    Require(memory.WriteBytes(kPositions + source * 0x30U, Bytes(quad(size))) &&
                 memory.WriteBytes(kUvs + source * 0x20U, Bytes(uv)) &&
                 memory.WriteBytes(kColors + source * 0x40U,
                                   Bytes(source == 0 ? itemI : white)) &&
@@ -787,6 +795,20 @@ void TestShiftLayerFaces() {
               Near(shifted[2].uv.x, plain[0].uv.x) && shifted[2].source_quad == 0U &&
               Near(shifted[0].uv.x, plain[0].uv.x) && Near(shifted[3].uv.x, plain[3].uv.x),
           "held: X shows item II's icon and Y item I's, where theirs were");
+  // Exactly a native item's frame in its circle (int3 h-02-L3: the bomb in Y
+  // and the jar in X kept item I's and II's larger frames, off centre),
+  // not the source's.
+  Require(!Near(plain[2].destination.width, plain[0].destination.width) &&
+              Near(shifted[2].destination.width, TopScreenNativeItemSlotFrame(2U).Size) &&
+              Near(CenterX(shifted[2].destination), 334.0F) && Near(CenterY(shifted[2].destination), 44.0F) &&
+              Near(CenterX(shifted[1].destination), 358.0F) && Near(CenterY(shifted[1].destination), 20.0F) &&
+              Near(shifted[2].color.alpha, plain[0].color.alpha),
+          "held: item I's icon in Y must take a native Y item's size, place and its own opacity");
+  // No native Y quad (parked off screen): Y's frame from its region.
+  const auto noY = NativeItemIcons(1.0F, 1.0F, nullptr, &held, false, 2U);
+  Require(noY.size() == 5U && SameRect(noY.back().destination, plain[2].destination) &&
+              Near(noY.back().uv.x, plain[0].uv.x),
+          "held without a native Y icon: item I's icon in Y's native frame");
   // No item I: Y's lane is empty while shifted.
   const auto noItemI = NativeItemIcons(1.0F, 0.0F, nullptr, &held);
   Require(!noItemI[2].visible || noItemI[2].color.alpha == 0.0F, "an empty item I leaves Y empty");
@@ -817,6 +839,20 @@ void TestShiftLayerFaces() {
               Near(CenterX(shiftedCounts[4].destination), 334.0F) && Near(CenterY(shiftedCounts[4].destination), 47.0F) &&
               Near(CenterX(shiftedCounts[5].destination), 358.0F) && Near(CenterY(shiftedCounts[5].destination), 23.0F),
           "held: item I's count in Y, item II's in X");
+  // Digit for digit where a native count of Y's own item draws.
+  std::vector<oot3d::ui::UiPrimitive> itemICount;
+  for (std::uint32_t d = 0U; d < 2U; ++d) {
+    oot3d::ui::UiPrimitive p;
+    p.role = oot3d::ui::UiPrimitiveRole::AmmoCounter;
+    p.source_quad = d;
+    p.destination = TopScreenNativeAmmoDigitRect({382.0F, 44.0F}, d);
+    itemICount.push_back(p);
+  }
+  ApplyTopScreenShiftFlipToAmmo(itemICount, 0U, held);
+  Require(itemICount.size() == 4U &&
+              SameRect(itemICount[2].destination, TopScreenNativeAmmoDigitRect({334.0F, 44.0F}, 0U)) &&
+              SameRect(itemICount[3].destination, TopScreenNativeAmmoDigitRect({334.0F, 44.0F}, 1U)),
+          "held: item I's count must sit where a native Y count does");
   std::vector<oot3d::ui::UiPrimitive> untouched = counts;
   ApplyTopScreenShiftFlipToAmmo(untouched, 0U, TopScreenShiftFlip{});
   Require(untouched.size() == 4U && SameRect(untouched[1].destination, counts[1].destination), "unshifted: no change");

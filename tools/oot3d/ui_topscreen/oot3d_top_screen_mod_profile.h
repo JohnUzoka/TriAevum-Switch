@@ -419,9 +419,27 @@ enum TopScreenShiftFace : std::uint8_t {
   kTopScreenShiftFaceSr = 32U,
 };
 
+// A face button's native item icon in the 400-unit canvas (item regions 0..3
+// of AppendTopScreenNativeItemIconCopies): its lane's centre and its size. Payload
+// table 0x005D33C8 moves each slot's corner, where its icon quad starts, so
+// the icon is twice the lane centre's distance from it: X and Y 22 units,
+// items I and II the whole 32-unit circle. Nothing ({}) for regions 4 and 5.
+struct TopScreenItemSlotFrame {
+  TopScreenVec2 Centre;
+  float Size = 0.0F;
+};
+TopScreenItemSlotFrame TopScreenNativeItemSlotFrame(std::size_t region) noexcept;
+
+// A face button's ammo digit as AppendTopScreenNativeCounters draws it in
+// the lane centred on `lane` (before the special counters' translation):
+// digit 0 the ones, 1 the tens, right of the lane's centre and 3 below it.
+oot3d::ui::UiRect TopScreenNativeAmmoDigitRect(TopScreenVec2 lane, std::uint32_t digit) noexcept;
+
 // Item regions of kNativeItemIconRegions: 0 Item I, 1 X, 2 Y, 3 Item II,
 // 4 D-pad lane, 5 action. With `shift` turning: Y's region turns to item I's
-// icon, X's to item II's, and the action icon (B's item) goes.
+// icon, X's to item II's, each in the frame of the target button's own native
+// icon (as an item equipped there; TopScreenNativeItemSlotFrame without one),
+// and the action icon (B's item) goes.
 bool AppendTopScreenNativeItemIconCopies(
     NativeA32Memory &memory, float nativeAlpha,
     const oot3d::ui::UiTextureIdentity &itemIcons,
