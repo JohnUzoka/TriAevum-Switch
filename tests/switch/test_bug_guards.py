@@ -3320,6 +3320,24 @@ GUARDS = [
           r'if \(!onFloor && decal\.LinkMasked && linkPixel\) return std::nullopt;.*?'
           r'up < kPlayerShadowDecalLinkTall && !decal\.LinkMasked &&',
           "oot3d_player_shadow_tests (TestDecal)"),
+    # --- 11/30 (hud-delay, LoadFreeze): a file load froze ~1.9 s after the picture under SariaUI ---
+    Guard("SariaUI: a file load froze the picture ~1.9 s at the HUD's first frame (hud.4: the rupee and ammo "
+          "digit atlases, 892 + 250 ms, and the HD numbers image, 715 ms, built on the game thread); the "
+          "atlases are made with std::async ahead (title screen) and a Resolve before they are made holds "
+          "those digits, never waits. Never std::thread::detach on the Switch: libnx has no "
+          "__syscall_thread_detach, detach throws and the joinable temporary terminates the game (hud.5 "
+          "closed itself ~1 s after launch)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp",
+          r'made\.Job = std::async\(std::launch::async, build\);.*?'
+          r'if \(!Collect\(made\)\) \{.*?pixels\.provisional = pixels\.native_stand_in = true;',
+          "oot3d_saria_hud_tests (TestDigitsMadeAhead)",
+          forbid=r'\.detach\(\)'),
+    Guard("SariaUI: the HD numbers image (the game's own number draws) is made with std::async, published by a "
+          "later call, and asked for every frame from the title screen (PrepareSariaHudAhead)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'mNumberJob\.wait_for\(std::chrono::seconds\(0\)\) == std::future_status::ready.*?'
+          r'mNumberJob = std::async\(std::launch::async, build\);',
+          forbid=r'\.detach\(\)'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

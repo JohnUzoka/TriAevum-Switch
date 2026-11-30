@@ -57,10 +57,14 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -831,6 +835,68 @@ public:
   const SariaHudReturn &Return() const noexcept { return mReturn; }
   const SariaMinimapFade &MinimapFade() const noexcept { return mMap; }
 
+  // hud_fade.h Visibility: the fullscreen black/white covers of a pass.
+  template <typename M> static float CoverVisibility(M &m, unsigned pass) {
+    using namespace SariaHudDetail;
+    const auto count = Read(m, kQueue + 0x14U + 4U * pass), used = Read(m, kQueue + 8U);
+    if (!count || *count > 24U || !used || *used > 24U) return 1.0F;
+    float visibility = 1.0F;
+    for (U32 i = 0; i < *count; ++i) {
+      const auto entry = Read(m, kQueue + 0x214U + pass * 0x60U + i * 4U);
+      if (!entry || !Pointer(*entry, 0x174U)) continue;
+      bool pooled = false;
+      for (U32 j = 0; j < *used; ++j) pooled |= Read(m, kQueue + 0xF4U + j * 4U) == entry;
+      if (!pooled) continue;
+      std::array<float, 6> rect{};
+      std::array<float, 4> rgba{};
+      if (!ReadFloats(m, *entry + 0x3CU, rect) || !ReadFloats(m, *entry + 0xF0U, rgba)) continue;
+      const float width = pass < 6U ? 400.0F : 320.0F;
+      if (rect != std::array<float, 6>{width / 2.0F, 120.0F, 0.0F, width, 240.0F, 1.0F}) continue;
+      if ((rgba[0] != 0.0F && rgba[0] != 1.0F) || rgba[1] != rgba[0] || rgba[2] != rgba[0] || rgba[3] < 0.0F ||
+          rgba[3] > 1.0F)
+        continue;
+      visibility *= 1.0F - rgba[3];
+    }
+    return visibility;
+  }
+
+  template <typename M> static bool GameplayReady(M &m, std::uint32_t play) {
+    using namespace SariaHudDetail;
+    const auto zero = [&](U32 at, U32 mask) {
+      const auto word = Read(m, at);
+      return word && (*word & mask) == 0U;
+    };
+    if (!Pointer(play, 0x104U)) return false;
+    const auto context = Read(m, play + 0x100U);
+    if (!context || (*context & 0xFFFFU) != 0x0203U || !Pointer(play, 0x7F28U)) return false;
+    const auto running = Read(m, play + 0x7F24U), state = Read(m, kMain + 0x34U);
+    if (!running || (*running & 0xFF00U) == 0U || !state || *state == 0U || *state >= 0x17U) return false;
+    return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
+  }
+
+  // Our HUD's fade (before the covers and the overall opacity) and A's
+  // drawn opacity in the last HUD draw: the game log's "hud entry" line.
+  float FadeProgress() const noexcept { return mFade.Progress; }
+  float ActionOpacity() const noexcept { return mActionCapture.value_or(0.0F); }
+  // The "hud entry" line's trace: one letter per state that can hold A or
+  // our HUD back ('-' when off). H/S/R hud_return Hidden/Seen/Returning, P
+  // paused, Y GameplayReady, A A's material drawn since the last call, n/v
+  // its material/vertex alpha above 0, c the capture above 0, M save menu,
+  // O ocarina, G pause pages, g minigame.
+  template <typename M> std::string EntryFlags(M &m) {
+    const std::uint32_t play = SariaHudDetail::Read(m, SariaHudGuest::kUi + 0xCU).value_or(0U);
+    const bool drawn = mTraceDraws != mTraceSeen;
+    mTraceSeen = mTraceDraws;
+    const bool flags[] = {mReturn.Hidden,     mReturn.Seen,        mReturn.Returning,      mPaused,
+                          GameplayReady(m, play), drawn,           mTraceNative > 0.0F,    mTraceVertex > 0.0F,
+                          mActionCapture.value_or(0.0F) > 0.0F,     SaveMenuActive(m),       OcarinaState(m) != 0U,
+                          mPagesOpen,         SariaHudDetail::MinigameActive(m)};
+    std::string out = "HSRPYAnvcMOGg";
+    for (std::size_t i = 0; i < out.size(); ++i)
+      if (!flags[i]) out[i] = '-';
+    return out;
+  }
+
   // The lower-screen HUD's hearts, magic, rupee and key icons, carrots and
   // counters, copied from the native quads and placed and styled as SariaUI
   // does. `keysShown`: the dungeon key gate (the native draw decides it, not
@@ -899,13 +965,24 @@ public:
   // (oot3d/renderer/texture_substitution.h). Built again when the atlas
   // moves or its sampled words change. SariaUI styles them per counter; one
   // atlas serves all of them here, with the timer's look (thin, outlined).
+  // The image is made on a worker thread (several hundred ms on the console:
+  // made in the HUD's first frame after a file load, it held the picture)
+  // and published by the first call after it is done; the bridge calls this
+  // ahead of the HUD too (PrepareSariaHudAhead), from the title screen.
   template <typename M> void PublishHdNumbers(M &m, std::uint32_t surface) {
     using namespace SariaHudDetail;
+    if (mNumberJob.valid() && mNumberJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      if (auto made = mNumberJob.get()) {
+        made->Revision = ++mNumberRevision;
+        Oot3d::Renderer::PublishTextureSubstitution(std::move(made));
+      }
+    }
     const auto &style = mLayout.Hud.Style;
     if (!CodeMatches(m) || !style.HdNumbers || !style.Timer.Enabled || !Pointer(surface, 0x10000U)) return;
     std::array<U32, 16> sample{};
     for (U32 i = 0; i < sample.size(); ++i) sample[i] = Read(m, surface + i * 0x1000U).value_or(0U);
-    if (surface == mNumberSurface && sample == mNumberSample) return;
+    // One image at a time: a change during one is looked at after it.
+    if ((surface == mNumberSurface && sample == mNumberSample) || mNumberJob.valid()) return;
     std::vector<std::uint8_t> bytes(0x10000U);
     for (U32 i = 0; i < 0x4000U; ++i) {
       const auto word = Read(m, surface + i * 4U);
@@ -914,22 +991,33 @@ public:
     }
     mNumberSurface = surface;
     mNumberSample = sample;
-    oot3d::ui::UiTexturePixels native, hd;
-    if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
-        !SariaHudTextures::BuildNativeLayoutNumberAtlas(
-            native, SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style), style, hd))
-      return;
-    auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
-    substitution->NativeFormat = 4U; // RGBA4
-    substitution->Width = SariaHudTextures::kNumberAtlasWidth;
-    substitution->Height = SariaHudTextures::kNumberAtlasHeight;
-    substitution->NativeBytes = std::move(bytes);
-    auto &r = substitution->Replacement;
-    r.Width = r.SourceWidth = hd.width;
-    r.Height = r.SourceHeight = hd.height;
-    r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
-    substitution->Revision = ++mNumberRevision;
-    Oot3d::Renderer::PublishTextureSubstitution(std::move(substitution));
+    auto build = [bytes = std::move(bytes),
+                  look = SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style),
+                  style]() mutable -> std::shared_ptr<Oot3d::Renderer::TextureSubstitution> {
+      oot3d::ui::UiTexturePixels native, hd;
+      if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
+          !SariaHudTextures::BuildNativeLayoutNumberAtlas(native, look, style, hd))
+        return nullptr;
+      auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
+      substitution->NativeFormat = 4U; // RGBA4
+      substitution->Width = SariaHudTextures::kNumberAtlasWidth;
+      substitution->Height = SariaHudTextures::kNumberAtlasHeight;
+      substitution->NativeBytes = std::move(bytes);
+      auto &r = substitution->Replacement;
+      r.Width = r.SourceWidth = hd.width;
+      r.Height = r.SourceHeight = hd.height;
+      r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+      return substitution;
+    };
+    try {
+      mNumberJob = std::async(std::launch::async, build);
+    } catch (...) {
+      // No thread to be had: made here, as before.
+      if (auto made = build()) {
+        made->Revision = ++mNumberRevision;
+        Oot3d::Renderer::PublishTextureSubstitution(std::move(made));
+      }
+    }
   }
   std::uint64_t HdNumberRevision() const noexcept { return mNumberRevision; }
 
@@ -1049,6 +1137,9 @@ private:
       // hud_fade.h CaptureAction: A's drawn opacity, the HUD's target.
       const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
       std::array<float, 16> circle{};
+      ++mTraceDraws;
+      mTraceNative = native;
+      mTraceVertex = ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle) ? circle[3] : -1.0F;
       if (Pointer(helper, 0x20U) && Is(m, helper, 8U) && ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle) &&
           circle[3] >= 0.0F && circle[3] <= 1.0F && circle[7] == circle[3] && circle[11] == circle[3] &&
           circle[15] == circle[3])
@@ -1312,45 +1403,6 @@ private:
     }
   }
 
-  // hud_fade.h Visibility: the fullscreen black/white covers of a pass.
-  template <typename M> static float CoverVisibility(M &m, unsigned pass) {
-    using namespace SariaHudDetail;
-    const auto count = Read(m, kQueue + 0x14U + 4U * pass), used = Read(m, kQueue + 8U);
-    if (!count || *count > 24U || !used || *used > 24U) return 1.0F;
-    float visibility = 1.0F;
-    for (U32 i = 0; i < *count; ++i) {
-      const auto entry = Read(m, kQueue + 0x214U + pass * 0x60U + i * 4U);
-      if (!entry || !Pointer(*entry, 0x174U)) continue;
-      bool pooled = false;
-      for (U32 j = 0; j < *used; ++j) pooled |= Read(m, kQueue + 0xF4U + j * 4U) == entry;
-      if (!pooled) continue;
-      std::array<float, 6> rect{};
-      std::array<float, 4> rgba{};
-      if (!ReadFloats(m, *entry + 0x3CU, rect) || !ReadFloats(m, *entry + 0xF0U, rgba)) continue;
-      const float width = pass < 6U ? 400.0F : 320.0F;
-      if (rect != std::array<float, 6>{width / 2.0F, 120.0F, 0.0F, width, 240.0F, 1.0F}) continue;
-      if ((rgba[0] != 0.0F && rgba[0] != 1.0F) || rgba[1] != rgba[0] || rgba[2] != rgba[0] || rgba[3] < 0.0F ||
-          rgba[3] > 1.0F)
-        continue;
-      visibility *= 1.0F - rgba[3];
-    }
-    return visibility;
-  }
-
-  template <typename M> static bool GameplayReady(M &m, std::uint32_t play) {
-    using namespace SariaHudDetail;
-    const auto zero = [&](U32 at, U32 mask) {
-      const auto word = Read(m, at);
-      return word && (*word & mask) == 0U;
-    };
-    if (!Pointer(play, 0x104U)) return false;
-    const auto context = Read(m, play + 0x100U);
-    if (!context || (*context & 0xFFFFU) != 0x0203U || !Pointer(play, 0x7F28U)) return false;
-    const auto running = Read(m, play + 0x7F24U), state = Read(m, kMain + 0x34U);
-    if (!running || (*running & 0xFF00U) == 0U || !state || *state == 0U || *state >= 0x17U) return false;
-    return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
-  }
-
   // Copies `count` native quads from `first` of a renderer (+0x0C sources,
   // +0x14 UVs, +0x18 colours, +0x1C animation offsets), placed by `t`.
   template <typename M>
@@ -1502,6 +1554,8 @@ private:
   bool mMaterialSaved = false;
   std::uint32_t mMaterialModel = 0U, mMaterialAlpha = 0U;
   std::optional<float> mActionCapture;
+  std::uint32_t mTraceDraws = 0U, mTraceSeen = 0U;
+  float mTraceNative = -1.0F, mTraceVertex = -1.0F;
   bool mPaused = false, mPagesOpen = false, mMinimapShown = true;
   SariaHudButtons::Runtime mButtons;
   SariaHudStyle::CarrotAnimation mCarrots;
@@ -1509,6 +1563,8 @@ private:
   std::uint32_t mNumberSurface = 0U;
   std::array<std::uint32_t, 16> mNumberSample{};
   std::uint64_t mNumberRevision = 0U;
+  // The HD numbers image being made (PublishHdNumbers).
+  std::future<std::shared_ptr<Oot3d::Renderer::TextureSubstitution>> mNumberJob;
 };
 
 } // namespace Oot3dNativeGame

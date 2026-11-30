@@ -19,9 +19,12 @@
 
 #include <array>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Oot3dNativeGame::SariaHudTextures {
 
@@ -110,6 +113,15 @@ bool BuildNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const 
                                   const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
 // In front of the regular provider: "saria/..." textures are built here (their
 // base resolved through `base`); everything else passes through.
+//
+// The HD digit atlases (BuildNumberAtlas, a few hundred ms of a desktop core
+// each, more on the console) are made on a worker thread and kept by variant
+// and base pixels: asked for ahead (RequestAhead, from the title screen;
+// PollAhead each frame starts them once their base is there) or at their
+// first Resolve. A Resolve before the worker is done hands provisional
+// pixels with the game's art standing in, so the renderer holds those digits
+// and asks again, and never waits: made at the HUD's first frame after a
+// file load, they froze the picture for ~1.9 s (hitches.txt, LoadFreeze).
 class SariaHudTextureProvider final : public oot3d::ui::UiTextureProvider {
 public:
   explicit SariaHudTextureProvider(const oot3d::ui::UiTextureProvider &base) noexcept : mBase(base) {}
@@ -118,13 +130,49 @@ public:
                std::string *error = nullptr) const override;
   std::uint64_t Revision() const noexcept override { return mBase.Revision(); }
   void RequestAhead(const oot3d::ui::UiTextureIdentity &identity) const override;
+  // Once per frame (game thread): starts the digit atlases asked for ahead
+  // whose base can be read (a texture pack's image decoded), every
+  // kAheadPollInterval calls until each has started.
+  void PollAhead();
   // Styled textures that could not be built (drawn as nothing).
   std::uint64_t Failures() const noexcept { return mFailures; }
+  // Digit atlases started on a worker, and Resolves that found theirs still
+  // being made (held).
+  std::uint64_t DigitBuilds() const noexcept { return mDigitBuilds; }
+  std::uint64_t DigitHolds() const noexcept { return mDigitHolds; }
+
+  static constexpr std::uint64_t kAheadPollInterval = 15U;
+  // Polls a base still standing in for a pack image is waited for before
+  // the atlas is made from it anyway (~8 s at 30 FPS).
+  static constexpr unsigned kAheadProvisionalPolls = 16U;
 
 private:
+  using Rgba8 = std::shared_ptr<const std::vector<std::uint8_t>>;
+  struct MadeDigits {
+    NumberVariant Variant = NumberVariant::Rupees;
+    oot3d::ui::UiTexturePixels Base; // what it is made from (rgba8)
+    std::future<Rgba8> Job;          // valid while being made
+    Rgba8 Pixels;                    // once made (null: not buildable)
+    bool Made = false;
+  };
+  struct AheadDigits {
+    oot3d::ui::UiTextureIdentity Identity; // the base's
+    NumberVariant Variant = NumberVariant::Rupees;
+    std::uint64_t NextPoll = 0U;
+    unsigned ProvisionalPolls = 0U;
+    bool Started = false;
+  };
+  // The atlas made (or being made) for `variant` from `base`; starts it.
+  MadeDigits &Digits(NumberVariant variant, const oot3d::ui::UiTexturePixels &base) const;
+  // Whether it is made (a finished job collected), never waiting.
+  static bool Collect(MadeDigits &made);
+
   const oot3d::ui::UiTextureProvider &mBase;
   SariaHud::Style mStyle{};
-  mutable std::uint64_t mFailures = 0U;
+  mutable std::uint64_t mFailures = 0U, mDigitBuilds = 0U, mDigitHolds = 0U;
+  mutable std::vector<MadeDigits> mDigits;
+  mutable std::vector<AheadDigits> mAhead;
+  std::uint64_t mPolls = 0U;
 };
 
 } // namespace Oot3dNativeGame::SariaHudTextures

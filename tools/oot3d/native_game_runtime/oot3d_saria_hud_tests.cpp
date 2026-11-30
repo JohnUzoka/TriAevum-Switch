@@ -4,10 +4,14 @@
 // controls moved onto its buttons and D-pad, its 16:9 canvas, and nothing at
 // all when the EUR code words differ.
 #include "oot3d_saria_hud.h"
+#include "oot3d_hud_entry_timing.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
+#include <thread>
 
 namespace {
 
@@ -521,6 +525,44 @@ void TestFade() {
   Require(Near(hud.AdvanceFade(m, false, 1325000), 0.5F), "half way back after 75 ms");
 }
 
+// The game log's "hud entry" line: from the first picture frame, once both
+// HUDs are full (or never, after 8 s); again after the next cover.
+void TestHudEntryTiming() {
+  HudEntryTiming timing;
+  HudEntryTiming::Sample s{0x08900000U, 0x34U, 1000000, 0.0F, false, 0.0F, 0.0F};
+  Require(!timing.Observe(s), "covered: no line");
+  s.NowUs = 1100000, s.Picture = 0.5F;
+  Require(!timing.Observe(s), "the picture starts");
+  s.NowUs = 1300000, s.Picture = 1.0F, s.Ready = true, s.Native = 0.4F;
+  Require(!timing.Observe(s), "A fading in");
+  s.NowUs = 1400000, s.Native = 1.0F, s.Hud = 0.3F;
+  Require(!timing.Observe(s), "our HUD fading in");
+  s.NowUs = 1550000, s.Hud = 1.0F;
+  const auto line = timing.Observe(s);
+  Require(line && *line == "hud entry: scene 0x34, from the first picture frame: picture full 200 ms, ready 200 ms, "
+                           "game HUD 200 ms / full 300 ms, our HUD 300 ms / full 450 ms",
+          "the entry's line");
+  s.NowUs = 1600000;
+  Require(!timing.Observe(s), "once per entry");
+  s.NowUs = 2000000, s.Picture = 0.0F, s.Ready = false, s.Native = s.Hud = 0.0F;
+  Require(!timing.Observe(s), "the next cover");
+  s.NowUs = 2100000, s.Picture = 1.0F;
+  Require(!timing.Observe(s) && !timing.Observe({0x08900000U, 0x34U, 10099000, 1.0F}), "within 8 s");
+  const auto timeout = timing.Observe({0x08900000U, 0x34U, 10100000, 1.0F});
+  Require(timeout && timeout->ends_with("game HUD never / full never, our HUD never / full never"),
+          "8 s without a HUD");
+  // The flag trace: each change from the cover on, times from the picture.
+  HudEntryTiming traced;
+  HudEntryTiming::Sample t{0x08900000U, 0x34U, 1000000, 0.0F, false, 0.0F, 0.0F, "-H"};
+  (void)traced.Observe(t);
+  t.NowUs = 1100000, t.Picture = 1.0F;
+  (void)traced.Observe(t);
+  t.NowUs = 1300000, t.Ready = true, t.Native = t.Hud = 1.0F, t.Flags = "D-";
+  const auto tracedLine = traced.Observe(t);
+  Require(tracedLine && tracedLine->ends_with("our HUD 200 ms / full 200 ms; trace -100:-H 200:D-"),
+          "the flag changes, before and after the picture");
+}
+
 // The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).
 void TestStyle() {
   using namespace SariaHudTextures;
@@ -694,6 +736,69 @@ void TestRumble() {
   Require(rumble.Sample() == 0, "off: silent");
 }
 
+// The HD digit atlases (SariaHudTextureProvider): asked for ahead, made on
+// a worker from the first poll that reads their base; a Resolve before it
+// is done is held (provisional, the game's art standing in), never waits;
+// then the same atlas for any address with the same base pixels.
+class FixedTextures final : public oot3d::ui::UiTextureProvider {
+public:
+  oot3d::ui::UiTexturePixels Pixels;
+  bool Resolve(const oot3d::ui::UiTextureIdentity &, oot3d::ui::UiTexturePixels &out, std::string *) const override {
+    out = Pixels;
+    return true;
+  }
+};
+
+void TestDigitsMadeAhead() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  FixedTextures game;
+  game.Pixels.width = 256U, game.Pixels.height = 128U;
+  game.Pixels.rgba8.assign(256U * 128U * 4U, 0U);
+  for (unsigned d = 0; d < 10U; ++d)
+    for (unsigned y = 1; y < 11U; ++y)
+      for (unsigned x = 3; x < 9U; ++x) {
+        auto *p = game.Pixels.rgba8.data() + ((y * 256U) + d * 12U + x) * 4U;
+        p[0] = p[1] = p[2] = p[3] = 255U;
+      }
+  SariaHudTextureProvider provider(game);
+  provider.SetStyle(style);
+  const oot3d::ui::UiTextureIdentity glyphs{0x100U, 0x200U, "oot3d/native/pause_shared/number_glyphs"};
+  auto digits = glyphs;
+  digits.semantic_name = NumberSemantic(NumberVariant::Rupees, glyphs.semantic_name);
+  provider.RequestAhead(digits);
+  Require(provider.DigitBuilds() == 0U, "digits: started by the poll, not the request");
+  provider.PollAhead();
+  Require(provider.DigitBuilds() == 1U, "digits: started at the first poll that reads the base");
+  const auto made = [&](const oot3d::ui::UiTextureIdentity &identity, oot3d::ui::UiTexturePixels &pixels) {
+    for (int wait = 0; wait < 12000; ++wait) {
+      Require(provider.Resolve(identity, pixels), "digits: resolved");
+      if (!pixels.provisional) return;
+      Require(pixels.native_stand_in, "digits: held while being made");
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    Require(false, "digits: never made");
+  };
+  oot3d::ui::UiTexturePixels pixels, expected;
+  made(digits, pixels);
+  Require(BuildNumberAtlas(game.Pixels, LookOf(NumberVariant::Rupees, style), style, expected) &&
+              pixels.width == expected.width && pixels.height == expected.height &&
+              pixels.Data().size() == expected.rgba8.size() &&
+              std::memcmp(pixels.Data().data(), expected.rgba8.data(), expected.rgba8.size()) == 0,
+          "digits: the atlas BuildNumberAtlas makes");
+  // A second file load (the atlas elsewhere, the same pixels): at once.
+  auto moved = digits;
+  moved.guest_surface_address = 0x300U;
+  Require(provider.Resolve(moved, pixels) && !pixels.provisional && provider.DigitBuilds() == 1U,
+          "digits: kept for the same base pixels");
+  for (int poll = 0; poll < 40; ++poll) provider.PollAhead();
+  Require(provider.DigitBuilds() == 1U, "digits: one atlas per request");
+  // Other base pixels (a texture pack's image): another atlas.
+  game.Pixels.rgba8[(5U * 256U + 200U) * 4U + 3U] = 255U;
+  made(digits, pixels);
+  Require(provider.DigitBuilds() == 2U, "digits: made again for other base pixels");
+}
+
 } // namespace
 
 int main() {
@@ -708,7 +813,9 @@ int main() {
   TestNaviPulse();
   TestCodeDiffers();
   TestFade();
+  TestHudEntryTiming();
   TestStyle();
+  TestDigitsMadeAhead();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;

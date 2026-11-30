@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oot3d_hud_entry_timing.h"
 #include "oot3d_n64_integrated_ui_runtime.h"
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_omote_ura_selector.h"
@@ -126,6 +127,10 @@ public:
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
   // Set, and its EUR code words match.
   bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
+  // Once per frame, from the title screen on: SariaUI's HD numbers for the
+  // game's own number draws, made on a worker as soon as num_all00 is
+  // resident and published when made (SariaHudRuntime::PublishHdNumbers).
+  void PrepareSariaHudAhead();
   // Its song list (oot3d_saria_songs.h): set, and its code words match, the
   // Single Screen song lane, browser and guide stand down.
   void SetSariaSongs(SariaSongsRuntime *songs) noexcept { mSariaSongs = songs; }
@@ -184,6 +189,9 @@ private:
   // SariaUI places them, and its copies of the native HUD quads appended.
   void ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
                        const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
+  // The game log's "hud entry" line (oot3d_hud_entry_timing.h); `drawn`:
+  // the HUD compositor drew this frame.
+  void ObserveHudEntry(bool drawn, bool saria);
   void BeginObservationFrameIfNeeded() noexcept;
   void CaptureState();
 
@@ -220,6 +228,7 @@ private:
   TopScreenUiConfig mTopScreenConfig;
   SariaHudRuntime *mSariaHud = nullptr;
   SariaSongsRuntime *mSariaSongs = nullptr;
+  HudEntryTiming mHudEntry;
 };
 
 } // namespace Oot3dNativeGame
