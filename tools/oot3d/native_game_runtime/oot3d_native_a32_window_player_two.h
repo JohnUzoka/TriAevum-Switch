@@ -251,6 +251,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // Every texture prepared since the last call (each only once: the
         // renderer must stage all of them).
         oot3d::ui::PreparedUiTextures Prepared;
+        // Its HUD textures prepared ahead of their first draw since the last
+        // call: uploaded at once (N64UiFast3dRenderer::Upload).
+        oot3d::ui::PreparedUiTextures Ahead;
     };
     // Game thread, once per host frame.
     [[nodiscard]] Hud TakeHud();
@@ -354,6 +357,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // Its Link ghosts (with the LAN link).
     std::optional<Oot3dNativeGame::LinkGhostRuntime> mGhosts;
     uint32_t mHudFrames = 0U;
+    // The UI texture revision at which its HUD textures were all asked for
+    // and uploaded ahead (N64UiFast3dRenderer::PrepareAhead); none yet: empty.
+    std::optional<std::uint64_t> mHudTexturesAheadRevision;
     // Probe thread: its pad, the stick filters of its mapping and the
     // TopScreen aim (right stick) of player 1's settings.
     std::unique_ptr<Npad> mPad;

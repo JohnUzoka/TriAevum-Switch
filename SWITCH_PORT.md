@@ -1751,6 +1751,35 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     queue/render, each UI texture resolve, `oot3d_host_stall_scope.h`), and the hang watchdog samples a
     game or busy render thread stalled 150 ms+ every 100 ms into `logs/stalls.txt` (PC, LR, return
     chain; `aarch64-none-elf-addr2line -f -C -e oot3d_native_game.elf <+offsets>`).
+  - **The HUD's first frame after a file load** (english.8, 11/30): `host stall: ui prepare 58.0 ms`
+    and `ui render 39.9 ms (gameplay_hud)`, ~0.1 s, at every first HUD of a boot (int2: 56.8-58.6 +
+    39.5-53.8 ms; Single Screen 37.5 + 21.1 ms). That frame resolved (read, decoded, identified in the
+    pack) and uploaded (deko3d image + staging block, uncached copy) every HUD texture at once: the
+    asked-for-ahead ones (`HudTexturesAhead`: the HUD atlas, item icons, number glyphs, SariaUI's two
+    1584x624 digit atlases, menu_cursor00, custom_ui01, the item and ocarina pages) and SariaUI's styled
+    ones (`saria/sprite|meter|oval`).
+  - **Fix:** once all are asked for, `N64UiFast3dRenderer::PrepareAhead` resolves one per frame (title
+    screen on) as its first sight would and a render task uploads it (`Upload`: staged, then made
+    resident in that frame), so the HUD's first frame finds them prepared and resident. Only final
+    pixels are handed: a pack image or digit atlas still being made is polled every
+    `kUiProvisionalPollInterval` calls, up to `kUiHoldPolls` polls, and a failed one is left to its first
+    draw (which reports it). Player 2 does the same on its game's thread (`SplitScreenPlayerTwo::
+    AfterRefresh`, its own revision; uploaded in the split view's render task), which also asks its pack
+    ahead now. The game log says `ui ahead: HUD textures uploaded before its first frame, N so far
+    (player 1|2)` when a revision's are all done.
+  - **SariaUI's styled textures** (hearts, rupee gem, magic meter: ~21 ms of a desktop core for five
+    heart cells, the gem and three meter shapes) cannot be asked for ahead: their names come from the
+    HUD's placed geometry (cells and canvas scale, the meter's size), known once the compositor gate
+    opens. While the HUD fades in (`SariaHudFadingIn`, its fade below 0.99 at the last presentation)
+    `SariaHudTextureProvider` makes a styled texture's first sight on a worker (`std::async`, one each)
+    and holds it (provisional, as the digits; the renderer polls a held one at every call), so they show
+    a frame or two into the 150 ms fade; the native parts draw from its first frame. Once the HUD shows,
+    a new one (a heart's pulse size, a new heart cell) is made at once as before, never held, and one
+    still being made is waited for. Both players (`SetBuildStyledOnWorkers` from each one's bridge).
+  - **Expected log (console):** at the HUD's first frame after a load no `host stall: ui prepare` /
+    `ui render (gameplay_hud)` lines (both under 20 ms) [INFERENCE: not measured on the console].
+  - **Tests:** `oot3d_n64_ui_renderer_tests` (`TestPrepareAhead`), `oot3d_saria_hud_tests`
+    (`TestStyledOnWorkers`), guards.
 - **Pause pages, first slice** (branch `saria-pause`; `oot3d_saria_pause.h`,
   `oot3d_saria_pause_layout.h`, from SariaUI's `pause_menu.h`, `gear_panel.h`, `atlas_seams.h`).
   - **Design:** SariaUI's route, not Single Screen's swap: the pages (PauseUi_Draw) are drawn in the

@@ -538,6 +538,9 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
     auto& bridge = *mBridge;
     bridge.BeginHostFrame(++mHudFrames);
     const auto begun = Clock::now();
+    // SariaUI's styled textures on workers while its HUD fades in (from its
+    // last presentation), as player 1's.
+    if (mSariaTextures.has_value()) mSariaTextures->SetBuildStyledOnWorkers(bridge.SariaHudFadingIn());
     auto gameplay = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::GameplayHud);
     mShiftFaces.store(bridge.ShiftFacesShown(), std::memory_order_relaxed);
     Oot3dNativeGame::AppendTopScreenFreeCameraOptionPresentation(mDispatch.TopScreenCamera.Camera, gameplay);
@@ -545,6 +548,19 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
     auto ocarina = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::TouchControls);
     mOcarinaText->Append(ocarina);
     const auto builtOcarina = Clock::now();
+    // Its HUD textures asked for, resolved one per frame and uploaded ahead
+    // of its HUD's first frame, as player 1's.
+    oot3d::ui::PreparedUiTextures ahead;
+    if (const auto revision = mTextures->Revision(); mHudTexturesAheadRevision != revision) {
+        bool complete = false, preparedAll = false;
+        const auto identities = bridge.HudTexturesAhead(true, &complete);
+        if (mRenderer->RequestAhead(identities)) ahead = mRenderer->PrepareAhead(identities, &preparedAll);
+        if (preparedAll && complete) {
+            mHudTexturesAheadRevision = revision;
+            Oot3dNativeGame::WriteGameLog("ui ahead: HUD textures uploaded before its first frame, " +
+                                          std::to_string(mRenderer->Stats().ahead_prepared) + " so far (player 2)");
+        }
+    }
     auto prepared = mRenderer->PrepareTextures(gameplay);
     auto preparedOcarina = mRenderer->PrepareTextures(ocarina);
     const auto preparedAt = Clock::now();
@@ -572,6 +588,8 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
     mHud.Saria = saria;
     mHud.Prepared.insert(mHud.Prepared.end(), std::make_move_iterator(prepared.begin()),
                          std::make_move_iterator(prepared.end()));
+    mHud.Ahead.insert(mHud.Ahead.end(), std::make_move_iterator(ahead.begin()),
+                      std::make_move_iterator(ahead.end()));
 }
 
 SplitScreenPlayerTwo::Hud SplitScreenPlayerTwo::TakeHud() {

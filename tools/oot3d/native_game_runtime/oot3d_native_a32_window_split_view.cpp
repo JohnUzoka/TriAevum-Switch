@@ -768,8 +768,12 @@ void NativeA32WindowSession::PresentSplitView() {
     const size_t prepared = hud != nullptr ? hud->Prepared.size() : 0U;
     if (hud != nullptr) {
       // Its textures are staged whether or not this frame draws (each is
-      // prepared once).
+      // prepared once); those prepared ahead are made now in a frame.
       hud->Renderer->Stage(std::move(hud->Prepared));
+      if (rendererFrameSkipped)
+        hud->Renderer->Stage(std::move(hud->Ahead));
+      else
+        hud->Renderer->Upload(std::move(hud->Ahead));
       if (hud->Gameplay.has_value()) {
         splitHudGameplay = std::move(*hud->Gameplay);
         splitHudGameplayCanvas = gameplayCanvas;

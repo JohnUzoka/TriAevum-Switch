@@ -139,6 +139,10 @@ public:
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
   // Set, and its EUR code words match.
   bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
+  // SariaUI's HUD not fully faded in at its last presentation (hidden, or
+  // its first frames after a load): its styled textures are made on workers
+  // then (SariaHudTextureProvider::SetBuildStyledOnWorkers).
+  bool SariaHudFadingIn() const noexcept { return mSariaHud != nullptr && mSariaHud->FadeProgress() < 0.99F; }
   // Once per frame, from the title screen on: SariaUI's HD numbers for the
   // game's own number draws, made on a worker as soon as num_all00 is
   // resident and published when made (SariaHudRuntime::PublishHdNumbers).
