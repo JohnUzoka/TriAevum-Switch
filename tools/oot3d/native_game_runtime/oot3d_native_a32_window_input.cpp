@@ -317,7 +317,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
         pad != nullptr &&
         SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0 &&
         SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
-    if (pollingState.DebugMenuCombo.Update(debugCombo)) Fast::Oot3d::ToggleDebugMenu();
+    if (pollingState.DebugMenuCombo.Update(debugCombo) && pollingState.SdlMenuCombo) Fast::Oot3d::ToggleDebugMenu();
   }
   if (Fast::Oot3d::DebugMenuOpen()) {
     hostGuiVisible = true;
@@ -654,6 +654,23 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
     }
   }
   ApplyNativeControlShortcutTouch(host, frame);
+  // Player 1 on a sideways Joy-Con (PadOverride): its shift layer's View and
+  // Ocarina; a press shorter than a refresh waits for one, as the buttons'.
+  const std::array<bool, 2> shortcuts{
+      padOverride != nullptr && config.ControllerEnabled && padOverride->View,
+      padOverride != nullptr && config.ControllerEnabled && padOverride->Ocarina};
+  std::array<bool, 2> shortcutHeld{};
+  for (size_t index = 0; index < shortcuts.size(); ++index) {
+    if (shortcuts[index] && !pollingState.ShortcutHeld[index]) pollingState.ShortcutPending[index] = true;
+    pollingState.ShortcutHeld[index] = shortcuts[index];
+    shortcutHeld[index] = shortcuts[index];
+    if (guestRefreshWillConsume) {
+      shortcutHeld[index] = shortcutHeld[index] || pollingState.ShortcutPending[index];
+      pollingState.ShortcutPending[index] = false;
+    }
+  }
+  frame.ViewHeld = shortcutHeld[0];
+  frame.OcarinaHeld = shortcutHeld[1];
   return frame;
 }
 

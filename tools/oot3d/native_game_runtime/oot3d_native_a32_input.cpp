@@ -416,34 +416,47 @@ NativeControlHostInputState MapNativeSwitchPadHostInput(
 }
 
 NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
-                                        NativeJoyConSide side) noexcept {
+                                        NativeJoyConSide side,
+                                        NativeSidewaysJoyConState& state) noexcept {
     // libnx HidNpadButton bits.
     constexpr int kA = 0, kB = 1, kX = 2, kY = 3, kStickL = 4, kStickR = 5, kL = 6, kR = 7, kZl = 8,
                   kZr = 9, kPlus = 10, kMinus = 11, kLeft = 12, kUp = 13, kRight = 14, kDown = 15,
                   kLeftSl = 24, kLeftSr = 25, kRightSl = 26, kRightSr = 27;
-    const auto held = [&](int bit) { return (upright.Buttons & (uint64_t{1} << bit)) != 0U; };
+    const uint64_t raw = upright.Buttons;
+    const auto bit = [](int index) { return uint64_t{1} << index; };
     const bool left = side == NativeJoyConSide::Left;
+    const bool shift = (raw & bit(left ? kStickL : kStickR)) != 0U;
+    // A press keeps the layer it began in until released.
+    state.Shifted = (state.Shifted & raw) | (shift ? raw & ~state.PreviousRaw : 0U);
+    state.PreviousRaw = raw;
+    const auto base = [&](int index) { return (raw & ~state.Shifted & bit(index)) != 0U; };
+    const auto shifted = [&](int index) { return (state.Shifted & bit(index)) != 0U; };
     // Sideways, the left Joy-Con is turned a quarter counter-clockwise (its
     // Down button on the right) and the right one clockwise (its X on the
     // right): the buttons at right, bottom, top and left.
-    const bool right = held(left ? kDown : kX);
-    const bool bottom = held(left ? kLeft : kA);
-    const bool top = held(left ? kRight : kY);
-    const bool leftmost = held(left ? kUp : kB);
-    const bool dpad = held(left ? kL : kR);
+    const int right = left ? kDown : kX;
+    const int bottom = left ? kLeft : kA;
+    const int top = left ? kRight : kY;
+    const int leftmost = left ? kUp : kB;
+    const int start = left ? kMinus : kPlus;
     NativeSwitchPadSample pad;
-    const auto set = [&](bool on, int bit) {
-        if (on) pad.Buttons |= uint64_t{1} << bit;
+    const auto set = [&](bool on, int index) {
+        if (on) pad.Buttons |= bit(index);
     };
-    set(right, dpad ? kRight : kA);
-    set(bottom, dpad ? kDown : kB);
-    set(top, dpad ? kUp : kX);
-    set(leftmost, dpad ? kLeft : kY);
-    set(held(left ? kLeftSl : kRightSl), kL);
-    set(held(left ? kLeftSr : kRightSr), kR);
-    set(held(left ? kStickL : kStickR), kZr);
-    set(held(left ? kZl : kZr), kZl);
-    set(held(left ? kMinus : kPlus), kPlus);
+    set(base(right), kA);
+    set(base(bottom), kB);
+    set(base(top), kX);
+    set(base(leftmost), kY);
+    set(base(start), kPlus);
+    // The 3DS touchscreen's buttons: item I, item II, Ocarina, View.
+    set(shifted(leftmost), kZr);
+    set(shifted(top), kZl);
+    pad.Ocarina = shifted(right);
+    pad.View = shifted(bottom);
+    pad.Menu = shifted(start);
+    pad.Shift = shift;
+    set((raw & bit(left ? kLeftSl : kRightSl)) != 0U, kL);
+    set((raw & bit(left ? kLeftSr : kRightSr)) != 0U, kR);
     const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
     if (left) {
         pad.LeftX = negate(upright.LeftY);
@@ -453,6 +466,28 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
         pad.LeftY = negate(upright.RightX);
     }
     return pad;
+}
+
+NativeSwitchPadSample ReadSplitScreenPad(const NativeSwitchPadSample& upright,
+                                         std::optional<NativeJoyConSide> joyCon,
+                                         NativeSidewaysJoyConState& state) noexcept {
+    if (joyCon.has_value()) return MapSidewaysJoyCon(upright, *joyCon, state);
+    state = {};
+    // libnx StickL and StickR.
+    constexpr uint64_t kSticks = (uint64_t{1} << 4) | (uint64_t{1} << 5);
+    NativeSwitchPadSample pad = upright;
+    pad.Menu = (upright.Buttons & kSticks) == kSticks;
+    return pad;
+}
+
+SplitScreenSeatButtons ResolveSplitScreenSeatButtons(const NativeSwitchPadSample& pad, bool joyCon) noexcept {
+    // libnx A, Plus, Minus. A sideways Joy-Con's own + or − is the pad's
+    // Plus (START) unless pressed under the stick click (then Menu).
+    constexpr uint64_t kA = uint64_t{1} << 0, kPlus = uint64_t{1} << 10, kMinus = uint64_t{1} << 11;
+    SplitScreenSeatButtons buttons;
+    buttons.Join = (pad.Buttons & kA) != 0U;
+    buttons.Leave = (pad.Buttons & (joyCon ? kPlus : kMinus)) != 0U;
+    return buttons;
 }
 
 NativeA32TouchMapping MapHostPointerToNativeA32Touch(

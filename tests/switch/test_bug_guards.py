@@ -537,6 +537,19 @@ GUARDS = [
           r'if \(!Oot3dNativeGame::InNativeGameplay\(Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\)\)\s+'
           r'return;\s+splitSeats->HandOff\(\);',
           test="oot3d_native_a32_input_tests (TestSwitchPadSample)"),
+    # --- 11/30 (split screen, sideways Joy-Cons): shift layer, menu chord, shared menu ---
+    Guard("split screen Joy-Con: L3 + its +/- opened the menu and also started player 2's leave hold (or pressed START)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_input.cpp",
+          r'set\(base\(start\), kPlus\);.*?pad\.Menu = shifted\(start\);.*?'
+          r'buttons\.Leave = \(pad\.Buttons & \(joyCon \? kPlus : kMinus\)\) != 0U;',
+          test="oot3d_native_a32_input_tests (TestSplitScreenSeatButtons)"),
+    Guard("split screen: the shared settings menu let either game run on behind it",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(SplitScreenMenuPauses\(\)\) \{.*?presentationScheduler\.Restore\(presentationStateBeforeFrame',
+          test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
     # --- 11/29 (split screen drop-in join): player 2 boots on A and leaves on − held 2 s ---
     Guard("split screen join: only a fresh A joins (held through the hand-off, a leave or the file select's last A it does not)",
           "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
@@ -1892,7 +1905,7 @@ GUARDS = [
           "oot3d_debug_menu_tests"),
     Guard("L3+R3 didn't open the menu on Switch: the shortcut was only in module_host (outside the .nro)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
-          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\)\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
+          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\) && pollingState\.SdlMenuCombo\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
           "Eden: F+G (L3+R3) opens the debug menu"),
     Guard("Game received button presses with the debug menu open",
           "tools/oot3d/native_game_runtime/triaevum_oot3d_input_backend.cpp",

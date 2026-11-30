@@ -97,6 +97,10 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             if (value == "separate") options.Holding = SplitScreenProbeOptions::Controllers::Separate;
             else if (value == "joycons") options.Holding = SplitScreenProbeOptions::Controllers::JoyCons;
             else accepted = false;
+        } else if (key == "joycon_test") {
+            if (value == "left") options.JoyConTest = NativeJoyConSide::Left;
+            else if (value == "right") options.JoyConTest = NativeJoyConSide::Right;
+            else accepted = false;
         } else if (key == "link") {
             if (value == "on") options.Link = true;
             else if (value == "off") options.Link = false;

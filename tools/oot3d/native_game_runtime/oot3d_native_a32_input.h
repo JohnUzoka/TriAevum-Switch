@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -33,6 +34,12 @@ struct NativeA32InputFrame : ThreeDsRecomp::Input::InputFrame {
     bool Exit = false;
     bool Scripted = false;
     int32_t ScriptSegmentIndex = -1;
+    // The 3DS touchscreen's View and Ocarina buttons held through a sideways
+    // Joy-Con's shift layer (NativeSwitchPadSample): the TopScreen step
+    // runs them as the View and Ocarina D-pad actions, wherever the D-pad
+    // assignment put those (UpdateTopScreenGuestInput).
+    bool ViewHeld = false;
+    bool OcarinaHeld = false;
 };
 
 bool ResolveNativeGameplayMouseOwnership(
@@ -96,11 +103,30 @@ struct NativeSwitchPadSample {
     int16_t LeftY = 0;
     int16_t RightX = 0;
     int16_t RightY = 0;
+    // Beyond the buttons (MapSidewaysJoyCon): a sideways Joy-Con's stick
+    // click held (its shift layer), and what that layer holds: the 3DS
+    // touchscreen's View and Ocarina buttons, and the settings menu chord
+    // (stick click + its Plus or Minus). Split screen reads a full
+    // controller's L3 + R3 as the menu chord too (SplitScreenNpad).
+    bool Shift = false;
+    bool View = false;
+    bool Ocarina = false;
+    bool Menu = false;
 };
 
 // A lone Joy-Con (single assignment: one Joy-Con per player in split
 // screen) as its npad reports it: buttons and stick as held upright.
 enum class NativeJoyConSide : uint8_t { Left, Right };
+
+// One Joy-Con's reads, for its shift layer: a button keeps the layer it was
+// pressed in until it is released (L3 let go before the button, or pressed
+// after it, changes nothing about that press).
+struct NativeSidewaysJoyConState {
+    // Upright bits of the last read, and those pressed while the stick
+    // click was held (still held).
+    uint64_t PreviousRaw = 0U;
+    uint64_t Shifted = 0U;
+};
 
 // That Joy-Con held sideways, as a whole pad (the player's bindings then
 // apply as to any pad):
@@ -108,13 +134,33 @@ enum class NativeJoyConSide : uint8_t { Left, Right };
 //   right stick (no free camera);
 // - its four buttons by where they sit sideways: right A, bottom B, top X,
 //   left Y;
-// - SL and SR (the rail's shoulders) are L and R;
-// - its stick click is ZR (item I), its trigger (ZL or ZR) ZL (item II);
-// - while its bumper (L or R) is held the four buttons are the D-pad
-//   instead (D-pad items, View, Ocarina): right, down, up, left;
-// - its Minus or Plus is Plus (START).
+// - SL and SR (the rail's shoulders) are L and R (Z-target, shield);
+// - its Minus or Plus is Plus (START);
+// - its stick click held is the shift layer (Shift): the 3DS touchscreen's
+//   buttons on the four buttons, left (Y) ZR (item I), top (X) ZL (item
+//   II), right (A) Ocarina, bottom (B) View, and its Minus or Plus the
+//   settings menu (Menu, no START);
+// - its own trigger (ZL/ZR) and bumper (L/R) do nothing (awkward sideways).
 NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
-                                        NativeJoyConSide side) noexcept;
+                                        NativeJoyConSide side,
+                                        NativeSidewaysJoyConState& state) noexcept;
+
+// How split screen reads one player's controller (SplitScreenNpad): a lone
+// Joy-Con (`joyCon`: its npad style says so, or the joycon_test word)
+// sideways (MapSidewaysJoyCon); any other controller as it is, its L3 + R3
+// held being the menu chord (Menu).
+NativeSwitchPadSample ReadSplitScreenPad(const NativeSwitchPadSample& upright,
+                                         std::optional<NativeJoyConSide> joyCon,
+                                         NativeSidewaysJoyConState& state) noexcept;
+
+// Player 2's join and leave buttons in that pad: A (by position on a
+// Joy-Con) joins; − held leaves, or on a lone Joy-Con its own + or −, but
+// not when pressed under its stick click (L3 + it is the menu chord).
+struct SplitScreenSeatButtons {
+    bool Join = false;
+    bool Leave = false;
+};
+SplitScreenSeatButtons ResolveSplitScreenSeatButtons(const NativeSwitchPadSample& pad, bool joyCon) noexcept;
 
 // The pad as a binding source (keyboard and mouse never held).
 class NativeSwitchPadButtonSource final

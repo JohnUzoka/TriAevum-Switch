@@ -62,6 +62,12 @@
 //                 controller as it is, so a Pro Controller per player works
 //                 too. With either setting a lone Joy-Con as player 2's
 //                 controller is read sideways.
+//   joycon_test=left|right  test word: player 2's controller (pad=) is read
+//                 as a lone Joy-Con of that side, whatever it is, so
+//                 sys-autopilot's virtual Pro Controller (pad=1) reaches the
+//                 sideways mapping, its shift layer and the menu chord: the
+//                 left side's D-pad is the four buttons, its stick click the
+//                 shift and its Minus START (no SL/SR)
 //   link=on|off   mode=view: the in-process LAN link (default on): player
 //                 1's LAN session hosts as "P1" and player 2's joins it as
 //                 "P2" over Lan::CreateInProcessLink, so progress, item
@@ -127,6 +133,8 @@ struct SplitScreenProbeOptions {
     Controllers Holding = Controllers::Separate;
     // mode=view: the in-process LAN link between the two games.
     bool Link = true;
+    // joycon_test=: player 2's controller read as a lone Joy-Con.
+    std::optional<NativeJoyConSide> JoyConTest;
 };
 
 // Unknown or malformed words are left at their default and named in
@@ -222,6 +230,9 @@ class SplitScreenProbeRunner {
     // writes its end line, closes the instance and its save writer, and
     // ends; the destructor then joins at once).
     void RequestStop() noexcept { mStop.store(true, std::memory_order_release); }
+    // Any thread: while paused (split screen's settings menu) it runs no
+    // refresh, and after it goes on from the current time (no catch-up).
+    void SetPaused(bool paused) noexcept { mPaused.store(paused, std::memory_order_release); }
     // Its thread is over (stopped, out of minutes or failed to boot): the
     // client is no longer called and the instance is gone.
     [[nodiscard]] bool Finished() const noexcept { return mFinished.load(std::memory_order_acquire); }
@@ -241,6 +252,7 @@ class SplitScreenProbeRunner {
     SplitScreenProbeClient* mClient;
     std::atomic<bool> mStop{false};
     std::atomic<bool> mFinished{false};
+    std::atomic<bool> mPaused{false};
     std::atomic<bool> mInScene{false};
     std::thread mThread;
 };

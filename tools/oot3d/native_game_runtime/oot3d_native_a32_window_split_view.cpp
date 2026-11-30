@@ -31,11 +31,13 @@
 // drops player 2 and ends the link.
 #include "oot3d_native_a32_window_session.h"
 
+#include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <chrono>
 #include <cmath>
@@ -93,8 +95,11 @@ oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
 
 void NativeA32WindowSession::UpdateSplitScreenPads() {
   nativeControlPollingState.PadOverride = nullptr;
-#if defined(__SWITCH__)
+  splitPlayerOnePad = {};
   if (splitSeats == nullptr) return;
+  // Player 2's controller, once per host frame (join, leave, menu, hint).
+  splitPlayerTwoButtons = splitSeats->ReadPlayerTwo();
+#if defined(__SWITCH__)
   if (splitSeats->PadTestMode() && !splitSeats->HandedOff()) {
     // pad=1: sys-autopilot's controller plays player 1 through the title
     // and file select, then player 2 only.
@@ -110,6 +115,47 @@ void NativeA32WindowSession::UpdateSplitScreenPads() {
   splitPlayerOnePad = splitSeats->PlayerOnePad();
   nativeControlPollingState.PadOverride = &splitPlayerOnePad;
 #endif
+}
+
+void NativeA32WindowSession::UpdateSplitScreenMenu() {
+  if (splitSeats == nullptr) return;
+  namespace Join = Oot3dNativeGame::SplitScreenJoin;
+  // Player 1 on SDL (no npad): SDL's L3+R3 as before; on its npad, its
+  // chord. Player 2: its chord once its controller is theirs.
+  const bool playerOneNpad = splitSeats->PlayerOneReadsNpad();
+  const bool oneChord = playerOneNpad && splitPlayerOnePad.Menu;
+  const bool twoChord = splitSeats->PlayerTwoReady() && splitPlayerTwoButtons.Pad.Menu;
+  const bool wasOpen = Fast::Oot3d::DebugMenuOpen();
+  const auto seatBefore = splitMenuOwner.Seat();
+  if (splitMenuOwner.Step(wasOpen, oneChord, twoChord)) {
+    Fast::Oot3d::ToggleDebugMenu();
+    const auto by = wasOpen ? seatBefore : splitMenuOwner.Seat();
+    WriteSplitScreenLine(std::string("splitscreen_probe: settings menu ") + (wasOpen ? "closed" : "opened") +
+                         " by player " + (by == Join::MenuSeat::PlayerTwo ? "2" : "1") +
+                         "'s chord; both games " + (wasOpen ? "go on" : "pause"));
+  }
+  const auto seat = splitMenuOwner.Seat();
+#if defined(__SWITCH__)
+  nativeControlPollingState.SdlMenuCombo = !playerOneNpad && seat != Join::MenuSeat::PlayerTwo;
+#endif
+  // The seat's controller drives the menu (as SDL reports a pad).
+  if (Fast::Oot3d::DebugMenuOpen() && seat != Join::MenuSeat::None) {
+    const auto &pad = seat == Join::MenuSeat::PlayerOne ? splitPlayerOnePad : splitPlayerTwoButtons.Pad;
+    ThreeDsRecomp::Input::PhysicalInputState state;
+    Oot3dNativeGame::SampleNativeSwitchPad(pad, state);
+    const auto down = [](int16_t up) { return static_cast<int16_t>(-up); };
+    Fast::Oot3d::DebugMenuPad().Publish(state.ControllerButtons,
+                                        {pad.LeftX, down(pad.LeftY), pad.RightX, down(pad.RightY)});
+  } else {
+    Fast::Oot3d::DebugMenuPad().Clear();
+  }
+  // Both games stop while it is open; Exit game speaks for both players.
+  if (splitScreenProbe != nullptr) splitScreenProbe->SetPaused(Fast::Oot3d::DebugMenuOpen());
+  Fast::Oot3d::DebugMenuTwoPlayersFlag().store(splitScreenProbe != nullptr, std::memory_order_relaxed);
+}
+
+bool NativeA32WindowSession::SplitScreenMenuPauses() const {
+  return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen();
 }
 
 double NativeA32WindowSession::SplitScreenSeconds() const {
@@ -131,9 +177,10 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   in.Now = SplitScreenSeconds();
   in.Ready = splitSeats->PlayerTwoReady();
   // While the settings menu is open its A and − are the menu's.
-  const auto buttons = splitSeats->ReadPlayerTwo();
-  in.JoinHeld = buttons.Join && !hostGuiVisible;
-  in.LeaveHeld = buttons.Leave && !hostGuiVisible;
+  const bool menu = hostGuiVisible || Fast::Oot3d::DebugMenuOpen();
+  const auto &buttons = splitPlayerTwoButtons;
+  in.JoinHeld = buttons.Join && !menu;
+  in.LeaveHeld = buttons.Leave && !menu;
   in.MenuLeave = splitJoinControl->LeaveRequested.exchange(false, std::memory_order_acq_rel);
   in.Shown = splitScreenProbe != nullptr &&
              splitReveal.Ready(in.Now, splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin,
@@ -288,7 +335,7 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
   if (phase != Join::Phase::Playing) return;
   // Over player 2's game: the leave hold's progress, or for a while after
   // the reveal how to leave.
-  const std::string_view key = splitSeats->Settings().JoyCons ? "+" : "-";
+  const std::string_view key = splitSeats->LeaveKey();
   const float size = half.Height * 0.03F, radius = size * 0.6F, pad = size * 0.5F, gap = size * 0.3F;
   const bool leaving = leave > 0.0F;
   const float a = leaving ? 1.0F : leaveHint;
@@ -316,6 +363,81 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW * leave, cy + barH * 0.5F),
                         colour(120, 220, 190, 1.0F), barH * 0.5F);
   }
+}
+
+void NativeA32WindowSession::DrawSplitScreenShiftHints() {
+  if (splitSeats == nullptr || Fast::Oot3d::DebugMenuOpen()) return;
+  const bool playerOne = splitSeats->PlayerOneReadsNpad() && splitPlayerOnePad.Shift;
+  const bool playerTwo = splitPlayerTwoButtons.Pad.Shift && splitScreenProbe != nullptr &&
+                         splitJoin.Current() == Oot3dNativeGame::SplitScreenJoin::Phase::Playing;
+  if (!playerOne && !playerTwo) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  // Under the settings menu's windows, over both pictures.
+  ImDrawList *draw = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  ImFont *font = ImGui::GetFont();
+  const bool halves = splitRegionsPlaced.load(std::memory_order_relaxed);
+  const float left = halves ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
+  const auto colour = [](int r, int g, int b, int a) { return IM_COL32(r, g, b, a); };
+  // A pill under that half's item buttons (the HUD's top-right corner): for
+  // each of the shift layer's buttons, where it sits on the Joy-Con (a
+  // diamond of four, that one lit) and what it does: item I, item II, the
+  // Ocarina, View.
+  const auto hint = [&](float halfX, float halfWidth) {
+    const float size = viewport->Size.y * 0.034F;
+    const float cell = size * 2.3F, pad = size * 0.45F;
+    const float width = pad * 2.0F + cell * 4.0F, height = size * 1.5F;
+    const float x0 = halfX + halfWidth - width - halfWidth * 0.03F;
+    const float y0 = viewport->Pos.y + viewport->Size.y * 0.30F;
+    draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + width, y0 + height), colour(8, 18, 22, 190), height * 0.5F);
+    const float cy = y0 + height * 0.5F;
+    // Left (Y), top (X), right (A), bottom (B), as the D-pad's offsets.
+    constexpr std::array<std::array<float, 2>, 4> kAt{{{-1.0F, 0.0F}, {0.0F, -1.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}}};
+    for (std::size_t entry = 0U; entry < kAt.size(); ++entry) {
+      const float cellX = x0 + pad + cell * static_cast<float>(entry);
+      // The diamond.
+      const float dx = cellX + size * 0.45F, dot = size * 0.13F, spread = size * 0.27F;
+      for (std::size_t at = 0U; at < kAt.size(); ++at) {
+        const ImVec2 centre(dx + kAt[at][0] * spread, cy + kAt[at][1] * spread);
+        if (at == entry) {
+          draw->AddCircleFilled(centre, dot * 1.25F, colour(255, 255, 255, 255), 12);
+        } else {
+          draw->AddCircle(centre, dot, colour(200, 210, 205, 150), 12, std::max(1.0F, size * 0.04F));
+        }
+      }
+      // The icon.
+      const ImVec2 icon(cellX + size * 1.45F, cy);
+      const float r = size * 0.48F;
+      if (entry < 2U) {
+        // Item I / II: the HUD's round item button with its numeral.
+        draw->AddCircleFilled(icon, r, colour(30, 60, 70, 235), 24);
+        draw->AddCircle(icon, r, colour(240, 210, 90, 255), 24, std::max(1.5F, size * 0.08F));
+        const char *label = entry == 0U ? "I" : "II";
+        const float textSize = size * 0.72F;
+        const float w = font->CalcTextSizeA(textSize, FLT_MAX, 0.0F, label).x;
+        draw->AddText(font, textSize, ImVec2(icon.x - w * 0.5F, icon.y - textSize * 0.52F),
+                      colour(255, 245, 210, 255), label);
+      } else if (entry == 2U) {
+        // The Ocarina: a round blue body, its mouthpiece and two holes.
+        draw->AddCircleFilled(ImVec2(icon.x - r * 0.1F, icon.y + r * 0.1F), r * 0.72F, colour(80, 150, 235, 255),
+                              24);
+        draw->AddRectFilled(ImVec2(icon.x + r * 0.35F, icon.y - r * 0.75F), ImVec2(icon.x + r * 0.75F, icon.y - r * 0.15F),
+                            colour(80, 150, 235, 255), r * 0.12F);
+        draw->AddCircleFilled(ImVec2(icon.x - r * 0.35F, icon.y + r * 0.05F), r * 0.12F, colour(20, 40, 80, 255), 10);
+        draw->AddCircleFilled(ImVec2(icon.x + r * 0.05F, icon.y + r * 0.35F), r * 0.12F, colour(20, 40, 80, 255), 10);
+      } else {
+        // View: an eye.
+        const float thick = std::max(1.5F, size * 0.08F);
+        constexpr float kPi = 3.14159265F;
+        draw->PathArcTo(ImVec2(icon.x, icon.y + r * 0.9F), r * 1.3F, kPi * 1.22F, kPi * 1.78F, 16);
+        draw->PathStroke(colour(235, 235, 235, 255), 0, thick);
+        draw->PathArcTo(ImVec2(icon.x, icon.y - r * 0.9F), r * 1.3F, kPi * 0.22F, kPi * 0.78F, 16);
+        draw->PathStroke(colour(235, 235, 235, 255), 0, thick);
+        draw->AddCircleFilled(icon, r * 0.32F, colour(235, 235, 235, 255), 16);
+      }
+    }
+  };
+  if (playerOne) hint(viewport->Pos.x, left);
+  if (playerTwo && halves) hint(viewport->Pos.x + left, viewport->Size.x - left);
 }
 
 void NativeA32WindowSession::PresentSplitView() {

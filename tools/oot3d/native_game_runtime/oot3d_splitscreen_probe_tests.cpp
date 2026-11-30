@@ -175,6 +175,13 @@ void TestOptions() {
                 ParseSplitScreenProbeOptions("p2file=2 p2file=own").PlayerTwoFile == 0U &&
                 !ParseSplitScreenProbeOptions("split=on split=off").On,
             "split=on|off, p2file=own|1|2|3");
+    rejected.clear();
+    Require(!defaults.JoyConTest.has_value() &&
+                ParseSplitScreenProbeOptions("joycon_test=left", &rejected).JoyConTest == NativeJoyConSide::Left &&
+                ParseSplitScreenProbeOptions("joycon_test=right", &rejected).JoyConTest == NativeJoyConSide::Right &&
+                rejected.empty() && !ParseSplitScreenProbeOptions("joycon_test=up", &rejected).JoyConTest &&
+                rejected.size() == 1U,
+            "joycon_test=left|right (test word)");
 }
 
 // The panel's words replace theirs; the test words stay.
@@ -387,6 +394,42 @@ void TestJoinMenuLeaveAndFailure() {
     Require(machine.Step(in) == Action::Close, "menu leave cancels a boot");
 }
 
+// The shared settings menu: a player's chord opens it for them, only their
+// chord closes it, the other player's does nothing meanwhile; a menu opened
+// elsewhere (SDL's L3+R3) has no seat.
+void TestMenuOwner() {
+    using namespace SplitScreenJoin;
+    MenuOwner owner;
+    bool open = false;
+    const auto step = [&](bool one, bool two) {
+        if (owner.Step(open, one, two)) open = !open;
+    };
+    step(false, true);
+    Require(open && owner.Seat() == MenuSeat::PlayerTwo, "player 2's chord opens the menu for player 2");
+    step(false, true);
+    Require(open, "a held chord toggles once");
+    step(false, false);
+    step(true, false);
+    step(false, false);
+    Require(open && owner.Seat() == MenuSeat::PlayerTwo, "player 1's chord closed player 2's menu");
+    step(false, true);
+    Require(!open && owner.Seat() == MenuSeat::None, "player 2's chord closes it");
+    step(false, false);
+    step(true, true);
+    Require(open && owner.Seat() == MenuSeat::PlayerOne, "both at once: player 1's");
+    step(false, false);
+    // Closed by the window's X: no seat, the next chord opens it again.
+    open = false;
+    step(false, false);
+    Require(owner.Seat() == MenuSeat::None, "closed elsewhere keeps a seat");
+    step(false, true);
+    Require(open && owner.Seat() == MenuSeat::PlayerTwo, "reopened by player 2");
+    // Opened elsewhere (SDL's L3+R3): no seat, no chord closes it.
+    MenuOwner other;
+    Require(!other.Step(true, true, false) && !other.Step(true, false, true) && other.Seat() == MenuSeat::None,
+            "a chord closed a menu it did not open");
+}
+
 void TestJoinLayout() {
     using namespace SplitScreenJoin;
     // A font 0.5 of its size per character.
@@ -456,6 +499,7 @@ int main() {
     TestWindowLine();
     TestJoinPhases();
     TestJoinMenuLeaveAndFailure();
+    TestMenuOwner();
     TestJoinLayout();
     TestJoinReveal();
     std::puts("oot3d_splitscreen_probe_tests: ok");

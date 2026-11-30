@@ -243,7 +243,9 @@ class Oot3dHostNoticeWindow final : public Ship::GuiWindow {
 #if defined(__SWITCH__)
 // deko3d has no SDL window, so no ImGui platform backend and no SDL events
 // for ImGui: the debug menu opened (L3+R3) but took no buttons. The pad is
-// read here each frame with the mapping of imgui_impl_sdl2 (the GL build).
+// read here each frame with the mapping of imgui_impl_sdl2 (the GL build),
+// or, in split screen, the controller of the player who opened the menu
+// (Oot3d::DebugMenuPad, published by the game thread).
 void FeedDeko3dGamepad(ImGuiIO& io) {
     static SDL_GameController* pad = nullptr;
     if (pad != nullptr && !SDL_GameControllerGetAttached(pad)) {
@@ -257,16 +259,36 @@ void FeedDeko3dGamepad(ImGuiIO& io) {
             }
         }
     }
+    // SDL_GameControllerButton bits (triggers at 30 and 31) and the axes.
+    std::uint32_t buttons = 0U;
+    std::array<std::int16_t, 4> sticks{};
+    std::array<std::int16_t, 2> triggers{};
     io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
-    if (pad == nullptr) {
-        return;
+    if (Oot3d::DebugMenuPad().Read(&buttons, &sticks)) {
+        triggers = {static_cast<std::int16_t>((buttons >> 30U) & 1U ? 32767 : 0),
+                    static_cast<std::int16_t>((buttons >> 31U) & 1U ? 32767 : 0)};
+    } else {
+        if (pad == nullptr) {
+            return;
+        }
+        for (int index = 0; index < SDL_CONTROLLER_BUTTON_MAX && index < 30; ++index) {
+            if (SDL_GameControllerGetButton(pad, static_cast<SDL_GameControllerButton>(index)) != 0) {
+                buttons |= std::uint32_t{1} << index;
+            }
+        }
+        sticks = {SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX),
+                  SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY),
+                  SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX),
+                  SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY)};
+        triggers = {SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT),
+                    SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)};
     }
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     const auto button = [&](ImGuiKey key, SDL_GameControllerButton sdlButton) {
-        io.AddKeyEvent(key, SDL_GameControllerGetButton(pad, sdlButton) != 0);
+        io.AddKeyEvent(key, ((buttons >> static_cast<unsigned>(sdlButton)) & 1U) != 0U);
     };
-    const auto analog = [&](ImGuiKey key, SDL_GameControllerAxis axis, float from, float to) {
-        const float value = (static_cast<float>(SDL_GameControllerGetAxis(pad, axis)) - from) / (to - from);
+    const auto analog = [&](ImGuiKey key, std::int16_t axis, float from, float to) {
+        const float value = (static_cast<float>(axis) - from) / (to - from);
         const float clamped = std::clamp(value, 0.0F, 1.0F);
         io.AddKeyAnalogEvent(key, clamped > 0.1F, clamped);
     };
@@ -283,18 +305,18 @@ void FeedDeko3dGamepad(ImGuiIO& io) {
     button(ImGuiKey_GamepadDpadDown, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
     button(ImGuiKey_GamepadL1, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
     button(ImGuiKey_GamepadR1, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
-    analog(ImGuiKey_GamepadL2, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0.0F, 32767.0F);
-    analog(ImGuiKey_GamepadR2, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0.0F, 32767.0F);
+    analog(ImGuiKey_GamepadL2, triggers[0], 0.0F, 32767.0F);
+    analog(ImGuiKey_GamepadR2, triggers[1], 0.0F, 32767.0F);
     button(ImGuiKey_GamepadL3, SDL_CONTROLLER_BUTTON_LEFTSTICK);
     button(ImGuiKey_GamepadR3, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
-    analog(ImGuiKey_GamepadLStickLeft, SDL_CONTROLLER_AXIS_LEFTX, -kDeadZone, -32768.0F);
-    analog(ImGuiKey_GamepadLStickRight, SDL_CONTROLLER_AXIS_LEFTX, kDeadZone, 32767.0F);
-    analog(ImGuiKey_GamepadLStickUp, SDL_CONTROLLER_AXIS_LEFTY, -kDeadZone, -32768.0F);
-    analog(ImGuiKey_GamepadLStickDown, SDL_CONTROLLER_AXIS_LEFTY, kDeadZone, 32767.0F);
-    analog(ImGuiKey_GamepadRStickLeft, SDL_CONTROLLER_AXIS_RIGHTX, -kDeadZone, -32768.0F);
-    analog(ImGuiKey_GamepadRStickRight, SDL_CONTROLLER_AXIS_RIGHTX, kDeadZone, 32767.0F);
-    analog(ImGuiKey_GamepadRStickUp, SDL_CONTROLLER_AXIS_RIGHTY, -kDeadZone, -32768.0F);
-    analog(ImGuiKey_GamepadRStickDown, SDL_CONTROLLER_AXIS_RIGHTY, kDeadZone, 32767.0F);
+    analog(ImGuiKey_GamepadLStickLeft, sticks[0], -kDeadZone, -32768.0F);
+    analog(ImGuiKey_GamepadLStickRight, sticks[0], kDeadZone, 32767.0F);
+    analog(ImGuiKey_GamepadLStickUp, sticks[1], -kDeadZone, -32768.0F);
+    analog(ImGuiKey_GamepadLStickDown, sticks[1], kDeadZone, 32767.0F);
+    analog(ImGuiKey_GamepadRStickLeft, sticks[2], -kDeadZone, -32768.0F);
+    analog(ImGuiKey_GamepadRStickRight, sticks[2], kDeadZone, 32767.0F);
+    analog(ImGuiKey_GamepadRStickUp, sticks[3], -kDeadZone, -32768.0F);
+    analog(ImGuiKey_GamepadRStickDown, sticks[3], kDeadZone, 32767.0F);
 }
 #endif
 } // namespace
@@ -355,7 +377,13 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
             ImGui::TextUnformatted(title);
             ImGui::SameLine();
         }
-        ImGui::TextDisabled("L3+R3 closes  |  A selects  B back  L/R switches tab");
+        std::uint32_t feedButtons = 0U;
+        std::array<std::int16_t, 4> feedSticks{};
+        // Opened by a split-screen player's chord: a Joy-Con closes it with
+        // the same chord.
+        ImGui::TextDisabled("%s", Oot3d::DebugMenuPad().Read(&feedButtons, &feedSticks)
+                                ? "L3+R3 or a Joy-Con's stick click + its +/- closes  |  A selects  B back"
+                                : "L3+R3 closes  |  A selects  B back  L/R switches tab");
         DrawExitGame(fontScale);
         Oot3d::DrawApplicationSettingsTabs();
     }
@@ -377,7 +405,10 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
             return;
         }
         ImGui::SetWindowFontScale(fontScale);
-        ImGui::TextUnformatted("Progress since your last save will be lost.");
+        // Split screen: one exit closes both players' games.
+        ImGui::TextUnformatted(Oot3d::DebugMenuTwoPlayersFlag().load(std::memory_order_relaxed)
+                                   ? "Both players' progress since their last save will be lost."
+                                   : "Progress since your last save will be lost.");
         if (ImGui::Button("Exit game")) {
             Oot3d::RequestExitGame();
             ImGui::CloseCurrentPopup();

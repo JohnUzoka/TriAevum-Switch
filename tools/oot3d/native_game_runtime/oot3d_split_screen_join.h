@@ -193,6 +193,42 @@ struct Control {
     std::atomic<bool> LeaveRequested{false};
 };
 
+// The settings menu in split screen is shared: either player's menu chord
+// (a sideways Joy-Con's stick click + its + or −, a controller's L3 + R3,
+// read from that player's npad) opens it for that player, who alone
+// controls it and closes it with the same chord. Opened otherwise (SDL's
+// L3+R3 with player 1 on SDL), it has no seat and its own chord closes it.
+enum class MenuSeat : std::uint8_t { None, PlayerOne, PlayerTwo };
+
+class MenuOwner {
+  public:
+    // One host frame: `open`, the menu is open; each player's chord held.
+    // True: toggle the menu now.
+    [[nodiscard]] bool Step(bool open, bool playerOneChord, bool playerTwoChord) noexcept {
+        const bool onePressed = playerOneChord && !mOneHeld;
+        const bool twoPressed = playerTwoChord && !mTwoHeld;
+        mOneHeld = playerOneChord;
+        mTwoHeld = playerTwoChord;
+        if (!open) {
+            // Closed (also by the window's X): no seat until a chord opens it.
+            mSeat = onePressed   ? MenuSeat::PlayerOne
+                    : twoPressed ? MenuSeat::PlayerTwo
+                                 : MenuSeat::None;
+            return mSeat != MenuSeat::None;
+        }
+        if ((mSeat == MenuSeat::PlayerOne && onePressed) || (mSeat == MenuSeat::PlayerTwo && twoPressed)) {
+            mSeat = MenuSeat::None;
+            return true;
+        }
+        return false;
+    }
+    [[nodiscard]] MenuSeat Seat() const noexcept { return mSeat; }
+
+  private:
+    MenuSeat mSeat = MenuSeat::None;
+    bool mOneHeld = false, mTwoHeld = false;
+};
+
 // The panel over a half (window pixels, origin top-left).
 struct Rect {
     float X = 0.0F, Y = 0.0F, Width = 0.0F, Height = 0.0F;
