@@ -756,6 +756,13 @@ void PicaResources::Evict() {
             ++mStats.TexturesEvictedForBudget; // not idle for MaxIdleFrames: the budget took it
         }
         Forget(found->second);
+        // Drawn again later: decoded ahead again (the plan worker, split
+        // screen's view), not on this thread at that draw (split screen:
+        // player 2's title, whose textures player 1's boot had seen and
+        // dropped, decoded here at each join).
+        Oot3d::SharedPicaPredecodeCache().Forget(
+            {key.ContentHash, key.Width, key.Height, key.Format,
+             static_cast<uint8_t>(Oot3d::PicaTextureMipCount(key.Width, key.Height, key.MaxMipLevel))});
         mTextures.erase(found);
     }
     PicaGlResidency::Policy lutPolicy;

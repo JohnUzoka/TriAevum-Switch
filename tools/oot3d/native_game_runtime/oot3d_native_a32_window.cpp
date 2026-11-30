@@ -348,6 +348,9 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
       options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory);
   splitView = splitScreenProbe->View();
+  // Player 2's new textures decoded on its thread, as player 1's plan
+  // worker decodes player 1's (its first draws come after its boot).
+  if (splitView != nullptr) splitView->SetPredecodeTextures(picaPlanBuilder.PredecodeTexturesEnabled());
   const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
   };

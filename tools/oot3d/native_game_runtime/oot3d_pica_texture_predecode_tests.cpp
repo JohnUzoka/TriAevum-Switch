@@ -74,6 +74,9 @@ int main() {
     const PicaPredecodeKey late{0x9999, 8, 8, 0, 1};
     Require(!cache.Take(late), "take without worker misses");
     Require(!cache.Claim(late), "worker doesn't redo what was already uploaded");
+    // Its GPU copy evicted: the next plan that draws it decodes it ahead.
+    cache.Forget(late);
+    Require(cache.Claim(late) && !cache.Claim(late), "forgotten after eviction: claimed once again");
     const auto stats = cache.Snapshot();
     Require(stats.Hits == 1U && stats.Misses == 2U && stats.Entries == 0U && stats.Bytes == 0U,
             "stats");

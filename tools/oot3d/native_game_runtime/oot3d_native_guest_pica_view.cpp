@@ -105,6 +105,9 @@ bool NativeGuestPicaView::Drain(NativeA32CtrHostServices& host, NativeA32Memory&
         }
         Oot3dPicaVulkanDrawPlan plan;
         if (!mPlanBuilder.Build(draw, plan, error)) return false;
+        // Its new textures decoded here, on the instance's thread, as
+        // player 1's plan worker does (SetPredecodeTextures).
+        mPlanBuilder.PredecodeTextures(plan);
         mAccumulator.Append(std::move(plan));
         while (completionIndex < completions.size() &&
                completions[completionIndex].AfterDrawSubmissionId == draw.Id) {

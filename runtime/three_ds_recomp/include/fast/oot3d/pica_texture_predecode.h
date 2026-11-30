@@ -170,6 +170,15 @@ class PicaPredecodeCache {
         return texture;
     }
 
+    // Render thread, when it drops a texture's GPU copy (eviction): the
+    // content counts as never seen again, so the next plan that draws it
+    // decodes it ahead (the plan worker, split screen's view) instead of the
+    // render thread at its next draw.
+    void Forget(const PicaPredecodeKey& key) {
+        std::lock_guard lock(mMutex);
+        mSeen.erase(key);
+    }
+
     struct Stats {
         uint64_t Hits = 0U, Misses = 0U, Evicted = 0U;
         size_t Bytes = 0U, Entries = 0U;
