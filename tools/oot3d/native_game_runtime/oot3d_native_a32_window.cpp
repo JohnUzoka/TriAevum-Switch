@@ -209,10 +209,12 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
 // Split screen (L3+R3 > Game > Split screen, config/split_screen,
 // oot3d_splitscreen_probe.h): a second game instance beside this one, on
 // its own host thread, with the same image, RomFS mods and language and its
-// own save folder beside savedata. With player 2's controller (input=pad,
-// mode=view) it boots when player 2 presses A on the join panel
-// (oot3d_split_screen_join.h, oot3d_native_a32_window_split_view.cpp);
-// otherwise (headless, scripted input) at once.
+// own save folder beside savedata. With player 2's own controller
+// (input=pad, mode=view: the default) it is drop-in: nothing runs while
+// player 1 plays alone; a second controller is offered the join and its A
+// splits the screen and boots player 2 (oot3d_split_screen_join.h,
+// oot3d_native_a32_window_split_view.cpp). Headless and scripted input
+// (test words) boot at once with split=on.
 void NativeA32WindowSession::StartSplitScreenProbe() {
 #if defined(__SWITCH__)
   const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
@@ -220,12 +222,12 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   const std::filesystem::path gameConfig =
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
 #endif
+  // No file: the defaults (drop-in on).
   const auto text = Oot3dNativeGame::ReadSplitScreenConfig(gameConfig);
-  if (!text.has_value()) return;
   std::vector<std::string> rejected;
-  auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(*text, &rejected);
-  if (!options.On) return;
-  std::string line = "splitscreen_probe: minutes=" + std::to_string(options.Minutes) +
+  auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(text.value_or(std::string()), &rejected);
+  std::string line = std::string("splitscreen_probe: split=") + (options.On ? "on" : "off") +
+                     " minutes=" + std::to_string(options.Minutes) +
                      " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
                      (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View
                           ? " mode=view"
@@ -234,7 +236,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                       : options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? " fill=zoom"
                                                                                                : " fill=letterbox") +
                      (options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad
-                          ? " input=pad pad=" + std::to_string(options.Pad)
+                          ? " input=pad pad=" + (options.Pad == 0U ? std::string("any") : std::to_string(options.Pad))
                           : std::string()) +
                      (options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons
                           ? " controllers=joycons"
@@ -244,6 +246,34 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                                                   : " p2file=" + std::to_string(options.PlayerTwoFile));
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
+  splitStartLine = line;
+  splitClockStart = std::chrono::steady_clock::now();
+  splitOptions = std::move(options);
+  const bool view = splitOptions.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
+  const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  if (view) splitFill = splitOptions.Layout;
+  if (view && pad) {
+    // Drop-in: the setting and player 2's file live from the menu; the
+    // controllers are read only while the setting is on
+    // (UpdateSplitScreenJoin).
+    splitDropIn = true;
+    splitOffer = Oot3dNativeGame::SplitScreenJoin::Offer(splitOptions.Pad);
+    splitJoinControl->DropIn.store(splitOptions.On, std::memory_order_release);
+    splitJoinControl->PlayerTwoFile.store(splitOptions.PlayerTwoFile, std::memory_order_release);
+    splitJoinControl->Active.store(true, std::memory_order_release);
+    return;
+  }
+  if (!splitOptions.On) return;
+  OpenSplitLog();
+  if (view) {
+    splitHalves = true;
+    splitDip = Oot3dNativeGame::SplitScreenJoin::LayoutDip(true);
+  }
+  BootSplitScreenPlayerTwo();
+}
+
+void NativeA32WindowSession::OpenSplitLog() {
+  if (splitLog != nullptr) return;
 #if defined(__SWITCH__)
   const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
 #else
@@ -256,27 +286,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   std::filesystem::create_directories(logPath.parent_path(), ignored);
   std::ofstream(logPath, std::ios::trunc).close();
   splitLog = std::make_unique<Oot3dNativeGame::AsyncLineWriter>(logPath.string(), 256U);
-  splitClockStart = std::chrono::steady_clock::now();
-  splitLog->Push(line + '\n');
-  splitOptions = std::move(options);
-  const bool view = splitOptions.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
-  const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
-  if (view) {
-    splitFill = splitOptions.Layout;
-    splitScreenOn = true;
-  }
-  SplitScreenSeats::Config seats;
-  seats.Pad = pad;
-  seats.PadNumber = splitOptions.Pad;
-  seats.JoyCons = splitOptions.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons;
-  splitSeats = std::make_unique<SplitScreenSeats>(seats);
-  if (view && pad) {
-    splitJoinPanel = true;
-    splitJoinControl->Active.store(true, std::memory_order_release);
-    WriteSplitScreenLine("splitscreen_probe: join panel: player 2 presses A to join (" + splitSeats->Hint() + ")");
-    return;
-  }
-  BootSplitScreenPlayerTwo();
+  splitLog->Push(splitStartLine + '\n');
 }
 
 void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
@@ -343,6 +353,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
     splitPlayerTwo->Install(instance);
   }
+  OpenSplitLog();
   const uint32_t join = std::max<uint32_t>(1U, splitJoin.Joins());
   splitViewFramesAtJoin = splitViewStats.Frames.load(std::memory_order_relaxed);
   splitReveal.Reset();

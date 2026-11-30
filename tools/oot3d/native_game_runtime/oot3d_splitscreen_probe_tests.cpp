@@ -111,15 +111,15 @@ void TestTransfers() {
 
 void TestOptions() {
     const auto defaults = ParseSplitScreenProbeOptions("");
-    Require(!defaults.On && defaults.PlayerTwoFile == 0U && defaults.Minutes == 0U && defaults.LogSeconds == 5U &&
+    Require(defaults.On && defaults.PlayerTwoFile == 0U && defaults.Minutes == 0U && defaults.LogSeconds == 5U &&
                 defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
                 defaults.Script == SplitScreenProbeOptions::Input::Pad &&
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::View &&
-                defaults.Layout == SplitScreenProbeOptions::Fill::Zoom && defaults.Pad == 2U &&
+                defaults.Layout == SplitScreenProbeOptions::Fill::Zoom && defaults.Pad == 0U &&
                 defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate &&
                 defaults.Link,
-            "defaults: off; when on, player 2 on controller 2 in the right half, zoomed, linked");
+            "defaults: drop-in on, any second controller, player 2 in the right half, zoomed, linked");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
         " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view fill=tall\n", &rejected);
@@ -150,10 +150,10 @@ void TestOptions() {
                 ParseSplitScreenProbeOptions("controllers=joycons controllers=separate").Holding ==
                     SplitScreenProbeOptions::Controllers::Separate,
             "controllers=joycons|separate");
-    // Controller 1 is player 1's with Joy-Cons: pad=1 falls back to 2.
+    // Controller 1 is player 1's with Joy-Cons: pad=1 falls back to any.
     const auto clash = ParseSplitScreenProbeOptions("pad=1 controllers=joycons", &rejected);
-    Require(clash.Pad == 2U && rejected.size() == 1U && rejected[0] == "pad=1",
-            "pad=1 with controllers=joycons is refused");
+    Require(clash.Pad == 0U && rejected.size() == 1U && rejected[0] == "pad=1",
+            "pad=1 with controllers=joycons is refused (any controller)");
     rejected.clear();
     Require(!ParseSplitScreenProbeOptions("link=off", &rejected).Link &&
                 ParseSplitScreenProbeOptions("link=off link=on", &rejected).Link && rejected.empty(),
@@ -164,8 +164,8 @@ void TestOptions() {
         "priority=0x2B priority=60 priority=0x priority= controllers=sideways link=yes split=yes p2file=4 p2file=0",
         &rejected);
     Require(rejected.size() == 20U && bad.Minutes == 0U && bad.SaveFolder == "savedata" + std::string("-p2") &&
-                bad.Pad == 2U && bad.Priority == 0U &&
-                bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link && !bad.On &&
+                bad.Pad == 0U && bad.Priority == 0U &&
+                bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link && bad.On &&
                 bad.PlayerTwoFile == 0U && bad.Presentation == SplitScreenProbeOptions::Mode::View &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Zoom,
             "malformed words keep the defaults and are named");
@@ -177,26 +177,25 @@ void TestOptions() {
             "split=on|off, p2file=own|1|2|3");
 }
 
-// The panel's words replace theirs; the test words stay.
+// The panel's words (split=, p2file=) replace theirs; the hidden words
+// (fill=, link=, controllers=) and the test words stay as they are.
 void TestSettingText() {
     SplitScreenProbeOptions setting;
-    Require(UpdateSplitScreenSettingText("", setting) ==
-                "split=off p2file=own fill=zoom link=on controllers=separate\n",
-            "the panel's words from nothing");
-    setting.On = true;
+    Require(UpdateSplitScreenSettingText("", setting) == "split=on p2file=own\n", "the panel's words from nothing");
+    setting.On = false;
     setting.PlayerTwoFile = 2U;
+    // Not the panel's: written as the file has them.
     setting.Layout = SplitScreenProbeOptions::Fill::Letterbox;
-    setting.Link = false;
-    setting.Holding = SplitScreenProbeOptions::Controllers::JoyCons;
+    setting.Link = true;
     const std::string text = UpdateSplitScreenSettingText(
-        "minutes=0 mode=view fill=zoom input=menu split=off\tpriority=0x2F link=on\n", setting);
-    Require(text == "split=on p2file=2 fill=letterbox link=off controllers=joycons minutes=0 mode=view input=menu "
-                    "priority=0x2F\n",
-            "test words kept, the panel's replaced");
+        "minutes=0 mode=view fill=tall input=menu split=on\tpriority=0x2F link=off controllers=joycons\n", setting);
+    Require(text == "split=off p2file=2 minutes=0 mode=view fill=tall input=menu priority=0x2F link=off "
+                    "controllers=joycons\n",
+            "hidden and test words kept, the panel's replaced");
     std::vector<std::string> rejected;
     const auto parsed = ParseSplitScreenProbeOptions(text, &rejected);
-    Require(rejected.empty() && parsed.On && parsed.PlayerTwoFile == 2U &&
-                parsed.Layout == SplitScreenProbeOptions::Fill::Letterbox && !parsed.Link &&
+    Require(rejected.empty() && !parsed.On && parsed.PlayerTwoFile == 2U &&
+                parsed.Layout == SplitScreenProbeOptions::Fill::Tall && !parsed.Link &&
                 parsed.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
                 parsed.Script == SplitScreenProbeOptions::Input::Menu && parsed.Priority == 0x2FU,
             "the written text reads back");
@@ -444,6 +443,173 @@ void TestJoinReveal() {
     Require(gate.Ready(2.0 + kRevealAnywaySeconds, true, false), "no scene: revealed anyway");
 }
 
+// Player 2's controller gone: 10 s with a countdown, then they leave; back
+// in time, they play on. Drop-in turned off: they leave at once.
+void TestJoinDisconnectAndOff() {
+    using namespace SplitScreenJoin;
+    Machine machine;
+    Input in;
+    Require(!machine.Halves(), "full screen while nobody plays");
+    RunFrames(machine, in, 0.0, 0.1);
+    in.JoinHeld = true;
+    Require(RunFrames(machine, in, 0.1, 0.2) == Action::Boot && machine.Halves(), "A: the halves");
+    in.JoinHeld = false;
+    in.Ready = false;  // no longer offered once joined
+    in.Shown = true;
+    RunFrames(machine, in, 0.2, 1.0);
+    Require(machine.Current() == Phase::Playing, "playing");
+    in.Disconnected = true;
+    RunFrames(machine, in, 1.0, 1.0 + kDisconnectLeaveSeconds - 0.1);
+    Require(machine.Current() == Phase::Playing &&
+                std::abs(machine.DisconnectedFor(1.0 + kDisconnectLeaveSeconds - 0.1) -
+                         (kDisconnectLeaveSeconds - 0.1)) < 0.05,
+            "gone 9.9 s: still playing, counting down");
+    in.Disconnected = false;
+    RunFrames(machine, in, 11.0, 11.1);
+    Require(machine.Current() == Phase::Playing && machine.DisconnectedFor(11.1) == 0.0, "back in time: plays on");
+    in.Disconnected = true;
+    RunFrames(machine, in, 12.0, 12.0 + kDisconnectLeaveSeconds + 0.05);
+    Require(machine.Current() == Phase::Covering && machine.Reason() == LeaveReason::Disconnected,
+            "gone 10 s: player 2 leaves");
+    Require(RunFrames(machine, in, 22.1, 22.1 + kCoverSeconds + 0.05) == Action::Close && machine.Halves(),
+            "covered and closing, still in halves");
+    in.Released = true;
+    in.Disconnected = false;
+    in.Shown = false;
+    RunFrames(machine, in, 23.0, 23.1);
+    Require(machine.Current() == Phase::Waiting && !machine.Halves(), "closed: full screen");
+    // Drop-in turned off while playing: they leave (cover first).
+    in.Released = false;
+    in.Ready = true;
+    RunFrames(machine, in, 23.1, 23.2);
+    in.JoinHeld = true;
+    RunFrames(machine, in, 23.2, 23.3);
+    in.JoinHeld = false;
+    in.Shown = true;
+    RunFrames(machine, in, 23.3, 25.0);
+    Require(machine.Current() == Phase::Playing && machine.Joins() == 2U, "rejoined");
+    in.Off = true;
+    in.Now = 25.0;
+    machine.Step(in);
+    Require(machine.Current() == Phase::Covering && machine.Reason() == LeaveReason::Off, "off: leaves");
+    // Off while booting: closed at once.
+    Machine booting;
+    Input b;
+    RunFrames(booting, b, 0.0, 0.1);
+    b.JoinHeld = true;
+    RunFrames(booting, b, 0.1, 0.2);
+    b.Off = true;
+    b.Now = 0.3;
+    Require(booting.Step(b) == Action::Close && booting.Reason() == LeaveReason::Off, "off while booting: closed");
+}
+
+// Which controller is offered: never player 1's (the handheld; controller
+// 1 docked or when it played player 1's title), the first other one once
+// player 1 is in gameplay; pad=N pins it (pad=1: the test mode).
+void TestOffer() {
+    using namespace SplitScreenJoin;
+    Pads lite;
+    lite.Handheld = true;
+    Offer offer;
+    Require(offer.Step(0.0, lite, true) == 0U && offer.ToastAlpha(0.0) == 0.0F, "alone: nothing offered");
+    // Controller 1 used at the title (it started the game): player 1's.
+    Pads one = lite;
+    one.Connected = PadBit(1U);
+    Require((offer.Watched(false) & PadBit(1U)) != 0U, "controller 1 watched before gameplay");
+    one.Pressed = PadBit(1U);
+    Require(offer.Step(0.1, one, false) == 0U, "nothing offered before gameplay");
+    one.Pressed = 0U;
+    Require(offer.Step(0.2, one, true) == 0U && offer.Watched(true) == 0U, "controller 1 claimed by player 1");
+    // Off and on again (or paired mid-game): offered once player 1 plays.
+    offer.Step(0.3, lite, true);
+    Require(offer.Step(0.4, one, true) == 1U && PlayerOneHandheldOnly(offer.Offered(), lite.Handheld),
+            "a new controller 1 on a Lite is offered; player 1 reads the handheld alone");
+    Require(offer.ToastAlpha(0.4 + kToastInSeconds) == 1.0F && (offer.Watched(true) & PadBit(1U)) != 0U,
+            "the toast shows; its buttons are read");
+    const double faded = 0.4 + kToastInSeconds + kToastHoldSeconds + kToastOutSeconds + 0.01;
+    Require(offer.ToastAlpha(faded) == 0.0F, "the toast fades");
+    one.Pressed = PadBit(1U);
+    offer.Step(faded, one, true);
+    Require(offer.ToastAlpha(faded + kToastInSeconds) == 1.0F, "a press shows it again");
+    one.Pressed = 0U;
+    Require(offer.ToastAlpha(faded + 1.0) == 1.0F, "and it holds");
+    offer.Clear();
+    Require(offer.Offered() == 0U && offer.ToastAlpha(faded + 1.0) == 0.0F, "cleared at a join");
+    Require(offer.Step(faded + 2.0, one, true) == 1U && offer.ToastAlpha(faded + 2.0 + kToastInSeconds) == 1.0F,
+            "offered again after the leave, the toast with it");
+    // Docked (no console controls): controller 1 is player 1's; 2 is offered.
+    Offer docked;
+    Pads tv;
+    tv.Connected = PadBit(1U) | PadBit(2U);
+    Require(docked.Step(0.0, tv, true) == 2U && !PlayerOneHandheldOnly(2U, tv.Handheld),
+            "docked: controller 2 offered, player 1 keeps SDL's pad");
+    tv.Connected = PadBit(1U);
+    Require(docked.Step(0.1, tv, true) == 0U, "docked, controller 1 only: nothing offered");
+    // pad=1 (sys-autopilot's controller): player 1's at the title, offered
+    // once player 1 is in gameplay, whatever it pressed.
+    Offer test(1U);
+    Require(test.Watched(false) == 0U, "pad=1: not read before gameplay");
+    one.Pressed = PadBit(1U);
+    Require(test.Step(0.0, one, false) == 0U, "pad=1: player 1's at the title");
+    Require(test.Step(0.1, one, true) == 1U, "pad=1: offered in gameplay");
+    Offer pinned(3U);
+    Pads two = lite;
+    two.Connected = PadBit(2U);
+    Require(pinned.Step(0.0, two, true) == 0U, "pad=3: controller 2 is not offered");
+    two.Connected |= PadBit(3U);
+    Require(pinned.Step(0.1, two, true) == 3U, "pad=3: offered when connected");
+    Require(!PlayerOneHandheldOnly(1U, false) && !PlayerOneHandheldOnly(0U, true), "handheld alone only for 1");
+}
+
+// The live layout change: a dip to black, the layout changed at its darkest.
+void TestLayoutDip() {
+    using namespace SplitScreenJoin;
+    LayoutDip dip;
+    Require(!dip.Step(0.0, false) && dip.Alpha(0.0) == 0.0F, "full screen, no dip");
+    Require(!dip.Step(1.0, true), "wanted: not yet");
+    const float half = dip.Alpha(1.0 + kDipOutSeconds * 0.5);
+    Require(half > 0.4F && half < 0.6F && !dip.Step(1.0 + kDipOutSeconds * 0.5, true), "darkening");
+    Require(dip.Step(1.0 + kDipOutSeconds, true) && dip.Alpha(1.0 + kDipOutSeconds) == 1.0F && dip.Changes() == 1U,
+            "the halves at the darkest");
+    const double flipped = 1.0 + kDipOutSeconds;
+    Require(dip.Alpha(flipped + kDipHoldSeconds * 0.9) == 1.0F, "held black while the targets are made again");
+    const float back = dip.Alpha(flipped + kDipHoldSeconds + kDipInSeconds * 0.5);
+    Require(back > 0.4F && back < 0.6F, "lightening");
+    Require(dip.Step(flipped + kDipHoldSeconds + kDipInSeconds + 0.001, true) &&
+                dip.Alpha(flipped + kDipHoldSeconds + kDipInSeconds + 0.001) == 0.0F,
+            "over");
+    // Wanted back before the change: no change, the dip lightens again.
+    Require(dip.Step(5.0, false) && dip.Step(5.06, true), "wanted back halfway: still the halves");
+    Require(dip.Alpha(5.06) > 0.4F && dip.Changes() == 1U, "from where it was");
+    dip.Step(5.06 + kDipHoldSeconds + kDipInSeconds, true);
+    Require(dip.Alpha(5.06 + kDipHoldSeconds + kDipInSeconds) == 0.0F && dip.Changes() == 1U, "no change made");
+    Require(LayoutDip(true).Halves(), "headless/scripted: the halves from the start");
+}
+
+// The toast: a pill at the top, centred, its words and A glyph in order.
+void TestToastLayout() {
+    using namespace SplitScreenJoin;
+    const auto width = [](std::string_view text, float size) { return static_cast<float>(text.size()) * size * 0.5F; };
+    const Rect window{0.0F, 0.0F, 1280.0F, 720.0F};
+    const auto t = LayoutToast(window, width);
+    Require(std::abs(t.Box.X + t.Box.Width * 0.5F - 640.0F) < 0.5F && t.Box.Y > 0.0F &&
+                t.Box.Y + t.Box.Height < 720.0F * 0.12F,
+            "centred at the top");
+    Require(t.Box.Width < 1280.0F * kToastMaxWidth && std::abs(t.TextSize - 720.0F * 0.032F) < 0.01F,
+            "small: full size in 1280x720");
+    Require(t.LabelX > t.Box.X && t.LabelX + width(kToastLabel, t.TextSize) < t.PressX &&
+                t.PressX + width(kToastPress, t.TextSize) < t.GlyphX - t.GlyphRadius &&
+                t.GlyphX + t.GlyphRadius < t.JoinX && t.JoinX + width(kToJoin, t.TextSize) < t.Box.X + t.Box.Width,
+            "Player 2:, press, (A), to join in order inside the pill");
+    Require(std::abs(t.GlyphY - (t.Box.Y + t.Box.Height * 0.5F)) < 0.5F &&
+                t.GlyphRadius * 2.0F < t.Box.Height && t.TextY > t.Box.Y,
+            "the glyph on the pill's middle, inside it");
+    const Rect narrow{0.0F, 0.0F, 300.0F, 720.0F};
+    const auto n = LayoutToast(narrow, width);
+    Require(n.Box.Width <= 300.0F * kToastMaxWidth + 0.5F && n.TextSize < t.TextSize && n.Box.X >= 0.0F,
+            "a narrow window: shrunk to fit");
+}
+
 } // namespace
 
 int main() {
@@ -458,6 +624,10 @@ int main() {
     TestJoinMenuLeaveAndFailure();
     TestJoinLayout();
     TestJoinReveal();
+    TestJoinDisconnectAndOff();
+    TestOffer();
+    TestLayoutDip();
+    TestToastLayout();
     std::puts("oot3d_splitscreen_probe_tests: ok");
     return 0;
 }

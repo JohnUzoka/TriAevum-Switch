@@ -1134,8 +1134,10 @@ bool NativeA32WindowSession::RunFrame() {
       gui->GetMenuOrMenubarVisible() || gui->GetAnyGuiWindowVisible();
   nativeControlPollingState.HudOnLeftHalf =
       splitRegionsPlaced.load(std::memory_order_relaxed);
-  UpdateSplitScreenPads();
+  // The join first: an A that joins this frame (controller 1's included)
+  // never reaches player 1, whose pad follows it.
   UpdateSplitScreenJoin(hostGuiVisible);
+  UpdateSplitScreenPads();
   UpdateSplitHudLayout();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
@@ -1198,7 +1200,8 @@ bool NativeA32WindowSession::RunFrame() {
   CpuProbe::Scope cpuRendererStart(CpuProbe::Phase::RendererStart);
   const auto beginRendererFrame = [&, width, height,
                                    presentationSerial =
-                                       presentationFrameCount] {
+                                       presentationFrameCount,
+                                   halves = splitHalves] {
     api.UpdateFramebufferParameters(0, width, height, 1, false, true, true,
                                     true);
     if (titleRenderBackend != nullptr) {
@@ -1219,7 +1222,8 @@ bool NativeA32WindowSession::RunFrame() {
     api.ClearFramebuffer(true, true);
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
-    if (splitScreenOn) ApplySplitScreenRegions(width, height);
+    // Split screen: the halves placed, or taken away (drop-in's layout).
+    if (splitDropIn || halves) ApplySplitScreenRegions(width, height, halves);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
   // guest memory) after a resize or a graphics settings change, may apply

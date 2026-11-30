@@ -118,7 +118,7 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
     // Controller 1 is player 1's with Joy-Cons: pad=1 (its test mode) would
     // give it to both.
     if (options.Holding == SplitScreenProbeOptions::Controllers::JoyCons && options.Pad == 1U) {
-        options.Pad = 2U;
+        options.Pad = 0U;
         if (rejected != nullptr) rejected->emplace_back("pad=1");
     }
     return options;
@@ -178,17 +178,9 @@ std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& co
 }
 
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting) {
-    using Fill = SplitScreenProbeOptions::Fill;
     std::string out = std::string("split=") + (setting.On ? "on" : "off") + " p2file=" +
                       (setting.PlayerTwoFile == 0U ? std::string("own")
-                                                   : std::to_string(setting.PlayerTwoFile)) +
-                      " fill=" +
-                      (setting.Layout == Fill::Zoom   ? "zoom"
-                       : setting.Layout == Fill::Tall ? "tall"
-                                                      : "letterbox") +
-                      " link=" + (setting.Link ? "on" : "off") + " controllers=" +
-                      (setting.Holding == SplitScreenProbeOptions::Controllers::JoyCons ? "joycons"
-                                                                                         : "separate");
+                                                   : std::to_string(setting.PlayerTwoFile));
     size_t begin = 0U;
     while (begin < text.size()) {
         const size_t start = text.find_first_not_of(" \t\r\n", begin);
@@ -197,7 +189,7 @@ std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScree
         if (end == std::string_view::npos) end = text.size();
         const std::string_view word = text.substr(start, end - start);
         const std::string_view key = word.substr(0U, word.find('='));
-        if (key != "split" && key != "p2file" && key != "fill" && key != "link" && key != "controllers") {
+        if (key != "split" && key != "p2file") {
             out += ' ';
             out += word;
         }

@@ -26,15 +26,20 @@
 // publishes none of them. Player 2's HUD (oot3d_native_a32_window_player_two.h)
 // is drawn over its picture, placed as player 1's on its half.
 //
-// Drop-in join (oot3d_split_screen_join.h): with player 2's controller the
-// halves are placed from the start and player 2's half shows the join panel
-// until A on that controller boots instance 2 behind it; the panel fades out
-// at its first frame. Leaving (− held 2 s, or the menu) covers the half
-// again, stops instance 2's thread (which closes the instance itself), has
-// the render thread forget its frames and release its HUD's textures, then
-// drops player 2 and ends the link.
+// Drop-in (oot3d_split_screen_join.h): player 1 plays in full screen and
+// nothing of split screen runs until another controller is connected; then
+// a toast offers it the join, and its A splits the screen live (a short dip
+// to black; at its darkest the frame begin places the halves, which rebuilds
+// player 1's top-screen targets for the half's shape, SetPicaScanoutRegion)
+// and boots instance 2 behind the panel over the right half; the panel
+// fades out onto its title. Leaving (− held 2 s, the menu, drop-in turned
+// off, the controller gone 10 s) covers the half again, stops instance 2's
+// thread (which closes the instance itself), has the render thread forget
+// its frames and release its HUD's textures, drops player 2 and ends the
+// link, and the screen goes back to full through the same dip.
 #include "oot3d_native_a32_window_session.h"
 
+#include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
 
 #include <imgui.h>
@@ -51,27 +56,54 @@
 
 namespace Oot3dA32Window {
 
-void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t height) {
+void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves) {
+  // A layout change's hitch: frame begin to begin over the frames after it
+  // (the first includes the new targets' creation at their first draws).
+  auto &timing = splitLayoutTiming;
+  const auto begun = std::chrono::steady_clock::now();
+  if (timing.FramesLeft != 0U) {
+    const double ms = std::chrono::duration<double, std::milli>(begun - timing.LastBegin).count();
+    if (timing.FramesLeft == kSplitLayoutFrames) timing.FirstFrameMs = ms;
+    timing.LongestFrameMs = std::max(timing.LongestFrameMs, ms);
+    if (--timing.FramesLeft == 0U) timing.Serial.fetch_add(1U, std::memory_order_release);
+  }
+  timing.LastBegin = begun;
+  if (!halves && !splitRegionsSet) return;
   auto &api = *apiPointer;
   using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
-  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
-  const auto mode = splitFill == SplitFill::Tall   ? Region::Fill::Tall
-                    : splitFill == SplitFill::Zoom ? Region::Fill::Crop
-                                                   : Region::Fill::Fit;
-  const uint32_t left = width / 2U;
-  const Region playerOne{0U, 0U, left, height, true, mode};
-  const Region playerTwo{left, 0U, width - left, height, false, mode};
-  const bool placed =
-      api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, playerOne) &&
-      api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, playerOne) &&
-      api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, playerTwo);
-  splitRegionsPlaced.store(placed, std::memory_order_relaxed);
-  static bool reported = false;
-  if (!placed && !reported) {
-    reported = true;
-    Oot3dNativeGame::WriteGameLog(
-        "splitscreen_probe: this renderer has no scanout regions; both pictures fill the window");
+  bool placed = false;
+  if (halves) {
+    using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+    const auto mode = splitFill == SplitFill::Tall   ? Region::Fill::Tall
+                      : splitFill == SplitFill::Zoom ? Region::Fill::Crop
+                                                     : Region::Fill::Fit;
+    const uint32_t left = width / 2U;
+    const Region playerOne{0U, 0U, left, height, true, mode};
+    const Region playerTwo{left, 0U, width - left, height, false, mode};
+    placed = api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, playerOne) &&
+             api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, playerOne) &&
+             api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, playerTwo);
+    static bool reported = false;
+    if (!placed && !reported) {
+      reported = true;
+      Oot3dNativeGame::WriteGameLog(
+          "splitscreen_probe: this renderer has no scanout regions; both pictures fill the window");
+    }
+  } else {
+    // Full screen again: player 1's targets take the backend's widescreen.
+    api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, std::nullopt);
+    api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, std::nullopt);
+    api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, std::nullopt);
   }
+  if (halves != splitRegionsSet) {
+    timing.RebuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
+    timing.ToHalves = halves;
+    timing.LongestFrameMs = 0.0;
+    timing.FirstFrameMs = 0.0;
+    timing.FramesLeft = kSplitLayoutFrames;
+  }
+  splitRegionsSet = halves;
+  splitRegionsPlaced.store(placed, std::memory_order_relaxed);
 }
 
 Fast::Oot3d::ScenePresentationPolicy NativeA32WindowSession::SplitHalfPresentation() {
@@ -136,18 +168,14 @@ void NativeA32WindowSession::UpdateSplitScreenPads() {
   nativeControlPollingState.PadOverride = nullptr;
 #if defined(__SWITCH__)
   if (splitSeats == nullptr) return;
-  if (splitSeats->PadTestMode() && !splitSeats->HandedOff()) {
-    // pad=1: sys-autopilot's controller plays player 1 through the title
-    // and file select, then player 2 only.
-    if (!Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory())))
-      return;
-    splitSeats->HandOff();
-    WriteSplitScreenLine("splitscreen_probe: pad=1: player 1 is in gameplay; controller 1 is player 2's from "
-                         "now on, player 1 has the handheld controls");
-  }
-  // Joy-Cons (from the start) or pad=1 after the hand-off: player 1's own
-  // npad instead of SDL's pad 0.
-  if (!splitSeats->PlayerOneReadsNpad()) return;
+  // Controller 1 offered to player 2 (pad=1: once player 1 is in gameplay)
+  // or theirs: player 1 reads the console's own controls alone, not SDL's
+  // pad 0 (controller 1 and the handheld together). Joy-Cons: player 1's
+  // own npad from the start.
+  namespace Join = Oot3dNativeGame::SplitScreenJoin;
+  const uint32_t playerTwo =
+      splitJoin.Current() == Join::Phase::Waiting ? splitOffer.Offered() : splitPlayerTwoPad;
+  if (!splitSeats->PlayerOneReadsNpad(Join::PlayerOneHandheldOnly(playerTwo, splitHandheld))) return;
   splitPlayerOnePad = splitSeats->PlayerOnePad();
   nativeControlPollingState.PadOverride = &splitPlayerOnePad;
 #endif
@@ -159,35 +187,103 @@ double NativeA32WindowSession::SplitScreenSeconds() const {
 
 void NativeA32WindowSession::WriteSplitScreenLine(const std::string &text) {
   Oot3dNativeGame::WriteGameLog(text);
-  if (splitLog == nullptr) return;
+  OpenSplitLog();
   char head[32];
   std::snprintf(head, sizeof(head), "t=%.1f ", SplitScreenSeconds());
   splitLog->Push(head + text + '\n');
 }
 
 void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
-  if (!splitJoinPanel) return;
+  if (!splitDropIn) return;
   namespace Join = Oot3dNativeGame::SplitScreenJoin;
+  const double now = SplitScreenSeconds();
+  char text[224];
+  // The last layout change's timing, once its frames are over (render thread).
+  const uint32_t timed = splitLayoutTiming.Serial.load(std::memory_order_acquire);
+  if (timed != splitLayoutLogged) {
+    splitLayoutLogged = timed;
+    std::snprintf(text, sizeof(text),
+                  "splitscreen_probe: layout %s: targets dropped in %.2f ms at the frame begin; next frame "
+                  "%.1f ms, longest of the next %u %.1f ms",
+                  splitLayoutTiming.ToHalves ? "full screen -> halves" : "halves -> full screen",
+                  splitLayoutTiming.RebuildMs, splitLayoutTiming.FirstFrameMs, kSplitLayoutFrames,
+                  splitLayoutTiming.LongestFrameMs);
+    WriteSplitScreenLine(text);
+  }
+  const bool on = splitJoinControl->DropIn.load(std::memory_order_acquire);
+  const auto before = splitJoin.Current();
+  const bool waiting = before == Join::Phase::Waiting;
+  if (!on && waiting) {
+    // Off, nobody plays: no controller is read, nothing offered; the
+    // layout back to full screen if a leave just ended.
+    if (splitOffer.Offered() != 0U) {
+      splitOffer.Clear();
+      WriteSplitScreenLine("splitscreen_probe: drop-in off: nothing offered");
+    }
+    splitHalves = splitDip.Step(now, false);
+    return;
+  }
+  if (splitSeats == nullptr) {
+    SplitScreenSeats::Config seats;
+    seats.JoyCons = splitOptions.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons;
+    splitSeats = std::make_unique<SplitScreenSeats>(seats);
+  }
+  // While nobody plays: the offer (its controller's buttons, and controller
+  // 1's while it may still be player 1's); then player 2's controller.
+  const bool inGameplay =
+      waiting && Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory()));
+  const auto pads =
+      splitSeats->Poll(now, waiting ? splitOffer.Watched(inGameplay) : Join::PadBit(splitPlayerTwoPad));
+  splitHandheld = pads.Handheld;
+  uint32_t offered = 0U;
+  if (waiting) {
+    const uint32_t previous = splitOffer.Offered();
+    offered = splitOffer.Step(now, pads, inGameplay);
+    if (offered != previous) {
+      if (offered != 0U)
+        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: controller %u offered the join (toast)%s",
+                      offered, offered == 1U && pads.Handheld ? "; player 1 reads the handheld alone" : "");
+      else
+        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: controller %u no longer offered", previous);
+      WriteSplitScreenLine(text);
+    }
+  }
   Join::Input in;
-  in.Now = SplitScreenSeconds();
-  in.Ready = splitSeats->PlayerTwoReady();
+  in.Now = now;
   // While the settings menu is open its A and − are the menu's.
-  const auto buttons = splitSeats->ReadPlayerTwo();
-  in.JoinHeld = buttons.Join && !hostGuiVisible;
-  in.LeaveHeld = buttons.Leave && !hostGuiVisible;
+  in.Ready = offered != 0U && !hostGuiVisible;
+  in.JoinHeld = in.Ready && splitSeats->Read(offered).Join;
+  in.LeaveHeld = !waiting && !hostGuiVisible && splitSeats->Read(splitPlayerTwoPad).Leave;
+  in.Disconnected = !waiting && !(pads.Connected & Join::PadBit(splitPlayerTwoPad));
+  in.Off = !on;
   in.MenuLeave = splitJoinControl->LeaveRequested.exchange(false, std::memory_order_acq_rel);
   in.Shown = splitScreenProbe != nullptr &&
              splitReveal.Ready(in.Now, splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin,
                                splitScreenProbe->InScene());
   in.Stopped = splitScreenProbe != nullptr && splitScreenProbe->Finished();
-  if (splitJoin.Current() == Join::Phase::Closing) in.Released = AdvanceSplitScreenClose();
-  const auto before = splitJoin.Current();
+  if (before == Join::Phase::Closing) in.Released = AdvanceSplitScreenClose();
+  if (!waiting && in.Disconnected != splitPlayerTwoGone) {
+    splitPlayerTwoGone = in.Disconnected;
+    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: controller %u %s", splitJoin.Joins(),
+                  splitPlayerTwoPad,
+                  in.Disconnected ? "disconnected; player 2 leaves in 10 s unless it comes back" : "back");
+    WriteSplitScreenLine(text);
+  }
   const auto action = splitJoin.Step(in);
   const auto after = splitJoin.Current();
   splitJoinControl->Current.store(after, std::memory_order_release);
-  char text[192];
   if (action == Join::Action::Boot) {
+    // Player 2 plays with the controller that pressed A, on the file the
+    // menu says now.
+    splitPlayerTwoPad = offered;
+    splitPlayerTwoGone = false;
+    splitOffer.Clear();
+    splitOptions.Pad = offered;
+    splitOptions.PlayerTwoFile = splitJoinControl->PlayerTwoFile.load(std::memory_order_acquire);
     splitJoinStartedAt = in.Now;
+    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: controller %u pressed A; the screen splits",
+                  splitJoin.Joins(), offered);
+    WriteSplitScreenLine(text);
     BootSplitScreenPlayerTwo();
   } else if (action == Join::Action::Close) {
     std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: instance 2 closing%s", splitJoin.Joins(),
@@ -195,23 +291,27 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
     WriteSplitScreenLine(text);
     if (splitScreenProbe != nullptr) splitScreenProbe->RequestStop();
   }
-  if (after == before) return;
-  if (after == Join::Phase::Revealing) {
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out",
-                  splitJoin.Joins(), in.Now - splitJoinStartedAt);
-    WriteSplitScreenLine(text);
-  } else if (after == Join::Phase::Playing) {
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 plays", splitJoin.Joins());
-    WriteSplitScreenLine(text);
-  } else if (after == Join::Phase::Covering) {
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 leaves (%s)", splitJoin.Joins(),
-                  in.MenuLeave ? "menu" : "held - 2 s");
-    WriteSplitScreenLine(text);
-  } else if (after == Join::Phase::Waiting) {
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: closed; the join panel waits again",
-                  splitJoin.Joins());
-    WriteSplitScreenLine(text);
+  if (after != before) {
+    static constexpr const char *kReasons[] = {"", "held - 2 s", "menu", "controller disconnected 10 s",
+                                               "drop-in turned off", "its thread stopped"};
+    if (after == Join::Phase::Revealing) {
+      std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out",
+                    splitJoin.Joins(), in.Now - splitJoinStartedAt);
+      WriteSplitScreenLine(text);
+    } else if (after == Join::Phase::Playing) {
+      std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 plays", splitJoin.Joins());
+      WriteSplitScreenLine(text);
+    } else if (after == Join::Phase::Covering || (after == Join::Phase::Closing && before == Join::Phase::Booting)) {
+      std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 leaves (%s)", splitJoin.Joins(),
+                    kReasons[static_cast<size_t>(splitJoin.Reason())]);
+      WriteSplitScreenLine(text);
+    } else if (after == Join::Phase::Waiting) {
+      splitPlayerTwoPad = 0U;
+      std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: closed; back to full screen", splitJoin.Joins());
+      WriteSplitScreenLine(text);
+    }
   }
+  splitHalves = splitDip.Step(now, splitJoin.Halves());
 }
 
 bool NativeA32WindowSession::AdvanceSplitScreenClose() {
@@ -247,16 +347,23 @@ bool NativeA32WindowSession::AdvanceSplitScreenClose() {
 }
 
 void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
-  if (!splitJoinPanel || !splitRegionsPlaced.load(std::memory_order_relaxed)) return;
+  if (!splitDropIn) return;
   namespace Join = Oot3dNativeGame::SplitScreenJoin;
   const double now = SplitScreenSeconds();
+  const bool placed = splitRegionsPlaced.load(std::memory_order_relaxed);
   const auto phase = splitJoin.Current();
-  const float alpha = splitJoin.PanelAlpha(now);
-  const float leave = splitJoin.LeaveProgress(now);
-  const float leaveHint = splitJoin.LeaveHintAlpha(now);
-  if (alpha <= 0.003F && leave <= 0.0F && leaveHint <= 0.0F) return;
+  const float dip = splitDip.Alpha(now);
+  // The toast over the full screen, not over the settings menu.
+  const float toast = placed || Fast::Oot3d::DebugMenuOpen() ? 0.0F : splitOffer.ToastAlpha(now);
+  const float alpha = placed ? splitJoin.PanelAlpha(now) : 0.0F;
+  const float leave = placed ? splitJoin.LeaveProgress(now) : 0.0F;
+  const float leaveHint = placed ? splitJoin.LeaveHintAlpha(now) : 0.0F;
+  const bool joined = phase == Join::Phase::Booting || phase == Join::Phase::Revealing || phase == Join::Phase::Playing;
+  const double gone = placed && joined ? splitJoin.DisconnectedFor(now) : 0.0;
+  if (dip <= 0.003F && toast <= 0.003F && alpha <= 0.003F && leave <= 0.0F && leaveHint <= 0.0F && gone <= 0.0)
+    return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
-  // Under the settings menu's windows, over both pictures.
+  // Under the settings menu's windows, over the pictures.
   ImDrawList *draw = ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
   const float left = std::floor(viewport->Size.x * 0.5F);
@@ -289,10 +396,23 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     const float w = width(label, size);
     draw->AddText(font, size, ImVec2(cx - w * 0.5F, cy - size * 0.52F), ink, label.data(), label.data() + label.size());
   };
+  if (toast > 0.003F) {
+    // "Player 2: press (A) to join" in a dark pill at the top, centred.
+    const Join::Rect window{viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y};
+    const auto t = Join::LayoutToast(window, width);
+    const ImVec2 from(t.Box.X, t.Box.Y), to(t.Box.X + t.Box.Width, t.Box.Y + t.Box.Height);
+    const float rounding = t.Box.Height * 0.5F;
+    draw->AddRectFilled(from, to, colour(8, 18, 22, toast * 0.8F), rounding);
+    draw->AddRect(from, to, colour(150, 200, 185, toast * 0.45F), rounding, 0, 1.5F);
+    text(t.TextSize, t.LabelX, t.TextY, Join::kToastLabel, 170, 215, 195, toast);
+    text(t.TextSize, t.PressX, t.TextY, Join::kToastPress, 255, 255, 255, toast);
+    button(t.GlyphX, t.GlyphY, t.GlyphRadius, "A", toast);
+    text(t.TextSize, t.JoinX, t.TextY, Join::kToJoin, 255, 255, 255, toast);
+  }
   const float centreX = half.X + half.Width * 0.5F;
   if (alpha > 0.003F) {
     // The dark tinted panel: deep teal over a darker blue-green, a soft glow
-    // behind the prompt breathing with it, the line between the halves.
+    // behind the line breathing, the line between the halves.
     const float pulse = Join::Machine::Pulse(now);
     draw->AddRectFilledMultiColor(ImVec2(half.X, half.Y), ImVec2(half.X + half.Width, half.Y + half.Height),
                                   colour(16, 40, 46, alpha * 0.97F), colour(16, 40, 46, alpha * 0.97F),
@@ -304,59 +424,74 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
                             colour(70, 150, 130, alpha * (0.022F + 0.012F * pulse)), 64);
     draw->AddLine(ImVec2(half.X + 1.0F, half.Y), ImVec2(half.X + 1.0F, half.Y + half.Height),
                   colour(150, 200, 185, alpha * 0.35F), 2.0F);
-    const std::string &hint = splitSeats->Hint();
+    const bool joining = phase == Join::Phase::Booting || phase == Join::Phase::Revealing;
+    const std::string hint = joining && splitSeats != nullptr ? splitSeats->Name(splitPlayerTwoPad) : std::string();
     const auto layout = Join::LayoutPanel(half, hint, width);
     text(layout.LabelSize, layout.LabelX, layout.LabelY, Join::kLabel, 170, 215, 195, alpha * 0.9F);
-    if (phase == Join::Phase::Waiting) {
-      const float prompt = alpha * (0.78F + 0.22F * pulse);
-      text(layout.PromptSize, layout.PressX, layout.PromptY, Join::kPress, 255, 255, 255, prompt);
-      button(layout.GlyphX, layout.GlyphY, layout.GlyphRadius * (1.0F + 0.05F * pulse), "A", prompt);
-      text(layout.PromptSize, layout.JoinX, layout.PromptY, Join::kToJoin, 255, 255, 255, prompt);
-      text(layout.HintSize, layout.HintX, layout.HintY, hint, 170, 190, 185, alpha * 0.75F);
-    } else {
-      const std::string_view line = phase == Join::Phase::Booting || phase == Join::Phase::Revealing
-                                        ? Join::JoiningText(now)
-                                        : std::string_view("See you!");
-      // Centred on the full "Joining..." so the dots do not move the line.
-      const float x = centreX - width(phase == Join::Phase::Booting || phase == Join::Phase::Revealing
-                                          ? std::string_view("Joining...")
-                                          : line,
-                                      layout.PromptSize) *
-                                    0.5F;
-      text(layout.PromptSize, x, layout.PromptY, line, 255, 255, 255, alpha);
+    // "Joining..." centred on its whole width so the dots do not move it;
+    // "See you!" while leaving.
+    const std::string_view line = joining ? Join::JoiningText(now) : std::string_view("See you!");
+    const float x = centreX - width(joining ? std::string_view("Joining...") : line, layout.PromptSize) * 0.5F;
+    text(layout.PromptSize, x, layout.PromptY, line, 255, 255, 255, alpha);
+    if (!hint.empty()) text(layout.HintSize, layout.HintX, layout.HintY, hint, 170, 190, 185, alpha * 0.75F);
+  }
+  if (gone > 0.0) {
+    // Player 2's controller gone: their game goes on with nothing held;
+    // the half dimmed with the countdown to the leave.
+    const float a = static_cast<float>(std::clamp(gone / 0.3, 0.0, 1.0));
+    draw->AddRectFilled(ImVec2(half.X, half.Y), ImVec2(half.X + half.Width, half.Y + half.Height),
+                        colour(4, 10, 14, a * 0.6F));
+    const float size = half.Height * 0.04F, small = size * 0.62F;
+    char countdown[96];
+    std::snprintf(countdown, sizeof(countdown), "Reconnect it, or player 2 leaves in %d s",
+                  static_cast<int>(std::ceil(std::max(0.0, Join::kDisconnectLeaveSeconds - gone))));
+    const std::string_view title = "Controller disconnected";
+    const float boxWidth = std::max(width(title, size), width(countdown, small)) + size * 2.0F;
+    const float boxHeight = size * 3.4F;
+    const float boxX = centreX - boxWidth * 0.5F, boxY = half.Y + (half.Height - boxHeight) * 0.5F;
+    draw->AddRectFilled(ImVec2(boxX, boxY), ImVec2(boxX + boxWidth, boxY + boxHeight), colour(8, 18, 22, a * 0.85F),
+                        size * 0.6F);
+    text(size, centreX - width(title, size) * 0.5F, boxY + size * 0.6F, title, 255, 255, 255, a);
+    text(small, centreX - width(countdown, small) * 0.5F, boxY + size * 2.0F, countdown, 170, 215, 195, a);
+  }
+  if (phase == Join::Phase::Playing && (leave > 0.0F || leaveHint > 0.0F)) {
+    // Over player 2's game: the leave hold's progress, or for a while after
+    // the reveal how to leave.
+    // A lone right Joy-Con has no −: its + (controllers=joycons).
+    const std::string_view key = splitSeats != nullptr && splitSeats->Settings().JoyCons ? "+" : "-";
+    const float size = half.Height * 0.03F, radius = size * 0.6F, pad = size * 0.5F, gap = size * 0.3F;
+    const bool leaving = leave > 0.0F;
+    const float a = leaving ? 1.0F : leaveHint;
+    // "(−) Leaving [bar]" while held, else "Hold (−) to leave".
+    const std::string_view before = leaving ? std::string_view() : std::string_view("Hold");
+    const std::string_view after = leaving ? std::string_view("Leaving") : std::string_view("to leave");
+    const float beforeWidth = before.empty() ? 0.0F : width(before, size) + gap;
+    const float afterWidth = width(after, size), barW = size * 4.0F;
+    const float boxWidth =
+        pad * 2.0F + beforeWidth + radius * 2.0F + gap + afterWidth + (leaving ? gap + barW : 0.0F);
+    const float boxHeight = size * 1.7F;
+    const float boxX = centreX - boxWidth * 0.5F, boxY = half.Y + half.Height * 0.86F;
+    draw->AddRectFilled(ImVec2(boxX, boxY), ImVec2(boxX + boxWidth, boxY + boxHeight), colour(8, 18, 22, a * 0.72F),
+                        boxHeight * 0.5F);
+    const float cy = boxY + boxHeight * 0.5F;
+    float x = boxX + pad;
+    if (!before.empty()) text(size, x, cy - size * 0.55F, before, 255, 255, 255, a);
+    x += beforeWidth;
+    button(x + radius, cy, radius, key, a);
+    x += radius * 2.0F + gap;
+    text(size, x, cy - size * 0.55F, after, 255, 255, 255, a);
+    if (leaving) {
+      const float barX = x + afterWidth + gap, barH = size * 0.32F;
+      draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW, cy + barH * 0.5F),
+                          colour(255, 255, 255, 0.25F), barH * 0.5F);
+      draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW * leave, cy + barH * 0.5F),
+                          colour(120, 220, 190, 1.0F), barH * 0.5F);
     }
   }
-  if (phase != Join::Phase::Playing) return;
-  // Over player 2's game: the leave hold's progress, or for a while after
-  // the reveal how to leave.
-  const std::string_view key = splitSeats->Settings().JoyCons ? "+" : "-";
-  const float size = half.Height * 0.03F, radius = size * 0.6F, pad = size * 0.5F, gap = size * 0.3F;
-  const bool leaving = leave > 0.0F;
-  const float a = leaving ? 1.0F : leaveHint;
-  // "(−) Leaving [bar]" while held, else "Hold (−) to leave".
-  const std::string_view before = leaving ? std::string_view() : std::string_view("Hold");
-  const std::string_view after = leaving ? std::string_view("Leaving") : std::string_view("to leave");
-  const float beforeWidth = before.empty() ? 0.0F : width(before, size) + gap;
-  const float afterWidth = width(after, size), barW = size * 4.0F;
-  const float boxWidth = pad * 2.0F + beforeWidth + radius * 2.0F + gap + afterWidth + (leaving ? gap + barW : 0.0F);
-  const float boxHeight = size * 1.7F;
-  const float boxX = centreX - boxWidth * 0.5F, boxY = half.Y + half.Height * 0.86F;
-  draw->AddRectFilled(ImVec2(boxX, boxY), ImVec2(boxX + boxWidth, boxY + boxHeight), colour(8, 18, 22, a * 0.72F),
-                      boxHeight * 0.5F);
-  const float cy = boxY + boxHeight * 0.5F;
-  float x = boxX + pad;
-  if (!before.empty()) text(size, x, cy - size * 0.55F, before, 255, 255, 255, a);
-  x += beforeWidth;
-  button(x + radius, cy, radius, key, a);
-  x += radius * 2.0F + gap;
-  text(size, x, cy - size * 0.55F, after, 255, 255, 255, a);
-  if (leaving) {
-    const float barX = x + afterWidth + gap, barH = size * 0.32F;
-    draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW, cy + barH * 0.5F),
-                        colour(255, 255, 255, 0.25F), barH * 0.5F);
-    draw->AddRectFilled(ImVec2(barX, cy - barH * 0.5F), ImVec2(barX + barW * leave, cy + barH * 0.5F),
-                        colour(120, 220, 190, 1.0F), barH * 0.5F);
-  }
+  // The layout change's dip, over everything above.
+  if (dip > 0.003F)
+    draw->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+                        colour(0, 0, 0, dip));
 }
 
 void NativeA32WindowSession::PresentSplitView() {
@@ -391,7 +526,9 @@ void NativeA32WindowSession::PresentSplitView() {
       }
       if (hud->Ocarina.has_value()) splitHudOcarina = std::move(*hud->Ocarina);
     }
-    if (rendererFrameSkipped) return;
+    // Not before the halves are set (a join's dip places them first): its
+    // scanout would fill the whole window over player 1.
+    if (rendererFrameSkipped || !splitRegionsSet) return;
     const auto started = std::chrono::steady_clock::now();
     auto &api = *apiPointer;
     splitViewScheduler.BeginPresentation(serial);

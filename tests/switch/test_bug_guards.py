@@ -532,11 +532,17 @@ GUARDS = [
     Guard("split screen pad=1: logs/splitscreen_probe.txt names the moment player 2's controller goes live (the session script waits for it)",
           "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
           r'if \(pad && !padLive && mClient != nullptr && mClient->PadLive\(\)\) \{.*?pad live: player 2\'s controller'),
-    Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay, then player 1 reads the handheld",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'if \(!Oot3dNativeGame::InNativeGameplay\(Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\)\)\s+'
-          r'return;\s+splitSeats->HandOff\(\);',
-          test="oot3d_native_a32_input_tests (TestSwitchPadSample)"),
+    Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay (offered then), and "
+          "controller 1 that played player 1's title stays player 1's",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'else if \(mPinned == 0U && !inGameplay && \(pads\.Pressed & PadBit\(1U\)\)\) mOneClaimed = true;\s+'
+          r'std::uint32_t offered = 0U;\s+if \(inGameplay\) \{',
+          test="oot3d_splitscreen_probe_tests (TestOffer)"),
+    Guard("split screen drop-in: controller 1 offered to or played by player 2 never moves player 1 (the join is "
+          "decided before player 1's pad, which then reads the handheld alone)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitScreenPads\(\);',
+          test="oot3d_splitscreen_probe_tests (TestOffer)"),
     # --- 11/29 (split screen drop-in join): player 2 boots on A and leaves on − held 2 s ---
     Guard("split screen join: only a fresh A joins (held through the hand-off, a leave or the file select's last A it does not)",
           "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
@@ -556,9 +562,22 @@ GUARDS = [
     Guard("LAN link: a session is left and closed before its transport is replaced (the session sends through it)",
           "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
           r'mSession\.reset\(\);\s+mTransport\.reset\(\);.*?EndSession\(\);\s+mTransport = std::move\(transport\);'),
-    Guard("split screen: the halves are placed whenever split screen is on, not only while player 2's view exists",
+    Guard("split screen drop-in: the frame begin places the halves or takes them away as the game thread's layout "
+          "says (captured with the frame, not read across threads)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'if \(splitScreenOn\) ApplySplitScreenRegions\(width, height\);'),
+          r'halves = splitHalves\] \{.*?if \(splitDropIn \|\| halves\) ApplySplitScreenRegions\(width, height, halves\);'),
+    Guard("split screen drop-in: a namespace whose top-screen shape changes (full screen <-> half) has its top-screen "
+          "targets made again in the new shape, their memory retired until the frames in flight are done",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_targets.cpp",
+          r'if \(before == shape\) \{\s+return 0U;\s+\}.*?'
+          r'mRetired\.push_back\(\{it->second\.Memory, PicaResources::kMaxImages, mFrame\}\);\s+\}\s+'
+          r'it = mTargets\.erase\(it\);',
+          test="oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen drop-in off: no controller is read and nothing is offered while nobody plays",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!on && waiting\) \{.*?splitHalves = splitDip\.Step\(now, false\);\s+return;\s+\}\s+'
+          r'if \(splitSeats == nullptr\) \{',
+          test="oot3d_splitscreen_probe_tests (TestJoinDisconnectAndOff)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

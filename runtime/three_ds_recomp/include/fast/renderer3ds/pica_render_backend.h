@@ -385,8 +385,10 @@ class PicaRenderBackend {
     // makes its frustum taller or wider to match) and fits; Crop keeps the
     // 3DS aspect and covers the region, cut at the sides. Under Tall and
     // Crop the placed UI (HUD, menus) keeps its shape, scaled whole into the
-    // region's middle. Targets created afterwards take the shape. False: the
-    // backend always fills the window.
+    // region's middle. A region set or taken away live changes the shape:
+    // the namespace's top-screen targets are made again in it at their next
+    // draw (split screen's drop-in). False: the backend always fills the
+    // window.
     struct PicaScanoutRegion {
         enum class Fill : uint8_t { Fit, Tall, Crop };
         uint32_t X = 0U;
