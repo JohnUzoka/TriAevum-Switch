@@ -750,6 +750,21 @@ bool ReadTopScreenPlayerNestedOwner(NativeA32Memory &memory, bool *nestedOwner) 
   return true;
 }
 
+TopScreenItemSlotFrame TopScreenNativeItemSlotFrame(std::size_t region) noexcept {
+  // The lanes' circle centres: Item I, X, Y, Item II.
+  constexpr std::array<TopScreenVec2, 4> kLaneCentres{{{382.0F, 44.0F}, {358.0F, 20.0F}, {334.0F, 44.0F},
+                                                       {358.0F, 68.0F}}};
+  if (region >= kLaneCentres.size()) return {};
+  const auto &lane = kLaneCentres[region];
+  return {lane, 2.0F * (lane.X - static_cast<float>(kNativeItemIconRegions[region].DestinationCenterX))};
+}
+
+oot3d::ui::UiRect TopScreenNativeAmmoDigitRect(TopScreenVec2 lane, std::uint32_t digit) noexcept {
+  constexpr float kScale = 0.7F;
+  return {lane.X + (digit == 0U ? 10.0F * kScale : 0.0F), lane.Y + 3.0F, 11.0F * kScale,
+          kCounterGlyphHeight[0] * kScale};
+}
+
 bool AppendTopScreenNativeItemIconCopies(
     NativeA32Memory &memory, float nativeAlpha,
     const oot3d::ui::UiTextureIdentity &itemIcons,
@@ -892,13 +907,21 @@ bool AppendTopScreenNativeItemIconCopies(
         if (index != kNone) output[index].visible = false;
         continue;
       }
-      // The source's icon, moved as its region maps to the target's (both
-      // regions share the scale).
+      // The source's icon in the target's frame: a native item equipped
+      // there draws in the target's own quad (items I and II fill their
+      // circles, X's and Y's icons are smaller); without one, the frame
+      // its region gives an icon.
       auto copy = *sources[lane];
-      const auto &from = kNativeItemIconRegions[kLanes[lane][1]];
-      const auto &to = kNativeItemIconRegions[target];
-      copy.destination.x += static_cast<float>(to.DestinationCenterX - from.DestinationCenterX);
-      copy.destination.y += static_cast<float>(to.DestinationCenterY - from.DestinationCenterY);
+      auto &d = copy.destination;
+      if (index != kNone && output[index].destination.width > 0.0F && output[index].destination.height > 0.0F) {
+        d = output[index].destination;
+      } else {
+        const auto from = TopScreenNativeItemSlotFrame(kLanes[lane][1]);
+        const auto to = TopScreenNativeItemSlotFrame(target);
+        const float f = to.Size / from.Size;
+        d = {to.Centre.X + (d.x - from.Centre.X) * f, to.Centre.Y + (d.y - from.Centre.Y) * f, d.width * f,
+             d.height * f};
+      }
       if (index == kNone) {
         index = output.size();
         output.push_back(std::move(copy));
@@ -1245,14 +1268,11 @@ bool AppendTopScreenNativeCounters(
             // It scales the destination first (0x005CC5F4) and sets the
             // translation last (0x005C778C), so the HUD scale applied to the
             // whole primitive later must leave the translation unscaled.
-            constexpr float counterScale = 0.7F;
             const float hudScale =
                 config != nullptr && config->HudScale > 0.0F ? config->HudScale : 1.0F;
-            primitive.destination = {
-                ammoX + (1U - digit) * 10.0F * counterScale +
-                    translation[0] / hudScale,
-                ammoY + 3.0F + translation[1] / hudScale,
-                11.0F * counterScale, kCounterGlyphHeight[0] * counterScale};
+            primitive.destination = TopScreenNativeAmmoDigitRect({ammoX, ammoY}, digit);
+            primitive.destination.x += translation[0] / hudScale;
+            primitive.destination.y += translation[1] / hudScale;
             primitive.uv = NativePicaQuadUvToHost(uvs);
             primitive.color = {colors[0], colors[1], colors[2], colors[3]};
             primitive.layer = 14U;

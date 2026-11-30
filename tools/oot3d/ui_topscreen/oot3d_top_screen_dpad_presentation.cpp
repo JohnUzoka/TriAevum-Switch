@@ -308,23 +308,34 @@ std::size_t AppendTopScreenShiftDpadSides(
     const oot3d::ui::UiTextureIdentity &itemIcons,
     const oot3d::ui::UiTextureIdentity &uiAtlas,
     const oot3d::ui::UiTextureIdentity &numberGlyphs,
-    std::vector<oot3d::ui::UiPrimitive> &output) {
+    std::vector<oot3d::ui::UiPrimitive> &output, TopScreenShiftSideSize size) {
   if (!shift.Swapped()) return 0U;
   const auto start = output.size();
-  (void)AppendTopScreenDpadPresentation(config, state, viewState, alpha, itemIcons, uiAtlas, output,
+  // Lit as the face buttons' items: the cross's group alpha stays on the D-pad.
+  auto lit = state;
+  lit.GroupAlpha = 1.0F;
+  (void)AppendTopScreenDpadPresentation(config, lit, viewState, alpha, itemIcons, uiAtlas, output,
                                         TopScreenDpadDraw::Sides);
-  (void)AppendTopScreenDpadItemAmmo(config, state, viewState, alpha, numberGlyphs, output,
+  (void)AppendTopScreenDpadItemAmmo(config, lit, viewState, alpha, numberGlyphs, output,
                                     TopScreenDpadDraw::Sides);
   // Each from its D-pad direction (the one nearer its centre) to its side,
   // the icon grown to the side's size about it.
-  constexpr float kGrow = kTopScreenShiftDpadSideIcon / kIconSize;
+  const bool faceItem = size == TopScreenShiftSideSize::FaceItem;
+  const float grow = (faceItem ? TopScreenNativeItemSlotFrame(1U).Size : kTopScreenShiftDpadSideIcon) / kIconSize;
   constexpr float kMiddleX = (kCenterX[2] + kCenterX[3]) * 0.5F;
   for (auto index = start; index < output.size(); ++index) {
-    auto &d = output[index].destination;
+    auto &p = output[index];
+    auto &d = p.destination;
     const std::size_t side = d.x + d.width * 0.5F < kMiddleX ? 0U : 1U;
     const auto &to = kTopScreenShiftDpadSides[side];
-    d = {to.X + (d.x - kCenterX[2 + side]) * kGrow, to.Y + (d.y - kCenterY[2 + side]) * kGrow, d.width * kGrow,
-         d.height * kGrow};
+    if (faceItem && p.role == oot3d::ui::UiPrimitiveRole::CounterDigit) {
+      // A circle's count (its digits' index: 0 the ones, 1 the tens).
+      d = TopScreenNativeAmmoDigitRect(to, p.source_quad);
+      p.role = oot3d::ui::UiPrimitiveRole::AmmoCounter;
+    } else {
+      d = {to.X + (d.x - kCenterX[2 + side]) * grow, to.Y + (d.y - kCenterY[2 + side]) * grow, d.width * grow,
+           d.height * grow};
+    }
     SqueezeTopScreenPrimitives(std::span(&output[index], 1U), to.X, shift.Width());
   }
   return output.size() - start;

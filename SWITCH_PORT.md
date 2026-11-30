@@ -1691,6 +1691,24 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
     draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
     or letter and inside the canvas, full screen and 320x360 / 853x240 halves).
+  - **Shift-layer items as native (11/30, hud-match)**: on a sideways Joy-Con's half (int.3
+    h-02-L3) the bomb flipped into Y and the jar into X kept item I's and II's native frames, which
+    fill their 32-unit circles (X's and Y's icons are 22 units: payload table 0x005D33C8 moves each
+    slot's corner, so `TopScreenNativeItemSlotFrame` is twice the lane centre's distance from it);
+    they sat 5 units down-right and larger than an item equipped there. The flip now draws the source
+    icon in the target button's own native quad (its frame from the region when the game parks it),
+    with its own colour (the item's usability); the counts already moved lane to lane, where a
+    native count draws (`TopScreenNativeAmmoDigitRect`). SL/SR under SariaUI
+    (`TopScreenShiftSideSize::FaceItem`) are an item in X's circle: its icon size and its count's
+    digits (AmmoCounter, so SariaUI's HD numbers at the circle count's size; they were the D-pad's
+    small native digits), lit with the face buttons' alpha and dimmed only when refused (they took
+    the D-pad cross's group alpha and the moving-camera View alpha, so drew faint). Single Screen
+    keeps its 18-unit sides clear of its circles. Tests: `oot3d_top_screen_hud_touch_tests`
+    (TestShiftLayerFaces: real per-slot sizes, the flipped icon's rect equals a native Y/X item's,
+    a parked Y, item I's count digit for digit on a native Y count),
+    `oot3d_top_screen_mod_profile_tests` (D-pad sides: lit, FaceItem size and ammo),
+    `oot3d_saria_hud_tests` (TestShiftSides: X-circle icon size, HD digits equal to X's count, full
+    opacity, still no circle/letter overlap at full screen and both halves).
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the

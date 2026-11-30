@@ -543,13 +543,14 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
 
 // A sideways Joy-Con's SL and SR on SariaUI's buttons: its half has no R/L
 // (item I/II) bubbles (SariaHudRuntime::SetShoulderItemsShown), and the
-// shift layer's D-pad left and right (AppendTopScreenShiftDpadSides, each
-// centred on `sources[side]` in Single Screen's canvas, its ammo with it)
-// take their places as the rail runs held sideways (SL the left shoulder):
-// SL R's (item I, below X), SR L's (item II, right of X). Sized with the lanes
-// (18 of Single Screen's 32-unit circle), so they keep within the bubble
-// they replace at any HUD scale. `middleX`: Single Screen's split between
-// the two sides. Hidden with the face buttons (a minigame, items off).
+// shift layer's D-pad left and right (AppendTopScreenShiftDpadSides with
+// TopScreenShiftSideSize::FaceItem, each centred on `sources[side]` in Single
+// Screen's canvas, its ammo with it) take their places as the rail runs held
+// sideways (SL the left shoulder): SL R's (item I, below X), SR L's (item II,
+// right of X). Moved with the lanes, so icon and count are the size of an
+// item and its count in X's or Y's circle at any HUD scale and keep within
+// the bubble they replace. `middleX`: Single Screen's split between the two
+// sides. Hidden with the face buttons (a minigame, items off).
 inline void PlaceSariaShiftSides(std::span<oot3d::ui::UiPrimitive> sides,
                                  const std::array<std::array<float, 2>, 2> &sources, float middleX,
                                  const SariaHudControlAnchors &anchors) {
