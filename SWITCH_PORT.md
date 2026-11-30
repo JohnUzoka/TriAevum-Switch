@@ -1715,7 +1715,23 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     the same game frame in every SariaUI load (4/4, also with `config/texture_pack` off) and in 1 of 3
     Single Screen loads (another had a 1 s render hold). Under SariaUI it lands after the picture is
     up (the spawn sparkles stand still on screen), just as the cutscene state ends, so the HUD shows
-    after it; the HUD code itself adds nothing. Not yet found: which host work takes those frames.
+    after it; the HUD code itself adds nothing.
+  - **Found (hud.4, `host stall:` lines and `logs/stalls.txt`):** the freeze is SariaUI's HD digits,
+    built on the game thread at the HUD's first frame: the HD numbers image for the game's own number
+    draws (`PublishHdNumbers`, 715 ms, in `ui build`) and the rupee (892 ms) and ammo (250 ms) digit
+    atlases (`BuildNumberAtlas`, first Resolve in `ui prepare`, 1.2 s). Every stall sample was inside
+    `BuildNumberAtlas`. Leaving the house reused them, so only a load froze.
+  - **Fix:** both are made with `std::async` ahead of the HUD: the digit atlases are asked for with the
+    HUD textures from the title screen (`HudTexturesAhead`, `SariaHudTextureProvider::RequestAhead` /
+    `PollAhead`, kept by variant and base pixels, so another address or a second load reuses them) and
+    the HD numbers image every frame from the title screen (`PrepareSariaHudAhead`). A Resolve before an
+    atlas is made holds those digits (provisional, the game's art standing in) and never waits. Never
+    `std::thread::detach` on the Switch: libnx has no `__syscall_thread_detach`, so detach throws and
+    the joinable temporary terminates the game (hud.5 closed ~1 s after launch).
+  - **Diagnostics kept:** `host stall: <what> N ms` game log lines past 20 ms (UI ahead/build/prepare/
+    queue/render, each UI texture resolve, `oot3d_host_stall_scope.h`), and the hang watchdog samples a
+    game or busy render thread stalled 150 ms+ every 100 ms into `logs/stalls.txt` (PC, LR, return
+    chain; `aarch64-none-elf-addr2line -f -C -e oot3d_native_game.elf <+offsets>`).
 - **Pause pages, first slice** (branch `saria-pause`; `oot3d_saria_pause.h`,
   `oot3d_saria_pause_layout.h`, from SariaUI's `pause_menu.h`, `gear_panel.h`, `atlas_seams.h`).
   - **Design:** SariaUI's route, not Single Screen's swap: the pages (PauseUi_Draw) are drawn in the
