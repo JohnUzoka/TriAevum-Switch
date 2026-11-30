@@ -164,6 +164,12 @@ void SplitScreenProbeRunner::Run() {
                       static_cast<unsigned long long>(mask));
     }
 #endif
+    // Player 1's plan worker may run on core 2 too while this thread holds
+    // core 1 (boot to close; ResolveSecondInstancePlanPlacement).
+    PlaceSwitchPlanWorkerForSecondInstance(true);
+    struct PlanWorkerBack {
+        ~PlanWorkerBack() { PlaceSwitchPlanWorkerForSecondInstance(false); }
+    } planWorkerBack;
     const auto write = [&](const std::string& line) { mLog.Push(line + '\n'); };
     const auto sessionStart = Clock::now();
     const auto seconds = [&] {

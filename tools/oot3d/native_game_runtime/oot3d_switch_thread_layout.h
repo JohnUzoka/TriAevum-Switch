@@ -232,4 +232,21 @@ struct SwitchThreadLayoutConfig {
     return placement;
 }
 
+// The plan worker while a second game instance runs (config/split_screen).
+// That instance, on core 1 above the worker, holds it off core 1 for a
+// whole refresh, and player 1's render thread waits as long for a plan slot
+// the worker had started (plan_slot_wait_ms): at each join, the instance's
+// title's first frame (a 44-56 ms refresh) made one 50-67 ms frame of
+// player 1's ~1.8 s after A (int2, split-int). Core 2 joins the worker's
+// mask meanwhile, so the kernel can move it there while the render thread,
+// above it, waits or idles on that core. With no core left to add, the
+// placement is the role's.
+[[nodiscard]] constexpr SwitchThreadPlacement ResolveSecondInstancePlanPlacement(
+    SwitchThreadLayout layout, uint32_t processMask) noexcept {
+    SwitchThreadPlacement placement =
+        ResolveSwitchThreadPlacement(layout, SwitchThreadRole::PicaPlan, processMask);
+    if (placement.CoreMask != 0U) placement.CoreMask |= processMask & 0x4U;
+    return placement;
+}
+
 } // namespace Oot3dNativeGame

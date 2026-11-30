@@ -219,6 +219,23 @@ void NoteSwitchThreadCore() {
     }
 }
 
+void PlaceSwitchPlanWorkerForSecondInstance(bool running) {
+    const SwitchThreadPlacement placement =
+        running ? ResolveSecondInstancePlanPlacement(Layout().Layout, ApplicationCoreMask())
+                : ResolveSwitchThreadPlacement(Layout().Layout, SwitchThreadRole::PicaPlan,
+                                               ApplicationCoreMask());
+    if (placement.IdealCore < 0 || placement.CoreMask == 0U) {
+        return;
+    }
+    // Under the registry lock: the handle stays the worker's while it is set.
+    std::lock_guard lock(gRegistryMutex);
+    for (const auto& record : gRecords) {
+        if (record.ThreadHandle != INVALID_HANDLE && record.Role == SwitchThreadRole::PicaPlan) {
+            svcSetThreadCoreMask(record.ThreadHandle, placement.IdealCore, placement.CoreMask);
+        }
+    }
+}
+
 size_t SnapshotSwitchThreads(uint32_t* handles, SwitchThreadRole* roles,
                              size_t capacity) noexcept {
     std::unique_lock lock(gRegistryMutex, std::try_to_lock);

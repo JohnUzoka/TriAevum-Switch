@@ -8289,7 +8289,15 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   `save=NAME` (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`.
   The instance runs on its own thread (role `guest_instance`: priority 0x2D, pinned to core 1
   above the plan worker and below the audio threads, so the render thread keeps core 2 and the
-  game core 0) at 60 Hz, catching up at most 4 refreshes. It writes `logs/splitscreen_probe.txt`
+  game core 0) at 60 Hz, catching up at most 4 refreshes. From its boot to its close the plan
+  worker's mask is cores 1|2 (ideal 1, its priority 0x2E kept: below the render thread, which
+  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlanPlacement`): the
+  instance's title's first frame (a 44-56 ms refresh on core 1) kept the worker off core 1 while
+  player 1's render thread waited for a plan slot the worker had started (`plan_slot_wait_ms`
+  0.18-0.38 per frame in the join's perf window, 27-56 ms in all), one 50-67 ms frame of player
+  1's ~1.8 s after A at every join (int2, split-int); with core 2 in its mask the kernel can run
+  the worker there while the render thread waits (perf.txt `plan_cpu=…@c0:c1:c2` shows where it
+  ran; not yet seen on a console). It writes `logs/splitscreen_probe.txt`
   (the boot line with `fastmem=window|slow`, the `fastmem_window_2:` status and `thread=` its
   priority, ideal core and mask as placed; per window: refreshes, Hz, guest
   ms avg/p95/max, late and skipped refreshes, `cores=` refreshes run on cores 0:1:2, DSP frames,
