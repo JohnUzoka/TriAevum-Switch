@@ -3281,7 +3281,7 @@ GUARDS = [
           "largest deflection over both devices",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
           r'const std::array<Oot3dNativeGame::SwitchSticks, 2> sources\{read\(pads\.Handheld\), read\(pads\.PlayerOne\)\};'
-          r'.*?if \(selectedController\.InstanceId == 0\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
+          r'.*?if \(selectedController\.InstanceId == 0 && padOverride == nullptr\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
           r'if \(playerOneSticks && config\.ControllerEnabled && !hostGuiVisible\) \{\s+'
           r'host\.LeftStickX = playerOneSticks->Left\.X;',
           "oot3d_switch_sticks_tests (TestControllerStickBeatsRestingHandheld)"),
