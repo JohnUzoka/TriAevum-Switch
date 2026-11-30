@@ -910,6 +910,26 @@ bool ExecuteProductTopScreenHook(uint32_t pc, oot3d::recomp::a32::GuestState &st
            dispatch.BlockEntryPcs.end()))
     dispatch.BlockEntry(pc, state, memory, dispatch.BlockEntryUser);
   if (pc == kPauseRendererVisibilityNativeDraw) {
+    // SariaUI's Game Over menu (oot3d_saria_death.h) owns this draw instead
+    // of Single Screen's route: the native draw, then its routed parts, each
+    // call returning here.
+    if (dispatch.SariaDeath != nullptr && dispatch.TopScreenGameOverDrawPhase == 0U) {
+      const auto nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+      if (const auto next = dispatch.SariaDeath->ExecuteTop(*dispatch.Memory, state, nowUs)) {
+        if (*next == pc)
+          return Oot3dNativeGame::ExecuteOot3dCompiledFunction(
+              pc, state, *dispatch.Memory, result, blockBudget, blocksConsumed,
+              dispatch.BlockEntry, dispatch.BlockEntryUser,
+              dispatch.BlockEntryPcs.data(), dispatch.BlockEntryPcs.size(), true, true, true);
+        state.r[15] = *next;
+        *result = {oot3d::recomp::a32::ExitKind::Branch, *next,
+                   oot3d::recomp::a32::FallbackReason::None, pc};
+        if (blocksConsumed) *blocksConsumed = 1U;
+        return true;
+      }
+    }
     auto &phase = dispatch.TopScreenGameOverDrawPhase;
     auto &saved = dispatch.TopScreenGameOverDrawRegisters;
     auto branch = [&](uint32_t target) {

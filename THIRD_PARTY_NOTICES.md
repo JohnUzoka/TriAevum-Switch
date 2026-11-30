@@ -123,7 +123,10 @@ the pause parts of `atlas_seams.h` and `screen_model_hooks.h`;
 art); `oot3d_saria_pause_prompts.h` adapts its `pause_prompts.h` and
 `pause_prompt_layout.h`; `oot3d_saria_save.h` adapts its `save_menu.h`,
 `save_quit_backdrop.h`, `stone_focus.h` and the save parts of
-`atlas_seams.h`. `oot3d_saria_file_select.h`,
+`atlas_seams.h`; `oot3d_saria_death.h` adapts its `death_menu.h` and
+`oot3d_saria_save_loading.h` its `save_loading.h` and
+`loading_icon_assets.h` (the throbber's art is read from the player's own
+RomFS at start). `oot3d_saria_file_select.h`,
 `oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h` and
 `oot3d_saria_file_select_assets.h` adapt its `file_select.h`,
 `file_select_timing.h` (the page exchanges), `stone_focus.h`,
@@ -133,7 +136,17 @@ backdrop and mote art are read from the player's own RomFS at start.
 `oot3d_saria_songs.h` adapts its `ocarina.h`, `ocarina_layout.h`,
 `ocarina_input.h` and the song parts of `atlas_seams.h`, with its [Ocarina]
 presentation defaults; `oot3d_saria_shops.h` adapts the presentation part of
-its `shop_controls.h`. All keep the SPDX notice.
+its `shop_controls.h`.
+`oot3d_saria_text.h` and `oot3d_saria_messages.{h,cpp}` adapt its
+`textbox_layout.h`, the textbox part of `screen_model_hooks.h`,
+`textbox_open.h`, `message_patch.h` and `control_swap_text.h`;
+`tools/oot3d/sariaui/build_saria_messages.py` adapts its
+`tools/oot3d/build-message-patches.py`, and
+`tools/oot3d/sariaui/messages/*.json` are its `src/oot3d/messages/*.json`
+controller-message catalogs rewritten for this port's controls (compiled
+into `oot3d_saria_messages_data.h`: only the edited spans and each original
+message's hash and size; the text around them comes from the player's own
+`eu.qm` at start). All keep the SPDX notice.
 Addresses were translated from the USA Rev 1 code with
 `tools/oot3d/sariaui/usa_to_eur_map.py`; no game data is included.
 SariaUI's Project Restoration D-pad graphic is not used: its D-pad layout is

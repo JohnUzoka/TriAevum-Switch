@@ -238,6 +238,23 @@ target_include_directories(oot3d_saria_songs_tests PRIVATE
 target_compile_features(oot3d_saria_songs_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_songs_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# SariaUI interface: the dialogue (oot3d_saria_text.h): the controller
+# messages' labels, rendering and table (oot3d_saria_messages.cpp, the
+# compiled catalogs), the lookup's guest copy, the opening step, the
+# textbox's pose and the RomFS overlay carrying eu.qm.
+add_executable(oot3d_saria_text_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_text_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_messages.cpp
+    tools/oot3d/native_game_runtime/oot3d_native_a32_romfs_overlay.cpp
+)
+target_include_directories(oot3d_saria_text_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime
+    tools/oot3d/ui_topscreen
+    tools/three_ds/input)
+target_compile_features(oot3d_saria_text_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_text_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
 add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL
@@ -756,6 +773,7 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_heap_bin_check.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp
+        tools/oot3d/native_game_runtime/oot3d_saria_messages.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_item_description_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp

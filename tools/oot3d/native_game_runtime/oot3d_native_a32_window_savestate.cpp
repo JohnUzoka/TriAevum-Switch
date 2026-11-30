@@ -535,6 +535,7 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   sariaFiles.Forget();
   sariaSongs.Forget();
   sariaShops.Forget();
+  sariaDeath.Forget();
   sariaPauseMenuInput = {};
   // Link ghosts: host state goes; the next Player_Update adopts or kills the
   // loaded ghost actors (UpdateRollDash below takes its log line).

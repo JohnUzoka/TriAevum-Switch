@@ -2693,6 +2693,26 @@ GUARDS = [
           r'\(sourcePc == kGlWidePauseViewSourcePc \|\| sourcePc == kGlWideSongsViewSourcePc\) &&\s+'
           r'nativeValue == kGlWidePauseViewReturnPc',
           "oot3d_saria_songs_tests (TestRoute)"),
+    # --- 11/29: SariaUI dialogue (oot3d_saria_text.h, oot3d_saria_messages.h) ---
+    Guard("SariaUI text: the product title module must start a block at the message lookup and pane step",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::SariaText::kHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI text: the controller messages change eu.qm only under SariaUI (Single Screen keeps the "
+          "game's text) and never stop the game when no catalog matches",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'if \(sariaInterface && !manifest->RomFsImagePath\.empty\(\)\) \{.*?'
+          r'FindRomFsFile\(readView, viewSize, "message/eu/eu\.qm"\).*?'
+          r'BuildTable\(.*?if \(!table\) \{\s+line \+= "game text kept \(" \+ error \+ "\)";.*?'
+          r'hostConfig\.RomFsOverlay = std::move\(overlay\);.*?sariaText\.Install\(std::move\(\*table\)\);',
+          "oot3d_saria_text_tests (TestBuildTable, TestOverlay)"),
+    Guard("SariaUI text: its textbox pose stands down for the pause pages' description (their own pose) "
+          "and the HUD's model view is then not applied",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'if \(runtime\.SariaText != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView\) \{.*?'
+          r'sariaPauseView = memory\.Read32\(state\.r\[4\] \+ 0x354U, &model\) &&\s+'
+          r'runtime\.SariaText->TransformModelView\(',
+          "oot3d_saria_text_tests (TestTextboxPose)"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a

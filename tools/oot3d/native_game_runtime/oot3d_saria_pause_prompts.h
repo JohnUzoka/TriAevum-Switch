@@ -22,7 +22,9 @@
 //  - the file select (file_select.h Prompts): "Select A" and "Back B"
 //    stacked at the bottom right, name entry "Choose A" and "Clear B";
 //  - the song list (ocarina.h Prompts, oot3d_saria_songs.h): "Songs +" over
-//    "Back B" in the list, "Cancel B" in the notes.
+//    "Back B" in the list, "Cancel B" in the notes;
+//  - the Game Over menu (its SavePrompts with select_only): "A Select" at
+//    the bottom right, fading with the stones (oot3d_saria_death.h).
 // Positions are fractions of the game image (16:9 upper screen).
 
 #include "oot3d_saria_file_select.h"
@@ -184,6 +186,16 @@ inline Layout LayoutFor(const SariaSongsPrompts &prompts) {
   if (prompts.Alpha <= 0.0F) return l;
   if (prompts.Songs) l.Column[l.ColumnCount++] = kSongsPrompt;
   l.Column[l.ColumnCount++] = prompts.List ? kSongsBackPrompt : kSongsCancelPrompt;
+  return l;
+}
+
+// The Game Over menu's one prompt (shown at SariaDeathRuntime::PromptOpacity).
+inline constexpr std::array<Prompt, 1> kDeathColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Select"},
+}};
+inline Layout DeathLayout() {
+  Layout l;
+  l.Column[0] = kDeathColumn[0], l.ColumnCount = 1U;
   return l;
 }
 

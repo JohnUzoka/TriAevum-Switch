@@ -71,12 +71,14 @@
 // panel inside the Items draw: no hook there) and the dungeon pages'
 // shadows. The save menu is routed with the pages and laid out by
 // oot3d_saria_save.h (its parts in the same uploads, its backdrop instead of
-// the background and the panels' shadows, no header).
+// the background and the panels' shadows, no header; at 0x0041EECC, while it
+// writes, SariaUI's throbber, oot3d_saria_save_loading.h).
 
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_pause_layout.h"
 #include "oot3d_saria_pause_shadow.h"
 #include "oot3d_saria_save.h"
+#include "oot3d_saria_save_loading.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -1598,6 +1600,8 @@ public:
     mTravels = SariaPause::SlideTravels(layout);
   }
   const SariaPause::Layout &Layout() const noexcept { return mLayout; }
+  // The save menu's throbber (oot3d_saria_save_loading.h): its art and pose.
+  void SetThrobber(std::vector<U32> pixels, SariaSaveLoading::Pose pose) { mThrobber.SetArt(std::move(pixels), pose); }
 
   template <typename M> bool CodeMatches(M &m) {
     if (mCode == Code::Unchecked) {
@@ -1774,6 +1778,12 @@ public:
     using namespace SariaPauseDetail;
     using namespace SariaPause;
     if (!CodeMatches(m)) return false;
+    if (mThrobber.Drawing()) {
+      // Upper-screen units in the page pass, whose projection spans 320
+      // units over the 400 (save_loading.h's bottom projection).
+      Apply(m, view, {0.0F, 0.0F, kScale, 1.0F, 0.0F, 0.0F});
+      return true;
+    }
     if (mDrawing && mTitleRedraw && Is(m, kAction + 0x28U, model)) {
       // The title again over the header, in the page pass: its projection
       // spans 320 units over the 400 the title is placed in.
@@ -1828,6 +1838,7 @@ public:
     mTabShadow.Forget();
     mDescription = {};
     mQuitBackdrop.Forget();
+    mThrobber.Forget();
     mSaveFocus = {};
     mSaveClock.reset();
     mArmed = mRouted = mDrawing = mQueueCalled = mBackgroundPending = mBackgroundCopy = false;
@@ -1897,6 +1908,7 @@ private:
   // returns here.
   template <typename M> std::optional<U32> Header(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaPauseDetail;
+    if (mThrobber.Pending()) return mThrobber.Resume(m, state);
     if (mHeaderShadow.Pending()) {
       if (const auto next = mHeaderShadow.Resume(m, state)) return next;
       return HeaderBanner(state, m);
@@ -1910,6 +1922,10 @@ private:
       mTitlePending = mTitleRedraw = false;
       return std::nullopt;
     }
+    // The save menu's throbber while it writes (save_loading.h), then the
+    // block runs.
+    if (mDrawing && compiled && Routable(m))
+      if (const auto first = SaveThrobber(state, m)) return first;
     if (!mDrawing || !compiled || !Routable(m) || SariaSave::HideHeader(m, mSaveLayout)) return std::nullopt;
     if (mHeaderProgress > 0.0F) {
       const auto shadow = SariaPauseShadow::HeaderShadow(mLayout, kHeaderY + HeaderShift() + kHeaderHeight, kHeaderLeft,
@@ -1919,6 +1935,16 @@ private:
         return first;
     }
     return HeaderBanner(state, m);
+  }
+  // save_loading.h Begin for the save menu: shown on its question, in while
+  // the save is written (states 8 and 9), with the atlas' material.
+  template <typename M> std::optional<U32> SaveThrobber(oot3d::recomp::a32::GuestState &state, M &m) {
+    const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    const U32 sub = SariaSave::SubState(m);
+    return mThrobber.Begin(m, state, kSariaPauseHeaderPc, now, SariaSave::kOwner, SariaSave::Page(m) == 2U,
+                           sub == 8U || sub == 9U, SariaPauseDetail::Read(m, SariaSave::kOwner + 4U).value_or(0U));
   }
   template <typename M> std::optional<U32> HeaderBanner(oot3d::recomp::a32::GuestState &state, M &m) {
     using namespace SariaPauseDetail;
@@ -2170,6 +2196,7 @@ private:
   SariaSave::StoneFocus mSaveFocus;
   std::optional<std::chrono::steady_clock::time_point> mSaveClock;
   SariaSave::QuitBackdrop mQuitBackdrop;
+  SariaSaveLoading::Throbber mThrobber;
   SariaPause::Travels mTravels = SariaPause::SlideTravels(SariaPause::DefaultLayout());
   Code mCode = Code::Unchecked;
   bool mArmed = false, mRouted = false, mDrawing = false, mQueueCalled = false;

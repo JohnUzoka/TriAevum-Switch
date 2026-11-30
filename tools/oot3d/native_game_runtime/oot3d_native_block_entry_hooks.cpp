@@ -16,12 +16,14 @@
 #include "oot3d_native_pica_composition.h"
 #include "oot3d_native_player_temporal_bridge.h"
 #include "oot3d_native_ui_lifecycle_bridge.h"
+#include "oot3d_saria_death.h"
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_saria_shops.h"
 #include "oot3d_saria_songs.h"
+#include "oot3d_saria_text.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_item_dispatch.h"
@@ -160,7 +162,8 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   // rumble, pause pages (whose route and lower draw are the top_screen
   // group's 0x0030055C and 0x0041EC50), save menu, file select (whose
   // upper-pass call is that group's 0x00300520), song list (routed at the
-  // same 0x0030055C) and shop prompts.
+  // same 0x0030055C), shop prompts, Game Over menu (whose route is that
+  // group's 0x00427A3C) and dialogue (its textbox at the HUD's model view).
   if (options.SariaInterface) {
     add("saria_title", kSariaTitleHookPcs);
     add("saria_hud", kSariaHudHookPcs);
@@ -170,6 +173,8 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
     add("saria_save", SariaSave::kHookPcs);
     add("saria_songs", kSariaSongsHookPcs);
     add("saria_shops", kSariaShopsHookPcs);
+    add("saria_death", SariaDeath::kHookPcs);
+    add("saria_text", SariaText::kHookPcs);
   }
   return hooks;
 }

@@ -1525,6 +1525,7 @@ bool NativeA32WindowSession::RunFrame() {
     DrawSariaPausePrompts();
     DrawSariaFilesPrompts();
     DrawSariaSongsPrompts();
+    DrawSariaDeathPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -2915,6 +2916,20 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
     }
     // Its song list: Start opens the list, B returns to the notes.
     sariaSongs.FilterButtons(process.Memory(), inputFrame.Hid.Buttons);
+    // Its controller messages name the buttons in use (oot3d_saria_text.h):
+    // the item slots, the pages', START, and SELECT or the D-pad of each age.
+    Oot3dNativeGame::SariaText::LabelInputs labelInputs;
+    labelInputs.Item1 = gamepad(NativeControlAction::Zr);
+    labelInputs.Item2 = gamepad(NativeControlAction::Zl);
+    labelInputs.Pause = gamepad(NativeControlAction::Start);
+    labelInputs.Select = gamepad(NativeControlAction::Select);
+    labelInputs.PauseControls = sariaPauseControls;
+    labelInputs.ShouldersAreZlZr = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    labelInputs.SelectAction = activeTopScreenConfig.SelectAction;
+    labelInputs.Dpad = activeTopScreenConfig.ChildDpad;
+    const auto child = Oot3dNativeGame::SariaText::ResolveLabels(labelInputs);
+    labelInputs.Dpad = activeTopScreenConfig.AdultDpad;
+    sariaText.SetLabels(child, Oot3dNativeGame::SariaText::ResolveLabels(labelInputs));
   }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
@@ -5638,6 +5653,13 @@ void NativeA32WindowSession::DrawSariaSongsPrompts() {
       }
   }
   DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha);
+}
+
+// SariaUI's Game Over prompt (oot3d_saria_death.h): "A Select" with the
+// stones' fade, while its route draws the menu.
+void NativeA32WindowSession::DrawSariaDeathPrompts() {
+  if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
+  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity());
 }
 
 void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout,
