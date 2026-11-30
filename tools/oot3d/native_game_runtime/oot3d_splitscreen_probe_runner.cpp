@@ -12,7 +12,6 @@
 #include <chrono>
 #include <cstdio>
 #include <exception>
-#include <fstream>
 #include <optional>
 #include <utility>
 
@@ -101,8 +100,11 @@ bool SameView(const NativeHeadlessGuestView& a, const NativeHeadlessGuestView& b
 }
 
 // The instance's completions are numbered from here in mode=view: far above
-// any player 1 reaches, so the renderer's copy versions never mix.
+// any player 1 reaches, so the renderer's copy versions never mix; each
+// join's view from a base of its own (2^36 completions apart), so a later
+// join's copies never meet versions an earlier one left in the renderer.
 constexpr uint64_t kViewFirstCompletionId = 1ULL << 40U;
+constexpr unsigned kViewJoinShift = 36U;
 
 NativeHeadlessInstanceConfig DrawingThrough(NativeHeadlessInstanceConfig instance,
                                             NativeGuestPicaView* view) {
@@ -114,14 +116,15 @@ NativeHeadlessInstanceConfig DrawingThrough(NativeHeadlessInstanceConfig instanc
 
 SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
                                                NativeHeadlessInstanceConfig instance,
-                                               std::filesystem::path logPath,
+                                               AsyncLineWriter& log, uint32_t join,
                                                SplitScreenProbeClient* client)
-    : mOptions(std::move(options)),
+    : mOptions(std::move(options)), mJoin(join),
       mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
-                ? std::make_unique<NativeGuestPicaView>(kViewFirstCompletionId)
+                ? std::make_unique<NativeGuestPicaView>(
+                      kViewFirstCompletionId + (static_cast<uint64_t>(join == 0U ? 0U : join - 1U) << kViewJoinShift))
                 : nullptr),
       mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
-      mLogPath(std::move(logPath)), mClient(client), mThread([this] {
+      mLog(log), mClient(client), mThread([this] {
           // The game goes on whatever happens to the probe.
           try {
               Run();
@@ -129,10 +132,11 @@ SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
               WriteGameLog(std::string("splitscreen_probe: stopped by an exception: ") +
                            exception.what());
           }
+          mFinished.store(true, std::memory_order_release);
       }) {}
 
 SplitScreenProbeRunner::~SplitScreenProbeRunner() {
-    mStop.store(true, std::memory_order_release);
+    RequestStop();
     if (mThread.joinable()) mThread.join();
 }
 
@@ -159,14 +163,7 @@ void SplitScreenProbeRunner::Run() {
                       static_cast<unsigned long long>(mask));
     }
 #endif
-    std::error_code ignored;
-    std::filesystem::create_directories(mLogPath.parent_path(), ignored);
-    // Each line appended and the file closed again on a service thread
-    // (perf.txt's writer): a file the game keeps open reads as empty on the
-    // Switch while it runs, and session scripts wait for lines of this one.
-    std::ofstream(mLogPath, std::ios::trunc).close();
-    AsyncLineWriter log(mLogPath.string(), 256U);
-    const auto write = [&](const std::string& line) { log.Push(line + '\n'); };
+    const auto write = [&](const std::string& line) { mLog.Push(line + '\n'); };
     const auto sessionStart = Clock::now();
     const auto seconds = [&] {
         return std::chrono::duration<double>(Clock::now() - sessionStart).count();
@@ -183,9 +180,9 @@ void SplitScreenProbeRunner::Run() {
     {
         char text[512];
         std::snprintf(text, sizeof(text),
-                      "splitscreen_probe: instance 2 %s in %.1f ms save=%s heap_arena_mb=%.1f->%.1f "
+                      "splitscreen_probe: join %u: instance 2 %s in %.1f ms save=%s heap_arena_mb=%.1f->%.1f "
                       "heap_used_mb=%.1f->%.1f fastmem=%s %s %s",
-                      started ? "booted" : "failed to boot", bootMs, save.c_str(), heapBefore.ArenaMb,
+                      mJoin, started ? "booted" : "failed to boot", bootMs, save.c_str(), heapBefore.ArenaMb,
                       heapBooted.ArenaMb, heapBefore.UsedMb, heapBooted.UsedMb,
                       instance->Process().Memory().InGuestWindow() ? "window" : "slow",
                       GuestWindow::FormatStatus(GuestWindow::CurrentStatus(1)).c_str(), placement);
@@ -365,9 +362,9 @@ void SplitScreenProbeRunner::Run() {
     const double runSeconds = std::chrono::duration<double>(Clock::now() - runStart).count();
     char text[512];
     std::snprintf(text, sizeof(text),
-                  "splitscreen_probe: end%s after %.1f s refreshes=%llu hz=%.2f guest_ms_avg=%.3f "
+                  "splitscreen_probe: join %u: end%s after %.1f s refreshes=%llu hz=%.2f guest_ms_avg=%.3f "
                   "guest_ms_max=%.3f late=%llu skipped=%llu heap_used_mb=%.1f %s",
-                  failed ? " (instance stopped)" : "", runSeconds,
+                  mJoin, failed ? " (instance stopped)" : "", runSeconds,
                   static_cast<unsigned long long>(refreshes),
                   runSeconds > 0.0 ? static_cast<double>(refreshes) / runSeconds : 0.0,
                   refreshes != 0U ? totalMs / static_cast<double>(refreshes) : 0.0, maximumMs,
@@ -380,6 +377,15 @@ void SplitScreenProbeRunner::Run() {
         write("splitscreen_probe: " + error);
         WriteGameLog("splitscreen_probe: " + error);
     }
+    // Its memory, kernel, save writer (pending writes finished) and DSP go
+    // here, on this thread: the game's thread never waits for them.
+    const auto closing = Clock::now();
+    instance.reset();
+    const HeapSample heapClosed = SampleHeap(false);
+    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: instance 2 closed in %.1f ms heap_arena_mb=%.1f",
+                  mJoin, MillisecondsBetween(closing, Clock::now()), heapClosed.ArenaMb);
+    write(text);
+    WriteGameLog(text);
 }
 
 } // namespace Oot3dNativeGame

@@ -535,8 +535,30 @@ GUARDS = [
     Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay, then player 1 reads the handheld",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'if \(!Oot3dNativeGame::InNativeGameplay\(Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\)\)\s+'
-          r'return;\s+splitPlayerTwo->HandOff\(\);',
+          r'return;\s+splitSeats->HandOff\(\);',
           test="oot3d_native_a32_input_tests (TestSwitchPadSample)"),
+    # --- 11/29 (split screen drop-in join): player 2 boots on A and leaves on − held 2 s ---
+    Guard("split screen join: only a fresh A joins (held through the hand-off, a leave or the file select's last A it does not)",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'if \(!in\.JoinHeld\) \{\s+mArmed = true;\s+return Action::None;\s+\}\s+if \(!mArmed\) return Action::None;',
+          test="oot3d_splitscreen_probe_tests (TestJoinPhases)"),
+    Guard("split screen leave: the render thread forgets player 2's frames and releases its HUD textures after its "
+          "thread is over and before player 2 and the link go",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!splitScreenProbe->Finished\(\)\) return false;.*?splitView = nullptr;.*?'
+          r'hudRenderer->Release\(\);\s+splitViewReleased\.store\(true, std::memory_order_release\);.*?'
+          r'if \(!splitViewReleased\.load\(std::memory_order_acquire\)\) return false;.*?'
+          r'splitScreenProbe\.reset\(\);\s+.*?splitPlayerTwo\.reset\(\);\s+if \(lanMultiplayer\) lanMultiplayer->Unlink\(\);'),
+    Guard("split screen join: each join's view numbers its completions from its own base (copy versions an earlier "
+          "join left in the renderer are never hit)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'kViewFirstCompletionId \+ \(static_cast<uint64_t>\(join == 0U \? 0U : join - 1U\) << kViewJoinShift\)'),
+    Guard("LAN link: a session is left and closed before its transport is replaced (the session sends through it)",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'mSession\.reset\(\);\s+mTransport\.reset\(\);.*?EndSession\(\);\s+mTransport = std::move\(transport\);'),
+    Guard("split screen: the halves are placed whenever split screen is on, not only while player 2's view exists",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(splitScreenOn\) ApplySplitScreenRegions\(width, height\);'),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

@@ -1137,6 +1137,7 @@ bool NativeA32WindowSession::RunFrame() {
   nativeControlPollingState.HudOnLeftHalf =
       splitRegionsPlaced.load(std::memory_order_relaxed);
   UpdateSplitScreenPads();
+  UpdateSplitScreenJoin(hostGuiVisible);
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,
@@ -1219,7 +1220,7 @@ bool NativeA32WindowSession::RunFrame() {
     api.ClearFramebuffer(true, true);
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
-    if (splitView != nullptr) ApplySplitScreenRegions(width, height);
+    if (splitScreenOn) ApplySplitScreenRegions(width, height);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
   // guest memory) after a resize or a graphics settings change, may apply
@@ -1528,9 +1529,10 @@ bool NativeA32WindowSession::RunFrame() {
   phaseStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
-  // LAN multiplayer names and feed and SariaUI's pause prompts, under the
-  // preparation screen's cover.
+  // Split screen's join panel, LAN multiplayer names and feed and SariaUI's
+  // pause prompts, under the preparation screen's cover.
   if (!preparationScreen.CoversFrame()) {
+    DrawSplitScreenJoinPanel();
     DrawLanOverlay();
     DrawSariaPausePrompts();
   }
@@ -5171,9 +5173,8 @@ void NativeA32WindowSession::DrawLanOverlay() {
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   const ImVec2 origin = viewport->Pos, size = viewport->Size;
   const auto &visibility = widescreenProjection.ActorVisibility;
-  auto *playerTwoLan = splitPlayerTwo != nullptr ? splitPlayerTwo->Lan() : nullptr;
-  if (playerTwoLan == nullptr || !splitRegionsPlaced.load(std::memory_order_relaxed)) {
-    if (!lanMultiplayer) return;
+  if (!lanMultiplayer) return;
+  if (!splitRegionsPlaced.load(std::memory_order_relaxed)) {
     // The game image: centred, as wide as sceneAspect allows.
     const float sceneWidth = std::min(size.x, size.y * sceneAspect);
     DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), {origin.x, origin.y, size.x, size.y},
@@ -5181,9 +5182,10 @@ void NativeA32WindowSession::DrawLanOverlay() {
                      &visibility.Presentation, visibility.FovMultiplier);
     return;
   }
-  // Split screen: each player's names and feed in their half, over their
-  // picture as the half shows it (fill=: letterbox and tall fitted, zoom
-  // cropped at the sides). Player 1's picture: the window's 16:9 with
+  // Split screen: each player's names and feed in their half (player 2's
+  // while player 2 plays), over their picture as the half shows it (fill=:
+  // letterbox and tall fitted, zoom cropped at the sides). Player 1's
+  // picture: the window's 16:9 with
   // letterbox, the 3DS's 5:3 with zoom, the half's shape with tall; player
   // 2's the 3DS's 5:3 drawn by its game's own frustum, or the half's shape
   // with tall (its frustum hook).
@@ -5200,6 +5202,8 @@ void NativeA32WindowSession::DrawLanOverlay() {
   DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), halves[0],
                    Overlay::PlacePicture(halves[0], playerOneAspect, cover), &visibility.Presentation,
                    visibility.FovMultiplier);
+  auto *playerTwoLan = splitPlayerTwo != nullptr ? splitPlayerTwo->Lan() : nullptr;
+  if (playerTwoLan == nullptr) return;
   const auto &playerTwoTall = splitPlayerTwo->TallPresentation();
   DrawLanOverlayIn(playerTwoLan->OverlaySnapshot(), halves[1],
                    Overlay::PlacePicture(halves[1], aspect(halves[1], Fast::Oot3d::kNativeTopScreenAspect), cover),

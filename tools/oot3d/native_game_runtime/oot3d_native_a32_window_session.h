@@ -58,6 +58,7 @@
 #include "oot3d_native_mass_aot.h"
 #include "oot3d_native_pcm_diagnostics.h"
 #include "oot3d_native_presentation_pacer.h"
+#include "oot3d_split_screen_join.h"
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_native_pica_composition.h"
@@ -307,7 +308,27 @@ private:
   // config/second_core (SWITCH_PORT.md "Second guest core").
   void StartSecondCore();
   void StopSecondCore() noexcept;
+  // config/split_screen: reads it at start; with split=on places the
+  // halves and either waits for player 2's A (the join panel, input=pad in
+  // mode=view) or boots player 2 at once (headless, scripted input).
   void StartSplitScreenProbe();
+  // A join: player 2 (SplitScreenPlayerTwo), the link and instance 2's
+  // runner, booting on its own thread.
+  void BootSplitScreenPlayerTwo();
+  // Drop-in join (oot3d_split_screen_join.h), once per host frame before
+  // the input poll: player 2's A and −, the menu's leave, the boot, reveal
+  // and closing. `hostGuiVisible`: the settings menu has the controllers.
+  void UpdateSplitScreenJoin(bool hostGuiVisible);
+  // Closing, one step per frame: instance 2's thread over, then the render
+  // thread done with player 2's frames and HUD, then player 2 and the link
+  // gone. True once done.
+  bool AdvanceSplitScreenClose();
+  // The join panel over player 2's half (ImGui, under the settings menu).
+  void DrawSplitScreenJoinPanel();
+  [[nodiscard]] double SplitScreenSeconds() const;
+  // A line in logs/splitscreen_probe.txt (t= the run's seconds) and the
+  // game log.
+  void WriteSplitScreenLine(const std::string &text);
   // Split screen slice 1 (config/split_screen,
   // oot3d_native_a32_window_split_view.cpp): the scanout halves at a frame's
   // begin, and the second instance's frames replayed into the right half.
@@ -1067,8 +1088,12 @@ private:
   bool parallelPresentation{};
   Fast::Fast3dGui *fast3dGui{};
   std::optional<GuiRendererRoutingReset> guiRendererRoutingReset;
-  // config/split_screen mode=view: the second instance's GPU work
-  // (splitScreenProbe's), drawn in the right half.
+  // config/split_screen mode=view: the halves are placed from the start
+  // (set before the first frame, read by the render thread at each frame's
+  // begin), whether player 2 plays or not.
+  bool splitScreenOn = false;
+  // The second instance's GPU work (splitScreenProbe's, while player 2
+  // plays; game thread), drawn in the right half.
   Oot3dNativeGame::NativeGuestPicaView *splitView = nullptr;
   // The renderer placed the two pictures in their halves (render thread
   // writes, game thread reads): only then does player 1's HUD, and its
@@ -1096,9 +1121,32 @@ private:
   // tall, zoom); set before the instance starts, read by every thread after.
   Oot3dNativeGame::SplitScreenProbeOptions::Fill splitFill =
       Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
+  // config/split_screen as read at start (each join's instance and player 2
+  // are made from it).
+  Oot3dNativeGame::SplitScreenProbeOptions splitOptions;
+  // Drop-in join (oot3d_split_screen_join.h; game thread): the join panel
+  // over player 2's half (split screen with player 2's controller), its
+  // phases, the seconds it counts in, the frames player 2's view had shown
+  // at the join (more: its first frame is on screen) and when the join
+  // started.
+  bool splitJoinPanel = false;
+  Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
+  std::chrono::steady_clock::time_point splitClockStart = std::chrono::steady_clock::now();
+  uint64_t splitViewFramesAtJoin = 0U;
+  double splitJoinStartedAt = 0.0;
+  // Closing: the render thread has been asked to forget player 2's frames
+  // and HUD (splitReleasing) and has done so (splitViewReleased).
+  bool splitReleasing = false;
+  std::atomic<bool> splitViewReleased{false};
+  // Shared with L3+R3 > Game > Split screen (Player 2 leaves).
+  std::shared_ptr<Oot3dNativeGame::SplitScreenJoin::Control> splitJoinControl =
+      std::make_shared<Oot3dNativeGame::SplitScreenJoin::Control>();
+  // The controllers for the whole run: player 2's join and leave buttons,
+  // pad=1's hand-off, Joy-Cons split (oot3d_native_a32_window_player_two.h).
+  std::unique_ptr<SplitScreenSeats> splitSeats;
   // Split screen: the second instance as player 2 (its HUD and pad,
-  // oot3d_native_a32_window_player_two.h). Before splitScreenProbe, so it
-  // outlives the instance's thread.
+  // oot3d_native_a32_window_player_two.h), made at each join. Before
+  // splitScreenProbe, so it outlives the instance's thread.
   std::unique_ptr<SplitScreenPlayerTwo> splitPlayerTwo;
   // Render thread only: player 2's newest HUD (drawn again until the next)
   // and the renderer it was built for.
@@ -1108,8 +1156,12 @@ private:
   // Player 1's controls read from their npad this frame (controllers=joycons,
   // or pad=1 after the hand-off: the handheld).
   Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
+  // logs/splitscreen_probe.txt (the session's and each join's instance's
+  // lines; readable while the game runs). Before splitScreenProbe.
+  std::unique_ptr<Oot3dNativeGame::AsyncLineWriter> splitLog;
   // config/split_screen (oot3d_splitscreen_probe.h): a second game
-  // instance on its own host thread. Last: it goes first.
+  // instance on its own host thread, while player 2 plays. Last: it goes
+  // first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
 };
 

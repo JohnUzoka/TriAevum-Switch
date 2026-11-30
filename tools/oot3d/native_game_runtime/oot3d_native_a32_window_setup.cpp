@@ -1060,7 +1060,7 @@ void NativeA32WindowSession::Setup() {
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
-  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig));
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig, splitJoinControl));
 #if defined(__SWITCH__)
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/oot3dre/config"));

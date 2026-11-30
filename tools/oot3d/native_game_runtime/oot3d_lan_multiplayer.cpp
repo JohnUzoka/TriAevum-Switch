@@ -467,16 +467,45 @@ void LanMultiplayer::UpdateTags(NativeA32Process &process) {
   }
 }
 
+void LanMultiplayer::EndSession() {
+  if (mSession && mSession->State() != Lan::SessionState::Idle) {
+    mSession->Leave();
+    mSession->Poll();
+  }
+  // The session before the transport it sends through.
+  mSession.reset();
+  mTransport.reset();
+  mProgress.Reset();
+  mRemotePoses = {};
+  mRemotePoseAge = {};
+  if (mGhostsShown != 0U && mGhosts != nullptr) mGhosts->SetRemotePoses({});
+  mGhostsShown = 0U;
+}
+
 void LanMultiplayer::Link(std::unique_ptr<Lan::Transport> transport, std::optional<Lan::Address> host,
                           std::string name) {
+  // A Wi-Fi session (player 1's, when player 2 drops in) ends first.
+  EndSession();
   mTransport = std::move(transport);
   mSession = std::make_unique<Lan::Session>(*mTransport);
   mLinked = true;
   mLinkHost = host;
   mLinkName = std::move(name);
+  mLinkRetryMs = 0U;
   std::lock_guard lock(mMutex);
   mStatus.Name = mLinkName;
   mStatus.Linked = true;
+}
+
+void LanMultiplayer::Unlink() {
+  if (!mLinked) return;
+  EndSession();
+  mLinked = false;
+  mLinkHost.reset();
+  SetMessage("split screen: the link ended (player 2 left)");
+  std::lock_guard lock(mMutex);
+  mStatus.Name = mName;
+  mStatus.Linked = false;
 }
 
 void LanMultiplayer::RunLink(std::uint64_t nowMs) {

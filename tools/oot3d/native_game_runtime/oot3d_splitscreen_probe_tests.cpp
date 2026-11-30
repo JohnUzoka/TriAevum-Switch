@@ -1,10 +1,12 @@
 // Split-screen step 1 (oot3d_native_headless_instance.h,
 // oot3d_splitscreen_probe.h): the headless GPU's interrupts (the frontend's
 // IRQ rule, masks, grouped writes, auto-stop, transfers without a copy), the
-// options, the panel's text, player 2's file copy, the scripted input and the
-// window line.
+// options, the panel's text, player 2's file copy, the scripted input, the
+// window line, and the drop-in join (oot3d_split_screen_join.h): its phases
+// and the panel's layout.
 #include "oot3d_native_headless_instance.h"
 #include "oot3d_native_pica_frontend.h"
+#include "oot3d_split_screen_join.h"
 #include "oot3d_splitscreen_probe.h"
 
 #include <cstdio>
@@ -13,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -260,6 +263,166 @@ void TestWindowLine() {
     Require(window.TakeLine(1.0).rfind("refreshes=0 hz=0.00", 0) == 0U, "cleared after the line");
 }
 
+// Drop-in join: one Step per 1/60 s frame from `from` to `to` with `in`.
+SplitScreenJoin::Action RunFrames(SplitScreenJoin::Machine& machine, SplitScreenJoin::Input in, double from,
+                                  double to) {
+    SplitScreenJoin::Action last = SplitScreenJoin::Action::None;
+    for (double now = from; now < to - 1.0e-9; now += 1.0 / 60.0) {
+        in.Now = now;
+        const auto action = machine.Step(in);
+        if (action != SplitScreenJoin::Action::None) last = action;
+    }
+    return last;
+}
+
+void TestJoinPhases() {
+    using namespace SplitScreenJoin;
+    Machine machine;
+    Input in;
+    // A held from the start (or through the hand-off) does not join: only a
+    // fresh press.
+    in.JoinHeld = true;
+    Require(RunFrames(machine, in, 0.0, 1.0) == Action::None && machine.Current() == Phase::Waiting,
+            "held A does not join");
+    Require(machine.PanelAlpha(1.0) == 1.0F, "the panel covers the half while waiting");
+    // pad=1 before the hand-off: player 1's controller, A ignored.
+    in.JoinHeld = false;
+    in.Ready = false;
+    RunFrames(machine, in, 1.0, 1.5);
+    in.JoinHeld = true;
+    Require(RunFrames(machine, in, 1.5, 2.0) == Action::None, "no join before the hand-off");
+    in.Ready = true;
+    Require(RunFrames(machine, in, 2.0, 2.5) == Action::None, "held through the hand-off: no join");
+    in.JoinHeld = false;
+    RunFrames(machine, in, 2.5, 3.0);
+    in.JoinHeld = true;
+    in.Now = 3.0;
+    Require(machine.Step(in) == Action::Boot && machine.Current() == Phase::Booting && machine.Joins() == 1U,
+            "a fresh A boots player 2");
+    // Booting: the panel stays until its first frame is shown.
+    Require(RunFrames(machine, in, 3.0 + 1.0 / 60.0, 6.0) == Action::None && machine.Current() == Phase::Booting &&
+                machine.PanelAlpha(6.0) == 1.0F,
+            "booting behind the panel");
+    in.Shown = true;
+    in.Now = 6.0;
+    machine.Step(in);
+    Require(machine.Current() == Phase::Revealing, "first frame: reveal");
+    const float mid = machine.PanelAlpha(6.0 + kRevealSeconds * 0.5);
+    Require(mid > 0.2F && mid < 0.8F && machine.PanelAlpha(6.0 + kRevealSeconds) == 0.0F, "the panel fades out");
+    RunFrames(machine, in, 6.0, 6.0 + kRevealSeconds + 0.05);
+    Require(machine.Current() == Phase::Playing && machine.PanelAlpha(7.0) == 0.0F, "player 2 plays");
+    Require(machine.LeaveHintAlpha(7.0) == 1.0F && machine.LeaveHintAlpha(7.0 + kLeaveHintSeconds) == 0.0F,
+            "the leave hint shows for a while");
+    // A tap of − or a hold shorter than 2 s does nothing.
+    const double start = 8.0;
+    in.LeaveHeld = true;
+    RunFrames(machine, in, start, start + 1.9);
+    Require(machine.Current() == Phase::Playing, "a 1.9 s hold stays");
+    const float progress = machine.LeaveProgress(start + 1.0);
+    Require(progress > 0.45F && progress < 0.55F, "leave progress at 1 s");
+    in.LeaveHeld = false;
+    RunFrames(machine, in, start + 1.9, start + 2.0);
+    Require(machine.LeaveProgress(start + 2.0) == 0.0F, "released: the hold starts over");
+    in.LeaveHeld = true;
+    RunFrames(machine, in, start + 2.0, start + 4.1);
+    Require(machine.Current() == Phase::Covering, "a 2 s hold of − leaves");
+    in.LeaveHeld = false;
+    const auto closed = RunFrames(machine, in, start + 4.1, start + 4.1 + kCoverSeconds + 0.05);
+    Require(closed == Action::Close && machine.Current() == Phase::Closing && machine.PanelAlpha(start + 5.0) == 1.0F,
+            "covered, then closed");
+    // Waiting again once the closing is done; A held meanwhile does not
+    // rejoin until pressed again.
+    in.Released = true;
+    in.Shown = false;
+    in.JoinHeld = true;
+    RunFrames(machine, in, 13.0, 13.5);
+    Require(machine.Current() == Phase::Waiting, "back to the join panel");
+    Require(RunFrames(machine, in, 13.5, 14.0) == Action::None, "A held from before does not rejoin");
+    in.JoinHeld = false;
+    RunFrames(machine, in, 14.0, 14.1);
+    in.JoinHeld = true;
+    Require(RunFrames(machine, in, 14.1, 14.2) == Action::Boot && machine.Joins() == 2U, "joins again");
+}
+
+void TestJoinMenuLeaveAndFailure() {
+    using namespace SplitScreenJoin;
+    Machine machine;
+    Input in;
+    RunFrames(machine, in, 0.0, 0.1);
+    in.JoinHeld = true;
+    Require(RunFrames(machine, in, 0.1, 0.2) == Action::Boot, "join");
+    // Its instance failed to boot: closed, back to waiting.
+    in.Stopped = true;
+    Require(RunFrames(machine, in, 0.2, 0.3) == Action::Close && machine.Current() == Phase::Closing,
+            "a failed boot closes");
+    in.Stopped = false;
+    in.Released = true;
+    in.JoinHeld = false;
+    RunFrames(machine, in, 0.3, 0.4);
+    Require(machine.Current() == Phase::Waiting, "waiting after a failed boot");
+    in.Released = false;
+    in.JoinHeld = true;
+    RunFrames(machine, in, 0.4, 0.5);
+    in.Shown = true;
+    RunFrames(machine, in, 0.5, 2.0);
+    Require(machine.Current() == Phase::Playing, "playing");
+    // The menu's Player 2 leaves: covers at once, no hold.
+    in.MenuLeave = true;
+    in.Now = 2.0;
+    machine.Step(in);
+    Require(machine.Current() == Phase::Covering, "menu leave covers");
+    in.MenuLeave = false;
+    Require(RunFrames(machine, in, 2.0, 2.5) == Action::Close, "menu leave closes");
+    // The menu leave while booting cancels the boot.
+    in.Released = true;
+    in.Shown = false;
+    in.JoinHeld = false;
+    RunFrames(machine, in, 2.5, 2.6);
+    in.Released = false;
+    in.JoinHeld = true;
+    RunFrames(machine, in, 2.6, 2.7);
+    Require(machine.Current() == Phase::Booting, "booting again");
+    in.MenuLeave = true;
+    in.Now = 2.8;
+    Require(machine.Step(in) == Action::Close, "menu leave cancels a boot");
+}
+
+void TestJoinLayout() {
+    using namespace SplitScreenJoin;
+    // A font 0.5 of its size per character.
+    const auto width = [](std::string_view text, float size) { return static_cast<float>(text.size()) * size * 0.5F; };
+    const Rect half{640.0F, 0.0F, 640.0F, 720.0F};
+    const std::string_view hint = "Controller 2";
+    const Layout l = LayoutPanel(half, hint, width);
+    const float centre = half.X + half.Width * 0.5F;
+    const float lineEnd = l.JoinX + width(kToJoin, l.PromptSize);
+    Require(std::abs((l.PressX + lineEnd) * 0.5F - centre) < 0.5F, "the prompt line is centred");
+    Require(l.PressX > half.X && lineEnd < half.X + half.Width, "the prompt line inside the half");
+    Require(l.PressX + width(kPress, l.PromptSize) < l.GlyphX - l.GlyphRadius &&
+                l.GlyphX + l.GlyphRadius < l.JoinX,
+            "Press, the A glyph, to join in order without overlap");
+    Require(std::abs(l.GlyphY - (half.Y + half.Height * 0.5F)) < 0.5F &&
+                std::abs(l.PromptY + l.PromptSize * 0.5F - l.GlyphY) < 0.5F,
+            "the glyph centred on the line, the line on the half's middle");
+    Require(std::abs(l.PromptSize - 720.0F * 0.055F) < 0.01F, "full size in a 640x720 half");
+    Require(l.LabelY + l.LabelSize < l.PromptY && l.LabelSize < l.PromptSize, "the label above, smaller");
+    Require(std::abs(l.LabelX + width(kLabel, l.LabelSize) * 0.5F - centre) < 0.5F, "the label centred");
+    Require(l.HintY > l.PromptY + l.PromptSize && std::abs(l.HintX + width(hint, l.HintSize) * 0.5F - centre) < 0.5F,
+            "the hint below, centred");
+    // A narrow half: everything scaled down to fit.
+    const Rect narrow{0.0F, 0.0F, 200.0F, 720.0F};
+    const std::string_view longHint = "The second Joy-Con, held sideways (its own controller)";
+    const Layout n = LayoutPanel(narrow, longHint, width);
+    const float narrowEnd = n.JoinX + width(kToJoin, n.PromptSize);
+    Require(n.PromptSize < l.PromptSize && narrowEnd - n.PressX <= narrow.Width * kPromptMaxWidth + 0.5F,
+            "the prompt shrinks to fit");
+    Require(width(longHint, n.HintSize) <= narrow.Width * kHintMaxWidth + 0.5F && n.HintX >= narrow.X,
+            "the hint shrinks to fit");
+    Require(JoiningText(0.0) == "Joining." && JoiningText(0.5) == "Joining.." && JoiningText(0.9) == "Joining...",
+            "joining dots");
+    Require(Machine::Pulse(0.0) < 0.01F && Machine::Pulse(kPulseSeconds * 0.5) > 0.99F, "pulse");
+}
+
 } // namespace
 
 int main() {
@@ -270,6 +433,9 @@ int main() {
     TestFileCopy();
     TestInput();
     TestWindowLine();
+    TestJoinPhases();
+    TestJoinMenuLeaveAndFailure();
+    TestJoinLayout();
     std::puts("oot3d_splitscreen_probe_tests: ok");
     return 0;
 }

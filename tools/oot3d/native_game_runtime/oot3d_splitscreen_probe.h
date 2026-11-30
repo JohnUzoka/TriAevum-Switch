@@ -193,14 +193,20 @@ class SplitScreenProbeClient {
     virtual void AfterRefresh(NativeHeadlessInstance& instance, bool frameClosed) = 0;
 };
 
+class AsyncLineWriter;
+
 // The probe's host thread (oot3d_splitscreen_probe_runner.cpp, game only):
-// boots the instance there, runs it until the minutes are over, it stops or
-// the runner is destroyed (which joins it), and writes `logPath`. `client`
-// may be null (headless, scripted input).
+// boots the instance there, runs it until the minutes are over, it stops,
+// RequestStop or the runner's destruction (which joins it), and writes its
+// lines to `log` (logs/splitscreen_probe.txt, the session's: it outlives the
+// runner). `join`: player 2's join this run (1 for the first; the drop-in
+// panel boots one instance per join): each join's view numbers its
+// completions from its own base. `client` may be null (headless, scripted
+// input).
 class SplitScreenProbeRunner {
   public:
     SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
-                           std::filesystem::path logPath, SplitScreenProbeClient* client = nullptr);
+                           AsyncLineWriter& log, uint32_t join = 1U, SplitScreenProbeClient* client = nullptr);
     ~SplitScreenProbeRunner();
     SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
     SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;
@@ -208,17 +214,26 @@ class SplitScreenProbeRunner {
     // mode=view: the instance's GPU work for the session's renderer (alive
     // as long as the runner); null when headless.
     [[nodiscard]] NativeGuestPicaView* View() noexcept { return mView.get(); }
+    // Any thread: the instance stops after its current refresh (its thread
+    // writes its end line, closes the instance and its save writer, and
+    // ends; the destructor then joins at once).
+    void RequestStop() noexcept { mStop.store(true, std::memory_order_release); }
+    // Its thread is over (stopped, out of minutes or failed to boot): the
+    // client is no longer called and the instance is gone.
+    [[nodiscard]] bool Finished() const noexcept { return mFinished.load(std::memory_order_acquire); }
 
   private:
     void Run();
 
     SplitScreenProbeOptions mOptions;
+    uint32_t mJoin;
     // Before the thread: the instance it runs draws through it.
     std::unique_ptr<NativeGuestPicaView> mView;
     NativeHeadlessInstanceConfig mInstanceConfig;
-    std::filesystem::path mLogPath;
+    AsyncLineWriter& mLog;
     SplitScreenProbeClient* mClient;
     std::atomic<bool> mStop{false};
+    std::atomic<bool> mFinished{false};
     std::thread mThread;
 };
 

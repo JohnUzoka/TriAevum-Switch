@@ -88,9 +88,13 @@ public:
   // Split screen (both games in this process): the session runs over
   // `transport` (one side of Lan::CreateInProcessLink) instead of the
   // network, as `name`: hosting (`host` empty) or joining `host`, and again
-  // a second after it ends. The panel's commands and searches are then
-  // ignored and no host is remembered. Before the first Tick.
+  // a second after it ends. Any session before (Wi-Fi) is left first. The
+  // panel's commands and searches are then ignored and no host is
+  // remembered. Window frame loop's thread (or before the first Tick).
   void Link(std::unique_ptr<Lan::Transport> transport, std::optional<Lan::Address> host, std::string name);
+  // Player 2 left: the linked session is left (its leave sent) and closed,
+  // and Wi-Fi play is back. Window frame loop's thread.
+  void Unlink();
 
   // Window frame loop, between guest refreshes.
   void Tick(NativeA32Process &process);
@@ -109,6 +113,9 @@ private:
   void RunLobby(std::uint64_t nowMs);
   // Split screen: (re)hosts or (re)joins the in-process link while Idle.
   void RunLink(std::uint64_t nowMs);
+  // Leaves the session (if any), then closes it and its transport, and
+  // forgets the progress baseline and the ghosts' poses.
+  void EndSession();
   void HandleEvents(const std::vector<Lan::Event> &events);
   void RememberPlayer(std::uint8_t player);
   void SyncProgress(NativeA32Process &process);

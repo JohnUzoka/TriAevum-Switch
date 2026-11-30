@@ -31,14 +31,17 @@
 // Its pad (input=pad). Player 2 is controller pad= (default 2), read from
 // its npad directly (SDL's pad 0 is controller 1 and the handheld together),
 // with player 1's bindings: left stick the circle pad, right stick the free
-// camera; a lone Joy-Con is read sideways (MapSidewaysJoyCon). pad=1 is a
-// test mode for sys-autopilot's virtual controller (controller 1): player
-// 1's until player 1 is in gameplay (HandOff), then player 2's only, and
-// player 1 keeps the handheld controls (PlayerOnePad).
+// camera; a lone Joy-Con is read sideways (MapSidewaysJoyCon).
 //
+// Player 2 drops in (oot3d_split_screen_join.h): this object is made at each
+// join, with its instance, and goes when player 2 leaves. What lasts the
+// whole run is SplitScreenSeats: the controllers. pad=1 is a test mode for
+// sys-autopilot's virtual controller (controller 1): player 1's until
+// player 1 is in gameplay (HandOff), then player 2's only (the join's A
+// included), and player 1 keeps the handheld controls (PlayerOnePad).
 // controllers=joycons: one Joy-Con per player, held sideways. From the
 // start the Joy-Con pairs of controllers 1 and 2 are split (single
-// assignment, hold type horizontal) and joined again when this object goes;
+// assignment, hold type horizontal) and joined again when the seats go;
 // player 1 reads controller 1 from its npad as well (PlayerOnePad), sideways
 // when it is a lone Joy-Con, instead of SDL's pad 0.
 //
@@ -60,14 +63,70 @@
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_top_screen_config.h"
 
-#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace Oot3dA32Window {
+
+// One npad (or the handheld) read straight through libnx.
+struct SplitScreenNpad;
+
+// Split screen's controllers for the whole run (game thread): player 2's
+// join and leave buttons, the pad=1 hand-off and player 1's npad.
+class SplitScreenSeats {
+  public:
+    struct Config {
+        // input=pad: player 2's controller number (1-8).
+        bool Pad = false;
+        uint32_t PadNumber = 2U;
+        // controllers=joycons.
+        bool JoyCons = false;
+    };
+    explicit SplitScreenSeats(Config config);
+    ~SplitScreenSeats();
+    SplitScreenSeats(const SplitScreenSeats&) = delete;
+    SplitScreenSeats& operator=(const SplitScreenSeats&) = delete;
+
+    // pad=1: whether player 1 still owns controller 1, and the hand-off once
+    // player 1 is in gameplay.
+    [[nodiscard]] bool PadTestMode() const noexcept { return mConfig.Pad && mConfig.PadNumber == 1U; }
+    [[nodiscard]] bool HandedOff() const noexcept { return mHandedOff; }
+    void HandOff() noexcept { mHandedOff = true; }
+    // Whether player 1 reads PlayerOnePad instead of SDL's pad 0: always with
+    // Joy-Cons, after the hand-off with pad=1.
+    [[nodiscard]] bool PlayerOneReadsNpad() const noexcept {
+        return mConfig.JoyCons || (PadTestMode() && HandedOff());
+    }
+    // Player 1's controls read from their npad: controller 1 with Joy-Cons
+    // (sideways when a lone Joy-Con), the handheld with pad=1.
+    [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad();
+    // Player 2's controller is theirs (pad=1: after the hand-off).
+    [[nodiscard]] bool PlayerTwoReady() const noexcept { return !PadTestMode() || HandedOff(); }
+    // Player 2's join and leave buttons this frame: A (sideways on a lone
+    // Joy-Con), and − (a lone right Joy-Con has only +).
+    struct Buttons {
+        bool Join = false;
+        bool Leave = false;
+    };
+    [[nodiscard]] Buttons ReadPlayerTwo();
+    // The panel's hint: which controller joins.
+    [[nodiscard]] const std::string& Hint() const noexcept { return mHint; }
+    [[nodiscard]] const Config& Settings() const noexcept { return mConfig; }
+
+  private:
+    Config mConfig;
+    std::unique_ptr<SplitScreenNpad> mPlayerTwo;
+    // Player 1's npad (Joy-Cons: controller 1; pad=1: the handheld).
+    std::unique_ptr<SplitScreenNpad> mPlayerOne;
+    // Joy-Cons: the hold type to put back.
+    int mHoldTypeBefore = -1;
+    bool mHandedOff = false;
+    std::string mHint;
+};
 
 class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClient {
   public:
@@ -88,8 +147,6 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // input=pad: its controller number (1-8) and player 1's bindings.
         bool Pad = false;
         uint32_t PadNumber = 2U;
-        // controllers=joycons.
-        bool JoyCons = false;
         std::shared_ptr<Oot3dNativeGame::NativeControlConfigRuntime> Controls;
         // The in-process LAN link: player 2's session, its link set up
         // (LanMultiplayer::Link); null without the link.
@@ -110,7 +167,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
                 Oot3dNativeGame::NativeGuestPicaView* view) override;
     Oot3dNativeGame::NativeA32HidState Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                              const Oot3dNativeGame::NativeA32HidState& scripted) override;
-    [[nodiscard]] bool PadLive() const noexcept override { return mPad != nullptr && (!PadTestMode() || HandedOff()); }
+    [[nodiscard]] bool PadLive() const noexcept override { return mPad != nullptr; }
     void AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) override;
 
     struct Hud {
@@ -128,19 +185,11 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // Game thread, once per host frame.
     [[nodiscard]] Hud TakeHud();
 
-    // pad=1 (game thread): whether player 1 still owns controller 1, and
-    // the hand-off once player 1 is in gameplay.
-    [[nodiscard]] bool PadTestMode() const noexcept { return mConfig.Pad && mConfig.PadNumber == 1U; }
-    [[nodiscard]] bool HandedOff() const noexcept { return mHandedOff.load(std::memory_order_acquire); }
-    void HandOff() noexcept { mHandedOff.store(true, std::memory_order_release); }
-    // Whether player 1 reads PlayerOnePad instead of SDL's pad 0: always with
-    // Joy-Cons, after the hand-off with pad=1.
-    [[nodiscard]] bool PlayerOneReadsNpad() const noexcept {
-        return mConfig.JoyCons || (PadTestMode() && HandedOff());
+    // Its HUD's renderer (null before its first frame), for the session to
+    // release on the render thread once the instance's thread is over.
+    [[nodiscard]] oot3d::ui::N64UiFast3dRenderer* HudRenderer() noexcept {
+        return mRenderer.has_value() ? &*mRenderer : nullptr;
     }
-    // Game thread: player 1's controls read from their npad: controller 1
-    // with Joy-Cons (sideways when a lone Joy-Con), the handheld with pad=1.
-    [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad();
 
     // Player 2's LAN session (its overlay is read from any thread), or null.
     [[nodiscard]] Oot3dNativeGame::LanMultiplayer* Lan() const noexcept { return mConfig.Lan.get(); }
@@ -151,7 +200,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     [[nodiscard]] float FovMultiplier() const noexcept { return mConfig.FovMultiplier; }
 
   private:
-    struct Npad;
+    using Npad = SplitScreenNpad;
 
     // Its memory is mounted and its view attached: the layout patch, its
     // UI textures, song text, renderer and texture pack.
@@ -190,12 +239,6 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     ThreeDsRecomp::Input::VirtualMotionState mMotion;
     // No input timeline: START's latch and routing only.
     Oot3dNativeGame::NativeA32InputTimeline mNoTimeline;
-    // Game thread: player 1's npad (Joy-Cons: controller 1; pad=1: the
-    // handheld).
-    std::unique_ptr<Npad> mPlayerOne;
-    // Joy-Cons: the hold type to put back.
-    int mHoldTypeBefore = -1;
-    std::atomic<bool> mHandedOff{false};
 
     std::mutex mHudMutex;
     Hud mHud;
