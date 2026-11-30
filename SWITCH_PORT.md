@@ -1669,9 +1669,27 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     model 0x0034897C, uploads 0x0036759C/0x00317D1C/0x002F9934, draw 0x003F9680) each returning to
     the hook pc, the render queue's pass draw 0x002FEA30 (pass 5; SariaUI's HUD site 4 is 0x002FEA38),
     handled before every other observer so they see the entry once. B/X/Y/I/II bubbles from the A
-    model's hud_all00 tiles, the letters from the game's resident menu_cursor00, B's sword from the
-    lower HUD's quad 35. When they drew, the Single Screen circles and labels of the button lanes are
-    hidden; its item icons and ammo counts stay, above them.
+    model's hud_all00 tiles and B's sword from the lower HUD's quad 35. When they drew, the Single
+    Screen circles and labels of the button lanes are hidden; its item icons and ammo counts stay,
+    above them, and the letters are drawn by the host after those (see *Letters, R/L* below).
+  - **Letters, R/L (11/30, hud-overlap)**: the letters were a guest mesh of menu_cursor00 and every
+    host primitive draws over the game's, so the item icons covered them (english.8: the bomb's
+    fuse over I, the bottle's cork over II, the boomerang touching X). They are host primitives now
+    (`SariaHudButtons::AppendLetters`, layer 14, menu_cursor00 asked for ahead), appended after the
+    item icons, ammo counts, the shift layer's faces and SL/SR, as SariaUI draws its text after its
+    items and counters; the icons keep their size and place. Items I and II read R and L, the
+    Switch shoulders they are on (as Single Screen's lanes, *Labels R/L*): custom_ui01's R of ZR
+    and L of ZL (the whole ZR/ZL after Swap shoulders / triggers) as high as a letter cell, centred
+    where SariaUI centres its I and II (its own I/II cells without the TopScreen atlas). A half
+    whose controller is a sideways Joy-Con (no D-pad, no R/L: `SetShoulderItemsShown(mDpadShown)`)
+    draws no R/L bubbles, labels, icons or counts: B, A, X and Y only. Its shift layer (L3 held)
+    turns Y to item I, X to item II, A to the Ocarina and B to View as before, and puts SL and SR
+    (the D-pad's left and right) in L's and R's places (`PlaceSariaShiftSides`; SL where item II
+    was, SR where item I was) at the lanes' size, turning in with the faces; before, they were
+    moved with Y and item I and sat behind X's and II's bubbles (int.2 e-11). Not changed: the
+    Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
+    draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
+    or letter and inside the canvas, full screen and 320x360 / 853x240 halves).
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
@@ -8420,7 +8438,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     `TopScreenDpadDraw::Sides`) beside the face buttons where the shoulders sit sideways: SL
     above-left (between Y and X), SR above-right (between X and item I), 18 units in Single
     Screen's 400-unit canvas before its HUD scale, turning in with the face buttons; on
-    SariaUI's HUD moved with its Y and item I bubbles (`MoveWithSariaAnchor`). The shift hint pill
+    SariaUI's HUD, whose sideways half has no R/L bubbles, in L's and R's places
+    (`PlaceSariaShiftSides`, *Letters, R/L*). The shift hint pill
     lists SL/SR (the rail with that end lit, a D-pad cross with that arm lit) when the HUD did not
     show them (HUD or D-pad icons off). The half of a player whose controller is a sideways
     Joy-Con draws no D-pad (cross, icons, ammo; `NativeA32InputFrame::NoDpad` →
