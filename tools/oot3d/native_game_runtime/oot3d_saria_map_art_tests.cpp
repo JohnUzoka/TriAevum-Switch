@@ -76,6 +76,8 @@ void TestDungeonRecipe() {
   Require(pixels.size() == std::size_t(kWidth) * kHeight, "dungeon texture size");
   Require(pixels[TiledOffset(512U, kHeight - 1U - 256U)] == 0x6496C8FFU, "dungeon opaque centre");
   Require(pixels[TiledOffset(1023U, kHeight - 1U - 511U)] == 0U, "dungeon empty corner");
+  // The rows split over threads (the maps compose in the draw) are the same.
+  Require(recipe.Render(UniformPaper({100, 150, 200, 255}), 3U) == pixels, "dungeon rows over three workers");
 }
 
 void TestWorldArtwork() {

@@ -191,11 +191,13 @@ struct EdgeShadow {
 
 } // namespace
 
-Pixels Compose(const Paper &paper, std::span<const Rect> pieces, float blend, Rect bounds) {
+Pixels Compose(const Paper &paper, std::span<const Rect> pieces, float blend, Rect bounds, unsigned workers) {
   const PreparedPaper prepared(paper, pieces, bounds);
   Pixels out(std::size_t(kWidth) * kHeight);
-  for (unsigned y = 0; y < kHeight; ++y)
-    for (unsigned x = 0; x < kWidth; ++x) out[TiledOffset(x, kHeight - 1U - y)] = Pack(prepared.At(paper, x, y, blend));
+  ComposeRows(workers, [&](unsigned first, unsigned last) {
+    for (unsigned y = first; y < last; ++y)
+      for (unsigned x = 0; x < kWidth; ++x) out[TiledOffset(x, kHeight - 1U - y)] = Pack(prepared.At(paper, x, y, blend));
+  });
   return out;
 }
 
@@ -217,8 +219,8 @@ Rect DungeonRecipe::Bounds() const {
   auto b = Union({Boxes.data(), Count});
   return {b.Left - 1.0F, b.Top - 1.0F, b.Right + 1.0F, b.Bottom + 1.0F};
 }
-Pixels DungeonRecipe::Render(const Paper &paper) const {
-  return Compose(paper, {Boxes.data(), Count}, Key[16] / kScale, Bounds());
+Pixels DungeonRecipe::Render(const Paper &paper, unsigned workers) const {
+  return Compose(paper, {Boxes.data(), Count}, Key[16] / kScale, Bounds(), workers);
 }
 
 std::vector<Rect> WorldPieces(const SariaPause::Layout &layout) {

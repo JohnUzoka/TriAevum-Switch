@@ -55,10 +55,8 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -323,30 +321,32 @@ template <typename M> std::optional<std::array<Rect, 2>> Backgrounds(M &m, const
   return out;
 }
 
-// A composition on a worker thread: the result for a key once it is done.
-// The worker only sees host copies of the guest's words.
-template <class Result> class Job {
+// A composition for a key, made in the draw when the key is new, as SariaUI
+// does (world_map.h Prepare): the page never shows the native art first. A
+// worker thread meant the native map for ~0.5 s on a session's first open.
+// The rows are split over kComposeWorkers threads (the emulation thread and
+// two more: the Switch gives a game three cores).
+inline constexpr unsigned kComposeWorkers = 3U;
+template <class Result> class Composition {
 public:
-  Result *Ready(const std::vector<float> &key) {
-    if (mFuture.valid() && mFuture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-      mResult = mFuture.get();
-      mResultKey = mRunningKey;
+  // The result for `key`; `compose` (nothing when the guest's words cannot be
+  // read) runs only for a new key.
+  template <class F> Result *Get(const std::vector<float> &key, F &&compose) {
+    if (!mResult || mKey != key) {
+      auto result = compose();
+      if (!result) return nullptr;
+      mResult = std::move(*result);
+      mKey = key;
       ++mGeneration;
     }
-    return mResult && mResultKey == key ? &*mResult : nullptr;
+    return &*mResult;
   }
-  bool Running() const { return mFuture.valid(); }
   // Counts the results: a new one has a new number.
   unsigned Generation() const { return mGeneration; }
-  template <class F> void Start(std::vector<float> key, F &&compose) {
-    mRunningKey = std::move(key);
-    mFuture = std::async(std::launch::async, std::forward<F>(compose));
-  }
 
 private:
-  std::future<Result> mFuture;
   std::optional<Result> mResult;
-  std::vector<float> mRunningKey, mResultKey;
+  std::vector<float> mKey;
   unsigned mGeneration = 0U;
 };
 
@@ -738,25 +738,19 @@ private:
     key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
     PushKey(key, Fingerprint(m, texture, 32768U));
     PushKey(key, Fingerprint(m, paperPixels, 32768U));
-    auto *lighting = mWorldJob.Ready(key);
-    if (lighting == nullptr) {
-      if (!mWorldJob.Running()) {
-        auto atlas = ReadWords(m, texture, 32768U), paperWords = ReadWords(m, paperPixels, 32768U);
-        if (!atlas || !paperWords) return std::nullopt;
-        const bool outline = l.WorldMapOutline;
-        mWorldJob.Start(std::move(key), [artwork, atlas = std::move(*atlas), paperWords = std::move(*paperWords), outline] {
-          SariaMapArt::Paper paper;
-          paper.Set(SariaMapArt::DecodeEtc1a4(paperWords, 512U, 256U, 0U, kPaperWidth, kPaperHeight), kPaperWidth,
-                    kPaperHeight);
-          const auto pixels = SariaMapArt::DecodeEtc1a4(atlas, 512U, 0U, 0U, 320U, 240U);
-          return artwork.Compose(paper, pixels, outline ? &SariaMapArt::DefaultOutline() : nullptr);
-        });
-      }
-      return std::nullopt; // the native map until it is composed
-    }
-    if (mWorldJob.Generation() != mWorldGeneration || tint != mWorldTint) {
+    auto *lighting = mWorldArt.Get(key, [&]() -> std::optional<Lighting> {
+      const auto atlas = ReadWords(m, texture, 32768U), paperWords = ReadWords(m, paperPixels, 32768U);
+      if (!atlas || !paperWords) return std::nullopt;
+      SariaMapArt::Paper paper;
+      paper.Set(SariaMapArt::DecodeEtc1a4(*paperWords, 512U, 256U, 0U, kPaperWidth, kPaperHeight), kPaperWidth,
+                kPaperHeight);
+      return artwork.Compose(paper, SariaMapArt::DecodeEtc1a4(*atlas, 512U, 0U, 0U, 320U, 240U),
+                             l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, kComposeWorkers);
+    });
+    if (lighting == nullptr) return std::nullopt;
+    if (mWorldArt.Generation() != mWorldGeneration || tint != mWorldTint) {
       mWorldPixels = std::make_shared<Applied>(lighting->Apply(tint));
-      mWorldGeneration = mWorldJob.Generation();
+      mWorldGeneration = mWorldArt.Generation();
       mWorldTint = tint;
     }
     GuestUi::QuadGeometry<1> image;
@@ -884,24 +878,17 @@ private:
     key.push_back(float(reflected));
     key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
     PushKey(key, Fingerprint(m, texture, 16384U));
-    auto *lighting = mCloudJob.Ready(key);
-    if (lighting == nullptr) {
-      if (!mCloudJob.Running()) {
-        auto atlas = ReadWords(m, texture, 16384U);
-        if (!atlas) return std::nullopt;
-        const bool outline = l.WorldMapOutline;
-        mCloudJob.Start(std::move(key), [cloud, atlas = std::move(*atlas), crop, reflected, map, fadeTop, fade, brightness,
-                                         outline] {
-          return SariaMapArt::ComposeClouds(cloud, SariaMapArt::DecodeEtc1a4(atlas, 256U, 0U, 0U, 256U, 256U), crop,
-                                            reflected, map.Top, map.Bottom, fadeTop, fade, brightness,
-                                            outline ? &SariaMapArt::DefaultOutline() : nullptr);
-        });
-      }
-      return std::nullopt;
-    }
-    if (mCloudJob.Generation() != mCloudGeneration || tint != mCloudTint) {
+    auto *lighting = mCloudArt.Get(key, [&]() -> std::optional<Lighting> {
+      const auto atlas = ReadWords(m, texture, 16384U);
+      if (!atlas) return std::nullopt;
+      return SariaMapArt::ComposeClouds(cloud, SariaMapArt::DecodeEtc1a4(*atlas, 256U, 0U, 0U, 256U, 256U), crop,
+                                        reflected, map.Top, map.Bottom, fadeTop, fade, brightness,
+                                        l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, kComposeWorkers);
+    });
+    if (lighting == nullptr) return std::nullopt;
+    if (mCloudArt.Generation() != mCloudGeneration || tint != mCloudTint) {
       mCloudPixels = std::make_shared<Applied>(lighting->Apply(tint));
-      mCloudGeneration = mCloudJob.Generation();
+      mCloudGeneration = mCloudArt.Generation();
       mCloudTint = tint;
     }
     GuestUi::QuadGeometry<1> image;
@@ -1014,20 +1001,15 @@ private:
     std::vector<float> key(recipe.Key.begin(), recipe.Key.end());
     key.insert(key.end(), {float(crop.Left), float(crop.Top), float(crop.Right), float(crop.Bottom)});
     PushKey(key, Fingerprint(m, texture, 32768U));
-    const auto *pixels = mParchmentJob.Ready(key);
-    if (pixels == nullptr) {
-      if (!mParchmentJob.Running()) {
-        auto atlas = ReadWords(m, texture, 32768U);
-        if (!atlas) return false;
-        mParchmentJob.Start(std::move(key), [recipe, crop, atlas = std::move(*atlas)] {
-          const unsigned w = unsigned(crop.Right - crop.Left), h = unsigned(crop.Bottom - crop.Top);
-          SariaMapArt::Paper source;
-          source.Set(SariaMapArt::DecodeEtc1a4(atlas, 512U, unsigned(crop.Left), unsigned(crop.Top), w, h), w, h);
-          return std::make_shared<const SariaMapArt::Pixels>(recipe.Render(source));
-        });
-      }
-      return false;
-    }
+    const auto *pixels = mParchmentArt.Get(key, [&]() -> std::optional<std::shared_ptr<const SariaMapArt::Pixels>> {
+      const auto atlas = ReadWords(m, texture, 32768U);
+      if (!atlas) return std::nullopt;
+      const unsigned w = unsigned(crop.Right - crop.Left), h = unsigned(crop.Bottom - crop.Top);
+      SariaMapArt::Paper source;
+      source.Set(SariaMapArt::DecodeEtc1a4(*atlas, 512U, unsigned(crop.Left), unsigned(crop.Top), w, h), w, h);
+      return std::make_shared<const SariaMapArt::Pixels>(recipe.Render(source, kComposeWorkers));
+    });
+    if (pixels == nullptr) return false;
     mParchmentPixels = *pixels;
     const auto b = recipe.Bounds();
     const float z = paper.P[2];
@@ -1245,8 +1227,8 @@ private:
   Image mWorldImage, mClouds, mParchment;
   Layer mWorldContents;
   GuestUi::QuadGeometry<50> mContents{};
-  SariaMapsDetail::Job<Lighting> mWorldJob, mCloudJob;
-  SariaMapsDetail::Job<std::shared_ptr<const SariaMapArt::Pixels>> mParchmentJob;
+  SariaMapsDetail::Composition<Lighting> mWorldArt, mCloudArt;
+  SariaMapsDetail::Composition<std::shared_ptr<const SariaMapArt::Pixels>> mParchmentArt;
   unsigned mWorldGeneration = ~0U, mCloudGeneration = ~0U;
   std::array<float, 3> mWorldTint{}, mCloudTint{};
   std::shared_ptr<Applied> mWorldPixels, mCloudPixels;

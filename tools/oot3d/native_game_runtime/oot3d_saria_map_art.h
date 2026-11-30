@@ -122,7 +122,8 @@ struct Paper {
 
 // Overlapping parchment pieces blended over `blend` units at their edges,
 // the fine texture mirrored about the first piece's grid, over `bounds`.
-Pixels Compose(const Paper &paper, std::span<const Rect> pieces, float blend, Rect bounds);
+// Rows are split over `workers` threads (1: inline).
+Pixels Compose(const Paper &paper, std::span<const Rect> pieces, float blend, Rect bounds, unsigned workers = 1U);
 
 // dungeon_parchment.h Recipe: the dungeon map's paper (`raw`, page units
 // before its pose) at the DungeonMap pose and each extra parchment's.
@@ -132,7 +133,7 @@ struct DungeonRecipe {
   unsigned Count = 0U;
   std::array<float, 17> Key{};
   Rect Bounds() const;
-  Pixels Render(const Paper &paper) const;
+  Pixels Render(const Paper &paper, unsigned workers = 1U) const;
 };
 
 // world_map.h Pieces: each enabled stack's two papers, page units.

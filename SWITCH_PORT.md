@@ -1779,7 +1779,9 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     then its other quads; the cloud model its composed copy; the dungeon atlas, key and cursor models
     are split (parchment with SariaUI's three extra pieces, stones and map now; items, floors and
     banner later). The paper is menu_map_parts00's (builtin texture 6), the map and clouds the live
-    textures; a worker thread composes from host copies and the native art shows until it is done.
+    textures; they are composed in the draw when their key is new (as SariaUI does; rows over three
+    threads), so the page never shows the native art first: with a worker thread the native map
+    showed for ~0.5 s on a session's first open (smaps.6, user report).
     Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
