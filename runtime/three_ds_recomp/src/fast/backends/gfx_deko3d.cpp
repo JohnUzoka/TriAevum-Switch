@@ -369,6 +369,9 @@ GfxNativePicaDrawTimes GfxRenderingAPIDeko3d::TakeNativePicaDrawTimes() noexcept
     counts.TexturesDecoded = resources.TexturesDecoded;
     counts.TextureDecodeNs = resources.TextureDecodeNanoseconds;
     counts.PackUploads = resources.TextureReplacements;
+    counts.TexturesDecodeReused = resources.TexturesDecodeReused;
+    counts.TexturesDecodedHeld = resources.TexturesDecodedHeld;
+    counts.TexturesDeferred = resources.TexturesDeferred;
     counts.MemoryBlocks = device.MemoryBlocks;
     counts.MemoryBlockNs = device.MemoryBlockNanoseconds;
     GfxNativePicaDrawTimes taken = mPicaDrawTimes;
@@ -382,6 +385,9 @@ GfxNativePicaDrawTimes GfxRenderingAPIDeko3d::TakeNativePicaDrawTimes() noexcept
     taken.TexturesDecoded = since(counts.TexturesDecoded, before.TexturesDecoded);
     taken.TextureDecodeNs = since(counts.TextureDecodeNs, before.TextureDecodeNs);
     taken.PackUploads = since(counts.PackUploads, before.PackUploads);
+    taken.TexturesDecodeReused = since(counts.TexturesDecodeReused, before.TexturesDecodeReused);
+    taken.TexturesDecodedHeld = since(counts.TexturesDecodedHeld, before.TexturesDecodedHeld);
+    taken.TexturesDeferred = since(counts.TexturesDeferred, before.TexturesDeferred);
     taken.MemoryBlocks = since(counts.MemoryBlocks, before.MemoryBlocks);
     taken.MemoryBlockNs = since(counts.MemoryBlockNs, before.MemoryBlockNs);
     mPicaDrawCountsTaken = counts;
@@ -748,6 +754,18 @@ void GfxRenderingAPIDeko3d::LogPicaProgramCounters(const char* when) {
                 static_cast<unsigned long long>(resources.UniformBytes >> 10),
                 static_cast<unsigned long long>(resources.UniformReuses),
                 static_cast<unsigned long long>(resources.StreamFailures));
+    // Where texture images live (PicaTextureArena) and where their mips came
+    // from besides the plan worker (predecoded above).
+    Deko3d::Log("texture memory (%s): chunks=%llu (%llu MiB, %llu MiB used), own blocks=%llu; mips decoded on this "
+                "thread=%llu (content on the GPU under another key %llu), reused=%llu, deferred draws=%llu",
+                when, static_cast<unsigned long long>(resources.ArenaChunks),
+                static_cast<unsigned long long>(resources.ArenaChunkBytes >> 20),
+                static_cast<unsigned long long>(resources.ArenaUsedBytes >> 20),
+                static_cast<unsigned long long>(resources.OwnBlockImages),
+                static_cast<unsigned long long>(resources.TexturesDecoded),
+                static_cast<unsigned long long>(resources.TexturesDecodedHeld),
+                static_cast<unsigned long long>(resources.TexturesDecodeReused),
+                static_cast<unsigned long long>(resources.TexturesDeferred));
     // The HUD's pack images (TopScreen HUD, drawn by the UI renderer): those
     // decoded ahead of the HUD's first frame (config/texture_pack_hud, and
     // the HUD textures the UI asks for ahead from the title screen on), the

@@ -516,24 +516,38 @@ void TestJoinLayout() {
 }
 
 // The reveal waits for the title (its scene plus kSceneSettleSeconds), not
-// the boot's first black frames; without a scene, after
-// kRevealAnywaySeconds.
+// the boot's first black frames, and for a present that made every texture
+// it drew (the covered join's cap spreads the title's over a few); without a
+// scene, after kRevealAnywaySeconds whatever is left.
 void TestJoinReveal() {
     using namespace SplitScreenJoin;
     RevealGate gate;
-    Require(!gate.Ready(0.0, false, false), "nothing drawn yet");
-    Require(!gate.Ready(0.6, true, false), "first frame (black): not yet");
-    Require(!gate.Ready(1.0, true, true), "scene loaded: not yet (the title fades in)");
-    Require(!gate.Ready(1.0 + kSceneSettleSeconds - 0.05, true, true), "still settling");
-    Require(gate.Ready(1.0 + kSceneSettleSeconds, true, true), "the title: reveal");
+    Require(!gate.Ready(0.0, false, false, true), "nothing drawn yet");
+    Require(!gate.Ready(0.6, true, false, true), "first frame (black): not yet");
+    Require(!gate.Ready(1.0, true, true, true), "scene loaded: not yet (the title fades in)");
+    Require(!gate.Ready(1.0 + kSceneSettleSeconds - 0.05, true, true, true), "still settling");
+    Require(gate.Ready(1.0 + kSceneSettleSeconds, true, true, true), "the title: reveal");
     gate.Reset();
-    Require(!gate.Ready(0.0, false, true), "a scene without a frame on screen: not yet");
-    Require(!gate.Ready(0.5, true, true), "first frame after the scene: settling from the scene's time");
-    Require(gate.Ready(1.0, true, true), "settled since the scene");
+    Require(!gate.Ready(0.0, false, true, true), "a scene without a frame on screen: not yet");
+    Require(!gate.Ready(0.5, true, true, true), "first frame after the scene: settling from the scene's time");
+    Require(gate.Ready(1.0, true, true, true), "settled since the scene");
     gate.Reset();
-    Require(!gate.Ready(2.0, true, false) && !gate.Ready(2.0 + kRevealAnywaySeconds - 0.1, true, false),
+    Require(!gate.Ready(2.0, true, false, true) && !gate.Ready(2.0 + kRevealAnywaySeconds - 0.1, true, false, true),
             "no scene: waits");
-    Require(gate.Ready(2.0 + kRevealAnywaySeconds, true, false), "no scene: revealed anyway");
+    Require(gate.Ready(2.0 + kRevealAnywaySeconds, true, false, true), "no scene: revealed anyway");
+    // The title's textures still being made behind the panel: it waits for
+    // the present that left none over.
+    gate.Reset();
+    Require(!gate.Ready(0.6, true, true, false), "first frame");
+    Require(!gate.Ready(0.6 + kSceneSettleSeconds, true, true, false), "settled, but textures left over: waits");
+    Require(!gate.Ready(0.7 + kSceneSettleSeconds, true, true, false), "still some left");
+    Require(gate.Ready(0.75 + kSceneSettleSeconds, true, true, true), "a present with none left: reveal");
+    gate.Reset();
+    Require(!gate.Ready(1.0, true, true, false), "never settling");
+    Require(gate.Ready(1.0 + kRevealAnywaySeconds, true, true, false), "revealed anyway after kRevealAnywaySeconds");
+    // The cap is a few presents' worth of the title's 28-50 textures.
+    Require(kCoveredNewTexturesPerPresent >= 4U && kCoveredNewTexturesPerPresent * 8U >= 50U,
+            "the title's textures within ~8 presents");
 }
 
 // Player 2's controller gone: 10 s with a countdown, then they leave; back

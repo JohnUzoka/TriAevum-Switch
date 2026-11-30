@@ -58,18 +58,29 @@ inline constexpr double kRevealAnywaySeconds = 8.0;
 // counts down over their half; back within this, they play on, else they
 // leave and the screen is whole again.
 inline constexpr double kDisconnectLeaveSeconds = 10.0;
+// While its half is covered (Booting), one present of player 2's game makes
+// at most this many new textures, and none after this long since its first
+// (GfxRenderingAPI::SetNativePicaNewTextureCap): its title's first frame
+// made 28-50 at once on the render thread, one 101-106 ms frame of player
+// 1's (split-int.1). The rest wait for the next presents, behind the panel.
+inline constexpr uint32_t kCoveredNewTexturesPerPresent = 8U;
+inline constexpr uint64_t kCoveredNewTextureNanoseconds = 4'000'000U;
 
 // When player 2's game is worth revealing (the session's Input::Shown).
 class RevealGate {
   public:
     void Reset() noexcept { mFirstFrame = mScene = -1.0; }
     // `frameShown`: a frame of this join is on screen; `inScene`: its game
-    // has loaded a scene.
-    [[nodiscard]] bool Ready(double now, bool frameShown, bool inScene) noexcept {
+    // has loaded a scene; `texturesSettled`: its last present made every
+    // texture it drew (none left over for later presents by the cap). The
+    // reveal after the scene waits for that too; the one without a scene
+    // does not.
+    [[nodiscard]] bool Ready(double now, bool frameShown, bool inScene, bool texturesSettled) noexcept {
         if (frameShown && mFirstFrame < 0.0) mFirstFrame = now;
         if (inScene && mScene < 0.0) mScene = now;
         if (mFirstFrame < 0.0) return false;
-        return (mScene >= 0.0 && now - mScene >= kSceneSettleSeconds) || now - mFirstFrame >= kRevealAnywaySeconds;
+        return (mScene >= 0.0 && now - mScene >= kSceneSettleSeconds && texturesSettled) ||
+               now - mFirstFrame >= kRevealAnywaySeconds;
     }
 
   private:

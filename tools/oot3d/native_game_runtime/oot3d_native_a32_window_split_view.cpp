@@ -337,7 +337,8 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   in.MenuLeave = splitJoinControl->LeaveRequested.exchange(false, std::memory_order_acq_rel);
   in.Shown = splitScreenProbe != nullptr &&
              splitReveal.Ready(in.Now, splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin,
-                               splitScreenProbe->InScene());
+                               splitScreenProbe->InScene(),
+                               splitViewStats.TexturesSettled.load(std::memory_order_relaxed));
   in.Stopped = splitScreenProbe != nullptr && splitScreenProbe->Finished();
   if (before == Join::Phase::Closing) in.Released = AdvanceSplitScreenClose();
   if (!waiting && in.Disconnected != splitPlayerTwoGone) {
@@ -359,8 +360,11 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
     splitOptions.Pad = offered;
     splitOptions.PlayerTwoFile = splitJoinControl->PlayerTwoFile.load(std::memory_order_acquire);
     splitJoinStartedAt = in.Now;
-    std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: controller %u pressed A; the screen splits",
-                  splitJoin.Joins(), offered);
+    // The steady clock too: logs/spikes.txt's t= (player 1's frames around the join).
+    std::snprintf(text, sizeof(text),
+                  "splitscreen_probe: join %u: controller %u pressed A; the screen splits (clock %.3f)",
+                  splitJoin.Joins(), offered,
+                  std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
     WriteSplitScreenLine(text);
     BootSplitScreenPlayerTwo();
   } else if (action == Join::Action::Close) {
@@ -373,8 +377,12 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
     static constexpr const char *kReasons[] = {"", "held - 2 s", "menu", "controller disconnected 10 s",
                                                "drop-in turned off", "its thread stopped"};
     if (after == Join::Phase::Revealing) {
-      std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out",
-                    splitJoin.Joins(), in.Now - splitJoinStartedAt);
+      std::snprintf(text, sizeof(text),
+                    "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out (draws that waited "
+                    "for their textures behind it: %llu)",
+                    splitJoin.Joins(), in.Now - splitJoinStartedAt,
+                    static_cast<unsigned long long>(splitViewStats.DeferredDraws.load(std::memory_order_relaxed) -
+                                                    splitViewDeferredAtJoin));
       WriteSplitScreenLine(text);
     } else if (after == Join::Phase::Playing) {
       std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 plays", splitJoin.Joins());
@@ -681,6 +689,7 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
 }
 
 void NativeA32WindowSession::PresentSplitView() {
+  namespace Join = Oot3dNativeGame::SplitScreenJoin;
   // Shared, as player 1's frames: the command is never copied with them.
   auto frames = std::make_shared<Oot3dNativeGame::NativeGuestPicaView::Frames>(
       splitView->TakeFrames());
@@ -725,6 +734,12 @@ void NativeA32WindowSession::PresentSplitView() {
     const auto schedulerBefore = splitViewScheduler.Timings();
     (void)api.TakeNativePicaDrawTimes();
     api.SetNativePicaDrawTiming(true);
+    // Its half still covered at a join: its new textures spread over a few
+    // presents (each made with the fallback until its turn, behind the
+    // panel), not all in one of player 1's frames.
+    const bool covered = splitJoinControl->Current.load(std::memory_order_acquire) == Join::Phase::Booting;
+    if (covered)
+      api.SetNativePicaNewTextureCap(Join::kCoveredNewTexturesPerPresent, Join::kCoveredNewTextureNanoseconds);
     splitViewScheduler.BeginPresentation(serial);
     const auto &closed = frames->Closed;
     if (!closed.empty()) splitViewCopyReferences = std::move(frames->CopyReferences);
@@ -757,8 +772,13 @@ void NativeA32WindowSession::PresentSplitView() {
       splitViewScheduler.Reset();
       splitViewShown.reset();
     }
+    if (covered) api.SetNativePicaNewTextureCap(UINT32_MAX, UINT64_MAX);
     api.SetNativePicaDrawTiming(false);
     const auto backend = api.TakeNativePicaDrawTimes();
+    if (executed && !closed.empty()) {
+      splitViewStats.TexturesSettled.store(backend.TexturesDeferred == 0U, std::memory_order_relaxed);
+      splitViewStats.DeferredDraws.fetch_add(backend.TexturesDeferred, std::memory_order_relaxed);
+    }
     const auto &scheduler = splitViewScheduler.Timings();
     // Its HUD over its picture (scanned out above), in the right half.
     const auto hudStarted = std::chrono::steady_clock::now();
@@ -780,21 +800,28 @@ void NativeA32WindowSession::PresentSplitView() {
                                          std::memory_order_relaxed);
     renderFrameCpuMs += static_cast<double>(nanoseconds) / 1.0e6;
     // A slow one (player 1's render thread waited that long): where it went.
-    if (nanoseconds >= 20'000'000 && splitViewStats.SlowPresents.fetch_add(1U, std::memory_order_relaxed) < 32U) {
+    // While covered, one that made or left textures too (the cap's spread).
+    const bool slow = nanoseconds >= 20'000'000;
+    const bool coveredWork =
+        covered && backend.TexturesCreated + backend.PackUploads + backend.TexturesDeferred != 0U;
+    if ((slow && splitViewStats.SlowPresents.fetch_add(1U, std::memory_order_relaxed) < 32U) ||
+        (!slow && coveredWork && splitViewStats.CoveredPresentLines.fetch_add(1U, std::memory_order_relaxed) < 64U)) {
       const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
         return std::chrono::duration<double, std::milli>(to - from).count();
       };
       const auto part = [](double after, double before) { return (after - before) * 1000.0; };
       const auto nsMs = [](uint64_t ns) { return static_cast<double>(ns) / 1.0e6; };
-      char text[768];
+      char text[1024];
       std::snprintf(
           text, sizeof(text),
-          "splitscreen_probe: slow view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu frames: "
+          "splitscreen_probe: %s view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu frames: "
           "validate %.1f, prepare %.1f, uniforms %.1f, views %.1f, backend %.1f, transfers %.1f, existing %.1f; "
           "%llu draws: frame %.1f, target %.1f, overlay %.1f, program %.1f, prepare %.1f, record %.1f, "
           "transfers %.1f; made: targets %llu, displays %llu, stages %llu, textures %llu (predecoded %llu, "
-          "decoded %llu in %.1f ms, pack %llu), memory blocks %llu in %.1f ms), hud %.1f",
-          ms(started, finished), ms(started, replayStarted), prepared, ms(replayStarted, hudStarted), closed.size(),
+          "decoded %llu in %.1f ms (content on the GPU under another key %llu), reused %llu, pack %llu; left "
+          "for later %llu), memory blocks %llu in %.1f ms), hud %.1f",
+          slow ? "slow" : "covered", ms(started, finished), ms(started, replayStarted), prepared,
+          ms(replayStarted, hudStarted), closed.size(),
           part(scheduler.ValidationSeconds, schedulerBefore.ValidationSeconds),
           part(scheduler.DrawPreparationSeconds, schedulerBefore.DrawPreparationSeconds),
           part(scheduler.DrawUniformPackingSeconds, schedulerBefore.DrawUniformPackingSeconds),
@@ -812,7 +839,11 @@ void NativeA32WindowSession::PresentSplitView() {
           static_cast<unsigned long long>(backend.TexturesCreated),
           static_cast<unsigned long long>(backend.TexturesPredecoded),
           static_cast<unsigned long long>(backend.TexturesDecoded), nsMs(backend.TextureDecodeNs),
-          static_cast<unsigned long long>(backend.PackUploads), static_cast<unsigned long long>(backend.MemoryBlocks),
+          static_cast<unsigned long long>(backend.TexturesDecodedHeld),
+          static_cast<unsigned long long>(backend.TexturesDecodeReused),
+          static_cast<unsigned long long>(backend.PackUploads),
+          static_cast<unsigned long long>(backend.TexturesDeferred),
+          static_cast<unsigned long long>(backend.MemoryBlocks),
           nsMs(backend.MemoryBlockNs), ms(hudStarted, finished));
       WriteSplitScreenLine(text);
     }

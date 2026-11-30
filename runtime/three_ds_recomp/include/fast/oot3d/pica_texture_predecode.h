@@ -170,13 +170,35 @@ class PicaPredecodeCache {
         return texture;
     }
 
-    // Render thread, when it drops a texture's GPU copy (eviction): the
-    // content counts as never seen again, so the next plan that draws it
-    // decodes it ahead (the plan worker, split screen's view) instead of the
-    // render thread at its next draw.
-    void Forget(const PicaPredecodeKey& key) {
+    // Render thread: a GPU texture made from this content (a native one, or
+    // a texture pack image resolved from its decode) now exists, until its
+    // Release. When the last one goes (eviction; any texture of the content,
+    // whatever its address, sampler or pack key), the content counts as
+    // never seen again, so the next plan that draws it decodes it ahead (the
+    // plan worker, split screen's view) instead of the render thread at its
+    // next draw. (A pack image's eviction used to forget its salted key, so
+    // its content stayed "seen" for good: player 2's title, decoded on the
+    // render thread at every join.)
+    void Hold(const PicaPredecodeKey& key) {
         std::lock_guard lock(mMutex);
-        mSeen.erase(key);
+        ++mHeld[key];
+    }
+    void Release(const PicaPredecodeKey& key) {
+        std::lock_guard lock(mMutex);
+        const auto it = mHeld.find(key);
+        if (it == mHeld.end()) {
+            return;
+        }
+        if (--it->second == 0U) {
+            mHeld.erase(it);
+            mSeen.erase(key);
+        }
+    }
+    // GPU textures holding this content now.
+    [[nodiscard]] uint32_t Held(const PicaPredecodeKey& key) const {
+        std::lock_guard lock(mMutex);
+        const auto it = mHeld.find(key);
+        return it == mHeld.end() ? 0U : it->second;
     }
 
     struct Stats {
@@ -215,7 +237,60 @@ class PicaPredecodeCache {
                        PicaPredecodeKeyHash> mEntries;
     std::deque<PicaPredecodeKey> mOrder; // may hold keys already taken
     std::unordered_set<PicaPredecodeKey, PicaPredecodeKeyHash> mSeen;
+    std::unordered_map<PicaPredecodeKey, uint32_t, PicaPredecodeKeyHash> mHeld;
     uint64_t mHits = 0U, mMisses = 0U, mEvicted = 0U;
+};
+
+// Render thread: the contents it took from the cache or decoded itself in
+// this frame and the one before, for another texture of the same content
+// (another address or sampler state: player 2's title draws some of its
+// art under two keys) instead of decoding it again: the cache hands each
+// entry out once. Capped in bytes; at the cap, nothing more is kept.
+class PicaRecentDecodes {
+  public:
+    explicit PicaRecentDecodes(size_t budgetBytes = 32U << 20U) : mBudget(budgetBytes) {}
+
+    // The render thread's next frame: those of frames before the previous
+    // one leave.
+    void NewFrame(uint64_t frame) {
+        mFrame = frame;
+        std::erase_if(mEntries, [&](const auto& entry) {
+            if (entry.second.Frame + 1U >= frame) {
+                return false;
+            }
+            mBytes -= std::min(mBytes, entry.second.Texture->Bytes);
+            return true;
+        });
+    }
+    [[nodiscard]] std::shared_ptr<PicaPredecodedTexture> Find(const PicaPredecodeKey& key) {
+        const auto it = mEntries.find(key);
+        if (it == mEntries.end()) {
+            return nullptr;
+        }
+        it->second.Frame = mFrame;
+        return it->second.Texture;
+    }
+    void Remember(const PicaPredecodeKey& key, std::shared_ptr<PicaPredecodedTexture> texture) {
+        if (texture == nullptr || mBytes + texture->Bytes > mBudget) {
+            return;
+        }
+        const size_t bytes = texture->Bytes;
+        if (mEntries.try_emplace(key, Entry{std::move(texture), mFrame}).second) {
+            mBytes += bytes;
+        }
+    }
+    [[nodiscard]] size_t Bytes() const noexcept { return mBytes; }
+    [[nodiscard]] size_t Entries() const noexcept { return mEntries.size(); }
+
+  private:
+    struct Entry {
+        std::shared_ptr<PicaPredecodedTexture> Texture;
+        uint64_t Frame = 0U;
+    };
+    size_t mBudget;
+    size_t mBytes = 0U;
+    uint64_t mFrame = 0U;
+    std::unordered_map<PicaPredecodeKey, Entry, PicaPredecodeKeyHash> mEntries;
 };
 
 // The one cache shared by the plan worker and the GL backend.

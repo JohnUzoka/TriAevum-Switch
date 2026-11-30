@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace Fast::Deko3d {
 
@@ -239,6 +240,162 @@ template <uint32_t Capacity> class DescriptorSlots {
     std::array<uint32_t, Capacity> mFree{};
     uint32_t mFreeCount = 0;
     uint32_t mNext = 0;
+};
+
+// ---- texture memory -------------------------------------------------------
+
+// Texture images placed in a few large memory blocks (chunks) instead of one
+// dkMemBlockCreate each: a create maps its memory for the GPU (~0.9 ms on
+// the console; split screen's join made 54 in one frame, 46 ms) and a
+// destroy unmaps it. Offsets only: the console side owns the blocks. First
+// fit in address order, free neighbours merged. A chunk left empty while
+// another empty one exists is given back (Free returns true): one spare
+// stays for the next textures. Ranges are freed only once nothing in flight
+// reads them (the caller's eviction, as for DescriptorSlots).
+class PicaTextureArena {
+  public:
+    static constexpr uint32_t kNoChunk = 0xFFFFFFFFU;
+    struct Allocation {
+        uint32_t Chunk = kNoChunk;
+        uint32_t Offset = 0;
+        uint32_t Bytes = 0;
+    };
+
+    explicit PicaTextureArena(uint32_t chunkBytes) noexcept : mChunkBytes(chunkBytes) {}
+
+    [[nodiscard]] uint32_t ChunkBytes() const noexcept { return mChunkBytes; }
+    // A new empty chunk's index (a released one's is reused).
+    uint32_t AddChunk() {
+        for (uint32_t index = 0U; index < mChunks.size(); ++index) {
+            if (!mChunks[index].Live) {
+                mChunks[index] = {true, 0U, {{0U, mChunkBytes}}};
+                return index;
+            }
+        }
+        mChunks.push_back({true, 0U, {{0U, mChunkBytes}}});
+        return static_cast<uint32_t>(mChunks.size() - 1U);
+    }
+    // `bytes` at an offset aligned to `alignment` (a power of two) in the
+    // first chunk with room; Chunk is kNoChunk when none has (AddChunk).
+    [[nodiscard]] Allocation Allocate(uint32_t bytes, uint32_t alignment) {
+        if (bytes == 0U || bytes > mChunkBytes || alignment == 0U || (alignment & (alignment - 1U)) != 0U) {
+            return {};
+        }
+        for (uint32_t index = 0U; index < mChunks.size(); ++index) {
+            Chunk& chunk = mChunks[index];
+            if (!chunk.Live || mChunkBytes - chunk.Used < bytes) {
+                continue;
+            }
+            for (size_t at = 0U; at < chunk.Free.size(); ++at) {
+                const Range range = chunk.Free[at];
+                const uint64_t start = (uint64_t{range.Offset} + alignment - 1U) & ~uint64_t{alignment - 1U};
+                const uint64_t end = uint64_t{range.Offset} + range.Bytes;
+                if (start + bytes > end) {
+                    continue;
+                }
+                // The pad before and the rest after stay free, in order.
+                const Range before{range.Offset, static_cast<uint32_t>(start - range.Offset)};
+                const Range after{static_cast<uint32_t>(start + bytes), static_cast<uint32_t>(end - start - bytes)};
+                chunk.Free.erase(chunk.Free.begin() + static_cast<std::ptrdiff_t>(at));
+                if (after.Bytes != 0U) {
+                    chunk.Free.insert(chunk.Free.begin() + static_cast<std::ptrdiff_t>(at), after);
+                }
+                if (before.Bytes != 0U) {
+                    chunk.Free.insert(chunk.Free.begin() + static_cast<std::ptrdiff_t>(at), before);
+                }
+                chunk.Used += bytes;
+                mUsedBytes += bytes;
+                return {index, static_cast<uint32_t>(start), bytes};
+            }
+        }
+        return {};
+    }
+    // The range back. True when its chunk is now empty and another empty
+    // chunk exists: the caller destroys that chunk's block and releases it.
+    bool Free(const Allocation& allocation) {
+        if (allocation.Chunk >= mChunks.size() || !mChunks[allocation.Chunk].Live || allocation.Bytes == 0U) {
+            return false;
+        }
+        Chunk& chunk = mChunks[allocation.Chunk];
+        auto& free = chunk.Free;
+        const auto next = std::lower_bound(free.begin(), free.end(), allocation.Offset,
+                                           [](const Range& range, uint32_t offset) { return range.Offset < offset; });
+        auto at = free.insert(next, Range{allocation.Offset, allocation.Bytes});
+        if (at + 1 != free.end() && at->Offset + at->Bytes == (at + 1)->Offset) {
+            at->Bytes += (at + 1)->Bytes;
+            free.erase(at + 1);
+        }
+        if (at != free.begin() && (at - 1)->Offset + (at - 1)->Bytes == at->Offset) {
+            (at - 1)->Bytes += at->Bytes;
+            free.erase(at);
+        }
+        chunk.Used -= std::min(chunk.Used, allocation.Bytes);
+        mUsedBytes -= std::min<uint64_t>(mUsedBytes, allocation.Bytes);
+        if (chunk.Used != 0U) {
+            return false;
+        }
+        for (uint32_t index = 0U; index < mChunks.size(); ++index) {
+            if (index != allocation.Chunk && mChunks[index].Live && mChunks[index].Used == 0U) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Its block destroyed: the index is free for AddChunk.
+    void ReleaseChunk(uint32_t index) noexcept {
+        if (index < mChunks.size()) {
+            mChunks[index].Live = false;
+            mChunks[index].Used = 0U;
+            mChunks[index].Free.clear();
+        }
+    }
+    [[nodiscard]] uint32_t Chunks() const noexcept {
+        return static_cast<uint32_t>(
+            std::count_if(mChunks.begin(), mChunks.end(), [](const Chunk& chunk) { return chunk.Live; }));
+    }
+    [[nodiscard]] uint64_t UsedBytes() const noexcept { return mUsedBytes; }
+    // Free ranges of a chunk (tests: merged, in order).
+    [[nodiscard]] size_t FreeRanges(uint32_t index) const noexcept {
+        return index < mChunks.size() ? mChunks[index].Free.size() : 0U;
+    }
+
+  private:
+    struct Range {
+        uint32_t Offset = 0;
+        uint32_t Bytes = 0;
+    };
+    struct Chunk {
+        bool Live = false;
+        uint32_t Used = 0;
+        std::vector<Range> Free; // by offset, never adjacent
+    };
+    uint32_t mChunkBytes;
+    uint64_t mUsedBytes = 0;
+    std::vector<Chunk> mChunks;
+};
+
+// Split screen: while player 2's half is still covered at a join, one
+// present of its game makes at most MaxTextures new textures, and none once
+// MaxNanoseconds have passed since its first (the first is always made);
+// the draws of the others use the fallback, behind the panel, and make them
+// at the next presents. The default lets everything through.
+struct PicaNewTextureCap {
+    uint32_t MaxTextures = 0xFFFFFFFFU;
+    uint64_t MaxNanoseconds = ~0ULL;
+    uint32_t Made = 0;
+    uint64_t FirstAt = 0;
+
+    [[nodiscard]] bool Limited() const noexcept { return MaxTextures != 0xFFFFFFFFU || MaxNanoseconds != ~0ULL; }
+    // `now` (monotonic ns): true when one more may be made now (counted).
+    bool Take(uint64_t now) noexcept {
+        if (Made == 0U) {
+            FirstAt = now;
+        } else if (Made >= MaxTextures || now - FirstAt >= MaxNanoseconds) {
+            return false;
+        }
+        ++Made;
+        return true;
+    }
 };
 
 // ---- vertices -------------------------------------------------------------

@@ -369,6 +369,59 @@ void TestMipPlanAndSlots() {
   Require(slots.Live() == 4, "out-of-range slot ignored");
 }
 
+// Texture memory from shared chunks (split-int.1's join: 54 memory blocks in
+// one frame, 46 ms): first fit, aligned, neighbours merged, an emptied chunk
+// given back only while another empty one stays.
+void TestTextureArena() {
+  using namespace Fast::Deko3d;
+  PicaTextureArena arena(64U << 10);
+  Require(arena.Allocate(4096, 512).Chunk == PicaTextureArena::kNoChunk, "no chunk yet: the caller adds one");
+  Require(arena.AddChunk() == 0U && arena.Chunks() == 1U, "first chunk");
+  const auto a = arena.Allocate(1000, 512);
+  Require(a.Chunk == 0U && a.Offset == 0U && a.Bytes == 1000U, "first at 0");
+  const auto b = arena.Allocate(4096, 4096);
+  Require(b.Chunk == 0U && b.Offset == 4096U, "aligned past the first (the pad stays free)");
+  const auto c = arena.Allocate(512, 512);
+  Require(c.Chunk == 0U && c.Offset == 1024U, "first fit: in the pad before b");
+  Require(arena.UsedBytes() == 1000U + 4096U + 512U, "bytes in use");
+  Require(arena.Allocate((64U << 10) + 1U, 512).Chunk == PicaTextureArena::kNoChunk, "larger than a chunk");
+  Require(arena.Allocate(60U << 10, 512).Chunk == PicaTextureArena::kNoChunk, "no room left for 60 KiB");
+  Require(arena.AddChunk() == 1U, "second chunk");
+  const auto d = arena.Allocate(60U << 10, 512);
+  Require(d.Chunk == 1U && d.Offset == 0U, "in the new chunk");
+  Require(!arena.Free(c) && !arena.Free(a), "chunk 0 still holds b");
+  Require(arena.FreeRanges(0) == 2U, "the freed ranges merged before b, the tail after it");
+  Require(!arena.Free(b), "chunk 0 empty, but it is the only empty one: kept");
+  Require(arena.FreeRanges(0) == 1U && arena.Allocate(64U << 10, 4096).Chunk == 0U,
+          "merged back whole: a full-chunk image fits");
+  const auto whole = PicaTextureArena::Allocation{0U, 0U, 64U << 10};
+  Require(!arena.Free(whole), "empty again, still the only empty one");
+  Require(arena.Free(d), "chunk 1 empty while chunk 0 is too: give one back");
+  arena.ReleaseChunk(1U);
+  Require(arena.Chunks() == 1U && arena.UsedBytes() == 0U, "one spare chunk left");
+  Require(arena.AddChunk() == 1U, "a released index is reused");
+  Require(!arena.Free({}) && !arena.Free({7U, 0U, 16U}), "nothing or another chunk's range: ignored");
+  Require(arena.Allocate(16, 3).Chunk == PicaTextureArena::kNoChunk, "alignment must be a power of two");
+}
+
+// Split screen's covered join: at most N new textures per present and none
+// after the time cap (the first is always made); the default lets all in.
+void TestNewTextureCap() {
+  using namespace Fast::Deko3d;
+  PicaNewTextureCap none;
+  Require(!none.Limited(), "default: no cap");
+  for (uint32_t i = 0; i < 1000; ++i) Require(none.Take(i), "default: every texture");
+  PicaNewTextureCap count;
+  count.MaxTextures = 3U;
+  Require(count.Limited() && count.Take(100) && count.Take(100) && count.Take(100) && !count.Take(100),
+          "three, then the rest wait");
+  PicaNewTextureCap time;
+  time.MaxTextures = 100U;
+  time.MaxNanoseconds = 4'000'000U;
+  Require(time.Take(10'000'000U), "the first is made whatever it costs");
+  Require(time.Take(13'999'999U) && !time.Take(14'000'000U), "none once the time is up");
+}
+
 void TestVertexPlan() {
   using namespace Fast::Deko3d;
   using Fast::Renderer3ds::PicaVertexAttributeView;
@@ -1204,6 +1257,8 @@ int main() {
   TestSamplerAndTextureKeys();
   TestMenuArt();
   TestMipPlanAndSlots();
+  TestTextureArena();
+  TestNewTextureCap();
   TestVertexPlan();
   TestPipelineEnums();
   TestCullPlan();

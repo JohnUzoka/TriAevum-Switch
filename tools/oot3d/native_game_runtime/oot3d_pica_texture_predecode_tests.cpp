@@ -75,11 +75,54 @@ int main() {
     Require(!cache.Take(late), "take without worker misses");
     Require(!cache.Claim(late), "worker doesn't redo what was already uploaded");
     // Its GPU copy evicted: the next plan that draws it decodes it ahead.
-    cache.Forget(late);
+    cache.Hold(late);
+    cache.Release(late);
     Require(cache.Claim(late) && !cache.Claim(late), "forgotten after eviction: claimed once again");
     const auto stats = cache.Snapshot();
     Require(stats.Hits == 1U && stats.Misses == 2U && stats.Entries == 0U && stats.Bytes == 0U,
             "stats");
+  }
+  {
+    // Split screen's join (split-int.1): player 1's title content was made
+    // native, then as a pack image under another key, then evicted. Only
+    // when its last GPU texture goes is it decoded ahead again; a content
+    // still on the GPU under another key (another address, sampler or the
+    // pack image) is not.
+    PicaPredecodeCache cache(1U << 20U);
+    const PicaPredecodeKey title{0x7177, 64, 64, 12, 4};
+    Require(!cache.Take(title), "player 1's title: decoded on the render thread");
+    cache.Hold(title);  // its native texture
+    cache.Hold(title);  // its pack image, resolved from that decode
+    Require(cache.Held(title) == 2U, "two GPU textures hold it");
+    cache.Release(title); // the native retired for its pack image
+    Require(!cache.Claim(title), "still on the GPU (the pack image): not decoded ahead");
+    cache.Release(title); // the pack image evicted
+    Require(cache.Held(title) == 0U, "none left");
+    Require(cache.Claim(title), "player 2's title: decoded ahead on its thread");
+    cache.Put(title, DecodePicaTextureMips(0, 8, 8, 0, Pattern(256, 9)));
+    Require(cache.Take(title) != nullptr, "and taken by the render thread");
+    // A release without a hold changes nothing.
+    cache.Release({0x1, 8, 8, 0, 1});
+    Require(!cache.Claim(title), "taken: seen again");
+  }
+  {
+    // The render thread's recent decodes: another texture of the same
+    // content (player 2's title draws some art under two keys) this frame or
+    // the next reuses the mips; older ones leave, and the cap holds.
+    PicaRecentDecodes recent(512U);
+    const PicaPredecodeKey a{0xA, 8, 8, 0, 1}, b{0xB, 8, 8, 0, 1}, c{0xC, 8, 8, 0, 1};
+    recent.NewFrame(10);
+    recent.Remember(a, DecodePicaTextureMips(0, 8, 8, 0, Pattern(256, 1)));
+    Require(recent.Find(a) != nullptr && recent.Find(b) == nullptr, "same frame: reused");
+    recent.Remember(b, DecodePicaTextureMips(0, 8, 8, 0, Pattern(256, 2)));
+    recent.Remember(c, DecodePicaTextureMips(0, 8, 8, 0, Pattern(256, 3)));
+    Require(recent.Entries() == 2U && recent.Bytes() == 512U && recent.Find(c) == nullptr, "capped");
+    recent.NewFrame(11);
+    Require(recent.Find(b) != nullptr, "the next frame: still there");
+    recent.NewFrame(12);
+    Require(recent.Find(b) != nullptr && recent.Find(a) == nullptr, "found in frame 11 stays; a (frame 10) left");
+    recent.NewFrame(14);
+    Require(recent.Entries() == 0U && recent.Bytes() == 0U, "all gone");
   }
   {
     // Memory cap: the oldest leave first and the accounting adds up.

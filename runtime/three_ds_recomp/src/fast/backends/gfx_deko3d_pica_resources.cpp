@@ -185,11 +185,18 @@ bool PicaResources::Init(Device& device) {
 }
 
 void PicaResources::Shutdown() noexcept {
+    const auto release = [](Texture& texture) {
+        if (texture.Content.MipLevels != 0U) {
+            Oot3d::SharedPicaPredecodeCache().Release(texture.Content);
+        }
+    };
     for (auto& [key, texture] : mTextures) {
+        release(texture);
         Destroy(texture);
     }
     mTextures.clear();
     for (auto& texture : mRetired) {
+        release(texture);
         Destroy(texture);
     }
     mRetired.clear();
@@ -210,6 +217,12 @@ void PicaResources::Shutdown() noexcept {
     if (mDescriptors != nullptr) {
         dkMemBlockDestroy(mDescriptors);
         mDescriptors = nullptr;
+    }
+    for (DkMemBlock& block : mArenaBlocks) {
+        if (block != nullptr) {
+            dkMemBlockDestroy(block);
+            block = nullptr;
+        }
     }
     mDevice = nullptr;
 }
@@ -274,22 +287,50 @@ bool PicaResources::CreateImage(Texture& texture, DkImageFormat format, uint32_t
     DkImageLayout layout;
     dkImageLayoutInitialize(&layout, &maker);
     const uint64_t size = dkImageLayoutGetSize(&layout);
+    const uint32_t alignment = dkImageLayoutGetAlignment(&layout);
     if (size > 0xFFFFFFFFULL - DK_MEMBLOCK_ALIGNMENT) {
         return false;
     }
-    texture.Memory = mDevice->MakeBlock(static_cast<uint32_t>(size), DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image,
-                                        "texture");
-    if (texture.Memory == nullptr) {
-        return false;
+    if (size <= kArenaMaxImageBytes) {
+        auto place = mArena.Allocate(static_cast<uint32_t>(size), alignment);
+        if (place.Chunk == PicaTextureArena::kNoChunk) {
+            // One block for the next many textures (a create costs about as
+            // much as a texture's own did).
+            const uint32_t chunk = mArena.AddChunk();
+            DkMemBlock block = mDevice->MakeBlock(kArenaChunkBytes, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image,
+                                                  "texture chunk");
+            if (block == nullptr) {
+                mArena.ReleaseChunk(chunk);
+            } else {
+                if (chunk >= mArenaBlocks.size()) {
+                    mArenaBlocks.resize(chunk + 1U, nullptr);
+                }
+                mArenaBlocks[chunk] = block;
+                place = mArena.Allocate(static_cast<uint32_t>(size), alignment);
+            }
+        }
+        if (place.Chunk != PicaTextureArena::kNoChunk) {
+            dkImageInitialize(&texture.Image, &layout, mArenaBlocks[place.Chunk], place.Offset);
+            texture.Arena = place;
+            texture.Bytes = place.Bytes;
+        }
     }
-    dkImageInitialize(&texture.Image, &layout, texture.Memory, 0U);
+    if (texture.Arena.Chunk == PicaTextureArena::kNoChunk) {
+        texture.Memory = mDevice->MakeBlock(static_cast<uint32_t>(size),
+                                            DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image, "texture");
+        if (texture.Memory == nullptr) {
+            return false;
+        }
+        dkImageInitialize(&texture.Image, &layout, texture.Memory, 0U);
+        texture.Bytes = AlignUp(static_cast<uint32_t>(size), DK_MEMBLOCK_ALIGNMENT);
+        ++mStats.OwnBlockImages;
+    }
     texture.ImageSlot = mImageSlots.Allocate();
     if (texture.ImageSlot >= kMaxImages) {
-        dkMemBlockDestroy(texture.Memory);
-        texture.Memory = nullptr;
+        Destroy(texture);
         return false;
     }
-    texture.Bytes = AlignUp(static_cast<uint32_t>(size), DK_MEMBLOCK_ALIGNMENT);
+    UpdateArenaStats();
     return true;
 }
 
@@ -309,11 +350,43 @@ void PicaResources::Destroy(Texture& texture) noexcept {
     if (texture.Memory != nullptr) {
         dkMemBlockDestroy(texture.Memory);
         texture.Memory = nullptr;
+        mStats.OwnBlockImages -= std::min<uint64_t>(mStats.OwnBlockImages, 1U);
+    }
+    if (texture.Arena.Chunk != PicaTextureArena::kNoChunk) {
+        const uint32_t chunk = texture.Arena.Chunk;
+        if (mArena.Free(texture.Arena) && chunk < mArenaBlocks.size()) {
+            // Empty, and another empty chunk stays for the next textures.
+            dkMemBlockDestroy(mArenaBlocks[chunk]);
+            mArenaBlocks[chunk] = nullptr;
+            mArena.ReleaseChunk(chunk);
+        }
+        texture.Arena = {};
+        UpdateArenaStats();
     }
     if (texture.ImageSlot >= kReservedImages && texture.ImageSlot < kMaxImages) {
         mImageSlots.Free(texture.ImageSlot);
     }
     texture.ImageSlot = 0U;
+}
+
+void PicaResources::UpdateArenaStats() noexcept {
+    mStats.ArenaChunks = mArena.Chunks();
+    mStats.ArenaChunkBytes = mStats.ArenaChunks * kArenaChunkBytes;
+    mStats.ArenaUsedBytes = mArena.UsedBytes();
+}
+
+bool PicaResources::MayMakeTexture() {
+    if (!mNewTextureCap.Limited()) {
+        return true;
+    }
+    const auto now = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    if (mNewTextureCap.Take(now)) {
+        return true;
+    }
+    ++mStats.TexturesDeferred;
+    return false;
 }
 
 void PicaResources::Retire(Texture& texture) {
@@ -325,6 +398,10 @@ void PicaResources::Forget(Texture& texture) noexcept {
     mTextureBytes -= std::min(mTextureBytes, texture.Bytes);
     if (texture.Replacement) {
         mStats.TextureReplacementLiveBytes -= std::min(mStats.TextureReplacementLiveBytes, texture.Bytes);
+    }
+    // Its content's last GPU texture gone: decoded ahead again when drawn again.
+    if (texture.Content.MipLevels != 0U) {
+        Oot3d::SharedPicaPredecodeCache().Release(texture.Content);
     }
     Destroy(texture);
     ++mStats.TexturesEvicted;
@@ -406,6 +483,7 @@ void PicaResources::BeginFrame(uint64_t frame) {
     const auto frameStart = std::chrono::steady_clock::now();
     mFrame = frame;
     mReplacementBytesThisFrame = 0U;
+    mRecentDecodes.NewFrame(frame);
     if (mPackChange.Active && mPackRebuilds.Left == 0U) {
         ++mPackChange.RebuildFrames;
     }
@@ -497,7 +575,9 @@ void PicaResources::UploadReadyReplacements() {
             replacementKey.ContentHash ^= kReplacementKeySalt;
             const Renderer3ds::PicaTextureView view = native.PackView; // `native` may move on insert
             const bool menu = native.PackMenu;
-            if (UploadReplacement(view, replacementKey, *polled.Replacement, menu, native.MessageGlyphs) != 0U) {
+            const Oot3d::PicaPredecodeKey content = native.Content;
+            if (UploadReplacement(view, replacementKey, *polled.Replacement, menu, native.MessageGlyphs, content) !=
+                0U) {
                 // The native texture is never drawn again.
                 Retire(mTextures.find(key)->second);
                 mTextures.erase(key);
@@ -756,13 +836,6 @@ void PicaResources::Evict() {
             ++mStats.TexturesEvictedForBudget; // not idle for MaxIdleFrames: the budget took it
         }
         Forget(found->second);
-        // Drawn again later: decoded ahead again (the plan worker, split
-        // screen's view), not on this thread at that draw (split screen:
-        // player 2's title, whose textures player 1's boot had seen and
-        // dropped, decoded here at each join).
-        Oot3d::SharedPicaPredecodeCache().Forget(
-            {key.ContentHash, key.Width, key.Height, key.Format,
-             static_cast<uint8_t>(Oot3d::PicaTextureMipCount(key.Width, key.Height, key.MaxMipLevel))});
         mTextures.erase(found);
     }
     PicaGlResidency::Policy lutPolicy;
@@ -790,6 +863,8 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     const PicaTextureKey key = MakePicaTextureKey(view, contentHash ^ glyphSalt);
     PicaTextureKey replacementKey = key;
     replacementKey.ContentHash ^= kReplacementKeySalt;
+    // Under the split screen join's cap, whether this draw may make its texture (asked once).
+    bool mayMake = false;
     // A published substitution (texture_substitution.h: SariaUI's HD numbers)
     // replaces the native texture whatever the texture pack does.
     if (const auto substitution = ::Oot3d::Renderer::FindTextureSubstitution(view.NativeFormat, view.Width,
@@ -800,7 +875,12 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
             found->second.LastUsedFrame = mFrame;
             return dkMakeTextureHandle(found->second.ImageSlot, found->second.SamplerSlot);
         }
-        if (const DkResHandle handle = UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U))
+        if (!MayMakeTexture()) {
+            return fallback;
+        }
+        mayMake = true;
+        if (const DkResHandle handle =
+                UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U, {}))
             return handle;
     }
     if (mTexturePack) {
@@ -862,6 +942,9 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
             return dkMakeTextureHandle(native.ImageSlot, native.SamplerSlot);
         }
     }
+    if (!mayMake && !MayMakeTexture()) {
+        return fallback;
+    }
     const uint32_t levels = Oot3d::PicaTextureMipCount(view.Width, view.Height, view.MaxMipLevel);
     std::array<PicaMipPlan, kMaxPicaMipLevels> mips{};
     const uint32_t stagingBytes = PlanPicaRgba8Mips(view.Width, view.Height, levels, kStagingAlignment, mips);
@@ -880,17 +963,29 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         ++mStats.TextureFailures;
         return rememberFallback();
     }
-    auto decoded = Oot3d::SharedPicaPredecodeCache().Take(
-        {contentHash, view.Width, view.Height, view.NativeFormat, static_cast<uint8_t>(levels)});
+    // Mips taken for another texture of this content this frame or the last,
+    // else decoded ahead (the plan worker, split screen's view), else here.
+    const Oot3d::PicaPredecodeKey content{contentHash, view.Width, view.Height, view.NativeFormat,
+                                          static_cast<uint8_t>(levels)};
+    auto decoded = mRecentDecodes.Find(content);
     if (decoded != nullptr) {
-        ++mStats.TexturesPredecoded;
+        ++mStats.TexturesDecodeReused;
     } else {
-        const auto started = std::chrono::steady_clock::now();
-        decoded = Oot3d::DecodePicaTextureMips(view.NativeFormat, view.Width, view.Height, view.MaxMipLevel,
-                                               view.NativeBytes);
-        ++mStats.TexturesDecoded;
-        mStats.TextureDecodeNanoseconds += static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+        auto& predecoded = Oot3d::SharedPicaPredecodeCache();
+        decoded = predecoded.Take(content);
+        if (decoded != nullptr) {
+            ++mStats.TexturesPredecoded;
+        } else {
+            const auto started = std::chrono::steady_clock::now();
+            decoded = Oot3d::DecodePicaTextureMips(view.NativeFormat, view.Width, view.Height, view.MaxMipLevel,
+                                                   view.NativeBytes);
+            ++mStats.TexturesDecoded;
+            mStats.TextureDecodeNanoseconds += static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started)
+                    .count());
+            mStats.TexturesDecodedHeld += predecoded.Held(content) != 0U ? 1U : 0U;
+        }
+        mRecentDecodes.Remember(content, decoded);
     }
     if (decoded == nullptr || decoded->Mips.size() != levels) {
         if (mStats.TextureFailures++ < 10U) {
@@ -920,7 +1015,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
             });
             if (pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && pack.Replacement != nullptr) {
                 if (const DkResHandle handle =
-                        UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs)) {
+                        UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs, content)) {
                     mStats.MenuTexturesReady += menu ? 1U : 0U;
                     mScene.Ready += menu ? 0U : 1U;
                     return handle;
@@ -990,13 +1085,16 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     mStats.TextureBytes = mTextureBytes;
     mStats.TextureUploadBytes += stagingBytes;
     ++mStats.TexturesCreated;
+    texture.Content = content;
+    Oot3d::SharedPicaPredecodeCache().Hold(content);
     const auto inserted = mTextures.emplace(key, texture).first;
     return dkMakeTextureHandle(inserted->second.ImageSlot, inserted->second.SamplerSlot);
 }
 
 DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView& view, const PicaTextureKey& key,
                                              const ::Oot3d::Renderer::AzaharTextureReplacement& replacement,
-                                             bool menu, uint8_t messageGlyphs) {
+                                             bool menu, uint8_t messageGlyphs,
+                                             const Oot3d::PicaPredecodeKey& content) {
     const auto& rgba = replacement.Rgba8;
     const uint64_t baseBytes = static_cast<uint64_t>(replacement.Width) * replacement.Height * 4U;
     if (rgba == nullptr || rgba->size() < baseBytes || baseBytes > UINT32_MAX) {
@@ -1088,6 +1186,10 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
         // Uploaded before under these settings and evicted since: the surface
         // showed its native texture again for the frames until this upload.
         ++mStats.TextureReplacementReuploads;
+    }
+    texture.Content = content;
+    if (content.MipLevels != 0U) {
+        Oot3d::SharedPicaPredecodeCache().Hold(content);
     }
     const auto inserted = mTextures.emplace(key, texture).first;
     // The GPU copy is the one drawn now; the worker decodes the file again if it is ever evicted. A menu

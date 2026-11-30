@@ -3212,12 +3212,22 @@ GUARDS = [
           "11/13): the message atlas (parts.ctxb) is its own texture while relabelled, and its L/R cells are "
           "rewritten in the native and the texture pack image",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
-          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs\).*?'
+          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs, content\).*?'
           r'const PicaTextureKey key = MakePicaTextureKey\(view, contentHash \^ glyphSalt\);.*?'
           r'Oot3d::IsMessagePartsAtlas\(view\.NativeFormat, view\.Width, view\.Height, view\.NativeBytes\).*?'
           r'std::memcpy\(destination, bytes\.data\(\), copied\);\s+Oot3d::RewriteMessageShoulderGlyphs\(messageGlyphs, bytes,.*?'
           r'std::memcpy\(destination, source, mip\.Bytes\);.*?Oot3d::RewriteMessageShoulderGlyphs\(messageGlyphs, std::span<const uint8_t>\(source, mip\.Bytes\)',
           "oot3d_message_button_glyphs_tests"),
+    Guard("split screen join: player 1 lost a 101-106 ms frame at player 2's title (split-int.1): its textures were "
+          "decoded on the render thread (a pack image's eviction never forgot its content) and each made its own "
+          "memory block; contents are held per GPU texture, images share chunks, and the covered join spreads them",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'if \(texture\.Content\.MipLevels != 0U\) \{\s+Oot3d::SharedPicaPredecodeCache\(\)\.Release\(texture\.Content\);.*?'
+          r'mArena\.Allocate\(static_cast<uint32_t>\(size\), alignment\).*?'
+          r'if \(!mayMake && !MayMakeTexture\(\)\) \{.*?'
+          r'auto decoded = mRecentDecodes\.Find\(content\);.*?'
+          r'texture\.Content = content;\s+Oot3d::SharedPicaPredecodeCache\(\)\.Hold\(content\);',
+          "oot3d_pica_texture_predecode_tests + oot3d_deko3d_backend_tests"),
     Guard("message L/R icons follow the bindings every frame (ZL/ZR on the defaults, L/R after Swap shoulders / triggers)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'Fast::Oot3d::SetMessageShoulderGlyphs\(\s*Oot3dNativeGame::MessageShoulderGlyphsForBindings\(controls\.Config\)\);',
