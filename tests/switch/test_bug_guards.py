@@ -2848,6 +2848,46 @@ GUARDS = [
     Guard("player 2's sideways Joy-Con half kept the D-pad",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
           r'frame\.ShiftHeld = pad\.Shift;\s+frame\.NoDpad = pad\.Sideways;'),
+    # --- 11/30: SariaUI HUD letters under the item icons; R/L; a sideways Joy-Con's R/L bubbles (hud-overlap) ---
+    Guard("SariaUI HUD: the item icons covered the button letters (the bomb's fuse over I, the bottle's cork over "
+          "II): the letters are host primitives appended after the icons, ammo, shift faces and SL/SR",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'shiftFaces \|= AppendTopScreenShiftFaces\(mShiftFlip, shiftFaceInputs,.*?'
+          r'StyleAmmoCounts\(output, sidesStart, mSariaHud->Layout\(\)\.Hud\.Style\);\s+\}.*?'
+          r'\(void\)mSariaHud->AppendLetters\(.*?shoulders, opacity, output\);\s+\} else \{',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: a guest letter mesh draws under every host primitive (the item icons hid the letters)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_buttons.h",
+          r'inline constexpr std::uint32_t kLetterLayer = 14U;',
+          "oot3d_saria_hud_tests (TestLetters)",
+          forbid=r'mLetterMesh|LetterGeometry'),
+    Guard("SariaUI HUD: items I and II are on the Switch's R and L: their bubbles read R and L (custom_ui01's R of ZR "
+          "and L of ZL, the whole ZR/ZL after Swap shoulders), not I and II",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'BuildTopScreenTouchLabelsGeometry\(1\.0F, mTopScreenSwappedItemLabels\[0\],\s+'
+          r'mTopScreenSwappedItemLabels\[1\]\);',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: a sideways Joy-Con has no R or L, so its half draws no item I/II bubbles, labels, icons or "
+          "counts (B, A, X and Y only); a full controller keeps them",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'if \(!mShoulderItems\) buttons\.Buttons\[SariaHud::I\]\.Enabled = buttons\.Buttons\[SariaHud::II\]\.Enabled = false;.*?'
+          r'if \(!mShoulderItems\) anchors\[SariaLaneI\]\.Hidden = anchors\[SariaLaneII\]\.Hidden = true;.*?'
+          r'return mButtons\.Execute\(m, state, kSariaHudEntryPc, ButtonsNow\(\),',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: the R/L bubbles follow each half's controller (no D-pad: a sideways Joy-Con)",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'mSariaHud->SetShoulderItemsShown\(mDpadShown\);\s+.*?RelocateSariaHudControls\(output, '
+          r'mSariaHud->ControlAnchorsNow\(mMemory\)'),
+    Guard("SariaUI HUD: a sideways Joy-Con's SL/SR (L3 held) sat behind X's bubble and II's (moved with Y and item "
+          "I); they take the L (item II) and R (item I) bubbles' places",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'const auto &to = anchors\[side == 0U \? SariaLaneII : SariaLaneI\];',
+          "oot3d_saria_hud_tests (TestShiftSides)"),
+    Guard("SariaUI HUD: SL/SR placed by PlaceSariaShiftSides, not moved with a face button's anchor",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'PlaceSariaShiftSides\(shiftSides, ',
+          "oot3d_saria_hud_tests (TestShiftSides)",
+          forbid=r'MoveWithSariaAnchor\(side'),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",

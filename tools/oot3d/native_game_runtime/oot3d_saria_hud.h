@@ -514,9 +514,9 @@ inline void MoveWithSariaAnchor(oot3d::ui::UiPrimitive &p, const SariaHudControl
 
 // Moves each Single Screen control primitive with the nearest anchor, keeping
 // its offset from the anchor's centre in proportion to the anchor's size.
-// `guestBubbles`: SariaUI's own bubbles, letters and sword are drawn by the
-// game (oot3d_saria_hud_buttons.h), so of the button lanes only the item
-// icons and ammo counts stay.
+// `guestBubbles`: SariaUI's own bubbles and sword are drawn by the game and
+// its letters after the icons (oot3d_saria_hud_buttons.h), so of the button
+// lanes only the item icons and ammo counts stay.
 inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitives,
                                      const SariaHudControlAnchors &anchors, bool guestBubbles = false) {
   constexpr std::string_view kItemIcons = "oot3d/native/pause_shared/item_icons";
@@ -538,6 +538,32 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
       continue;
     }
     MoveWithSariaAnchor(p, *nearest);
+  }
+}
+
+// A sideways Joy-Con's SL and SR on SariaUI's buttons: its half has no R/L
+// (item I/II) bubbles (SariaHudRuntime::SetShoulderItemsShown), and the
+// shift layer's D-pad left and right (AppendTopScreenShiftDpadSides, each
+// centred on `sources[side]` in Single Screen's canvas, its ammo with it)
+// take their places: SL L's (item II), SR R's (item I). Sized with the lanes
+// (18 of Single Screen's 32-unit circle), so they keep within the bubble
+// they replace at any HUD scale. `middleX`: Single Screen's split between
+// the two sides. Hidden with the face buttons (a minigame, items off).
+inline void PlaceSariaShiftSides(std::span<oot3d::ui::UiPrimitive> sides,
+                                 const std::array<std::array<float, 2>, 2> &sources, float middleX,
+                                 const SariaHudControlAnchors &anchors) {
+  const bool faces = !anchors[SariaLaneX].Hidden || !anchors[SariaLaneY].Hidden;
+  for (auto &p : sides) {
+    auto &d = p.destination;
+    const unsigned side = d.x + d.width * 0.5F < middleX ? 0U : 1U;
+    if (!faces) {
+      p.visible = false;
+      continue;
+    }
+    const auto &to = anchors[side == 0U ? SariaLaneII : SariaLaneI];
+    const float f = to.TargetSize / to.SourceSize;
+    d = {to.TargetX + (d.x - sources[side][0]) * f, to.TargetY + (d.y - sources[side][1]) * f, d.width * f,
+         d.height * f};
   }
 }
 
@@ -690,12 +716,25 @@ public:
     mAnchors = BuildSariaHudControlAnchors(mLayout, scale);
   }
 
+  // Each frame, by the compositor: whether the player's controller has the
+  // R and L that items I and II are on. A sideways Joy-Con has neither: its
+  // half draws no I/II bubbles, letters, icons or counts (its shift layer
+  // puts the items on Y and X, and SL/SR in their places, PlaceSariaShiftSides).
+  void SetShoulderItemsShown(bool shown) noexcept { mShoulderItems = shown; }
+  // The button layout drawn now: I and II off without the shoulders.
+  SariaHud::ButtonLayout ButtonsNow() const {
+    auto buttons = mLayout.Buttons;
+    if (!mShoulderItems) buttons.Buttons[SariaHud::I].Enabled = buttons.Buttons[SariaHud::II].Enabled = false;
+    return buttons;
+  }
+
   const SariaHud::Resolved &Layout() const noexcept { return mLayout; }
   const SariaHudControlAnchors &ControlAnchors() const noexcept { return mAnchors; }
   // This frame's anchors: in minigame and horseback modes (1..5) B is the
   // native special B, and minigames (4) draw no buttons or D-pad.
   template <typename M> SariaHudControlAnchors ControlAnchorsNow(M &m) const {
     auto anchors = mAnchors;
+    if (!mShoulderItems) anchors[SariaLaneI].Hidden = anchors[SariaLaneII].Hidden = true;
     if (SariaHudDetail::MinigameActive(m))
       for (auto &anchor : anchors) anchor.Hidden = true;
     else if (SariaHudDetail::UsesBLayout(m))
@@ -1074,6 +1113,16 @@ public:
 
   // The bubbles' guest meshes (a state load or a new session: forgotten).
   const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
+  // SariaUI's letters (X, Y; R and L on items I and II, `shoulders`) over
+  // everything in its bubbles (the item icons, ammo counts and a sideways
+  // Joy-Con's shift layer): appended last, while the game drew its bubbles
+  // in the last pass.
+  std::size_t AppendLetters(const oot3d::ui::UiTextureIdentity &cursor,
+                            const std::array<SariaHudButtons::ShoulderLabel, 2> &shoulders, float opacity,
+                            std::vector<oot3d::ui::UiPrimitive> &output) const {
+    if (!mButtons.Drawn()) return 0U;
+    return SariaHudButtons::AppendLetters(ButtonsNow(), opacity, cursor, shoulders, output);
+  }
   // A sideways Joy-Con's shift layer (TopScreenShiftFlip): B's sword turns
   // out for View, drawn by the host where the sword sits: its centre and
   // size while the last pass drew SariaUI's own B (not a native special B).
@@ -1292,7 +1341,7 @@ private:
   std::optional<std::uint32_t> Bubbles(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaHudDetail;
     const bool allowed = !mPaused && !mPagesOpen && !mReturn.Hidden && !MinigameActive(m);
-    return mButtons.Execute(m, state, kSariaHudEntryPc, mLayout.Buttons, mFade.Opacity, allowed, UsesBLayout(m),
+    return mButtons.Execute(m, state, kSariaHudEntryPc, ButtonsNow(), mFade.Opacity, allowed, UsesBLayout(m),
                             compiled);
   }
 
@@ -1608,6 +1657,7 @@ private:
   SariaHud::Resolved mLayout;
   // The Switch default (kTopScreenHudScaleDefault) until the compositor's.
   float mSingleScreenHudScale = 0.75F;
+  bool mShoulderItems = true;
   SariaHudControlAnchors mAnchors;
   std::atomic<Code> mCode{Code::Unchecked};
   SariaHudFade mFade;
