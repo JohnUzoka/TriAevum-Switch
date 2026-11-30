@@ -183,11 +183,12 @@ ScreenPoint SwitchScreenPoint(const PageDraw& page, float pageX, float pageY) {
     return {static_cast<int32_t>(std::lround(screenX)), static_cast<int32_t>(std::lround(screenY))};
 }
 
-// Split screen's second pad (libnx bits, as devkitPro's SDL with button
-// labels reports them): A is the A action, Plus START, ZR the ZR item,
-// D-pad Up the D-pad, and the sticks keep SDL's up-positive Y.
+// Split screen's second pad (libnx bits, as player 1's devkitPro SDL with
+// button labels reports them, shoulders crossed): A is the A action, Plus
+// START, R the ZR item and ZR the game's R (as player 1's), D-pad Up the
+// D-pad, and the sticks keep SDL's up-positive Y.
 void TestSwitchPadSample() {
-    constexpr uint64_t kA = 1ULL << 0, kPlus = 1ULL << 10, kZr = 1ULL << 9, kUp = 1ULL << 13,
+    constexpr uint64_t kA = 1ULL << 0, kPlus = 1ULL << 10, kR = 1ULL << 7, kZr = 1ULL << 9, kUp = 1ULL << 13,
                        kMinus = 1ULL << 11;
     const auto config = NativeControlPreset(NativeControlProfile::Controller);
     const auto mapped = [&](const NativeSwitchPadSample& pad) {
@@ -201,7 +202,8 @@ void TestSwitchPadSample() {
     Require(buttons(kA) == NativeA32HidButtonMask(NativeA32HidButton::A), "pad A is not the A action");
     Require(buttons(kPlus) == NativeA32HidButtonMask(NativeA32HidButton::Start), "pad Plus is not START");
     Require(buttons(kMinus) == NativeA32HidButtonMask(NativeA32HidButton::Select), "pad Minus is not SELECT");
-    Require(buttons(kZr) == NativeA32HidButtonMask(NativeA32HidButton::Zr), "pad ZR is not the ZR item");
+    Require(buttons(kR) == NativeA32HidButtonMask(NativeA32HidButton::Zr), "pad R is not the ZR item");
+    Require(buttons(kZr) == NativeA32HidButtonMask(NativeA32HidButton::R), "pad ZR is not the game's R");
     Require(buttons(kUp) == NativeA32HidButtonMask(NativeA32HidButton::DpadUp), "pad D-pad Up is not Up");
     Require(buttons(0U) == 0U, "an idle pad pressed a button");
     NativeSwitchPadSample stick;
@@ -212,7 +214,7 @@ void TestSwitchPadSample() {
             "pad sticks did not reach the circle pad (up) and the C-stick");
     ThreeDsRecomp::Input::PhysicalInputState sampled;
     NativeSwitchPadSample triggers;
-    triggers.Buttons = (1ULL << 8) | kZr | kA;
+    triggers.Buttons = (1ULL << 6) | kR | kA;
     SampleNativeSwitchPad(triggers, sampled);
     Require(sampled.ControllerButtons == ((1U << 30) | (1U << 31) | 1U),
             "pad triggers are not SDL's trigger bits");
@@ -253,12 +255,12 @@ void TestSidewaysJoyCon() {
     Require(map(kX, Right) == kA && map(kA, Right) == kB && map(kY, Right) == kX &&
                 map(kB, Right) == kY,
             "right Joy-Con: its buttons are not A/B/X/Y by position");
-    Require(map(kLeftSl, Left) == kL && map(kLeftSr, Left) == kR && map(kRightSl, Right) == kL &&
-                map(kRightSr, Right) == kR,
-            "SL/SR are not L/R");
-    Require(map(kStickL, Left) == kZr && map(kStickR, Right) == kZr && map(kZl, Left) == kZl &&
-                map(kZr, Right) == kZl,
-            "stick click and trigger are not item I (ZR) and item II (ZL)");
+    Require(map(kLeftSl, Left) == kZl && map(kLeftSr, Left) == kZr && map(kRightSl, Right) == kZl &&
+                map(kRightSr, Right) == kZr,
+            "SL/SR are not the game's L/R (ZL/ZR)");
+    Require(map(kStickL, Left) == kR && map(kStickR, Right) == kR && map(kZl, Left) == kL &&
+                map(kZr, Right) == kL,
+            "stick click and trigger are not item I (R) and item II (L)");
     Require(map(kMinus, Left) == kPlus && map(kPlus, Right) == kPlus, "Minus/Plus is not START");
     // The other Joy-Con's buttons in the same npad word mean nothing.
     Require(map(kA | kX | kStickR | kRightSl | kPlus, Left) == 0U &&

@@ -346,8 +346,10 @@ NativeA32InputFrame MapNativeControlInput(
 
 namespace {
 
-// libnx HidNpadButton bit of each ThreeDsRecomp::Input::GamepadButton (the
-// Switch build's SDL reads labels: SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS);
+// libnx HidNpadButton bit of each ThreeDsRecomp::Input::GamepadButton, as
+// player 1's devkitPro SDL reports them (SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS):
+// its mapping crosses the shoulders (kGamepadShouldersAreZlZr), so a
+// LeftShoulder binding is the button labelled ZL and a LeftTrigger one L.
 // Guide has none.
 constexpr std::array<int8_t, 17> kSwitchPadButtonBits{
     0,  // A
@@ -359,14 +361,14 @@ constexpr std::array<int8_t, 17> kSwitchPadButtonBits{
     10, // Start: Plus
     4,  // LeftStick
     5,  // RightStick
-    6,  // LeftShoulder: L
-    7,  // RightShoulder: R
+    8,  // LeftShoulder: ZL
+    9,  // RightShoulder: ZR
     13, // DpadUp
     15, // DpadDown
     12, // DpadLeft
     14, // DpadRight
-    8,  // LeftTrigger: ZL
-    9,  // RightTrigger: ZR
+    6,  // LeftTrigger: L
+    7,  // RightTrigger: R
 };
 
 bool SwitchPadHeld(const NativeSwitchPadSample& pad, ThreeDsRecomp::Input::GamepadButton button) noexcept {
@@ -439,10 +441,12 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
     set(bottom, dpad ? kDown : kB);
     set(top, dpad ? kUp : kX);
     set(leftmost, dpad ? kLeft : kY);
-    set(held(left ? kLeftSl : kRightSl), kL);
-    set(held(left ? kLeftSr : kRightSr), kR);
-    set(held(left ? kStickL : kStickR), kZr);
-    set(held(left ? kZl : kZr), kZl);
+    // As upright labels under player 1's crossed shoulders (kSwitchPadButtonBits):
+    // SL/SR the game's L/R (ZL/ZR), the stick click item I (R), the trigger item II (L).
+    set(held(left ? kLeftSl : kRightSl), kZl);
+    set(held(left ? kLeftSr : kRightSr), kZr);
+    set(held(left ? kStickL : kStickR), kR);
+    set(held(left ? kZl : kZr), kL);
     set(held(left ? kMinus : kPlus), kPlus);
     const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
     if (left) {
