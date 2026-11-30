@@ -241,6 +241,48 @@ class StallTracker {
     uint64_t mProgressAtReport[static_cast<size_t>(Thread::Count)] = {};
 };
 
+// ---- short stalls (logs/stalls.txt; policy pure, tested on the host) --------
+//
+// Frames held for a fraction of a second (a picture that stands still) are
+// below the hang report's 3 s: the watchdog also looks every ~50 ms, and a
+// watched thread (game, or render when not idle) without progress for
+// SampleAfterMilliseconds is sampled (PC, LR, return chain, stage) every
+// SampleEveryMilliseconds while it stays put, SamplesMax at most. When it
+// moves again the stall's samples are appended to logs/stalls.txt as one
+// block (symbolize the "+0x" offsets with addr2line -e oot3d_native_game.elf).
+struct ShortStallPolicy {
+    uint64_t SampleAfterMilliseconds = 150U;
+    uint64_t SampleEveryMilliseconds = 100U;
+    uint32_t SamplesMax = 12U;
+    // An observation this long after the previous one (console sleep, the
+    // watchdog descheduled): what was gathered is dropped.
+    uint64_t GapMilliseconds = 1000U;
+};
+
+class ShortStallTracker {
+  public:
+    enum class Action : uint8_t { None, Sample, Ended };
+
+    explicit ShortStallTracker(ShortStallPolicy policy = {}) noexcept : mPolicy(policy) {}
+    // One look at a thread: `watched` false (unbound, render idle) or
+    // `active` false (out of focus) ends nothing and drops the samples.
+    // Sample: take one now. Ended: the samples taken belong to a stall of
+    // StallMilliseconds that just ended (progress moved).
+    Action Observe(uint64_t nowMilliseconds, bool active, bool watched, uint64_t progress) noexcept;
+    [[nodiscard]] uint64_t StallMilliseconds() const noexcept { return mStallMilliseconds; }
+    [[nodiscard]] uint32_t Samples() const noexcept { return mSamples; }
+
+  private:
+    ShortStallPolicy mPolicy;
+    bool mStarted = false;
+    uint64_t mLastObservation = 0U;
+    uint64_t mLastProgress = 0U;
+    uint64_t mLastChange = 0U;
+    uint64_t mLastSample = 0U;
+    uint64_t mStallMilliseconds = 0U;
+    uint32_t mSamples = 0U;
+};
+
 // ---- lifecycle (Switch; no-op on the host) ----------------------------------
 
 // Extra report info (session sync counters). Called by the

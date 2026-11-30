@@ -12,6 +12,7 @@
 #include "oot3d_switch_clocks.h"
 #include "oot3d_hang_watchdog.h"
 #include "oot3d_game_log.h"
+#include "oot3d_host_stall_scope.h"
 #include "oot3d_heap_bin_check.h"
 #include "oot3d_switch_guard_alloc.h"
 #include "oot3d_fps_counter.h"
@@ -1400,10 +1401,14 @@ bool NativeA32WindowSession::RunFrame() {
   }
   auto uiMark = std::chrono::steady_clock::now();
   untimed.UiAhead += std::chrono::duration<double>(uiMark - uiSubmitStart).count();
+  Oot3dNativeGame::NoteHostStall("ui ahead", std::chrono::duration<double, std::milli>(uiMark - uiSubmitStart).count());
+  // Adds the time since the last split to `total`; returns it in ms.
   const auto uiSplit = [&uiMark](double &total) {
     const auto now = std::chrono::steady_clock::now();
-    total += std::chrono::duration<double>(now - uiMark).count();
+    const std::chrono::duration<double> elapsed = now - uiMark;
+    total += elapsed.count();
     uiMark = now;
+    return elapsed.count() * 1000.0;
   };
   for (std::size_t subsystemIndex = 0;
        subsystemIndex < oot3d::ui::kUiSubsystemCount; ++subsystemIndex) {
@@ -1446,7 +1451,7 @@ bool NativeA32WindowSession::RunFrame() {
                               uiLifecycleBridge.SariaHudActive() &&
                               Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
     if (sariaWideHud) Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
-    uiSplit(untimed.UiBuild);
+    Oot3dNativeGame::NoteHostStall("ui build", uiSplit(untimed.UiBuild), oot3d::ui::UiSubsystemName(subsystem));
     const auto canvasMode =
         topScreenPresentation && !sariaWideHud
             ? oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240
@@ -1454,14 +1459,15 @@ bool NativeA32WindowSession::RunFrame() {
     // Texture payloads are read from guest memory here; the renderer
     // only uploads them.
     auto preparedTextures = n64UiRenderer.PrepareTextures(primitives);
-    uiSplit(untimed.UiPrepare);
-    renderStream.Submit([&, primitives = std::move(primitives), width,
+    Oot3dNativeGame::NoteHostStall("ui prepare", uiSplit(untimed.UiPrepare), oot3d::ui::UiSubsystemName(subsystem));
+    renderStream.Submit([&, subsystem, primitives = std::move(primitives), width,
                          height, canvasMode,
                          prepared = std::move(preparedTextures)]() mutable {
       if (rendererFrameSkipped) {
         n64UiRenderer.Stage(std::move(prepared));
         return;
       }
+      const Oot3dNativeGame::HostStallScope stall("ui render", oot3d::ui::UiSubsystemName(subsystem));
       struct UiCost {
         double &Total;
         std::chrono::steady_clock::time_point Start =
@@ -1474,7 +1480,7 @@ bool NativeA32WindowSession::RunFrame() {
                                  renderError);
       }
     });
-    uiSplit(untimed.UiQueue);
+    Oot3dNativeGame::NoteHostStall("ui queue", uiSplit(untimed.UiQueue), oot3d::ui::UiSubsystemName(subsystem));
   }
 
   {

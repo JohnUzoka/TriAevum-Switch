@@ -107,6 +107,53 @@ void TestTrackerIgnoresFocusLossAndSuspend() {
     }
 }
 
+// Short stalls (logs/stalls.txt): sampled from 150 ms, every 100 ms, 12 at
+// most; one block when the thread moves; nothing for frames on time, idle
+// or out of focus.
+void TestShortStalls() {
+    using Action = HangWatch::ShortStallTracker::Action;
+    HangWatch::ShortStallTracker tracker;
+    uint64_t progress = 1;
+    // Frames every ~33 ms: never sampled.
+    for (uint64_t now = 0; now <= 2000; now += 50) {
+        progress += 2;
+        Require(tracker.Observe(now, true, true, progress) == Action::None, "frames on time sampled");
+    }
+    // A 1.2 s frame: samples at 150, 250, ... 1150 ms, then the end.
+    uint32_t samples = 0;
+    uint64_t now = 2000;
+    for (now = 2050; now < 3200; now += 50) {
+        const Action action = tracker.Observe(now, true, true, progress);
+        Require(action != Action::Ended, "ended while stalled");
+        if (action == Action::Sample) {
+            Require(tracker.StallMilliseconds() == now - 2000, "sample time into the stall");
+            ++samples;
+        }
+    }
+    Require(samples == 11 && tracker.Samples() == 11, "samples every 100 ms from 150 ms");
+    Require(tracker.Observe(3200, true, true, ++progress) == Action::Ended, "stall end");
+    Require(tracker.StallMilliseconds() == 1200 && tracker.Samples() == 0, "stall length");
+    Require(tracker.Observe(3250, true, true, ++progress) == Action::None, "rearmed");
+    // A long stall: 12 samples at most.
+    samples = 0;
+    for (now = 3300; now < 6000; now += 50)
+        samples += tracker.Observe(now, true, true, progress) == Action::Sample ? 1U : 0U;
+    Require(samples == 12, "samples capped");
+    Require(tracker.Observe(6000, true, true, ++progress) == Action::Ended, "long stall end");
+    // Unwatched (render idle) or out of focus: nothing, and samples dropped.
+    for (now = 6050; now < 7000; now += 50)
+        Require(tracker.Observe(now, true, false, progress) == Action::None, "idle sampled");
+    for (now = 7000; now < 7300; now += 50) (void)tracker.Observe(now, true, true, progress);
+    Require(tracker.Samples() != 0U, "stall after idle not sampled");
+    Require(tracker.Observe(7300, false, true, progress) == Action::None && tracker.Samples() == 0U,
+            "focus loss keeps samples");
+    Require(tracker.Observe(7350, true, true, ++progress) == Action::None, "dropped stall reported");
+    // A gap (sleep): what was gathered is dropped.
+    for (now = 7400; now < 7700; now += 50) (void)tracker.Observe(now, true, true, progress);
+    Require(tracker.Samples() != 0U, "stall not sampled");
+    Require(tracker.Observe(9000, true, true, ++progress) == Action::None, "stall across a gap reported");
+}
+
 void TestText() {
     char buffer[64];
     HangWatch::Text text(buffer, sizeof(buffer));
@@ -297,6 +344,7 @@ void TestHeapWalkFuzz() {
 int main() {
     TestTrackerReportsOnceAndRecovers();
     TestTrackerIgnoresFocusLossAndSuspend();
+    TestShortStalls();
     TestText();
     TestStageScope();
     TestHeapWalkMatchesMallinfo();

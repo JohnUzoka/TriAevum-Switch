@@ -1,5 +1,7 @@
 #include "oot3d_native_ui_texture_provider.h"
 
+#include "oot3d_host_stall_scope.h"
+
 #include "fast/oot3d/message_button_glyphs.h"
 #include "fast/renderer/content_hash.h"
 #include "oot3d/renderer/pica_texture_decode.h"
@@ -300,6 +302,7 @@ bool Oot3dNativeA32UiTextureProvider::Resolve(
     const oot3d::ui::UiTextureIdentity& identity,
     oot3d::ui::UiTexturePixels& pixels, std::string* error) const {
     ++mStats.resolve_calls;
+    const HostStallScope stall("ui native texture resolve", identity.semantic_name);
     if (!ResolvePixels(identity, pixels, error, false)) return false;
     const auto mask = Fast::Oot3d::MessageShoulderGlyphs();
     if (identity.semantic_name == "oot3d/native/pause_shared/ocarina_page" && mask != 0U &&
@@ -328,6 +331,7 @@ void Oot3dNativeA32UiTextureProvider::RequestAhead(
     if (!mCustomTextures.resolve) {
         return;
     }
+    const HostStallScope stall("ui native texture ahead", identity.semantic_name);
     oot3d::ui::UiTexturePixels pixels;
     (void)ResolvePixels(identity, pixels, nullptr, true);
 }

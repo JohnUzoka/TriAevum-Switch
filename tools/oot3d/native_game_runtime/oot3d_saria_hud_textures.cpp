@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "oot3d_saria_hud_textures.h"
 
+#include "oot3d_host_stall_scope.h"
+
 #include "oot3d_saria_number_glyphs_data.h"
 
 #include <algorithm>
@@ -571,6 +573,7 @@ void BuildOval(float softness, UiTexturePixels &out) {
 bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identity, UiTexturePixels &pixels,
                                       std::string *error) const {
   const std::string_view name = identity.semantic_name;
+  const HostStallScope stall("ui texture resolve", name);
   if (!name.starts_with(kPrefix)) return mBase.Resolve(identity, pixels, error);
   std::string_view baseName;
   const auto resolveBase = [&](UiTexturePixels &base) {

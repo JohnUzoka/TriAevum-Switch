@@ -44,6 +44,7 @@
 // SariaUI hides the Shard of Agony while rumble is on; that is
 // oot3d_saria_rumble.h's call.
 
+#include "oot3d_host_stall_scope.h"
 #include "oot3d_saria_hud_buttons.h"
 #include "oot3d_saria_hud_layout.h"
 #include "oot3d_saria_hud_style.h"
@@ -969,6 +970,7 @@ public:
     std::array<U32, 16> sample{};
     for (U32 i = 0; i < sample.size(); ++i) sample[i] = Read(m, surface + i * 0x1000U).value_or(0U);
     if (surface == mNumberSurface && sample == mNumberSample) return;
+    const HostStallScope stall("saria hd numbers build");
     std::vector<std::uint8_t> bytes(0x10000U);
     for (U32 i = 0; i < 0x4000U; ++i) {
       const auto word = Read(m, surface + i * 4U);
