@@ -114,6 +114,7 @@
     "0x002D9490",
     "0x002D9664",
     "0x002DBCBC",
+    "0x002DF4C4",
     "0x002E25F0",
     "0x002E278C",
     "0x002E27C0",
@@ -154,6 +155,7 @@
     "0x002F182C",
     "0x002F19AC",
     "0x002F2280",
+    "0x002F2D7C",
     "0x002F8B80",
     "0x002F9934",
     "0x002FAD44",
@@ -218,6 +220,7 @@
     "0x00340B60",
     "0x00340F44",
     "0x00341CD8",
+    "0x0034783C",
     "0x0034807C",
     "0x003494F4",
     "0x00349504",
@@ -235,6 +238,7 @@
     "0x0035BFB4",
     "0x0035D190",
     "0x0035D4C0",
+    "0x0035E04C",
     "0x0036759C",
     "0x0036F59C",
     "0x00372170",
@@ -312,6 +316,13 @@
     "0x004252BC",
     "0x00425878",
     "0x00425930",
+    "0x00425B2C",
+    "0x00425CC8",
+    "0x00425CFC",
+    "0x00426640",
+    "0x00426664",
+    "0x0042676C",
+    "0x00426780",
     "0x00426AE0",
     "0x00426FF4",
     "0x00427A3C",
@@ -798,6 +809,9 @@
     "0x002DBCBC": [
       "extended_diagnostics"
     ],
+    "0x002DF4C4": [
+      "saria_text"
+    ],
     "0x002E25F0": [
       "pica_composition"
     ],
@@ -920,6 +934,9 @@
     "0x002F2280": [
       "master_quest_mirror"
     ],
+    "0x002F2D7C": [
+      "saria_text"
+    ],
     "0x002F8B80": [
       "saria_pause"
     ],
@@ -1017,7 +1034,8 @@
       "top_screen_source_port"
     ],
     "0x00300560": [
-      "pica_composition"
+      "pica_composition",
+      "saria_songs"
     ],
     "0x00300588": [
       "top_screen"
@@ -1116,6 +1134,9 @@
     "0x00341CD8": [
       "actor_visibility"
     ],
+    "0x0034783C": [
+      "saria_shops"
+    ],
     "0x0034807C": [
       "roll_dash"
     ],
@@ -1168,6 +1189,9 @@
     "0x0035D4C0": [
       "saria_rumble"
     ],
+    "0x0035E04C": [
+      "saria_shops"
+    ],
     "0x0036759C": [
       "saria_pause",
       "saria_files"
@@ -1213,7 +1237,8 @@
     ],
     "0x003FB910": [
       "saria_hud",
-      "saria_files"
+      "saria_files",
+      "saria_songs"
     ],
     "0x003FB984": [
       "pica_composition"
@@ -1407,6 +1432,28 @@
     ],
     "0x00425930": [
       "pica_composition"
+    ],
+    "0x00425B2C": [
+      "saria_songs"
+    ],
+    "0x00425CC8": [
+      "saria_songs"
+    ],
+    "0x00425CFC": [
+      "saria_songs"
+    ],
+    "0x00426640": [
+      "saria_songs"
+    ],
+    "0x00426664": [
+      "saria_songs"
+    ],
+    "0x0042676C": [
+      "pica_composition",
+      "saria_songs"
+    ],
+    "0x00426780": [
+      "saria_songs"
     ],
     "0x00426AE0": [
       "saria_death"

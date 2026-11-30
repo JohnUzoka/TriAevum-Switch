@@ -47,6 +47,8 @@ UNIT_TESTS=(
     oot3d_saria_hud_tests
     oot3d_saria_pause_tests
     oot3d_saria_file_select_tests
+    oot3d_saria_songs_tests
+    oot3d_saria_text_tests
     oot3d_link_ghost_tests
     oot3d_tunic_colors_tests
     oot3d_lan_session_tests

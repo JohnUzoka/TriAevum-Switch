@@ -533,6 +533,8 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   sariaHud.Reset();
   sariaPause.Forget();
   sariaFiles.Forget();
+  sariaSongs.Forget();
+  sariaShops.Forget();
   sariaDeath.Forget();
   sariaPauseMenuInput = {};
   // Link ghosts: host state goes; the next Player_Update adopts or kills the

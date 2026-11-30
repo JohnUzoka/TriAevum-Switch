@@ -332,6 +332,54 @@ void NativeA32WindowSession::Setup() {
 #endif
     }
   }
+  // SariaUI's controller messages (oot3d_saria_messages.h, oot3d_saria_text.h):
+  // the view's message/eu/eu.qm (a mod's included) with the catalogs that
+  // match it, in an overlay over the view kept in memory. Never fatal: with
+  // no catalog matching, the game keeps its text.
+  if (sariaInterface && !manifest->RomFsImagePath.empty()) {
+    std::ifstream image(manifest->RomFsImagePath, std::ios::binary);
+    const uint64_t imageOffset = manifest->RomFsImageOffset;
+    const Oot3dNativeGame::NativeA32RomFsOverlay::BaseReader readImage = [&](uint64_t offset,
+                                                                            std::span<uint8_t> bytes) {
+      image.clear();
+      image.seekg(static_cast<std::streamoff>(imageOffset + offset), std::ios::beg);
+      image.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+      return static_cast<bool>(image);
+    };
+    const auto mods = hostConfig.RomFsOverlay;
+    const Oot3dNativeGame::NativeA32RomFsOverlay::BaseReader readView = [&](uint64_t offset,
+                                                                           std::span<uint8_t> bytes) {
+      return mods ? mods->Read(offset, bytes, readImage) : readImage(offset, bytes);
+    };
+    const uint64_t viewSize = mods ? mods->ViewSize() : manifest->RomFsImageSize;
+    std::string line = "saria_text: ";
+    const auto file = Oot3dNativeGame::FindRomFsFile(readView, viewSize, "message/eu/eu.qm");
+    std::vector<uint8_t> qm;
+    if (!file || file->Size > 16U * 1024U * 1024U) {
+      line += "game text kept (no message/eu/eu.qm)";
+    } else if (qm.resize(static_cast<size_t>(file->Size)); !readView(file->Payload, qm)) {
+      line += "game text kept (message/eu/eu.qm unreadable)";
+    } else {
+      std::string error;
+      auto table = Oot3dNativeGame::SariaMessages::BuildTable(
+          qm, Oot3dNativeGame::SariaMessages::Catalogs(), Oot3dNativeGame::SariaText::DefaultLabels(), &error);
+      auto overlay = table ? Oot3dNativeGame::NativeA32RomFsOverlay::WithFile(mods, manifest->RomFsImageSize,
+                                                                              *file, table->Bytes)
+                           : nullptr;
+      if (!table) {
+        line += "game text kept (" + error + ")";
+      } else if (!overlay) {
+        line += "game text kept (eu.qm does not fit the view)";
+      } else {
+        hostConfig.RomFsOverlay = std::move(overlay);
+        for (const auto &name : table->Applied) line += name + " ";
+        line += "controller messages (" + std::to_string(table->Slots.size()) + ")";
+        for (const auto &skipped : table->Skipped) line += "; kept " + skipped;
+        sariaText.Install(std::move(*table));
+      }
+    }
+    Oot3dNativeGame::WriteGameLog(line);
+  }
   hostConfig.PicaFrontend = &picaFrontend;
   hostConfig.PicaCompositionDomain = &picaCompositionDomain;
   hostConfig.PicaRefreshCompositionDomain = &picaRefreshCompositionDomain;
@@ -532,7 +580,10 @@ void NativeA32WindowSession::Setup() {
     widescreenProjection.SariaRumble = &sariaRumble;
     widescreenProjection.SariaPause = &sariaPause;
     widescreenProjection.SariaFiles = &sariaFiles;
+    widescreenProjection.SariaSongs = &sariaSongs;
+    widescreenProjection.SariaShops = &sariaShops;
     widescreenProjection.SariaDeath = &sariaDeath;
+    widescreenProjection.SariaText = &sariaText;
   }
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
@@ -790,6 +841,8 @@ void NativeA32WindowSession::Setup() {
   uiLifecycleBridge.SetVersionChoiceRevealRequired(
       launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen);
   uiLifecycleBridge.SetSariaHud(sariaInterface ? &sariaHud : nullptr);
+  // Its song list replaces Single Screen's song lane and browser.
+  uiLifecycleBridge.SetSariaSongs(sariaInterface ? &sariaSongs : nullptr);
   widescreenProjection.UiLifecycleBridge = &uiLifecycleBridge;
   widescreenProjection.PicaCompositionDomain = &picaCompositionDomain;
   widescreenProjection.PicaCompositionTracker = &picaCompositionTracker;
@@ -840,8 +893,14 @@ void NativeA32WindowSession::Setup() {
                       Oot3dNativeGame::kSariaFilesHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
                       Oot3dNativeGame::SariaSave::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaSongsHookPcs.begin(),
+                      Oot3dNativeGame::kSariaSongsHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::kSariaShopsHookPcs.begin(),
+                      Oot3dNativeGame::kSariaShopsHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::SariaDeath::kHookPcs.begin(),
                       Oot3dNativeGame::SariaDeath::kHookPcs.end());
+      required.insert(required.end(), Oot3dNativeGame::SariaText::kHookPcs.begin(),
+                      Oot3dNativeGame::SariaText::kHookPcs.end());
     }
     for (const uint32_t pc : required) {
       if (!std::binary_search(sortedEntries.begin(), sortedEntries.end(), pc)) {
@@ -1435,6 +1494,8 @@ void NativeA32WindowSession::Setup() {
   nativeCandidateDispatch.SariaPause = sariaInterface ? &sariaPause : nullptr;
   // Its file select's upper-pass layers at the scene-7 call.
   nativeCandidateDispatch.SariaFiles = sariaInterface ? &sariaFiles : nullptr;
+  // Its song list, routed at the same boundary when the pages are not open.
+  nativeCandidateDispatch.SariaSongs = sariaInterface ? &sariaSongs : nullptr;
   // Its Game Over menu at the native upper draw (Single Screen's route then
   // stands down there).
   nativeCandidateDispatch.SariaDeath = sariaInterface ? &sariaDeath : nullptr;

@@ -1,0 +1,470 @@
+{
+  "language": "English",
+  "language_slot": 2,
+  "notes": [
+    "SariaUI's controller messages (tgacquin/oot3d-sariaui src/oot3d/messages/english.json, GPL-2.0-or-later), regenerated for message/eu/eu.qm (EUR English, slot 2) and rewritten for this port's controls.",
+    "{$name} labels are the player's buttons, resolved in game from the bindings; {?name}...{|}...{/} reads the first text when that label is bound (tools/oot3d/sariaui/build_saria_messages.py)."
+  ],
+  "common": [
+    {
+      "find": "{24:1c}",
+      "replace": "{$item1}"
+    },
+    {
+      "find": "{24:1d}",
+      "replace": "{$item2}"
+    },
+    {
+      "find": "subscreen",
+      "replace": "page"
+    }
+  ],
+  "messages": {
+    "0002": {
+      "edits": []
+    },
+    "0003": {
+      "edits": []
+    },
+    "0004": {
+      "edits": []
+    },
+    "0005": {
+      "edits": []
+    },
+    "0008": {
+      "edits": []
+    },
+    "0009": {
+      "edits": []
+    },
+    "000D": {
+      "edits": []
+    },
+    "000E": {
+      "edits": []
+    },
+    "0010": {
+      "edits": []
+    },
+    "0011": {
+      "edits": []
+    },
+    "0012": {
+      "edits": []
+    },
+    "0013": {
+      "edits": []
+    },
+    "0014": {
+      "edits": []
+    },
+    "0015": {
+      "edits": []
+    },
+    "0016": {
+      "edits": []
+    },
+    "0017": {
+      "edits": []
+    },
+    "001C": {
+      "edits": [
+        {
+          "find": "Set them to {24:1c}, {24:1e}, {24:1f}, or {24:1d}. You can't\nbuy bombs without a bomb bag.",
+          "replace": "Set them to {24:1c}, {24:1e}, {24:1f}, or {24:1d}.\nYou need a bomb bag to buy them."
+        }
+      ]
+    },
+    "001D": {
+      "edits": [
+        {
+          "find": "Set them to {24:1c}, {24:1e}, {24:1f}, or {24:1d}. You can't\nbuy bombs without a bomb bag.",
+          "replace": "Set them to {24:1c}, {24:1e}, {24:1f}, or {24:1d}.\nYou need a bomb bag to buy them."
+        }
+      ]
+    },
+    "0026": {
+      "edits": []
+    },
+    "0030": {
+      "edits": [
+        {
+          "find": "Tap {24:1a} on the lower screen to open\nthe {1d:43}Items subscreen{1d:00}, and set it to\n{24:1c}, {24:1e}, {24:1f}, or {24:1d}.",
+          "replace": "Press {$pause} to open {1d:43}Items{1d:00}.\nChoose the item and press {24:1e}, {24:1f},\n{$equip1}, or {$equip2} to assign it."
+        }
+      ]
+    },
+    "0031": {
+      "edits": []
+    },
+    "0032": {
+      "edits": []
+    },
+    "0033": {
+      "edits": []
+    },
+    "0034": {
+      "edits": [
+        {
+          "find": "Tap {24:1a} on the lower screen to open\nthe {1d:43}Items subscreen{1d:00}, then set them\nto {24:1c}, {24:1e}, {24:1f}, or {24:1d}.",
+          "replace": "Press {$pause} to open {1d:43}Items{1d:00}.\nChoose the item and press {24:1e}, {24:1f},\n{$equip1}, or {$equip2} to assign it."
+        },
+        {
+          "find": "{24:1c}, {24:1e}, {24:1f}, or {24:1d}! It will flash and stun\nthe enemy!",
+          "replace": "{24:1c}, {24:1e}, {24:1f}, or {24:1d}!\nIt will flash and stun the enemy!"
+        }
+      ]
+    },
+    "0035": {
+      "edits": []
+    },
+    "0036": {
+      "edits": []
+    },
+    "0037": {
+      "edits": [
+        {
+          "find": "Tap {24:1a} on the lower screen to open\nthe {1d:43}Items subscreen{1d:00}, then set it to\n{24:1c}, {24:1e}, {24:1f}, or {24:1d}.",
+          "replace": "Press {$pause} to open {1d:43}Items{1d:00}.\nChoose the item and press {24:1e}, {24:1f},\n{$equip1}, or {$equip2} to assign it."
+        }
+      ]
+    },
+    "0038": {
+      "edits": []
+    },
+    "0039": {
+      "edits": []
+    },
+    "0042": {
+      "edits": []
+    },
+    "0043": {
+      "edits": []
+    },
+    "0044": {
+      "edits": []
+    },
+    "0045": {
+      "edits": []
+    },
+    "0046": {
+      "edits": []
+    },
+    "0047": {
+      "edits": []
+    },
+    "0048": {
+      "edits": []
+    },
+    "004A": {
+      "edits": [
+        {
+          "find": "Tap {24:16} on the lower screen to\nstart playing it!",
+          "replace": "Press {$ocarina} to start playing it!"
+        }
+      ]
+    },
+    "004C": {
+      "edits": [
+        {
+          "find": "Switch to the {1d:42}Gear subscreen {1d:00}and\ntap the shield to equip it, or select\nit with {24:00} and press {24:06} to equip it.",
+          "replace": "Press {$pause}, then {$prev} for {1d:42}Gear{1d:00}.\nChoose the shield with {24:00}\nand press {24:06} to equip it."
+        }
+      ]
+    },
+    "004D": {
+      "edits": [
+        {
+          "find": "Switch to the {1d:42}Gear subscreen{1d:00} and\ntap the shield to equip it.",
+          "replace": "Press {$pause}, then {$prev} for {1d:42}Gear{1d:00}.\nChoose the shield and press {24:06}\nto equip it."
+        }
+      ]
+    },
+    "0058": {
+      "edits": []
+    },
+    "005D": {
+      "edits": []
+    },
+    "0066": {
+      "edits": [
+        {
+          "find": "Tap {24:1b} on the lower screen to look\nat the detailed map.",
+          "replace": "Press {$pause}, then {$next} to open\nthe detailed {1d:41}Map{1d:00}."
+        },
+        {
+          "find": "Tap floor numbers to select a floor\nto view.",
+          "replace": "Use {24:00} to choose a floor."
+        }
+      ]
+    },
+    "0069": {
+      "edits": []
+    },
+    "007A": {
+      "edits": []
+    },
+    "0098": {
+      "edits": []
+    },
+    "0099": {
+      "edits": []
+    },
+    "009A": {
+      "edits": []
+    },
+    "00A3": {
+      "edits": [
+        {
+          "find": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use. You can't\nbuy them without a bomb bag.",
+          "replace": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use.\nYou need a bomb bag to buy them."
+        }
+      ]
+    },
+    "00A4": {
+      "edits": [
+        {
+          "find": "Tap {24:19} on the lower screen to open\nthe {1d:42}Gear subscreen{1d:00}, and then tap\nthe weapon to equip it.",
+          "replace": "Press {$pause}, then {$prev} for {1d:42}Gear{1d:00}.\nChoose the sword and press {24:06}\nto equip it."
+        }
+      ]
+    },
+    "00AD": {
+      "edits": []
+    },
+    "00AE": {
+      "edits": []
+    },
+    "00AF": {
+      "edits": []
+    },
+    "00B1": {
+      "edits": [
+        {
+          "find": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use. You can't\nbuy them without a bomb bag.",
+          "replace": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use.\nYou need a bomb bag to buy them."
+        }
+      ]
+    },
+    "00CB": {
+      "edits": [
+        {
+          "find": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use. You can't\nbuy them without a bomb bag.",
+          "replace": "Set to {24:1c}, {24:1e}, {24:1f}, or {24:1d} to use.\nYou need a bomb bag to buy them."
+        }
+      ]
+    },
+    "0101": {
+      "edits": [
+        {
+          "find": "see down below this {1d:00}web {1d:44}using {24:18}!",
+          "replace": "see down below this {1d:00}web {1d:44}using {$view}!"
+        }
+      ]
+    },
+    "0103": {
+      "edits": [
+        {
+          "find": "says. That's the {1d:00}A Button icon{1d:44} on the\nupper screen!",
+          "replace": "says. That's your {1d:00}A Button icon{1d:44}!"
+        }
+      ]
+    },
+    "1017": {
+      "edits": [
+        {
+          "find": "speaks, use {24:17} to listen well to her words\nof wisdom...",
+          "replace": "speaks, press {$view} to listen well to her\nwords of wisdom..."
+        }
+      ]
+    },
+    "1025": {
+      "edits": []
+    },
+    "1035": {
+      "edits": [
+        {
+          "find": "Icons on right side of lower screen\nUpper-screen icon",
+          "replace": "Item buttons\nAction button"
+        }
+      ]
+    },
+    "1036": {
+      "edits": [
+        {
+          "find": "The {24:1c}, {24:1e}, {24:1f}, and {24:1d} icons on the lower\nscreen are your {1d:43}item slots{1d:00}.",
+          "replace": "Your {1d:43}item slots{1d:00} use {24:1e}, {24:1f}, {$item1}, and {$item2}.\n{$item1} uses slot I, and {$item2} uses slot II."
+        },
+        {
+          "find": "To use an item you've found, first tap {24:1a}\non the lower screen to open the {1d:43}Items\nsubscreen{1d:00}. Tap the item, and then tap\na slot to assign it. It's as easy as that!",
+          "replace": "Press {$pause} to open {1d:43}Items{1d:00}.\nChoose an item with {24:00}, then press\n{24:1e}, {24:1f}, {$equip1}, or {$equip2} to assign it."
+        },
+        {
+          "find": "To use the item, tap {24:1c}, {24:1e}, {24:1f}, or {24:1d}.",
+          "replace": "During your adventure, press the\nassigned button to use the item."
+        },
+        {
+          "find": "Assign items you use often to {24:1e} or {24:1f}\nso you can use them at the press of a\nbutton. You'll find it pretty handy!",
+          "replace": "All four slots have their own buttons.\nKeep your favorite items ready!\nYou'll find it pretty handy!"
+        }
+      ]
+    },
+    "1037": {
+      "edits": [
+        {
+          "find": "The upper-screen icon with an \"A\" on it is",
+          "replace": "The button icon with an \"A\" on it is"
+        }
+      ]
+    },
+    "1039": {
+      "edits": [
+        {
+          "find": "There is a {1d:41}map{1d:00} shown at the bottom left of\nthe upper screen.",
+          "replace": "The {1d:41}minimap{1d:00} shows the area around you."
+        },
+        {
+          "find": "Hold {24:04} to turn off the map display. To turn\nit back on, press {24:01} in any direction.",
+          "replace": "{?minimap}Press {$minimap} to hide the minimap.\nPress it again to show it.{|}You can hide the minimap in the\nL3+R3 menu's HUD tab.{/}"
+        },
+        {
+          "find": "In the middle of the lower screen is the\noverall map of your current area.",
+          "replace": "The {1d:41}Map{1d:00} page shows the whole area."
+        },
+        {
+          "find": "Tap {24:1b} on the lower screen to see the map\nwith area names.",
+          "replace": "Press {$pause}, then {$next} to open {1d:41}Map{1d:00}\nand see the area names.\nPress {$prev} to return to Items."
+        }
+      ]
+    },
+    "103A": {
+      "edits": [
+        {
+          "find": "Usable items can be set to {24:1c}, {24:1e}, {24:1f},\nand {24:1d}. They are used by tapping the\nassigned button or icon.",
+          "replace": "Usable items can be assigned to\n{24:1e}, {24:1f}, {$item1}, or {$item2}. Press the assigned\nbutton to use an item."
+        },
+        {
+          "find": "If you want to change gear, tap {24:19} on the\nlower screen to open the {1d:42}Gear s{1d:00}{1d:42}ubscreen{1d:00}.",
+          "replace": "Press {$pause} to open Items, then {$prev}\nto open {1d:42}Gear{1d:00}. Press {$next} to return to Items."
+        },
+        {
+          "find": "To equip an item of gear, simply tap it.",
+          "replace": "Choose your gear with {24:00}\nand press {24:06} to equip it."
+        },
+        {
+          "find": "To assign items to your item slots, tap {24:1a}\nto open the {1d:43}Items subscreen{1d:00}. Tap the item\nyou want to assign, and then tap {24:1c}, {24:1e}, {24:1f},\nor {24:1d} to set it to that slot.",
+          "replace": "On the {1d:43}Items page{1d:00}, choose an item\nand press {24:1e}, {24:1f}, {$equip1}, or {$equip2}\nto assign it. {$equip1} assigns to I; {$equip2} to II."
+        }
+      ]
+    },
+    "103D": {
+      "edits": [
+        {
+          "find": "When you get the shield, tap {24:19} to get into\nthe {1d:42}Gear subscreen{1d:00}.",
+          "replace": "When you get the shield, press {$pause},\nthen {$prev} to open {1d:42}Gear{1d:00}."
+        },
+        {
+          "find": "On the {1d:42}Gear subscreen{1d:00}, tap the shield to\nequip it. You can also select it with {24:00} and\npress {24:06} to equip it.",
+          "replace": "On the {1d:42}Gear page{1d:00}, choose the shield\nwith {24:00} and press {24:06} to equip it."
+        }
+      ]
+    },
+    "103E": {
+      "edits": [
+        {
+          "find": "Do you want to know how to use {24:18}?",
+          "replace": "Want to know how to look around?"
+        }
+      ]
+    },
+    "103F": {
+      "edits": [
+        {
+          "find": "If you tap {24:18}, you can change your view.",
+          "replace": "Press {$view} to change your view."
+        },
+        {
+          "find": "Also, when {24:17} is displayed in place of {24:18},\nthat means Navi the fairy wants to talk to\nyou. Use {24:17} to listen to her!",
+          "replace": "When Navi the fairy wants to talk to you,\npress {$view} to listen to her!"
+        }
+      ]
+    },
+    "10C5": {
+      "edits": [
+        {
+          "find": "If you hold the ocarina with {24:16} where a\nmelody is necessary, a {1d:41}musical staff {1d:00}will\nappear.",
+          "replace": "Press {$ocarina} to take out your ocarina.\nWhere a melody is necessary,\na {1d:41}musical staff{1d:00} will appear."
+        }
+      ]
+    },
+    "10C7": {
+      "edits": [
+        {
+          "find": "To view the list of melodies you've learned,\nopen the {1d:44}Ocarina subscreen{1d:00} and tap the\nicon in the bottom-right corner.",
+          "replace": "To view the list of melodies you've learned,\ntake out your ocarina with {$ocarina}."
+        }
+      ]
+    },
+    "10D8": {
+      "edits": [
+        {
+          "find": "Change your\nviewpoint with {24:18} so you can look around",
+          "replace": "Change your\nviewpoint with {$view} and look around"
+        }
+      ]
+    },
+    "2044": {
+      "edits": []
+    },
+    "2065": {
+      "edits": [
+        {
+          "find": "on the map. Tap {24:1b} on the lower screen\nto open the {1d:41}Map subscreen{1d:00}.",
+          "replace": "on the map. Press {$pause}, then {$next}\nto open the {1d:41}Map page{1d:00}."
+        }
+      ]
+    },
+    "2071": {
+      "edits": [
+        {
+          "find": "map, tap {24:1b} to open the {1d:41}Map subscreen{1d:00}.",
+          "replace": "map, press {$pause}, then {$next}\nto open the {1d:41}Map page{1d:00}."
+        }
+      ]
+    },
+    "4003": {
+      "edits": [
+        {
+          "find": "You should touch {24:1b} to look at the {1d:41}Map\nsubscreen {1d:00}sometimes.",
+          "replace": "Press {$pause}, then {$next} to look at the\n{1d:41}Map page{1d:00} sometimes."
+        }
+      ]
+    },
+    "406A": {
+      "edits": [
+        {
+          "find": "Set a bean to {24:1c}, {24:1e}, {24:1f}, or {24:1d}, and use\nit on the dirt right here.",
+          "replace": "Set a bean to {24:1c}, {24:1e}, {24:1f}, or {24:1d},\nand use it on the dirt right here."
+        }
+      ]
+    },
+    "5056": {
+      "edits": [
+        {
+          "find": "To get a good view, tap {24:18} and look around\nwith {24:00}.",
+          "replace": "To get a good view, press {$view}\nand look around with {24:00}."
+        }
+      ]
+    },
+    "700C": {
+      "edits": []
+    },
+    "70A3": {
+      "edits": []
+    },
+    "70ED": {
+      "edits": []
+    }
+  }
+}

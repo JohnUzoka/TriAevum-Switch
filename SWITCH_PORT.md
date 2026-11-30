@@ -1915,6 +1915,63 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **Tests:** `oot3d_saria_pause_tests` TestDeathLayout, TestDeathRoute, TestDeathHooks;
     `gl_widescreen_menu_policy_tests` WideHudViewSpans; hook lists, census.
 
+- **Song list** (branch `saria-songs`; `oot3d_saria_songs.h`, from SariaUI's `ocarina.h`,
+  `ocarina_layout.h`, `ocarina_input.h` and the song parts of `atlas_seams.h`; layout its shipped
+  presentation.ini [Ocarina]: two columns of stones at 0.63 in a left panel 107.8 wide, the staff
+  and name box at the bottom).
+  - **Design:** SariaUI's route. The game's song list (owner 0x005093E4: twelve stones, the selected
+    song's staff and name box in one 108-quad atlas of menu_okarina_parts00, a cursor, the name's
+    lettering) is on the 3DS lower screen; Single Screen draws its own song lane and melody browser
+    instead. Under SariaUI that lane, its D-pad browse and guide sound, its song text and its D-pad
+    take-over stand down, and with the ocarina out Start no longer opens the pause menu.
+  - **Input** (its `ocarina_input.h`): Start (Plus) in the playable notes enters the native list
+    branch (0x0042642C), B in the list returns to the notes (0x004261B4), at the update's dispatch
+    0x00425B2C; Start is never the game's while the ocarina is out, B in the notes still puts it
+    away. The list's D-pad moves through SariaUI's two columns (0x00425CC8, past the native left step
+    at 0x00425CFC after the move sound) and the native 4x3 cursor follows. The native entrance from
+    the right is skipped (0x00426640 / 0x00426664: its pose evaluated once, then the list at rest
+    and the native refresh 0x002F663C).
+  - **Drawing:** at the UI queue's end 0x0030055C (the pause pages' route, when they are not open)
+    the queue's call returns there, then the native list draw 0x0042676C is called returning to
+    0x00300560; that span is a UI view presented over the 16:9 view like the pages
+    (`IsGlWideHudView`: source 0x0042676C, native value 0x00300560; a new composition UI view, so
+    0x0042676C is a `pica_composition` hook in every configuration). At its entry one guest UI mesh
+    (the atlas model's material and texture, 170 quads): SariaUI's side panel (the right cap's
+    translucent fill and border texels) from the 16:9 view's left edge, the learned stones' soft
+    shadows (five black taps of their silhouettes), then the atlas laid out its way (parked quads
+    hidden, placeholders under learned stones hidden, the staff and name box seam texels). The panel
+    and stones slide in from the left and the staff and name box rise from below over 180 ms (cubic
+    ease), out the same way. At 0x00426780 the native atlas draw is skipped; the cursor and the
+    name's lettering follow, posed at the model view 0x003FB910 (the cursor on its stone, parked or
+    moving cursors hidden). The lower pass's call of the list draw (from 0x0041EE98) returns at once
+    on a routed frame.
+  - **Prompts:** host UI as the pages': "Songs +" over "Back B" in the list ("Cancel B" in the
+    notes), "Songs" only while the toggle is available, fading over 150 ms, over SariaUI's corner
+    vignette (a 12x12 grid of black alphas, strength 0.53, 156x109 units, softness 0.76).
+  - **Hooks:** 7 `saria_songs` gates plus the model view and the route's return (existing block
+    starts), one composition view (census 452 with the shops' 2): no observed site or program
+    change; 30 EUR words checked. The interface off changes nothing.
+  - **Not ported:** its free-play changes (the hidden "Play with ..." box and its rolling
+    recognizer, sites 7/8: the box and notes stay the game's), the ocarina camera's lens easing
+    (site 9), its 120 FPS slide capture (`ocarina_slide.h` interpolation routes), the title kept
+    through the Back slide (`back_title`: the name goes with the native exit), the cover/material
+    fade; `song_widescreen.h` is for its wider FOV, not needed.
+  - **Tests:** `oot3d_saria_songs_tests`, hook lists, census, guards.
+
+- **Shop prompts** (branch `saria-songs`; `oot3d_saria_shops.h`, the presentation part of SariaUI's
+  `shop_controls.h`, values its [HUD] shop_prompts and area_titles).
+  - The shared sprite rectangle 0x00347790 (its site 2, the call at 0x0034785C, hooked at that
+    call's block 0x0034783C where the float rectangle is at sp+0x14): a shop's left/right arrow and
+    stick prompts (the eight calls 0x0035DE38..0x0035E02C of 0x0032CECC; the mirrored set swaps sides)
+    move 9 units outwards; area titles (caller 0x00479524) at y 192 are drawn 74 higher at 0.94 of
+    their size.
+  - The gold bracket 0x0035E04C (its site 16): while a shelf pans, at the hand-over and on a settled
+    shelf the item's position routine 0x0034E27C runs first (bracket shown), returning there, so the
+    bracket follows the new item at once.
+  - **Hooks:** 2 `saria_shops` gates, existing block starts; 28 EUR words checked.
+  - **Not ported** (controls): its shelf pans, faster camera approach, stick/D-pad shelf input and
+    description timing.
+
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
   shared progress and seeing the other players as Link.

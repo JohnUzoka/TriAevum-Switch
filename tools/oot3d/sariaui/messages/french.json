@@ -1,0 +1,534 @@
+{
+  "language": "French",
+  "language_slot": 4,
+  "notes": [
+    "SariaUI's controller messages (tgacquin/oot3d-sariaui src/oot3d/messages/french.json, GPL-2.0-or-later), regenerated for message/eu/eu.qm (EUR French, slot 4) and rewritten for this port's controls (labels: english.json's notes)."
+  ],
+  "common": [
+    {
+      "find": "{24:1c}",
+      "replace": "{$item1}"
+    },
+    {
+      "find": "{24:1d}",
+      "replace": "{$item2}"
+    }
+  ],
+  "messages": {
+    "0002": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0003": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0004": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0005": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0008": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0009": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "000D": {
+      "edits": [
+        {
+          "find": "l'écran de\ncarte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "000E": {
+      "edits": [
+        {
+          "find": "l'écran de carte",
+          "replace": "la carte"
+        }
+      ]
+    },
+    "0010": {
+      "edits": []
+    },
+    "0011": {
+      "edits": []
+    },
+    "0012": {
+      "edits": []
+    },
+    "0013": {
+      "edits": []
+    },
+    "0014": {
+      "edits": []
+    },
+    "0015": {
+      "edits": []
+    },
+    "0016": {
+      "edits": []
+    },
+    "0017": {
+      "edits": []
+    },
+    "001C": {
+      "edits": [
+        {
+          "find": " Un sac est\nindispensable pour en acheter.",
+          "replace": "\nSans sac, pas de bombes."
+        }
+      ]
+    },
+    "001D": {
+      "edits": [
+        {
+          "find": " Un sac est\nindispensable pour en acheter.",
+          "replace": "\nSans sac, pas de bombes."
+        }
+      ]
+    },
+    "0026": {
+      "edits": [
+        {
+          "find": "à\nl'{1d:42}écran de quête ",
+          "replace": "dans\nle menu {1d:42}Quête "
+        },
+        {
+          "find": "à l'{1d:41}écran de carte",
+          "replace": "sur la {1d:41}carte"
+        }
+      ]
+    },
+    "0030": {
+      "edits": [
+        {
+          "find": "Touchez {24:1a} sur l'écran tactile pour\nafficher l'{1d:43}écran des objets {1d:00}et\nassignez-le à {24:1c}, {24:1e}, {24:1f} ou {24:1d}.",
+          "replace": "Appuyez sur {$pause} pour ouvrir\nles {1d:43}objets{1d:00}. Choisissez un objet et\nassignez-le à {24:1e}, {24:1f}, {$equip1} ou {$equip2}."
+        }
+      ]
+    },
+    "0031": {
+      "edits": []
+    },
+    "0032": {
+      "edits": [
+        {
+          "find": "pour brandir,\npuis poser",
+          "replace": "pour sortir\net poser"
+        }
+      ]
+    },
+    "0033": {
+      "edits": [
+        {
+          "find": "pour brandir,\npuis poser",
+          "replace": "pour sortir\net poser"
+        }
+      ]
+    },
+    "0034": {
+      "edits": [
+        {
+          "find": "Touchez {24:1a} sur l'écran tactile pour\nafficher l'{1d:43}écran des objets {1d:00}et\nassignez-les à {24:1c}, {24:1e}, {24:1f} ou {24:1d}.",
+          "replace": "Appuyez sur {$pause} pour ouvrir\nles {1d:43}objets{1d:00}. Choisissez un objet et\nassignez-le à {24:1e}, {24:1f}, {$equip1} ou {$equip2}."
+        }
+      ]
+    },
+    "0035": {
+      "edits": []
+    },
+    "0036": {
+      "edits": []
+    },
+    "0037": {
+      "edits": [
+        {
+          "find": "Touchez {24:1a} sur l'écran tactile pour\nafficher l'{1d:43}écran des objets {1d:00}et\nassignez-le à {24:1c}, {24:1e}, {24:1f} ou {24:1d}.",
+          "replace": "Appuyez sur {$pause} pour ouvrir\nles {1d:43}objets{1d:00}. Choisissez un objet et\nassignez-le à {24:1e}, {24:1f}, {$equip1} ou {$equip2}."
+        }
+      ]
+    },
+    "0038": {
+      "edits": []
+    },
+    "0039": {
+      "edits": []
+    },
+    "0042": {
+      "edits": []
+    },
+    "0043": {
+      "edits": []
+    },
+    "0044": {
+      "edits": []
+    },
+    "0045": {
+      "edits": []
+    },
+    "0046": {
+      "edits": []
+    },
+    "0047": {
+      "edits": []
+    },
+    "0048": {
+      "edits": []
+    },
+    "004A": {
+      "edits": [
+        {
+          "find": " Touchez\n{24:16} sur l'écran tactile pour en jouer!",
+          "replace": "\nPour en jouer, appuyez sur {$ocarina}."
+        }
+      ]
+    },
+    "004C": {
+      "edits": [
+        {
+          "find": "Touchez-le sur l'{1d:42}écran de quête{1d:00} ou\nsélectionnez-le avec {24:00} et appuyez\nsur {24:06} pour vous en équiper.",
+          "replace": "Appuyez sur {$pause}, puis sur {$prev}\npour ouvrir le menu {1d:42}Quête{1d:00}.\nÉquipez le bouclier avec {24:06}."
+        }
+      ]
+    },
+    "004D": {
+      "edits": [
+        {
+          "find": "Sur l'{1d:42}écran de quête{1d:00}, touchez ce\nbouclier pour vous en équiper.",
+          "replace": "Appuyez sur {$pause}, puis sur {$prev}\npour ouvrir le menu {1d:42}Quête{1d:00}.\nÉquipez le bouclier avec {24:06}."
+        }
+      ]
+    },
+    "0058": {
+      "edits": []
+    },
+    "005D": {
+      "edits": []
+    },
+    "0066": {
+      "edits": [
+        {
+          "find": "Touchez {24:1b} sur l'écran tactile pour\nregarder la carte en détail.",
+          "replace": "Appuyez sur {$pause}, puis sur {$next}\npour ouvrir la {1d:41}carte{1d:00}."
+        },
+        {
+          "find": "Touchez le numéro de l'étage que\nvous voulez voir.",
+          "replace": "Choisissez l'étage avec {24:00}."
+        }
+      ]
+    },
+    "0069": {
+      "edits": []
+    },
+    "007A": {
+      "edits": []
+    },
+    "0098": {
+      "edits": []
+    },
+    "0099": {
+      "edits": []
+    },
+    "009A": {
+      "edits": []
+    },
+    "00A3": {
+      "edits": [
+        {
+          "find": "pour allumer et poser\nune bombe. Un sac de bombes est requis pour\nen acheter.",
+          "replace": "pour allumer\net poser une bombe. Il vous faut un sac\nde bombes pour en acheter."
+        }
+      ]
+    },
+    "00A4": {
+      "edits": [
+        {
+          "find": "Touchez {24:19} sur l'écran tactile pour\nafficher l'{1d:42}écran de quête{1d:00} et touchez\ncette épée pour vous en équiper.",
+          "replace": "Appuyez sur {$pause}, puis sur {$prev}\npour ouvrir le menu {1d:42}Quête{1d:00}.\nÉquipez votre épée avec {24:06}."
+        }
+      ]
+    },
+    "00AD": {
+      "edits": []
+    },
+    "00AE": {
+      "edits": []
+    },
+    "00AF": {
+      "edits": []
+    },
+    "00B1": {
+      "edits": []
+    },
+    "00CB": {
+      "edits": [
+        {
+          "find": "pour allumer et poser\nune bombe. Un sac de bombes est requis pour\nen acheter.",
+          "replace": "pour allumer\net poser une bombe. Il vous faut un sac\nde bombes pour en acheter."
+        }
+      ]
+    },
+    "0101": {
+      "edits": [
+        {
+          "find": "{19}{1d:44}Hé! Regarde, {0b}!\nTu peux voir à travers cette {1d:00}toile\nd'araignée {1d:44}en utilisant {1d:00}{1d:44}{24:18}!{1d:00}{00}",
+          "replace": "{19}{1d:44}Hé! Regarde, {0b}!\nTu peux voir à travers cette {1d:00}toile\nd'araignée {1d:44}avec {$view}!{1d:00}{00}"
+        }
+      ]
+    },
+    "0103": {
+      "edits": [
+        {
+          "find": " {1d:00}{1d:44}située sur l'écran supérieur!",
+          "replace": "!"
+        }
+      ]
+    },
+    "1017": {
+      "edits": [
+        {
+          "find": "désirera te parler, utilise {1d:46}{24:17} {1d:00}pour\nécouter ses conseils avisés...",
+          "replace": "désirera te parler, appuie sur {$view}\npour écouter ses conseils avisés..."
+        }
+      ]
+    },
+    "1025": {
+      "edits": [
+        {
+          "find": "Tu sais, tu peux viser en maintenant",
+          "replace": "Vise en maintenant"
+        }
+      ]
+    },
+    "1035": {
+      "edits": [
+        {
+          "find": "Les icônes à droite de l'écran tactile\nL'icône sur l'écran supérieur",
+          "replace": "Les boutons d'objets\nLe bouton d'action"
+        }
+      ]
+    },
+    "1036": {
+      "edits": [
+        {
+          "find": "Tu peux {1d:43}assigner des objets {1d:00}à {24:1c}, {24:1e}, {24:1f} et\n{24:1d}, situés à droite de l'écran tactile.",
+          "replace": "Tu peux {1d:43}assigner des objets{1d:00} à {24:1e}, {24:1f},\n{$item1} et {$item2}. {$item1} correspond à I et {$item2} à II."
+        },
+        {
+          "find": "Pour utiliser un nouvel objet, touche {24:1a} pour\nafficher l'{1d:43}écran des objets{1d:00}. Touche l'objet,\npuis touche {24:1c}, {24:1e}, {24:1f} ou {24:1d} pour l'assigner.",
+          "replace": "Appuie sur {$pause} pour ouvrir les {1d:43}objets{1d:00}.\nChoisis un objet avec {24:00}, puis appuie\nsur {24:1e}, {24:1f}, {$equip1} ou {$equip2} pour l'assigner."
+        },
+        {
+          "find": "Pour utiliser un objet, touche {24:1c}, {24:1e}, {24:1f} ou\n{24:1d}.",
+          "replace": "Appuie sur le bouton choisi\npour utiliser ton objet."
+        },
+        {
+          "find": "Assigne les objets les plus utiles à {24:1e} ou {24:1f}\npour pouvoir les utiliser en appuyant sur les\nboutons correspondants.",
+          "replace": "Garde tes objets préférés à portée de main\ngrâce à ces quatre boutons!"
+        }
+      ]
+    },
+    "1037": {
+      "edits": [
+        {
+          "find": "L'icône avec un A située en bas à droite de\nl'écran supérieur",
+          "replace": "L'icône du bouton A"
+        }
+      ]
+    },
+    "1039": {
+      "edits": [
+        {
+          "find": "Une {1d:41}carte{1d:00} est affichée en bas à gauche de\nl'écran supérieur.",
+          "replace": "La {1d:41}mini-carte{1d:00} montre les environs."
+        },
+        {
+          "find": "Maintiens {24:04} enfoncé pour masquer la carte.\nAppuie sur {24:01} dans n'importe quelle direction\npour l'afficher à nouveau.",
+          "replace": "{?minimap}Appuie sur {$minimap} pour masquer\nou afficher la mini-carte.{|}Tu peux masquer la mini-carte dans\nl'onglet HUD du menu L3+R3.{/}"
+        },
+        {
+          "find": "Au centre de l'écran tactile se situe la carte\ngénérale de la région.",
+          "replace": "La carte montre toute la zone."
+        },
+        {
+          "find": "Touche {24:1b} sur l'écran tactile pour afficher\nles noms de lieux.",
+          "replace": "Appuie sur {$pause}, puis sur {$next} pour voir\nles noms des lieux sur la {1d:41}carte{1d:00}.\nAppuie sur {$prev} pour revenir aux objets."
+        }
+      ]
+    },
+    "103A": {
+      "edits": [
+        {
+          "find": "Les objets assignables peuvent être\nassignés à {24:1c}, {24:1e}, {24:1f} et {24:1d}. Pour t'en servir,\nutilise l'icône ou le bouton correspondant!",
+          "replace": "Tu peux assigner tes objets à {24:1e}, {24:1f},\n{$item1} ou {$item2}. Appuie sur le bouton choisi\npour utiliser ton objet."
+        },
+        {
+          "find": "Si tu veux changer d'équipement, touche {24:19}\nsur l'écran tactile pour afficher l'{1d:42}écran de\nquête{1d:00}.",
+          "replace": "Appuie sur {$pause}, puis sur {$prev} pour\nouvrir le menu {1d:42}Quête{1d:00}. Appuie sur {$next}\npour revenir aux objets."
+        },
+        {
+          "find": "Pour utiliser un équipement, touche-le tout\nsimplement.",
+          "replace": "Choisis ton équipement avec {24:00}, puis\nappuie sur {24:06} pour t'en équiper."
+        },
+        {
+          "find": "Pour assigner un objet de l'inventaire,\ntouche {24:1a} pour afficher l'{1d:43}écran des objets{1d:00}.\nTouche l'objet en question, puis touche {24:1c},\n{24:1e}, {24:1f} ou {24:1d} pour l'assigner.",
+          "replace": "Dans le menu des {1d:43}objets{1d:00}, choisis un objet\net assigne-le à {24:1e}, {24:1f}, {$equip1} ou {$equip2}.\n{$equip1} correspond à I et {$equip2} à II."
+        }
+      ]
+    },
+    "103D": {
+      "edits": [
+        {
+          "find": "Une fois acheté, touche {24:19} pour afficher\nl'{1d:42}écran de quête{1d:00}. À cet écran, choisis ton\nbouclier en le touchant.",
+          "replace": "Une fois le bouclier acheté, appuie sur\n{$pause}, puis sur {$prev} pour ouvrir le\nmenu {1d:42}Quête{1d:00}."
+        },
+        {
+          "find": "Tu peux aussi le sélectionner avec {24:00}, puis\nappuyer sur {24:06}.",
+          "replace": "Choisis ton bouclier avec {24:00}, puis\nappuie sur {24:06} pour t'en équiper."
+        }
+      ]
+    },
+    "103E": {
+      "edits": [
+        {
+          "find": "Veux-tu savoir comment utiliser {24:18}?\n\n{1a:ffffffff}{1d:42}Oui\nNon{1d:00}{00}",
+          "replace": "Veux-tu savoir comment regarder\nautour de toi?\n{1a:ffffffff}{1d:42}Oui\nNon{1d:00}{00}"
+        }
+      ]
+    },
+    "103F": {
+      "edits": [
+        {
+          "find": "Touche {24:18} pour changer de vue.",
+          "replace": "Appuie sur {$view} pour changer de vue."
+        },
+        {
+          "find": "Si {24:17} est affiché à la place de {24:18}, ta fée a\nquelque chose à te dire! Touche alors {24:17}\npour l'écouter!",
+          "replace": "Si Navi t'appelle, écoute-la avec {$view}!"
+        }
+      ]
+    },
+    "10C5": {
+      "edits": [
+        {
+          "find": "Si tu sors ton ocarina avec {24:16} au bon\nendroit, une {1d:41}portée {1d:00}apparaîtra.",
+          "replace": "Appuie sur {$ocarina} pour sortir ton ocarina.\nAu bon endroit, une {1d:41}portée{1d:00} apparaîtra."
+        }
+      ]
+    },
+    "10C7": {
+      "edits": [
+        {
+          "find": "Pour voir les mélodies que tu as apprises,\naccède à l'{1d:44}écran de l'ocarina {1d:00}et touche\nl'icône en bas à droite.",
+          "replace": "Pour voir les mélodies que tu as apprises,\nappuie sur {$ocarina} pour sortir ton ocarina."
+        }
+      ]
+    },
+    "10D8": {
+      "edits": [
+        {
+          "find": "Regarde! Belle vue, non? Tu peux changer\nde vue avec {24:18} et ainsi admirer la forêt\navec {24:00}.{00}",
+          "replace": "Regarde! Belle vue, non? Tu peux changer\nde vue avec {$view} et ainsi admirer la forêt\navec {24:00}.{00}"
+        }
+      ]
+    },
+    "2044": {
+      "edits": []
+    },
+    "2065": {
+      "edits": [
+        {
+          "find": "Touche {24:1b} pour afficher l'{1d:41}écran\nde carte{1d:00}.",
+          "replace": "Appuie sur {$pause},\npuis sur {$next} pour ouvrir la {1d:41}carte{1d:00}."
+        }
+      ]
+    },
+    "2071": {
+      "edits": [
+        {
+          "find": "Pour vérifier sa position sur la carte, touche\n{24:1b} pour afficher l'{1d:41}écran de carte{1d:00}.",
+          "replace": "Pour voir où il se trouve, appuie sur\n{$pause}, puis sur {$next} pour ouvrir la {1d:41}carte{1d:00}."
+        },
+        {
+          "find": " Tous les\nsecteurs visités sont indiqués sur la carte.",
+          "replace": "\nTu y verras les secteurs déjà visités."
+        }
+      ]
+    },
+    "4003": {
+      "edits": [
+        {
+          "find": "Touche {24:1b} pour consulter l'{1d:41}écran de carte{1d:00}\nde temps en temps. C'est très pratique!",
+          "replace": "Consulte la {1d:41}carte{1d:00} de temps en temps.\nAppuie sur {$pause}, puis sur {$next}.\nC'est très pratique!"
+        }
+      ]
+    },
+    "406A": {
+      "edits": [
+        {
+          "find": " et\nplante-le",
+          "replace": "\net plante-le"
+        }
+      ]
+    },
+    "5056": {
+      "edits": [
+        {
+          "find": "Pour admirer les environs, touche {24:18} et\nregarde autour de toi avec {24:00}.{00}",
+          "replace": "Pour admirer les environs, appuie sur\n{$view}, puis regarde autour\nde toi avec {24:00}.{00}"
+        }
+      ]
+    },
+    "700C": {
+      "edits": [
+        {
+          "find": "... avec ",
+          "replace": "...\navec "
+        }
+      ]
+    },
+    "70A3": {
+      "edits": []
+    },
+    "70ED": {
+      "edits": [
+        {
+          "find": "... Avec ",
+          "replace": "...\nAvec "
+        }
+      ]
+    }
+  }
+}

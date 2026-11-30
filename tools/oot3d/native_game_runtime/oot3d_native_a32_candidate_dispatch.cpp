@@ -37,6 +37,14 @@ bool ExecuteTopScreenUiSourcePortBlock(
     if (dispatch.SariaPause != nullptr &&
         dispatch.SariaPause->ExecuteRoute(memory, state, result, blocksConsumed))
       return true;
+    // Its song list, drawn at the same point (the ocarina is never out
+    // with the pages open).
+    if (dispatch.SariaSongs != nullptr &&
+        dispatch.SariaSongs->ExecuteRoute(memory, state, result, blocksConsumed,
+                                          std::chrono::duration_cast<std::chrono::microseconds>(
+                                              std::chrono::steady_clock::now().time_since_epoch())
+                                              .count()))
+      return true;
     if (dispatch.SystemPage != nullptr) return dispatch.SystemPage->Execute(state, result, blocksConsumed);
   }
   // R6: the description is redrawn over the page this draw just placed on
