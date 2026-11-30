@@ -441,6 +441,41 @@ void TestSplitScreenSeatButtons() {
     read(0U, NativeJoyConSide::Left, state);
     read(kStickL, NativeJoyConSide::Left, state);
     Require(read(kStickL | kMinus, NativeJoyConSide::Left, state).Menu, "joycon_test=left: L3 + - is not the menu");
+    // 30/11 console: player 2's sideways Joy-Con opened the settings menu
+    // but could not move its selection (no D-pad; the stick only scrolled).
+    // The menu takes its stick as the D-pad; A/B stay as remapped.
+    {
+        constexpr uint64_t kPadLeft = 1ULL << 12, kPadUp = 1ULL << 13, kPadRight = 1ULL << 14,
+                           kPadDown = 1ULL << 15, kDirections = kPadLeft | kPadUp | kPadRight | kPadDown;
+        const auto menu = [](NativeSwitchPadSample upright, NativeJoyConSide side) {
+            NativeSidewaysJoyConState fresh;
+            return SplitScreenMenuPad(MapSidewaysJoyCon(upright, side, fresh));
+        };
+        NativeSwitchPadSample tilt;
+        tilt.LeftY = -30000; // left Joy-Con sideways: its stick's down is right
+        auto pad = menu(tilt, NativeJoyConSide::Left);
+        Require((pad.Buttons & kDirections) == kPadRight && pad.LeftX == 0 && pad.LeftY == 0,
+                "menu: left Joy-Con's stick is not the D-pad");
+        tilt = {};
+        tilt.LeftX = 30000; // its right is up
+        Require((menu(tilt, NativeJoyConSide::Left).Buttons & kDirections) == kPadUp, "menu: left Joy-Con up");
+        tilt = {};
+        tilt.RightX = 30000; // right Joy-Con sideways: its right is down
+        Require((menu(tilt, NativeJoyConSide::Right).Buttons & kDirections) == kPadDown, "menu: right Joy-Con down");
+        tilt = {};
+        tilt.RightY = 4000; // inside the dead zone
+        Require((menu(tilt, NativeJoyConSide::Right).Buttons & kDirections) == 0U, "menu: dead zone moved");
+        tilt = {};
+        tilt.Buttons = kDown; // left Joy-Con's right button: A
+        Require(menu(tilt, NativeJoyConSide::Left).Buttons == kA, "menu: Joy-Con A is not A");
+        // A full controller: as it is (its stick still scrolls).
+        NativeSwitchPadSample pro;
+        pro.LeftY = 30000;
+        pro.Buttons = kA;
+        NativeSidewaysJoyConState none;
+        pad = SplitScreenMenuPad(ReadSplitScreenPad(pro, std::nullopt, none));
+        Require(pad.Buttons == kA && pad.LeftY == 30000, "menu: a full controller changed");
+    }
 }
 
 // 05/11 console bug: on the TopScreen Items page a tap on an item selected

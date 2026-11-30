@@ -140,7 +140,8 @@ void NativeA32WindowSession::UpdateSplitScreenMenu() {
 #endif
   // The seat's controller drives the menu (as SDL reports a pad).
   if (Fast::Oot3d::DebugMenuOpen() && seat != Join::MenuSeat::None) {
-    const auto &pad = seat == Join::MenuSeat::PlayerOne ? splitPlayerOnePad : splitPlayerTwoButtons.Pad;
+    const auto pad = Oot3dNativeGame::SplitScreenMenuPad(seat == Join::MenuSeat::PlayerOne ? splitPlayerOnePad
+                                                                                          : splitPlayerTwoButtons.Pad);
     ThreeDsRecomp::Input::PhysicalInputState state;
     Oot3dNativeGame::SampleNativeSwitchPad(pad, state);
     const auto down = [](int16_t up) { return static_cast<int16_t>(-up); };

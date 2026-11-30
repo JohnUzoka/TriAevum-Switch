@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -455,6 +456,7 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
     pad.View = shifted(bottom);
     pad.Menu = shifted(start);
     pad.Shift = shift;
+    pad.Sideways = true;
     set((raw & bit(left ? kLeftSl : kRightSl)) != 0U, kL);
     set((raw & bit(left ? kLeftSr : kRightSr)) != 0U, kR);
     const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
@@ -478,6 +480,26 @@ NativeSwitchPadSample ReadSplitScreenPad(const NativeSwitchPadSample& upright,
     NativeSwitchPadSample pad = upright;
     pad.Menu = (upright.Buttons & kSticks) == kSticks;
     return pad;
+}
+
+NativeSwitchPadSample SplitScreenMenuPad(const NativeSwitchPadSample& pad) noexcept {
+    if (!pad.Sideways) return pad;
+    // libnx Left, Up, Right, Down; stick Y up.
+    constexpr uint64_t kLeft = uint64_t{1} << 12, kUp = uint64_t{1} << 13, kRight = uint64_t{1} << 14,
+                       kDown = uint64_t{1} << 15;
+    constexpr int kDeadZone = 16000;
+    NativeSwitchPadSample menu = pad;
+    const int x = pad.LeftX, y = pad.LeftY;
+    // The stronger axis only: a diagonal push moves one way.
+    if (std::abs(x) >= std::abs(y)) {
+        if (x > kDeadZone) menu.Buttons |= kRight;
+        else if (x < -kDeadZone) menu.Buttons |= kLeft;
+    } else {
+        if (y > kDeadZone) menu.Buttons |= kUp;
+        else if (y < -kDeadZone) menu.Buttons |= kDown;
+    }
+    menu.LeftX = menu.LeftY = menu.RightX = menu.RightY = 0;
+    return menu;
 }
 
 SplitScreenSeatButtons ResolveSplitScreenSeatButtons(const NativeSwitchPadSample& pad, bool joyCon) noexcept {

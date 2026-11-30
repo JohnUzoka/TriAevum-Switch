@@ -115,6 +115,9 @@ struct NativeSwitchPadSample {
     bool View = false;
     bool Ocarina = false;
     bool Menu = false;
+    // Read sideways (MapSidewaysJoyCon): no D-pad, its stick is the only
+    // direction (SplitScreenMenuPad).
+    bool Sideways = false;
 };
 
 // A lone Joy-Con (single assignment: one Joy-Con per player in split
@@ -155,6 +158,12 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
 NativeSwitchPadSample ReadSplitScreenPad(const NativeSwitchPadSample& upright,
                                          std::optional<NativeJoyConSide> joyCon,
                                          NativeSidewaysJoyConState& state) noexcept;
+
+// The pad that drives the settings menu (Fast::Oot3d::DebugMenuPad) for
+// its seat: a sideways Joy-Con's stick, past a dead zone, is the D-pad
+// (the menu's selection moves on the D-pad; the stick only scrolls) and
+// leaves the sticks centred; any other controller as it is.
+NativeSwitchPadSample SplitScreenMenuPad(const NativeSwitchPadSample& pad) noexcept;
 
 // Player 2's join and leave buttons in that pad: A (by position on a
 // Joy-Con) joins; − held leaves, or on a lone Joy-Con its own + or −, but
