@@ -485,6 +485,57 @@ struct PicaSplitHudView {
     return view;
 }
 
+// Split screen (fill=tall/zoom): a SariaUI page's covering art (the maps'
+// world and paper, the save backdrop: textured, over the whole framebuffer)
+// on its page band. On a full screen it stretches over the 16:9 target like
+// the scene (not narrowed, so the page's 16:9 is its whole picture); here
+// over the pages' `units` x 240 band at their scale (PlanPicaSplitHudView's,
+// centred alike): the guest framebuffer's height (presented width) across
+// the band's `units`, its width down the band's 240 rows. The projection is
+// left as it is; the scissor is the band inside the shown band, or the
+// game's inside it unless the game's covers its whole framebuffer.
+[[nodiscard]] inline PicaSplitHudView PlanPicaSplitPageCover(const PicaTargetExtent& extent, uint32_t framebufferWidth,
+                                                             uint32_t framebufferHeight, float units, float viewportX,
+                                                             float viewportY, float viewportWidth,
+                                                             float viewportHeight, uint8_t scissorMode, uint32_t x1,
+                                                             uint32_t y1, uint32_t x2, uint32_t y2) noexcept {
+    PicaSplitHudView view;
+    const PicaCanvas canvas = PlanPicaCanvas(extent, framebufferWidth, framebufferHeight);
+    const float height = std::max(static_cast<float>(framebufferHeight), 1.0F);
+    // Down: the pages' scale (the canvas's magnified to `units` across);
+    // across: the framebuffer's presented width stretched over those
+    // `units`, which the canvas already spans.
+    const float scaleX = canvas.ScaleX * height / std::max(units, 1.0F);
+    const float scaleY = canvas.ScaleY;
+    const float middleX = static_cast<float>(extent.Width) * 0.5F;
+    const float middleY = static_cast<float>(extent.Height) * 0.5F;
+    const auto edgeX = [&](float native) {
+        return static_cast<int32_t>(
+            std::lround(middleX + (native - static_cast<float>(framebufferWidth) * 0.5F) * scaleX));
+    };
+    const auto edgeY = [&](float native) {
+        return static_cast<int32_t>(std::lround(middleY + (native - height * 0.5F) * scaleY));
+    };
+    const int32_t vx0 = edgeX(viewportX);
+    const int32_t vy0 = edgeY(viewportY);
+    view.Viewport = {vx0, vy0, std::max(0, edgeX(viewportX + viewportWidth) - vx0),
+                     std::max(0, edgeY(viewportY + viewportHeight) - vy0)};
+    const auto [bandBegin, bandEnd] = PicaShownBandY(extent);
+    int32_t sx0 = std::max(0, edgeX(0.0F));
+    int32_t sy0 = std::max(bandBegin, edgeY(0.0F));
+    int32_t sx1 = std::min(static_cast<int32_t>(extent.Width), edgeX(static_cast<float>(framebufferWidth)));
+    int32_t sy1 = std::min(bandEnd, edgeY(height));
+    const bool wholeFramebuffer = x1 == 0U && y1 == 0U && x2 + 1U >= framebufferWidth && y2 + 1U >= framebufferHeight;
+    if (scissorMode == 3U && !wholeFramebuffer) {
+        sx0 = std::max(sx0, edgeX(static_cast<float>(x1)));
+        sy0 = std::max(sy0, edgeY(static_cast<float>(y1)));
+        sx1 = std::min(sx1, x2 >= x1 ? edgeX(static_cast<float>(x2) + 1.0F) : sx0);
+        sy1 = std::min(sy1, y2 >= y1 ? edgeY(static_cast<float>(y2) + 1.0F) : sy0);
+    }
+    view.Scissor = {sx0, sy0, std::max(0, sx1 - sx0), std::max(0, sy1 - sy0)};
+    return view;
+}
+
 // A deko3d scissor is unsigned: clip a rectangle to the target (an empty
 // one stays empty, at the origin).
 [[nodiscard]] inline PicaRect ClipPicaRect(const PicaRect& rect, uint32_t width, uint32_t height) noexcept {

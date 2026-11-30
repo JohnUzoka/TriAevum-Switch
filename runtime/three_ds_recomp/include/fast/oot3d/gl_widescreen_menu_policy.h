@@ -512,6 +512,20 @@ struct SplitHudCanvas {
     return {width / scale, height / scale};
 }
 
+// Split screen: a draw of SariaUI's pages or song list (the upper pass's
+// view returning to kGlWidePauseViewReturnPc) that covers its whole
+// framebuffer (not placed on the canvas) and is the page's own art
+// (textured, no copy of the rendered frame: the maps' world and paper, the
+// save backdrop) takes the page's 16:9 band, as on a full screen it takes
+// the 16:9 screen (gfx_deko3d_pica_pipeline.h PlanPicaSplitPageCover).
+// Solid covers (the pause's tint, fades) and the HUD view's keep stretching
+// over the whole half.
+[[nodiscard]] constexpr bool IsSplitPageCover(std::uint32_t sourcePc, std::uint32_t nativeValue, bool textured,
+                                              bool samplesRenderedCopy) noexcept {
+    return (sourcePc == kGlWidePauseViewSourcePc || sourcePc == kGlWideSongsViewSourcePc) &&
+           nativeValue == kGlWidePauseViewReturnPc && textured && !samplesRenderedCopy;
+}
+
 // The c0-c3 rows with row 0 (clip x, presented vertical) divided by
 // `vertical` and row 1 (clip y, presented horizontal) by `horizontal`: the
 // view shows that much more about its middle. False (rows unchanged) when

@@ -3437,6 +3437,26 @@ GUARDS = [
           r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
           r'sariaPause\.SetPreviewViewScale\(previewScale\);',
           "oot3d_saria_pause_tests (TestPreviewViewScale)"),
+    Guard("split screen's player 2 Single Screen Items page showed clipped bits (SELECT, 1, F) at its half's left "
+          "edge and was smaller than player 1's (split.15, 11/30): the TopScreen layout patch's Items anchors only "
+          "fit the widened page; both players' pages go on the half's 400-unit canvas, so both widen Items",
+          "tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.h",
+          r'explicit TopScreenWideItemsRuntime\(NativeA32Memory &memory\) : mMemory\(memory\) \{\}',
+          "console (split.16)",
+          forbid=r'widenItems'),
+    Guard("split screen's SariaUI page title showed a second, larger pill (\"...S\") above and left of the page "
+          "(split.15, 11/30): the HUD pass's title, at the half's HUD scale; collapsed in a split half, the "
+          "header's title draws",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'if \(SariaSave::HideHeader\(m, mSaveLayout\) \|\| mSplitHalf\.load\(std::memory_order_relaxed\)\)\s+'
+          r'return HideModel\(m, view\);',
+          "oot3d_saria_pause_tests (TestModelView)"),
+    Guard("split screen's SariaUI Map art filled the half's whole height at the scene's scale (split.15, 11/30): "
+          "a page's textured cover takes the page's 16:9 band (PlanPicaSplitPageCover)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'Oot3d::IsSplitPageCover\(draw\.Composition\.SourcePc, draw\.Composition\.NativeValue,.*?'
+          r'mSplitHudView = PlanPicaSplitPageCover\(',
+          "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

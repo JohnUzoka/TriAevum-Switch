@@ -1126,6 +1126,41 @@ static void TestSplitScreenFill() {
   Require(std::abs(pause.WidenY - 16.0F / 15.0F) < 1e-4F && std::abs(pause.WidenX - 2.0F) < 1e-4F &&
               pause.Viewport == PicaRect{0, 280, 720, 640},
           "pause view: the 16:9 page across the band");
+  // A page's textured cover (the maps' art): stretched over the page's band
+  // as over a full screen's 16:9, 640x360 at 1.5 pixels a unit, rows 180..540
+  // of the half; the projection is left alone.
+  const auto cover = PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                            400.0F, 0, 0, 0, 0, 0);
+  Require(cover.WidenX == 1.0F && cover.WidenY == 1.0F && cover.Viewport == PicaRect{180, 280, 360, 640} &&
+              cover.Scissor == cover.Viewport,
+          "page cover: the page's band, not the half");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 479, 399)
+                  .Scissor == cover.Scissor,
+          "page cover: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 239, 199)
+                  .Scissor == PicaRect{180, 280, 180, 320},
+          "page cover: a partial scissor mapped like the draw, inside the band");
+  // tall: the same band (every row of its target is shown).
+  Require(PlanPicaSplitPageCover(tall, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0,
+                                 0, 0, 0, 0)
+                  .Viewport == PicaRect{180, 0, 360, 640},
+          "page cover, tall: the page's band");
+  // Which draws: the pages' and song list's textured covers only.
+  using Fast::Oot3d::IsSplitPageCover;
+  Require(IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true, false) &&
+              IsSplitPageCover(Fast::Oot3d::kGlWideSongsViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                               false),
+          "page cover: the pages' and song list's art");
+  Require(!IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, false,
+                            false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                                true) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideHudViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideDeathViewSourcePc, 0U, true, false),
+          "page cover: not the tint, a frame copy, the HUD view, Single Screen's pages or Game Over");
   // The projection rows: row 0 (down) and row 1 (across) divided.
   std::array<float, 16> rows{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
                              0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};

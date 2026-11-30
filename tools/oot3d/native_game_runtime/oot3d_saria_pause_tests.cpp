@@ -196,6 +196,16 @@ void TestModelView() {
   const auto titles = SariaPause::DefaultLayout().Parts[SariaPause::Titles];
   Require(Near(m.Float(kView), titles.Scale) && Near(m.Float(kView + 12U), titles.X + 200.0F * (1.0F - titles.Scale)),
           "the page title's pose about its anchor");
+  // In a split half the HUD view has the half's HUD scale, not the page's:
+  // the HUD pass's title is collapsed (the header draws it in the page pass).
+  pause.SetSplitHalf(true);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && m.Float(kView) == 0.0F && m.Float(kView + 20U) == 0.0F,
+          "no HUD-pass page title in a split half");
+  pause.SetSplitHalf(false);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && Near(m.Float(kView), titles.Scale),
+          "the HUD-pass page title back on a full screen");
 }
 
 void TestNavigationAndPanels() {

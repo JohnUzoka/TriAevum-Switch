@@ -476,7 +476,9 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     // Only draws placed on the centred canvas: a cover of the whole target
     // (a fade) keeps stretching as it is. Split screen (fill=tall/zoom,
     // CanvasFactor < 1): the HUD at the half's HUD scale and the pause
-    // pages whole (PlanPicaSplitHudView), the projection widened to match.
+    // pages whole (PlanPicaSplitHudView), the projection widened to match;
+    // a page's textured cover (the maps' art) on the page's band
+    // (PlanPicaSplitPageCover), as a full screen's 16:9 is the page's.
     std::span<const uint8_t> vertexUniforms = draw.VertexUniformBytes;
     mDrawWideHud = false;
     mSplitHudView.reset();
@@ -506,6 +508,16 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
                     mSplitHudView = view;
                     changed = view.WidenX != 1.0F || view.WidenY != 1.0F;
                 }
+            } else if (Oot3d::IsSplitPageCover(draw.Composition.SourcePc, draw.Composition.NativeValue,
+                                               !draw.Textures.empty(),
+                                               std::any_of(draw.Textures.begin(), draw.Textures.end(),
+                                                           [](const auto& texture) {
+                                                               return !texture.CopyReferences.empty();
+                                                           }))) {
+                mSplitHudView = PlanPicaSplitPageCover(
+                    target->Extent, draw.FramebufferWidth, draw.FramebufferHeight, Oot3d::kSplitPauseCanvasUnits,
+                    draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight, draw.ScissorMode,
+                    draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2);
             }
         } else {
             const float factor = target->Extent.ScaleY / target->Extent.Scale;
