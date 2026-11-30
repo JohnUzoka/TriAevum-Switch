@@ -452,6 +452,31 @@ inline constexpr float kSingleScreenDpadTop =
     kSingleScreenDpadY - kSingleScreenDpadIcons[0][1] + kSingleScreenDpadIcon * 0.5F;
 inline constexpr float kSariaDpadExtent = 30.0F;
 
+// Our D-pad's five anchors (SariaDpadCross..SariaDpadRight) in SariaUI's
+// D-pad corner. `scale`: Single Screen's HUD scale, in the target canvas's
+// units (a canvas drawn at half height, such as a split-screen half, passes
+// twice the scale to keep the same pixel size).
+inline void PlaceSariaDpadAnchors(SariaHudControlAnchors &anchors, const SariaHud::DpadLayout &dpad, float scale) {
+  using namespace SariaHud;
+  const auto &g = dpad.Group;
+  const float base = Resolve().Dpad.Group.ScaleX;
+  const float sx = scale * g.ScaleX / base, sy = scale * g.ScaleY / base;
+  const float cx = kDpadCenterX + g.X - kSariaDpadExtent * g.ScaleX + kSingleScreenDpadLeft * sx;
+  const float cy = kDpadCenterY + g.Y - kSariaDpadExtent * g.ScaleY + kSingleScreenDpadTop * sy;
+  anchors[SariaDpadCross] = {kSingleScreenDpadX, kSingleScreenDpadY, kSingleScreenDpadCross, cx, cy,
+                             kSingleScreenDpadCross * sx, !dpad.Enabled};
+  // SariaUI's icon slots: up, right, left, down.
+  constexpr std::array<unsigned, 4> kSlotIcons{0U, 3U, 2U, 1U};
+  for (unsigned d = 0; d < 4U; ++d) {
+    const auto &icon = dpad.Icons[kSlotIcons[d]];
+    const auto &source = kSingleScreenDpadIcons[d];
+    anchors[SariaDpadUp + d] = {source[0], source[1], kSingleScreenDpadIcon,
+                                cx + (source[0] - kSingleScreenDpadX) * sx + icon.X * g.ScaleX,
+                                cy + (source[1] - kSingleScreenDpadY) * sy + icon.Y * g.ScaleY,
+                                kSingleScreenDpadIcon * sx * icon.ScaleX, !dpad.Enabled};
+  }
+}
+
 inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolved &layout,
                                                          float singleScreenHudScale) {
   using namespace SariaHud;
@@ -470,24 +495,7 @@ inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolv
   const auto &b = buttons.Buttons[B];
   anchors[SariaLaneB] = {248.0F, 24.0F, 32.0F, b.Placement.X, b.Placement.Y, BubbleWidth(B) * b.Placement.Scale,
                          !b.Enabled};
-  const auto &dpad = layout.Dpad;
-  const auto &g = dpad.Group;
-  const float base = Resolve().Dpad.Group.ScaleX;
-  const float sx = singleScreenHudScale * g.ScaleX / base, sy = singleScreenHudScale * g.ScaleY / base;
-  const float cx = kDpadCenterX + g.X - kSariaDpadExtent * g.ScaleX + kSingleScreenDpadLeft * sx;
-  const float cy = kDpadCenterY + g.Y - kSariaDpadExtent * g.ScaleY + kSingleScreenDpadTop * sy;
-  anchors[SariaDpadCross] = {kSingleScreenDpadX, kSingleScreenDpadY, kSingleScreenDpadCross, cx, cy,
-                             kSingleScreenDpadCross * sx, !dpad.Enabled};
-  // SariaUI's icon slots: up, right, left, down.
-  constexpr std::array<unsigned, 4> kSlotIcons{0U, 3U, 2U, 1U};
-  for (unsigned d = 0; d < 4U; ++d) {
-    const auto &icon = dpad.Icons[kSlotIcons[d]];
-    const auto &source = kSingleScreenDpadIcons[d];
-    anchors[SariaDpadUp + d] = {source[0], source[1], kSingleScreenDpadIcon,
-                                cx + (source[0] - kSingleScreenDpadX) * sx + icon.X * g.ScaleX,
-                                cy + (source[1] - kSingleScreenDpadY) * sy + icon.Y * g.ScaleY,
-                                kSingleScreenDpadIcon * sx * icon.ScaleX, !dpad.Enabled};
-  }
+  PlaceSariaDpadAnchors(anchors, layout.Dpad, singleScreenHudScale);
   return anchors;
 }
 
