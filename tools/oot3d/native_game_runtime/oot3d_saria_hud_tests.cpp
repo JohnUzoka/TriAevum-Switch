@@ -1076,6 +1076,68 @@ void TestDigitsMadeAhead() {
   Require(provider.DigitBuilds() == 2U, "digits: made again for other base pixels");
 }
 
+// english.8: the HUD's first frame after a file load built its styled
+// sprites and meter shapes on the game thread. While the HUD fades in they
+// are made on workers and held (provisional, the game's art standing in),
+// the same pixels as made at once; once it shows they are made at once, and
+// one still being made is waited for (never held then).
+void TestStyledOnWorkers() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  FixedTextures game;
+  game.Pixels.width = 512U, game.Pixels.height = 256U;
+  game.Pixels.rgba8.assign(512U * 256U * 4U, 0U);
+  for (unsigned y = 104; y < 112U; ++y)
+    for (unsigned x = 244; x < 252U; ++x) {
+      auto *p = game.Pixels.rgba8.data() + (y * 512U + x) * 4U;
+      p[0] = 255U, p[3] = 255U;
+    }
+  const oot3d::ui::UiRect cell{240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F};
+  const float ux = QuantizeUvPerUnit(1.6F / 512.0F), uy = QuantizeUvPerUnit(1.6F / 256.0F);
+  const oot3d::ui::UiTextureIdentity heart{0x100U, 0x200U,
+                                           SpriteSemantic(SpriteKind::Heart, cell, ux, uy, "oot3d/native/top")};
+  const MeterShapeParameters ring{MeterShape::Ring, 40.0F, 3.0F, 2.0F, 1.0F, 0.5F, 41.0F, 4.0F};
+  const oot3d::ui::UiTextureIdentity meter{0U, 0U, MeterSemantic(ring)};
+  oot3d::ui::UiTexturePixels expectedHeart, expectedMeter, pixels;
+  Require(BuildSprite(game.Pixels, SpriteKind::Heart, cell, ux, uy, style, expectedHeart), "styled: heart built");
+  BuildMeterShape(ring, expectedMeter);
+  const auto same = [](const oot3d::ui::UiTexturePixels &a, const oot3d::ui::UiTexturePixels &b) {
+    return !a.provisional && a.width == b.width && a.height == b.height && a.Data().size() == b.Data().size() &&
+           std::memcmp(a.Data().data(), b.Data().data(), b.Data().size()) == 0;
+  };
+  {
+    SariaHudTextureProvider provider(game);
+    provider.SetStyle(style);
+    provider.SetBuildStyledOnWorkers(true);
+    for (const auto *identity : {&heart, &meter}) {
+      Require(provider.Resolve(*identity, pixels) && pixels.provisional && pixels.native_stand_in,
+              "styled: held at its first sight while the HUD fades in");
+    }
+    Require(provider.StyledBuilds() == 2U, "styled: each started on a worker");
+    const auto made = [&](const oot3d::ui::UiTextureIdentity &identity) {
+      for (int wait = 0; wait < 12000; ++wait) {
+        Require(provider.Resolve(identity, pixels), "styled: resolved");
+        if (!pixels.provisional) return;
+        Require(pixels.native_stand_in, "styled: held while being made");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      Require(false, "styled: never made");
+    };
+    made(heart);
+    Require(same(pixels, expectedHeart), "styled: the heart BuildSprite makes");
+    made(meter);
+    Require(same(pixels, expectedMeter), "styled: the ring BuildMeterShape makes");
+    Require(provider.StyledBuilds() == 2U, "styled: started once each");
+    // Shown: a new one is made at once; one being made is waited for.
+    Require(provider.Resolve(heart, pixels) && provider.StyledBuilds() == 3U && pixels.provisional,
+            "styled: asked again while fading in, started again");
+    provider.SetBuildStyledOnWorkers(false);
+    Require(provider.Resolve(heart, pixels) && same(pixels, expectedHeart), "styled: waited for once the HUD shows");
+    Require(provider.Resolve(meter, pixels) && same(pixels, expectedMeter) && provider.StyledBuilds() == 3U,
+            "styled: made at once once the HUD shows");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -1096,6 +1158,7 @@ int main() {
   TestLetters();
   TestShiftSides();
   TestDigitsMadeAhead();
+  TestStyledOnWorkers();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;

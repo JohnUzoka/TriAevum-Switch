@@ -1442,15 +1442,33 @@ bool NativeA32WindowSession::RunFrame() {
     const auto ahead = uiLifecycleBridge.HudTexturesAhead(
         launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen,
         &complete);
-    if (n64UiRenderer.RequestAhead(ahead) && complete) {
+    // Once all are asked for: resolved one per frame and uploaded ahead of
+    // the HUD's first frame (english.8: that frame resolved and uploaded
+    // them all, ui prepare 58 ms + ui render 40 ms after a file load).
+    bool prepared = false;
+    if (n64UiRenderer.RequestAhead(ahead)) {
+      if (auto textures = n64UiRenderer.PrepareAhead(ahead, &prepared); !textures.empty()) {
+        renderStream.Submit([&, textures = std::move(textures)]() mutable {
+          if (rendererFrameSkipped)
+            n64UiRenderer.Stage(std::move(textures));
+          else
+            n64UiRenderer.Upload(std::move(textures));
+        });
+      }
+    }
+    if (prepared && complete) {
       hudTexturesAheadRevision = revision;
+      Oot3dNativeGame::WriteGameLog("ui ahead: HUD textures uploaded before its first frame, " +
+                                    std::to_string(n64UiRenderer.Stats().ahead_prepared) + " so far (player 1)");
     }
   }
   // SariaUI's HD digit atlases and its HD numbers image: made on workers
   // ahead of the HUD's first frame (a file load's first HUD frame made them
-  // on this thread: the picture froze ~1.9 s).
+  // on this thread: the picture froze ~1.9 s). Its styled sprites and meter
+  // shapes: on workers while the HUD fades in (english.8: its first frame).
   if (sariaHudTextures) {
     sariaHudTextures->PollAhead();
+    sariaHudTextures->SetBuildStyledOnWorkers(uiLifecycleBridge.SariaHudFadingIn());
     uiLifecycleBridge.PrepareSariaHudAhead();
   }
   auto uiMark = std::chrono::steady_clock::now();

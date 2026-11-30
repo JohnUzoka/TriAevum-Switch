@@ -432,6 +432,91 @@ void TestRequestAhead() {
     }
 }
 
+// english.8: the SariaUI HUD's first frame after a file load resolved and
+// uploaded every HUD texture at once (ui prepare 58 ms, ui render 40 ms).
+// Prepared ahead one per call and uploaded at once, that frame neither reads
+// the provider nor creates a texture for them; a payload still being made
+// is polled, then given up; a failed one is left to its first draw.
+void TestPrepareAhead() {
+    using namespace oot3d::ui;
+    std::vector<UiTextureIdentity> hud(3U);
+    hud[0].semantic_name = "oot3d/native/pause_shared/pause_top_page";
+    hud[1].semantic_name = "oot3d/native/pause_shared/item_icons";
+    hud[2].semantic_name = "oot3d/native/pause_shared/number_glyphs";
+    std::vector<UiPrimitive> firstFrame;
+    for (const auto& identity : hud) firstFrame.push_back(TexturedPrimitive(identity.semantic_name));
+    {
+        PackProvider provider;
+        provider.ready = true;
+        SizingBackend backend;
+        N64UiFast3dRenderer renderer(backend, &provider);
+        bool complete = true;
+        for (int call = 0; call < 3; ++call) {
+            auto prepared = renderer.PrepareAhead(hud, &complete);
+            Require(prepared.size() == 1U && !complete && provider.calls == call + 1,
+                    "HUD textures were not prepared ahead one per call");
+            renderer.Upload(std::move(prepared));
+            Require(backend.widths.size() == std::size_t(call) + 1U, "a texture prepared ahead was not uploaded");
+        }
+        Require(renderer.PrepareAhead(hud, &complete).empty() && complete && provider.calls == 3 &&
+                    renderer.Stats().ahead_prepared == 3U,
+                "preparing ahead did not complete");
+        std::string error;
+        Require(renderer.Render(firstFrame, 400, 240, N64UiCanvasMode::NativeTopScreen400x240,
+                                renderer.PrepareTextures(firstFrame), &error),
+                "the HUD's first frame failed: " + error);
+        Require(provider.calls == 3 && backend.widths.size() == 3U &&
+                    backend.drawn == std::vector<uint32_t>({1U, 2U, 3U}),
+                "the HUD's first frame resolved or uploaded a texture prepared ahead");
+        // A new revision: prepared ahead again, each replacing its texture.
+        provider.revision = 2U;
+        for (int call = 0; call < 3; ++call) renderer.Upload(renderer.PrepareAhead(hud, &complete));
+        Require(provider.calls == 6 && backend.widths.size() == 6U && backend.deleted.size() == 3U,
+                "a new revision was not prepared ahead again");
+    }
+    {
+        // A pack image still decoding: polled, uploaded once final.
+        PackProvider provider;
+        SizingBackend backend;
+        N64UiFast3dRenderer renderer(backend, &provider);
+        const std::vector<UiTextureIdentity> one(hud.begin(), hud.begin() + 1);
+        bool complete = true;
+        Require(renderer.PrepareAhead(one, &complete).empty() && !complete && provider.calls == 1,
+                "a provisional texture was handed ahead");
+        for (std::uint32_t call = 1U; call < kUiProvisionalPollInterval; ++call)
+            Require(renderer.PrepareAhead(one, &complete).empty() && !complete, "a provisional texture was handed");
+        Require(provider.calls == 1, "a provisional texture was polled at every call");
+        provider.ready = true;
+        auto prepared = renderer.PrepareAhead(one, &complete);
+        Require(prepared.size() == 1U && provider.calls == 2 && prepared[0].pixels.width == 6U,
+                "a final texture was not handed once ready");
+        // Never ready: given up after kUiHoldPolls polls, then its first draw.
+        provider.ready = false;
+        provider.revision = 2U;
+        for (std::uint32_t call = 0U; call < kUiHoldPolls * kUiProvisionalPollInterval; ++call)
+            Require(renderer.PrepareAhead(one, &complete).empty(), "a provisional texture was handed");
+        Require(complete && provider.calls == 2 + int(kUiHoldPolls), "a provisional texture was never given up");
+    }
+    {
+        // A broken texture: left to its first draw, which reports it.
+        CountingProvider provider;
+        RecordingBackend backend;
+        N64UiFast3dRenderer renderer(backend, &provider);
+        std::vector<UiTextureIdentity> broken(1U);
+        broken[0].semantic_name = "oot3d/native/broken";
+        bool complete = false;
+        Require(renderer.PrepareAhead(broken, &complete).empty() && !complete, "a failed texture was handed ahead");
+        Require(renderer.PrepareAhead(broken, &complete).empty() && complete && provider.calls == 1,
+                "a failed texture was resolved ahead again");
+        std::string error;
+        const std::vector<UiPrimitive> primitives = {TexturedPrimitive("oot3d/native/broken")};
+        Require(!renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240,
+                                 renderer.PrepareTextures(primitives), &error) &&
+                    error == "broken payload",
+                "a failed texture prepared ahead hid its first draw's error");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -440,6 +525,7 @@ int main() {
     TestHeldFirstDraws();
     TestRevisionResolvesAreSpread();
     TestRequestAhead();
+    TestPrepareAhead();
     Require(N64UiSolidShaderId0() != 0U &&
                 N64UiTexturedShaderId0() != 0U &&
                 N64UiSolidShaderId0() != N64UiTexturedShaderId0(),

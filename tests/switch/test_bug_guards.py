@@ -2208,8 +2208,52 @@ GUARDS = [
     # --- 07/11 (test.8): first start, empty HUD list: two HUD images first seen in play, held up to 263 ms ---
     Guard("the HUD's textures are asked for ahead of its first frame (title screen), one per frame, again per revision",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'uiLifecycleBridge\.HudTexturesAhead\(.*?n64UiRenderer\.RequestAhead\(ahead\) && complete',
+          r'uiLifecycleBridge\.HudTexturesAhead\(.*?if \(n64UiRenderer\.RequestAhead\(ahead\)\) \{.*?'
+          r'if \(prepared && complete\) \{',
           "oot3d_n64_ui_renderer_tests (TestRequestAhead), oot3d_native_ui_lifecycle_bridge_tests"),
+    # --- 11/30 (english.8): the SariaUI HUD's first frame after a file load: ui prepare 58 ms + ui render 40 ms ---
+    Guard("english.8: the HUD's first frame after a file load resolved and uploaded every HUD texture (ui prepare "
+          "58 ms + ui render 40 ms, gameplay_hud); once asked for they are resolved one per frame "
+          "(PrepareAhead) and uploaded in a render task ahead of that frame (Upload), only final pixels",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(n64UiRenderer\.RequestAhead\(ahead\)\) \{\s+'
+          r'if \(auto textures = n64UiRenderer\.PrepareAhead\(ahead, &prepared\); !textures\.empty\(\)\) \{.*?'
+          r'n64UiRenderer\.Upload\(std::move\(textures\)\);',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: PrepareAhead hands only final pixels (a pack image or digit atlas being made is polled, "
+          "then given up; a failure is left to its first draw, which reports it)",
+          "tools/oot3d/ui_n64/oot3d_n64_ui_renderer.cpp",
+          r'PreparedUiTextures N64UiFast3dRenderer::PrepareAhead\(.*?if \(!resolved \|\| pixels\.provisional\) \{.*?'
+          r'poll->second\.polls = resolved \? poll->second\.polls \+ 1U : kUiHoldPolls;',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: player 2's HUD textures are prepared ahead of its first HUD frame too",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'if \(mRenderer->RequestAhead\(identities\)\) ahead = mRenderer->PrepareAhead\(identities, &preparedAll\);'
+          r'.*?mHud\.Ahead\.insert\(',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: player 2's textures prepared ahead are uploaded in the render task, not at their first draw",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);\s+if \(rendererFrameSkipped\)\s+'
+          r'hud->Renderer->Stage\(std::move\(hud->Ahead\)\);\s+else\s+hud->Renderer->Upload\(std::move\(hud->Ahead\)\);',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: SariaUI's styled sprites and meter shapes (names from the HUD's placed geometry) are made "
+          "on workers and held while the HUD fades in (from its last presentation), at once once it shows; "
+          "never detached",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp",
+          r'bool SariaHudTextureProvider::BuildStyled\(.*?if \(mStyledOnWorkers\) \{.*?'
+          r'std::async\(std::launch::async, \[job\]\(\) \{.*?pixels\.provisional = pixels\.native_stand_in = true;.*?'
+          r'return job\(pixels\);',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)",
+          forbid=r'\.detach\(\)'),
+    Guard("english.8: both players' styled textures follow their HUD's fade (SetBuildStyledOnWorkers)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaHudTextures->SetBuildStyledOnWorkers\(uiLifecycleBridge\.SariaHudFadingIn\(\)\);',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)"),
+    Guard("english.8: player 2's styled textures follow its HUD's fade",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSariaTextures->SetBuildStyledOnWorkers\(bridge\.SariaHudFadingIn\(\)\);\s+'
+          r'auto gameplay = bridge\.BuildTopScreenPresentation',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)"),
     Guard("the UI renderer's provider (ocarina text runtime) passes the pack revision and ahead requests through",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.h",
           r'Revision\(\) const noexcept override \{ return mNativeTextures\.Revision\(\); \}.*?'
