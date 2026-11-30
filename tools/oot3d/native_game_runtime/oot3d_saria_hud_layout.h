@@ -48,8 +48,10 @@ inline constexpr std::array<const char *, UserElementCount> kUserElementNames{
 struct Adjustment {
   float X = 0.0F, Y = 0.0F, Scale = 0.0F; // Scale is a percentage change.
 };
+// Whole units from config/saria_hud.ini (SariaUI's); split screen's halves
+// add fractions (SplitHalfUserLayout).
 struct Padding {
-  int Top = 0, Bottom = 0, Left = 0, Right = 0;
+  float Top = 0.0F, Bottom = 0.0F, Left = 0.0F, Right = 0.0F;
 };
 inline constexpr int kSidePaddingLimit = 100, kVerticalPaddingLimit = 40;
 inline constexpr float kMaxCounterDistance = 64.0F;

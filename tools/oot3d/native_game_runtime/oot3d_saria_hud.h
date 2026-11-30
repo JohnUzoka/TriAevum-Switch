@@ -522,7 +522,10 @@ inline float SariaNaviOpacity(std::int64_t nowUs, float speed) {
 inline constexpr float kSariaHudWideCanvasWidth = 1280.0F / 3.0F;
 inline constexpr float kSariaHudWideMargin = (kSariaHudWideCanvasWidth - 400.0F) * 0.5F;
 
-inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
+// Native-unit primitives moved by -origin, scaled about the canvas's
+// top-left corner and clipped (with their UVs) to [0,width] x [0,height].
+inline void PlaceSariaHudPrimitives(std::span<oot3d::ui::UiPrimitive> primitives, float originX, float originY,
+                                    float scale, float width, float height) noexcept {
   const auto clip = [](float low, float high, float &position, float &extent, float &uvPosition, float &uvExtent) {
     if (!(extent > 0.0F)) return false;
     const float start = std::max(position, low), end = std::min(position + extent, high);
@@ -535,21 +538,49 @@ inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitiv
   };
   for (auto &p : primitives) {
     auto &d = p.destination;
-    d.x += kSariaHudWideMargin;
-    if (p.visible && (!clip(0.0F, kSariaHudWideCanvasWidth, d.x, d.width, p.uv.x, p.uv.width) ||
-                      !clip(0.0F, 240.0F, d.y, d.height, p.uv.y, p.uv.height)))
+    d.x = (d.x - originX) * scale;
+    d.y = (d.y - originY) * scale;
+    d.width *= scale;
+    d.height *= scale;
+    if (p.visible && (!clip(0.0F, width, d.x, d.width, p.uv.x, p.uv.width) ||
+                      !clip(0.0F, height, d.y, d.height, p.uv.y, p.uv.height)))
       p.visible = false;
   }
 }
 
-// Split screen's fill=tall/zoom: the 16:9 HUD (after PlaceSariaHudOnWideCanvas)
-// on a half's taller canvas of the same width
-// (N64UiCanvasMode::Widescreen16x9FullHeight, 240 + extraHeight rows): what
-// sits in the lower half of the 240 rows moves down by extraHeight, so the
-// hearts, magic and buttons keep the top corners and the rupees the bottom.
-inline void PlaceSariaHudOnTallCanvas(std::span<oot3d::ui::UiPrimitive> primitives, float extraHeight) noexcept {
-  for (auto &p : primitives)
-    if (p.destination.y + p.destination.height * 0.5F >= 120.0F) p.destination.y += extraHeight;
+inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
+  PlaceSariaHudPrimitives(primitives, -kSariaHudWideMargin, 0.0F, 1.0F, kSariaHudWideCanvasWidth, 240.0F);
+}
+
+// Split screen's fill=tall/zoom (Fast::Oot3d::PlanSplitHudCanvas): a half
+// shows a HUD canvas of canvasWidth x canvasHeight native units centred on
+// the native screen's middle (200,120). The player's layout with its
+// corners moved in (or out) to the canvas's: SariaUI's padding, which moves
+// each element from its own edge (the hearts, magic, D-pad and counters
+// from the left, the buttons and map from the right, ...), plus the
+// difference between the 16:9 view's edges and the canvas's.
+inline SariaHud::UserLayout SplitHalfUserLayout(SariaHud::UserLayout player, float canvasWidth,
+                                                float canvasHeight) noexcept {
+  const float side = (kSariaHudWideCanvasWidth - canvasWidth) * 0.5F;
+  const float vertical = (240.0F - canvasHeight) * 0.5F;
+  player.Pad.Left += side;
+  player.Pad.Right += side;
+  player.Pad.Top += vertical;
+  player.Pad.Bottom += vertical;
+  return player;
+}
+
+// The host HUD of such a layout on the half's
+// N64UiCanvasMode::Widescreen16x9FullHeight canvas (the 16:9 width across
+// the half, as many rows as its shape gives): the HUD canvas scaled whole
+// onto it, so it lands where the game's HUD view does
+// (gfx_deko3d_pica_pipeline.h PlanPicaSplitHudView).
+inline void PlaceSariaHudOnSplitHalf(std::span<oot3d::ui::UiPrimitive> primitives, float canvasWidth,
+                                     float canvasHeight) noexcept {
+  if (!(canvasWidth > 0.0F) || !(canvasHeight > 0.0F)) return;
+  const float scale = kSariaHudWideCanvasWidth / canvasWidth;
+  PlaceSariaHudPrimitives(primitives, 200.0F - canvasWidth * 0.5F, 120.0F - canvasHeight * 0.5F, scale,
+                          kSariaHudWideCanvasWidth, canvasHeight * scale);
 }
 
 // hud_fade.h: the HUD follows the A button's opacity at a fixed rate.

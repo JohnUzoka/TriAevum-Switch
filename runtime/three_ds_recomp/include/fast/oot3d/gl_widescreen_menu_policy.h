@@ -482,6 +482,44 @@ inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
     return true;
 }
 
+// Split screen (fill=tall/zoom): SariaUI's HUD in a half is drawn at one
+// scale on both axes, the half's height over the 3DS's 240 rows (as on a
+// full-height screen), unless the half is too narrow for its layout: then at
+// kSplitHudCanvasUnits across, where the longest heart row (left) and the
+// button diamond (right) still keep apart. The canvas (native units across
+// and down the half) is centred on the native screen's middle (200,120);
+// the game moves its HUD's corners in to the canvas's
+// (oot3d_saria_hud_layout.h SplitHalfUserLayout), and the host HUD and the
+// game's HUD view are mapped onto the half alike. Its pause pages fit the
+// 16:9 width (kSplitPauseCanvasUnits) whole.
+inline constexpr float kSplitHudCanvasUnits = 320.0F;
+inline constexpr float kSplitPauseCanvasUnits =
+    static_cast<float>(kNativeTopScreenLogicalHeight) * 16.0F / 9.0F;
+struct SplitHudCanvas {
+    float Width = static_cast<float>(kNativeTopScreenLogicalWidth);
+    float Height = static_cast<float>(kNativeTopScreenLogicalHeight);
+};
+[[nodiscard]] inline SplitHudCanvas PlanSplitHudCanvas(float width, float height) noexcept {
+    if (!(width > 0.0F) || !(height > 0.0F) || !std::isfinite(width) || !std::isfinite(height)) return {};
+    const float scale =
+        std::min(height / static_cast<float>(kNativeTopScreenLogicalHeight), width / kSplitHudCanvasUnits);
+    return {width / scale, height / scale};
+}
+
+// The c0-c3 rows with row 0 (clip x, presented vertical) divided by
+// `vertical` and row 1 (clip y, presented horizontal) by `horizontal`: the
+// view shows that much more about its middle. False (rows unchanged) when
+// they are no projection DecodeGlProjection recognises.
+[[nodiscard]] inline bool WidenGlProjectionView(std::array<float, 16>& rows, float vertical,
+                                                float horizontal) noexcept {
+    if (!std::isfinite(vertical) || !std::isfinite(horizontal) || !(vertical > 0.0F) || !(horizontal > 0.0F) ||
+        DecodeGlProjection(rows).Shape == GlProjectionShape::Unknown)
+        return false;
+    for (std::size_t index = 0; index < 4; ++index) rows[index] /= vertical;
+    for (std::size_t index = 4; index < 8; ++index) rows[index] /= horizontal;
+    return true;
+}
+
 // One pass of a draw in the widened target: the presented-axis viewport
 // shifted and the scissor (X = presented vertical axis, Y = horizontal).
 struct GlWidescreenPass {

@@ -231,9 +231,10 @@ void NativeA32WindowSession::Setup() {
     // player's offsets from config/saria_hud.ini. Its view is presented over
     // the whole widened width as SariaUI does (GlWideHudView); only the
     // deko3d backend does that, the others keep the 400-unit canvas.
-    if (sariaInterface)
-      sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(
-          Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory)));
+    if (sariaInterface) {
+      sariaUserLayout = Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory);
+      sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout));
+    }
     Fast::Oot3d::GlWideHudView().store(sariaInterface && Fast::Deko3dRendererSelected());
     // Its rumble (oot3d_saria_rumble.h): L3+R3 > HUD > Interface > Rumble.
     Oot3dNativeGame::SariaRumbleEnabled().store(sariaInterface &&

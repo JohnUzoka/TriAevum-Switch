@@ -297,6 +297,9 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // projection (reused across draws).
     bool mDrawWideHud = false;
     std::vector<uint8_t> mWideHudUniforms;
+    // Split screen's SariaUI HUD and pause views (PlanPicaSplitHudView): the
+    // current draw's placement, its uniforms in mWideHudUniforms.
+    std::optional<Deko3d::PicaSplitHudView> mSplitHudView;
     Deko3d::PicaTargets mTargets;
     std::vector<GfxNativePicaMemoryFillView> mPendingFills;
     // What dkCmdBufBindRenderTargets holds: a PICA target, the window, or

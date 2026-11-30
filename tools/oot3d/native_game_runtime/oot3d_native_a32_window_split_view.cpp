@@ -13,8 +13,12 @@
 // - zoom: both draw the 3DS's 5:3 picture (the middle of the 16:9 one) and
 //   the half shows its middle 8:9, cut at the sides.
 // In tall and zoom the games' placed UI is drawn on a native canvas scaled
-// whole into the half's width (gfx_deko3d_pica_pipeline.h PlanPicaCanvas)
-// and player 1's SariaUI HUD takes the corners of the whole half. Player 1's
+// whole into the half's width (gfx_deko3d_pica_pipeline.h PlanPicaCanvas);
+// SariaUI's HUD, the game's view of it and the host's, takes the half's HUD
+// canvas (Fast::Oot3d::PlanSplitHudCanvas: a full-height screen's scale
+// where the half's width allows) with the player's layout moved to its
+// corners (SplitHalfUserLayout), and its pause pages fit the half's width
+// whole (PlanPicaSplitHudView). Player 1's
 // HUD and its touch targets take the left half once the renderer placed the
 // halves. The renderer singletons (grass colliders, player shadow,
 // texture-pack scene, scene environment, emission follow set, dynamic
@@ -76,18 +80,39 @@ Fast::Oot3d::ScenePresentationPolicy NativeA32WindowSession::SplitHalfPresentati
                                                      std::max<uint32_t>(1U, window.GetHeight()));
 }
 
+Fast::Oot3d::SplitHudCanvas NativeA32WindowSession::SplitHalfHudCanvas() const {
+  return Fast::Oot3d::PlanSplitHudCanvas(static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetWidth() / 2U)),
+                                         static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight())));
+}
+
+Oot3dNativeGame::SariaHud::Resolved NativeA32WindowSession::SplitHudSariaLayout(bool onHalf) const {
+  if (!onHalf || splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox ||
+      !Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed))
+    return Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout);
+  const auto canvas = SplitHalfHudCanvas();
+  return Oot3dNativeGame::SariaHud::Resolve(
+      Oot3dNativeGame::SplitHalfUserLayout(sariaUserLayout, canvas.Width, canvas.Height));
+}
+
+void NativeA32WindowSession::UpdateSplitHudLayout() {
+  if (!sariaInterface) return;
+  const bool onHalf = splitRegionsPlaced.load(std::memory_order_relaxed);
+  if (onHalf == sariaHudOnHalf) return;
+  sariaHudOnHalf = onHalf;
+  sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
+}
+
 oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
     std::vector<oot3d::ui::UiPrimitive> &primitives, bool saria, uint32_t width,
     uint32_t height) const {
   if (!saria) return oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240;
-  Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
   if (width == 0U || !splitRegionsPlaced.load(std::memory_order_relaxed) ||
-      splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox)
+      splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox) {
+    Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
     return oot3d::ui::N64UiCanvasMode::Widescreen16x9;
-  Oot3dNativeGame::PlaceSariaHudOnTallCanvas(
-      primitives, Oot3dNativeGame::kSariaHudWideCanvasWidth * static_cast<float>(height) /
-                          static_cast<float>(width) -
-                      240.0F);
+  }
+  const auto canvas = Fast::Oot3d::PlanSplitHudCanvas(static_cast<float>(width), static_cast<float>(height));
+  Oot3dNativeGame::PlaceSariaHudOnSplitHalf(primitives, canvas.Width, canvas.Height);
   return oot3d::ui::N64UiCanvasMode::Widescreen16x9FullHeight;
 }
 

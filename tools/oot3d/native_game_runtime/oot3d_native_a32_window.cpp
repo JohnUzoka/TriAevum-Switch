@@ -316,7 +316,9 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.UiAtlasAvailable =
       topScreenTextureOverridePackPointer != nullptr &&
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
-  if (sariaInterface) playerTwo.Saria = sariaHud.Layout();
+  // Its SariaUI HUD is always on a half: its HUD canvas's layout
+  // (SplitHudSariaLayout; player 1's follows the halves, UpdateSplitHudLayout).
+  if (sariaInterface) playerTwo.Saria = SplitHudSariaLayout(view);
   playerTwo.TexturePack = topScreenTextureOverridePackPointer;
   playerTwo.CustomTextures = uiCustomTextureSource;
   playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;

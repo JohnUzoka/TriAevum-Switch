@@ -5,6 +5,7 @@
 #include "fast/backends/gfx_deko3d_pica_pipeline.h"
 #include "fast/backends/gfx_deko3d_pica_snapshot.h"
 #include "fast/backends/gfx_deko3d_pica_plan.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/scene_presentation_policy.h"
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
@@ -1102,6 +1103,36 @@ static void TestSplitScreenFill() {
   const auto zoomScanout = PlanPicaScanout(240, 400, 1200, 3.0F, 640, 720, true);
   Require(zoomScanout.Viewport == PicaRect{-280, 0, 1200, 720} && zoomScanout.CoversWindow,
           "zoom: covers the half, cut at the sides");
+  // SariaUI's HUD view at the half's HUD scale (2 pixels a native unit:
+  // 320 units across the band, 360 down the half), centred as the canvas;
+  // its projection shows 1.5x as much down to reach the canvas's corners.
+  const float hudUnits = Fast::Oot3d::PlanSplitHudCanvas(400.0F, 240.0F / half).Width;
+  Require(std::abs(hudUnits - 320.0F) < 1e-3F &&
+              std::abs(Fast::Oot3d::PlanSplitHudCanvas(640.0F, 720.0F).Height - 360.0F) < 1e-3F,
+          "zoom: the HUD canvas 320x360 units");
+  const auto hud = PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(hud.WidenX - 1.5F) < 1e-4F && hud.WidenY == 1.0F, "HUD view: widened down only");
+  Require(hud.Viewport == PicaRect{0, 200, 720, 800} && hud.Scissor == PicaRect{0, 280, 720, 640},
+          "HUD view: 2 pixels a unit about the middle, the band shown");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 479, 399).Scissor ==
+              hud.Scissor,
+          "HUD view: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199).Scissor ==
+              PicaRect{120, 280, 240, 320},
+          "HUD view: a partial scissor mapped like the draw, inside the band");
+  // Its pause pages: the 16:9 width across the band, whole.
+  const auto pause = PlanPicaSplitHudView(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                          400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(pause.WidenY - 16.0F / 15.0F) < 1e-4F && std::abs(pause.WidenX - 2.0F) < 1e-4F &&
+              pause.Viewport == PicaRect{0, 280, 720, 640},
+          "pause view: the 16:9 page across the band");
+  // The projection rows: row 0 (down) and row 1 (across) divided.
+  std::array<float, 16> rows{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
+                             0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+  Require(Fast::Oot3d::WidenGlProjectionView(rows, 1.5F, 2.0F) && std::abs(rows[1] - 2.0F / 360.0F) < 1e-7F &&
+              std::abs(rows[3] + 1.0F / 1.5F) < 1e-6F && std::abs(rows[4] - 1.0F / 400.0F) < 1e-7F &&
+              rows[15] == 1.0F,
+          "the projection shows the wider view about its middle");
   // letterbox: unchanged.
   Require(!PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).Wide &&
               PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).CanvasFactor == 1.0F,

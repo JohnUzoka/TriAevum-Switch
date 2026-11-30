@@ -1138,6 +1138,7 @@ bool NativeA32WindowSession::RunFrame() {
       splitRegionsPlaced.load(std::memory_order_relaxed);
   UpdateSplitScreenPads();
   UpdateSplitScreenJoin(hostGuiVisible);
+  UpdateSplitHudLayout();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,
@@ -5278,9 +5279,15 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  // The routed pages are presented over the 16:9 view.
-  const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
-  const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
+  // The routed pages are presented over the 16:9 view; in split screen over
+  // the 16:9 width of player 1's half, centred (letterbox shows its 16:9
+  // picture there, tall and zoom fit its pages there: PlanPicaSplitHudView).
+  const bool split = splitRegionsPlaced.load(std::memory_order_relaxed);
+  const float areaWidth = split ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
+  const float width = std::min(areaWidth, viewport->Size.y * 16.0F / 9.0F);
+  const float height = split ? width * 9.0F / 16.0F : viewport->Size.y;
+  const float left = viewport->Pos.x + (areaWidth - width) * 0.5F;
+  const float top = viewport->Pos.y + (viewport->Size.y - height) * 0.5F;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
   const ImU32 white = IM_COL32(255, 255, 255, 255), shadow = IM_COL32(0, 0, 0, 170);
   const ImU32 face = IM_COL32(232, 232, 232, 240), ink = IM_COL32(48, 48, 48, 255);
