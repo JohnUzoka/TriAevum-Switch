@@ -380,7 +380,7 @@ void TestControls() {
   const auto itemI = SariaHud::ItemPose(r.Buttons, SariaHud::I, pivot);
   std::vector<UiPrimitive> controls{Control(358, 20, 32), Control(346, 14, 16), Control(382, 44, 32),
                                     Control(248, 24, 32), Control(30.5F, 67, 28), Control(9, 67, 14),
-                                    Control(200, 120, 10)};
+                                    Control(200, 120, 10), Control(30, 45, 14)};
   auto m = CodeMemory();
   m.Words[kAction + 0x48U] = 0U;
   RelocateSariaHudControls(controls, hud.ControlAnchorsNow(m));
@@ -397,14 +397,31 @@ void TestControls() {
   const auto &b = r.Buttons.Buttons[SariaHud::B].Placement;
   Require(Near(center(controls[3])[0], b.X) && Near(controls[3].destination.width, 48.0F * b.Scale),
           "B: on SariaUI's B bubble");
+  // Our D-pad at Single Screen's size (its HUD scale, 0.75 by default),
+  // grown from the top-left corner of SariaUI's.
   const auto &g = r.Dpad.Group;
-  Require(Near(center(controls[4])[0], SariaHud::kDpadCenterX + g.X) &&
-              Near(controls[4].destination.width, 18.0F * g.ScaleX * kSariaDpadCrossVisible),
-          "D-pad cross: our cross at SariaUI's D-pad, its visible size");
-  Require(Near(center(controls[5])[0], SariaHud::kDpadCenterX + g.X - 20.0F * g.ScaleX) &&
-              Near(controls[5].destination.width, 20.0F * g.ScaleX),
-          "D-pad left: SariaUI's left slot and icon size");
+  const float left = SariaHud::kDpadCenterX + g.X - 30.0F * g.ScaleX;
+  const float top = SariaHud::kDpadCenterY + g.Y - 30.0F * g.ScaleY;
+  Require(Near(controls[4].destination.width, 28.0F * 0.75F) && Near(controls[4].destination.height, 28.0F * 0.75F),
+          "D-pad cross: Single Screen's size");
+  Require(Near(controls[5].destination.x, left) && Near(controls[5].destination.width, 14.0F * 0.75F) &&
+              Near(center(controls[5])[1], center(controls[4])[1]) &&
+              Near(center(controls[4])[0] - center(controls[5])[0], 21.5F * 0.75F),
+          "D-pad left: Single Screen's size and spacing, at SariaUI's left edge");
+  Require(Near(controls[7].destination.y, top) && Near(center(controls[4])[1] - center(controls[7])[1], 22.0F * 0.75F),
+          "D-pad up: at SariaUI's top edge");
   Require(Near(controls[6].destination.x, 195.0F), "something far from every control stays");
+
+  // Single Screen's HUD scale, then the player's D-pad scale, on top.
+  hud.SetSingleScreenHudScale(1.0F);
+  std::vector<UiPrimitive> cross{Control(30.5F, 67, 28), Control(9, 67, 14)};
+  RelocateSariaHudControls(cross, hud.ControlAnchorsNow(m));
+  Require(Near(cross[0].destination.width, 28.0F) && Near(cross[1].destination.x, left),
+          "D-pad: Single Screen's HUD scale 1, the same corner");
+  SariaHudRuntime bigger(SariaHud::Resolve(SariaHud::ParseUserLayout("UserHUD/dpad/scale=50\n")));
+  cross = {Control(30.5F, 67, 28)};
+  RelocateSariaHudControls(cross, bigger.ControlAnchorsNow(m));
+  Require(Near(cross[0].destination.width, 28.0F * 0.75F * 1.5F), "D-pad: the player's D-pad scale on top");
 
   // Horseback and minigames: the native special B replaces ours; minigames
   // draw no buttons or D-pad.

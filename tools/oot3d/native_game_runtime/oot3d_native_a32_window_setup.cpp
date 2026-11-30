@@ -283,6 +283,27 @@ void NativeA32WindowSession::Setup() {
       Oot3dNativeGame::DetectGameLanguages(manifest->RomFsImagePath,
           manifest->RomFsImageOffset, manifest->RomFsImageSize));
   hostConfig.SystemLanguage = languageSettings->SystemId();
+  if (sariaInterface) {
+    // The pause maps' art (oot3d_saria_maps.h Warm): the boot language's
+    // menu_map_parts00/01, read and composed on a worker thread.
+    sariaPause.WarmMaps([image = manifest->RomFsImagePath, offset = manifest->RomFsImageOffset,
+                         size = manifest->RomFsImageSize,
+                         folders = Oot3dNativeGame::GameLanguageMenuDirectories(languageSettings->BootLanguage())] {
+      std::vector<std::string> names;
+      for (const auto &folder : folders)
+        for (const char *file : {"/menu_map_parts00.ctxb", "/menu_map_parts01.ctxb"})
+          names.push_back("menu/" + folder + file);
+      const std::vector<std::string_view> paths(names.begin(), names.end());
+      const auto files = Oot3dNativeGame::SariaFilesAssets::ReadRomFsFiles(image, offset, size, paths);
+      for (std::size_t i = 0; i < folders.size(); ++i) {
+        auto parts = Oot3dNativeGame::SariaMapArt::MapPartsWords(files[2U * i]);
+        auto map = Oot3dNativeGame::SariaMapArt::MapPartsWords(files[2U * i + 1U]);
+        if (!parts.empty() && !map.empty())
+          return Oot3dNativeGame::SariaMapFiles{std::move(parts), std::move(map), "menu/" + folders[i]};
+      }
+      return Oot3dNativeGame::SariaMapFiles{};
+    });
+  }
   hostConfig.ResourceLimitValues = manifest->ResourceLimitValues;
   hostConfig.ResourceCurrentValues = manifest->ResourceCurrentValues;
   hostConfig.LinearHeapBaseAddress = manifest->LinearHeapBaseAddress;

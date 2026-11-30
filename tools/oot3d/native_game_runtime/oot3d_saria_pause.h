@@ -257,6 +257,9 @@ public:
   const SariaPause::Layout &Layout() const noexcept { return mLayout; }
   // The save menu's throbber (oot3d_saria_save_loading.h): its art and pose.
   void SetThrobber(std::vector<U32> pixels, SariaSaveLoading::Pose pose) { mThrobber.SetArt(std::move(pixels), pose); }
+  // The maps' art from the files `load` reads (SariaMaps::Warm), composed on
+  // a worker thread from the start.
+  template <class Load> void WarmMaps(Load load) { mMaps.Warm(mLayout, std::move(load)); }
 
   template <typename M> bool CodeMatches(M &m) {
     if (mCode == Code::Unchecked) {
