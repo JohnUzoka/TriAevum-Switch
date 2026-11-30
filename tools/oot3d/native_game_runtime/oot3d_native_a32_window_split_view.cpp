@@ -2,14 +2,19 @@
 // mode=view). Player 1's picture fills the left half of the window and the
 // second instance's (oot3d_native_guest_pica_view.h) the right half. fill=
 // says how each picture fills its 640x720 half:
-// - letterbox (default): fitted and centred, whole, with bars above and
+// - letterbox: fitted and centred, whole, with bars above and
 //   below (player 1's widened 16:9 image at 640x360, instance 2's 5:3 image
 //   at 640x384: its game has no widening hook, so its targets keep the 3DS
 //   aspect);
-// - tall: both games' top-screen targets take the half's 8:9 shape and both
-//   frustums get taller to match (Vert+: the 3DS's horizontal view, more
-//   above and below; instance 2 gets player 1's frustum hook with its own
-//   state);
+// - tall (default): both games' top-screen targets take the half's 8:9
+//   shape and both frustums get taller to match (Vert+: the 3DS's
+//   horizontal view, more above and below; instance 2 gets player 1's
+//   frustum hook with its own state); in the rooms modelled only inside the
+//   3DS's view (kSplitScreenZoomScenes) a half is shown as zoom's, each half
+//   following its own player's scene (SplitScreenFillFollower: player 1's
+//   on the game thread from PublishNativeSceneView's scene id, player 2's
+//   on its thread after each refresh), switched only at a scene load (the
+//   picture black) through the next frame begin's regions;
 // - zoom: both draw the 3DS's 5:3 picture (the middle of the 16:9 one) and
 //   the half shows its middle 8:9, cut at the sides.
 // In tall and zoom the games' placed UI is drawn on a native canvas scaled
@@ -57,7 +62,8 @@
 
 namespace Oot3dA32Window {
 
-void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves) {
+void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves,
+                                                     std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> fills) {
   // A layout change's hitch: frame begin to begin over the frames after it
   // (the first includes the new targets' creation at their first draws).
   auto &timing = splitLayoutTiming;
@@ -75,12 +81,12 @@ void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t he
   bool placed = false;
   if (halves) {
     using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
-    const auto mode = splitFill == SplitFill::Tall   ? Region::Fill::Tall
-                      : splitFill == SplitFill::Zoom ? Region::Fill::Crop
-                                                     : Region::Fill::Fit;
+    const auto mode = [](SplitFill fill) {
+      return fill == SplitFill::Tall ? Region::Fill::Tall : fill == SplitFill::Zoom ? Region::Fill::Crop : Region::Fill::Fit;
+    };
     const uint32_t left = width / 2U;
-    const Region playerOne{0U, 0U, left, height, true, mode};
-    const Region playerTwo{left, 0U, width - left, height, false, mode};
+    const Region playerOne{0U, 0U, left, height, true, mode(fills[0])};
+    const Region playerTwo{left, 0U, width - left, height, false, mode(fills[1])};
     placed = api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace, playerOne) &&
              api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, playerOne) &&
              api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, playerTwo);
@@ -134,7 +140,8 @@ bool NativeA32WindowSession::SplitPagesOnHalf(bool onHalf) const {
          Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
 }
 
-float NativeA32WindowSession::SplitPreviewViewScale(bool onHalf) const {
+float NativeA32WindowSession::SplitPreviewViewScale(bool onHalf,
+                                                   Oot3dNativeGame::SplitScreenProbeOptions::Fill fill) const {
   // The pause page's item preview is a scene model: in tall and zoom the
   // scene fills the half (tall: the 3DS's 400 units across; zoom: its 240
   // rows down) while the pages fit the half's 16:9 width, so the preview is
@@ -144,8 +151,8 @@ float NativeA32WindowSession::SplitPreviewViewScale(bool onHalf) const {
   const float height = static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight()));
   const float across = width / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalWidth);
   const float down = height / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalHeight);
-  const float scene = splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? std::max(across, down)
-                                                                                       : std::min(across, down);
+  const float scene =
+      fill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? std::max(across, down) : std::min(across, down);
   const float previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;
   return previewScale;
 }
@@ -153,15 +160,18 @@ float NativeA32WindowSession::SplitPreviewViewScale(bool onHalf) const {
 void NativeA32WindowSession::UpdateSplitHudLayout() {
   if (!sariaInterface) return;
   const bool onHalf = splitRegionsPlaced.load(std::memory_order_relaxed);
-  if (onHalf == sariaHudOnHalf) return;
-  sariaHudOnHalf = onHalf;
-  sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
-  // Player 2's are set once at its join (BootSplitScreenPlayerTwo).
-  const float previewScale = SplitPreviewViewScale(onHalf);
-  sariaPause.SetPreviewViewScale(previewScale);
-  // The HUD pass's copy of the page title (at the HUD canvas's scale, left
-  // of the half) stays hidden; the header's is drawn.
-  sariaPause.SetSplitHalf(SplitPagesOnHalf(onHalf));
+  const auto fill = splitPlayerOneFill.Shown();
+  if (onHalf == sariaHudOnHalf && fill == sariaHudFill) return;
+  if (onHalf != sariaHudOnHalf) {
+    sariaHudOnHalf = onHalf;
+    sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
+    // The HUD pass's copy of the page title (at the HUD canvas's scale,
+    // left of the half) stays hidden; the header's is drawn.
+    sariaPause.SetSplitHalf(SplitPagesOnHalf(onHalf));
+  }
+  // Player 2's follow its scene on its thread (SplitScreenPlayerTwo).
+  sariaHudFill = fill;
+  sariaPause.SetPreviewViewScale(SplitPreviewViewScale(onHalf, fill));
 }
 
 oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(

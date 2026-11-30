@@ -128,6 +128,23 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
     return options;
 }
 
+SplitScreenProbeOptions::Fill SplitScreenSceneFill(SplitScreenProbeOptions::Fill configured, int scene) noexcept {
+    if (configured != SplitScreenProbeOptions::Fill::Tall) return configured;
+    return std::find(kSplitScreenZoomScenes.begin(), kSplitScreenZoomScenes.end(), scene) !=
+                   kSplitScreenZoomScenes.end()
+               ? SplitScreenProbeOptions::Fill::Zoom
+               : configured;
+}
+
+bool SplitScreenFillFollower::Observe(int scene) noexcept {
+    if (scene < 0 || scene == mScene) return false;
+    mScene = scene;
+    const Fill fill = SplitScreenSceneFill(mConfigured, scene);
+    if (fill == mShown) return false;
+    mShown = fill;
+    return true;
+}
+
 NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,
                                         bool inGameplay) {
     NativeA32HidState state;

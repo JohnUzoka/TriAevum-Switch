@@ -1204,7 +1204,14 @@ bool NativeA32WindowSession::RunFrame() {
   const auto beginRendererFrame = [&, width, height,
                                    presentationSerial =
                                        presentationFrameCount,
-                                   halves = splitHalves] {
+                                   halves = splitHalves,
+                                   // Each half's fill as its player's scene
+                                   // picked it (fill=tall's zoom rooms).
+                                   fills = std::array{
+                                       splitPlayerOneFill.Shown(),
+                                       splitPlayerTwo != nullptr && splitPlayerTwo->Zoomed()
+                                           ? Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom
+                                           : splitFill}] {
     api.UpdateFramebufferParameters(0, width, height, 1, false, true, true,
                                     true);
     if (titleRenderBackend != nullptr) {
@@ -1226,7 +1233,7 @@ bool NativeA32WindowSession::RunFrame() {
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
     // Split screen: the halves placed, or taken away (drop-in's layout).
-    if (splitDropIn || halves) ApplySplitScreenRegions(width, height, halves);
+    if (splitDropIn || halves) ApplySplitScreenRegions(width, height, halves, fills);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
   // guest memory) after a resize or a graphics settings change, may apply
@@ -5020,6 +5027,9 @@ void NativeA32WindowSession::PublishNativeSceneView() {
   // Guest memory is read here; the scene environment, the duplicate check
   // and the publish belong to the renderer and run in its order.
   auto snapshot = sceneViewProbe.Capture(process.Memory());
+  // fill=tall: a new scene (its first frames black) picks player 1's half's
+  // fill; the next frame begin and presentation apply it.
+  if (snapshot && snapshot->SceneId.has_value()) splitPlayerOneFill.Observe(*snapshot->SceneId);
   auto environmentTime = snapshot
       ? Oot3dNativeGame::CaptureSceneEnvironmentTime(snapshot->PlayStateAddress, process.Memory())
       : std::nullopt;
@@ -5256,30 +5266,33 @@ void NativeA32WindowSession::DrawLanOverlay() {
   }
   // Split screen: each player's names and feed in their half (player 2's
   // while player 2 plays), over their picture as the half shows it (fill=:
-  // letterbox and tall fitted, zoom cropped at the sides). Player 1's
-  // picture: the window's 16:9 with
-  // letterbox, the 3DS's 5:3 with zoom, the half's shape with tall; player
-  // 2's the 3DS's 5:3 drawn by its game's own frustum, or the half's shape
-  // with tall (its frustum hook).
+  // letterbox and tall fitted, zoom cropped at the sides; each half's own,
+  // fill=tall zooming in its zoom rooms). Player 1's picture: the window's
+  // 16:9 with letterbox, the 3DS's 5:3 with zoom, the half's shape with
+  // tall; player 2's the 3DS's 5:3 drawn by its game's own frustum, or the
+  // half's shape with tall (its frustum hook).
   using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
   const float left = std::floor(size.x * 0.5F);
   const Overlay::Rect halves[2] = {{origin.x, origin.y, left, size.y},
                                    {origin.x + left, origin.y, size.x - left, size.y}};
-  const bool cover = splitFill == SplitFill::Zoom;
-  const auto aspect = [&](const Overlay::Rect &half, float picture) {
-    return splitFill == SplitFill::Tall ? half.Width / half.Height : picture;
+  const auto aspect = [&](SplitFill fill, const Overlay::Rect &half, float picture) {
+    return fill == SplitFill::Tall ? half.Width / half.Height : picture;
   };
-  const float playerOneAspect =
-      aspect(halves[0], splitFill == SplitFill::Zoom ? Fast::Oot3d::kNativeTopScreenAspect : sceneAspect);
+  const SplitFill playerOneFill = splitPlayerOneFill.Shown();
+  const float playerOneAspect = aspect(playerOneFill, halves[0],
+                                       playerOneFill == SplitFill::Zoom ? Fast::Oot3d::kNativeTopScreenAspect
+                                                                        : sceneAspect);
   DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), halves[0],
-                   Overlay::PlacePicture(halves[0], playerOneAspect, cover), &visibility.Presentation,
-                   visibility.FovMultiplier);
+                   Overlay::PlacePicture(halves[0], playerOneAspect, playerOneFill == SplitFill::Zoom),
+                   &visibility.Presentation, visibility.FovMultiplier);
   auto *playerTwoLan = splitPlayerTwo != nullptr ? splitPlayerTwo->Lan() : nullptr;
   if (playerTwoLan == nullptr) return;
-  const auto &playerTwoTall = splitPlayerTwo->TallPresentation();
+  const SplitFill playerTwoFill = splitPlayerTwo->Zoomed() ? SplitFill::Zoom : splitFill;
   DrawLanOverlayIn(playerTwoLan->OverlaySnapshot(), halves[1],
-                   Overlay::PlacePicture(halves[1], aspect(halves[1], Fast::Oot3d::kNativeTopScreenAspect), cover),
-                   playerTwoTall.has_value() ? &*playerTwoTall : nullptr, splitPlayerTwo->FovMultiplier());
+                   Overlay::PlacePicture(halves[1],
+                                         aspect(playerTwoFill, halves[1], Fast::Oot3d::kNativeTopScreenAspect),
+                                         playerTwoFill == SplitFill::Zoom),
+                   splitPlayerTwo->ShownTallPresentation(), splitPlayerTwo->FovMultiplier());
 }
 
 void NativeA32WindowSession::DrawLanOverlayIn(const Oot3dNativeGame::LanMultiplayer::Overlay &overlay,

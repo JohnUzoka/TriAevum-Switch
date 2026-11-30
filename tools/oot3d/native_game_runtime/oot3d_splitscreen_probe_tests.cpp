@@ -116,10 +116,10 @@ void TestOptions() {
                 defaults.Script == SplitScreenProbeOptions::Input::Pad &&
                 defaults.SaveFolder == "savedata-p2" &&
                 defaults.Presentation == SplitScreenProbeOptions::Mode::View &&
-                defaults.Layout == SplitScreenProbeOptions::Fill::Zoom && defaults.Pad == 0U &&
+                defaults.Layout == SplitScreenProbeOptions::Fill::Tall && defaults.Pad == 0U &&
                 defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate &&
                 defaults.Link,
-            "defaults: drop-in on, any second controller, player 2 in the right half, zoomed, linked");
+            "defaults: drop-in on, any second controller, player 2 in the right half, tall, linked");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
         " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view fill=tall\n", &rejected);
@@ -167,7 +167,7 @@ void TestOptions() {
                 bad.Pad == 0U && bad.Priority == 0U &&
                 bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link && bad.On &&
                 bad.PlayerTwoFile == 0U && bad.Presentation == SplitScreenProbeOptions::Mode::View &&
-                bad.Layout == SplitScreenProbeOptions::Fill::Zoom,
+                bad.Layout == SplitScreenProbeOptions::Fill::Tall,
             "malformed words keep the defaults and are named");
     rejected.clear();
     const auto on = ParseSplitScreenProbeOptions("split=on p2file=3", &rejected);
@@ -206,6 +206,56 @@ void TestSettingText() {
                 parsed.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
                 parsed.Script == SplitScreenProbeOptions::Input::Menu && parsed.Priority == 0x2FU,
             "the written text reads back");
+}
+
+// fill=tall (the default): zoom in the surveyed rooms, per player, decided
+// only at a new scene id; fill=zoom and fill=letterbox as chosen everywhere.
+void TestTallFill() {
+    using Fill = SplitScreenProbeOptions::Fill;
+    // The user's list (game-reported ids): Link's house, Twins', Mido's,
+    // Saria's, Bombchu shop, Zora shop, Kokiri shop, Happy Mask shop,
+    // Know-It-All brothers', Goron shop.
+    for (const int scene : {52, 39, 40, 41, 50, 47, 45, 51, 38, 46})
+        Require(SplitScreenSceneFill(Fill::Tall, scene) == Fill::Zoom, "a zoom room zooms under tall");
+    Require(kSplitScreenZoomScenes.size() == 10U, "exactly the ten rooms");
+    // The survey's minor-gap rooms left out of the list, and others.
+    for (const int scene : {77, 66, 43, 16, 49, 85, 0, 81, 55})
+        Require(SplitScreenSceneFill(Fill::Tall, scene) == Fill::Tall, "elsewhere tall");
+    Require(SplitScreenSceneFill(Fill::Zoom, 85) == Fill::Zoom && SplitScreenSceneFill(Fill::Zoom, 52) == Fill::Zoom &&
+                SplitScreenSceneFill(Fill::Letterbox, 52) == Fill::Letterbox &&
+                SplitScreenSceneFill(Fill::Letterbox, 85) == Fill::Letterbox,
+            "fill=zoom and fill=letterbox are kept in every scene");
+
+    // An existing file: no fill word reads as tall (and the panel adds none);
+    // a chosen fill=zoom stays zoom through the panel's rewrite.
+    SplitScreenProbeOptions setting;
+    setting.PlayerTwoFile = 1U;
+    const std::string bare = UpdateSplitScreenSettingText("split=on p2file=own\n", setting);
+    Require(bare.find("fill=") == std::string::npos && ParseSplitScreenProbeOptions(bare).Layout == Fill::Tall,
+            "no fill word: tall, and none written");
+    const std::string zoom = UpdateSplitScreenSettingText("split=on fill=zoom\n", setting);
+    Require(ParseSplitScreenProbeOptions(zoom).Layout == Fill::Zoom, "fill=zoom kept");
+
+    // Each player's half: from the title (no scene) tall; a scene load picks;
+    // the same scene again (every frame) or no scene (between states)
+    // never changes it; the two halves follow their own player.
+    SplitScreenFillFollower playerOne(Fill::Tall), playerTwo(Fill::Tall);
+    Require(playerOne.Shown() == Fill::Tall && !playerOne.Observe(-1), "tall at the title");
+    Require(!playerOne.Observe(85) && playerOne.Shown() == Fill::Tall, "Kokiri Forest: tall, no change");
+    Require(playerOne.Observe(52) && playerOne.Shown() == Fill::Zoom, "Link's house loads: zoom");
+    Require(playerTwo.Shown() == Fill::Tall && !playerTwo.Observe(85) && playerTwo.Shown() == Fill::Tall,
+            "player 2's half keeps its own fill");
+    for (int frame = 0; frame < 120; ++frame)
+        Require(!playerOne.Observe(frame % 2 == 0 ? 52 : -1) && playerOne.Shown() == Fill::Zoom,
+                "no change within the scene (or between reads)");
+    Require(!playerOne.Observe(45) && playerOne.Shown() == Fill::Zoom, "zoom room to zoom room: no change");
+    Require(playerOne.Observe(85) && playerOne.Shown() == Fill::Tall, "back out: tall at the load");
+    Require(playerTwo.Observe(47) && playerTwo.Shown() == Fill::Zoom && playerOne.Shown() == Fill::Tall,
+            "player 2 in Zora shop: only their half zooms");
+    SplitScreenFillFollower zoomed(Fill::Zoom), boxed(Fill::Letterbox);
+    Require(!zoomed.Observe(85) && zoomed.Shown() == Fill::Zoom && !boxed.Observe(52) &&
+                boxed.Shown() == Fill::Letterbox,
+            "fill=zoom and fill=letterbox never switch");
 }
 
 // p2file=N: player 1's file N as each of player 2's files, in its own folder.
@@ -685,6 +735,7 @@ int main() {
     TestTransfers();
     TestOptions();
     TestSettingText();
+    TestTallFill();
     TestFileCopy();
     TestInput();
     TestWindowLine();

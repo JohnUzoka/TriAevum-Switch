@@ -22,9 +22,11 @@ public:
     ImGui::Checkbox("Drop-in split screen", &setting.On);
     ImGui::TextWrapped("A second player joins at any time: when another controller is connected, a note at the "
                        "top of the screen asks them to press A on it. The screen then splits in two, you on the "
-                       "left and player 2 on the right with their own game, camera and HUD. Holding - for 2 "
-                       "seconds on their controller (a Joy-Con held sideways: +) leaves, and the screen is whole "
-                       "again. Off: other controllers are never offered the join.");
+                       "left and player 2 on the right with their own game, camera and HUD. Each half shows the "
+                       "game's full width with more above and below; in Link's house and the other small houses "
+                       "and shops, whose walls end at the 3DS's view, that half zooms in instead, switching as "
+                       "the room loads. Holding - for 2 seconds on their controller (a Joy-Con held sideways: +) "
+                       "leaves, and the screen is whole again. Off: other controllers are never offered the join.");
     DrawPlayerTwo();
     ImGui::BeginDisabled(!setting.On);
     static constexpr const char *kFiles[] = {"Their own files", "A copy of your file 1", "A copy of your file 2",

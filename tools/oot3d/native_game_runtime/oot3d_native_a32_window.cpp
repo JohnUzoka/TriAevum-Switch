@@ -257,6 +257,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
   if (view) {
     splitFill = splitOptions.Layout;
+    splitPlayerOneFill = Oot3dNativeGame::SplitScreenFillFollower(splitFill);
     // Both games' SariaUI HUDs build the same HD number atlases: the second
     // takes the first's (player 2's first HUD stalled its game 2 s).
     if (sariaInterface) Oot3dNativeGame::SariaHudTextures::ShareNumberAtlases(true);
@@ -338,7 +339,9 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   if (sariaInterface) {
     playerTwo.Saria = SplitHudSariaLayout(view);
     playerTwo.SariaPauseArt = &sariaPause;
-    playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view);
+    playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view, splitFill);
+    playerTwo.SariaZoomPreviewViewScale =
+        SplitPreviewViewScale(view, Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom);
     playerTwo.SariaSplitHalf = SplitPagesOnHalf(view);
   }
   playerTwo.TexturePack = topScreenTextureOverridePackPointer;

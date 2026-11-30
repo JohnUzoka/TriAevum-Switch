@@ -89,11 +89,15 @@
 //                 (oot3d_native_guest_pica_view.h); headless: no picture
 //   fill=letterbox|tall|zoom  mode=view: how each picture fills its 640x720
 //                 half. letterbox: the whole frame fitted, bars above and
-//                 below. tall: an 8:9 picture, the 3DS's horizontal view and
-//                 more above and below (both games' frustums taller,
-//                 Vert+). zoom (default): the middle 8:9 of the 16:9
-//                 picture (cropped at the sides). In tall and zoom the
-//                 games' placed UI keeps its shape inside the half.
+//                 below. tall (default): an 8:9 picture, the 3DS's
+//                 horizontal view and more above and below (both games'
+//                 frustums taller, Vert+), except in the small rooms that
+//                 are modelled only inside the 3DS's view
+//                 (kSplitScreenZoomScenes), shown with zoom; each half
+//                 follows its own player's scene (SplitScreenFillFollower).
+//                 zoom: the middle 8:9 of the 16:9 picture (cropped at the
+//                 sides) everywhere. In tall and zoom the games' placed UI
+//                 keeps its shape inside the half.
 //
 // With config/second_core on, the game and the instance each have their own
 // kernel lock and world stops (one per guest image,
@@ -102,6 +106,7 @@
 #include "oot3d_native_a32_input.h"
 #include "oot3d_native_headless_instance.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -130,7 +135,7 @@ struct SplitScreenProbeOptions {
     uint32_t LogSeconds = 5U;
     std::string SaveFolder = "savedata-p2";
     Mode Presentation = Mode::View;
-    Fill Layout = Fill::Zoom;
+    Fill Layout = Fill::Tall;
     // input=pad: the controller offered to player 2 (1-8), 0 = any.
     uint32_t Pad = 0U;
     // Its host thread's priority; 0 = the guest_instance role's.
@@ -148,6 +153,38 @@ struct SplitScreenProbeOptions {
 // `rejected` (the start log line shows them).
 SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
                                                      std::vector<std::string>* rejected = nullptr);
+
+// fill=tall's rooms shown with zoom (the game's scene ids; the 3DS models
+// them only inside its own vertical view, so a taller one shows the void
+// above or below: ~/workshop-OOT/runs/tall-survey): Know-It-All brothers'
+// house, Twins', Mido's and Saria's houses, Kokiri shop, Goron shop, Zora
+// shop, Bombchu shop, Happy Mask shop, Link's house.
+inline constexpr std::array<int16_t, 10> kSplitScreenZoomScenes{38, 39, 40, 41, 45, 46, 47, 50, 51, 52};
+
+// What a half shows in scene `scene` with fill `configured`: tall's zoom
+// rooms zoom, anything else as configured.
+[[nodiscard]] SplitScreenProbeOptions::Fill SplitScreenSceneFill(SplitScreenProbeOptions::Fill configured,
+                                                                  int scene) noexcept;
+
+// One player's half: its fill follows the player's scene, decided only when
+// the game reports a new scene id (a scene load, while its picture is still
+// black from the transition), never within a scene. Fed the scene id its
+// owner already reads each frame (no read of its own).
+class SplitScreenFillFollower {
+  public:
+    using Fill = SplitScreenProbeOptions::Fill;
+    explicit SplitScreenFillFollower(Fill configured = Fill::Tall) noexcept
+        : mConfigured(configured), mShown(configured) {}
+    // `scene`: the scene id its game reports now, < 0 for none (between
+    // game states, the title). True when the half's fill changed.
+    bool Observe(int scene) noexcept;
+    [[nodiscard]] Fill Shown() const noexcept { return mShown; }
+
+  private:
+    Fill mConfigured;
+    Fill mShown;
+    int mScene = -1;
+};
 
 // The scripted input of refresh `refresh` (0-based); `inGameplay`: its game
 // has reached gameplay (input=menu stops pressing from then on).
@@ -211,8 +248,10 @@ class SplitScreenProbeClient {
     // hand-off on). The runner writes logs/splitscreen_probe.txt's
     // "pad live" line when it first does.
     [[nodiscard]] virtual bool PadLive() const noexcept = 0;
-    // After every refresh; `frameClosed`: its view closed a new frame.
-    virtual void AfterRefresh(NativeHeadlessInstance& instance, bool frameClosed) = 0;
+    // After every refresh; `frameClosed`: its view closed a new frame;
+    // `view`: its game's state after it (the runner's read).
+    virtual void AfterRefresh(NativeHeadlessInstance& instance, bool frameClosed,
+                              const NativeHeadlessGuestView& view) = 0;
 };
 
 class AsyncLineWriter;

@@ -8301,7 +8301,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     `savedata-p2-backups`: the synchronous save write (fsync) on its thread [INFERENCE].
 - **Fill modes: `fill=letterbox|tall|zoom` (11/29, dev setting, with `mode=view`).** How each
   picture fills its 640x720 half (`oot3d_native_a32_window_split_view.cpp`):
-  - `letterbox` (default): as above, the whole frame fitted with bars.
+  - `letterbox` (the first default): as above, the whole frame fitted with bars.
   - `tall`: both games' top-screen targets take the half's 8:9 shape
     (`PicaScanoutRegion::Fill::Tall`: `PicaTargets::TopShape` width factor 0.533, a 640x720
     target at scale 3, half the pixels of player 1's 1280x720) and both frustums get taller
@@ -8430,7 +8430,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
     any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
     view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is
-    a per-scene guess. `zoom` is the mode to keep.
+    a per-scene guess. `zoom` is the mode to keep. (Superseded on 11/30: tall is the default and
+    zooms in the surveyed rooms, "Tall as the default fill" below.)
   - *Console, split.9 (zoom):* the pad=1 hand-off runs from the log alone (`pad live` 50 s after
     launch, then START/A taps until `in gameplay`). Player 2's Items page is the centred native
     page, as Map (`TopScreenWideItemsRuntime(memory, false)`): its picture is the 3DS's 5:3, and
@@ -8479,7 +8480,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   `config/split_screen` replaces `config/splitscreen_probe`: `split=on|off` (default off),
   `p2file=own|1|2|3` (player 2's own files in savedata-p2, or a copy of player 1's file N made
   again at each start in savedata-p2-copy, so player 2 never writes player 1's saves),
-  `fill=` (default zoom), `link=` (default on), `controllers=`. The defaults are now the real
+  `fill=` (default zoom; tall since 11/30), `link=` (default on), `controllers=`. The defaults are now the real
   ones (`mode=view input=pad pad=2 minutes=0`); the other words stay as test words and the panel
   keeps them when it rewrites the file. Read at start: a change applies at the next start. While
   linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
@@ -8655,10 +8656,36 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     once (off: nothing is offered, a player 2 leaves; the file at the next join) and written to
     config/split_screen. fill=, link=, controllers= are hidden words the panel keeps; the
     "Applies at the next start" path is gone. Headless and scripted input (test words) still
-    boot with the game in the halves.
+    boot with the game in the halves. Its description also says how the halves are filled (tall,
+    zooming in Link's house and the other small houses and shops as the room loads).
   - Tests: `oot3d_splitscreen_probe_tests` (TestJoinDisconnectAndOff, TestOffer, TestLayoutDip,
     TestToastLayout, TestSettingText, TestOptions), `oot3d_deko3d_backend_tests`
     (TestSplitScreenFill: PlanPicaTopShape); guards in `test_bug_guards.py`.
+- **Tall as the default fill (11/30, `oot3d_splitscreen_probe.h` `kSplitScreenZoomScenes`,
+  `SplitScreenFillFollower`).** The user's decision after the tall survey
+  (`~/workshop-OOT/runs/tall-survey/README-table.md`, 93 spots): `fill=tall` is the default, and
+  in the ten rooms modelled only inside the 3DS's vertical view a half shows `zoom` instead:
+  scenes 52 Link's house, 39 Twins' house, 40 Mido's house, 41 Saria's house, 50 Bombchu shop,
+  47 Zora shop, 45 Kokiri shop, 51 Happy Mask shop, 38 Know-It-All brothers' house, 46 Goron shop
+  (the survey's other minor-gap rooms stay tall). No separate Auto word: `fill=zoom` and
+  `fill=letterbox` are unchanged and apply everywhere.
+  - *Per player, at scene load only:* each half follows its own player's scene id, already read
+    each frame (player 1: `PublishNativeSceneView`'s snapshot on the game thread; player 2: the
+    runner's `ReadGuestView` after each refresh, now passed to `AfterRefresh`). The fill changes
+    only when a new scene id appears (a scene load, the picture black from the transition); the
+    same id again or no scene (between game states) never changes it, so nothing switches
+    mid-scene and there is no per-frame cost beyond one compare. A change sets that player's
+    frustum (player 1: `UpdateScenePresentation`; player 2: its hook's presentation, its game's
+    own frustum and FOV in a zoom room as with `fill=zoom`), its SariaUI item preview scale, its
+    LAN tags' placement, and the next frame begin's scanout region for that half only
+    (`ApplySplitScreenRegions` takes each half's fill; `SetPicaScanoutRegion` remakes that
+    namespace's top-screen targets at their next draw).
+  - *Existing settings:* a config/split_screen without `fill=` (every file the panel wrote: it
+    writes only split= and p2file=) now reads as tall; a hand-written `fill=zoom` or
+    `fill=letterbox` stays as chosen and the panel's rewrite keeps it.
+  - Tests: `oot3d_splitscreen_probe_tests` (TestTallFill: the list, the decision per fill, an
+    existing file with and without `fill=`, two players' followers switching only at a new scene;
+    TestOptions' default). Console: not yet (int.2).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

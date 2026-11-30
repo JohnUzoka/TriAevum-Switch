@@ -274,11 +274,15 @@ void SplitScreenProbeRunner::Run() {
             failed = true;
             break;
         }
-        // Its HUD (the frame it closed) and anything else the game's side
-        // reads after a refresh: part of the refresh's time.
+        // Its game's state after the refresh (the scene's log line below,
+        // the client's fill), then its HUD (the frame it closed) and
+        // anything else the game's side reads after a refresh: part of the
+        // refresh's time.
         const auto afterStart = Clock::now();
+        const NativeHeadlessGuestView view = instance->ReadGuestView();
         if (mClient != nullptr)
-            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore);
+            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore,
+                                  view);
         const auto finished = Clock::now();
         const double ms = MillisecondsBetween(begin, finished);
         window.AddRefresh(ms, late);
@@ -308,7 +312,6 @@ void SplitScreenProbeRunner::Run() {
         if (core < cores.size()) ++cores[core];
 #endif
 
-        const NativeHeadlessGuestView view = instance->ReadGuestView();
         if (view.Valid && view.Scene >= 0) mInScene.store(true, std::memory_order_release);
         if (!SameView(view, lastView)) {
             char text[256];

@@ -189,15 +189,18 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // SariaUI's pause pages: player 1's runtime, whose art (the save
         // throbber, the maps' composed images) they share at construction
         // (game thread; not kept), the item preview's scale on the half
-        // (SariaPauseRuntime::SetPreviewViewScale) and whether the half is
-        // fill=tall/zoom's (SetSplitHalf: the page title only over the header).
+        // (SariaPauseRuntime::SetPreviewViewScale; the second in fill=tall's
+        // zoom rooms) and whether the half is fill=tall/zoom's
+        // (SetSplitHalf: the page title only over the header).
         const Oot3dNativeGame::SariaPauseRuntime* SariaPauseArt = nullptr;
         float SariaPreviewViewScale = 1.0F;
+        float SariaZoomPreviewViewScale = 1.0F;
         bool SariaSplitHalf = false;
         const Oot3dNativeGame::TopScreenTextureOverridePack* TexturePack = nullptr;
         Oot3dNativeGame::Oot3dNativeUiCustomTextureSource CustomTextures;
         oot3d::ui::Fast3dUiRenderBackend* UiBackend = nullptr;
-        // fill=tall: its frustum takes the half's 8:9 shape.
+        // fill=tall: its frustum takes the half's 8:9 shape (its game's own
+        // in the zoom rooms, SplitScreenFillFollower).
         std::optional<Fast::Oot3d::ScenePresentationPolicy> TallPresentation;
         float FovMultiplier = 1.0F;
         // input=pad: its controller number (1-8) and player 1's bindings.
@@ -226,7 +229,12 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     Oot3dNativeGame::NativeA32HidState Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                              const Oot3dNativeGame::NativeA32HidState& scripted) override;
     [[nodiscard]] bool PadLive() const noexcept override { return mPad != nullptr; }
-    void AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) override;
+    // Also follows its scene for fill=tall (its thread): a new scene in or
+    // out of the zoom rooms switches its frustum and item preview at once
+    // (its picture is black at a scene load) and Zoomed for the render
+    // thread's next frame begin.
+    void AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed,
+                      const Oot3dNativeGame::NativeHeadlessGuestView& view) override;
 
     struct Hud {
         // Null until its first frame (the render thread draws nothing).
@@ -256,10 +264,13 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
 
     // Player 2's LAN session (its overlay is read from any thread), or null.
     [[nodiscard]] Oot3dNativeGame::LanMultiplayer* Lan() const noexcept { return mConfig.Lan.get(); }
-    // Its frustum as drawn: fill=tall's shape and FOV, else its game's own.
-    [[nodiscard]] const std::optional<Fast::Oot3d::ScenePresentationPolicy>& TallPresentation() const noexcept {
-        return mConfig.TallPresentation;
+    // Its frustum as drawn now: fill=tall's shape and FOV, else (null) its
+    // game's own.
+    [[nodiscard]] const Fast::Oot3d::ScenePresentationPolicy* ShownTallPresentation() const noexcept {
+        return mConfig.TallPresentation.has_value() && !Zoomed() ? &*mConfig.TallPresentation : nullptr;
     }
+    // fill=tall in one of the zoom rooms: its half is shown as fill=zoom's.
+    [[nodiscard]] bool Zoomed() const noexcept { return mZoomed.load(std::memory_order_relaxed); }
     [[nodiscard]] float FovMultiplier() const noexcept { return mConfig.FovMultiplier; }
 
     // SariaUI's host-drawn prompts as its game shows them (made on its
@@ -294,6 +305,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::vector<uint32_t> mBlockEntryPcs;
     std::vector<uint32_t> mObservableExitPcs;
     NativeWidescreenProjectionState mProjection;
+    Oot3dNativeGame::SplitScreenFillFollower mFill;
+    std::atomic<bool> mZoomed{false};
     // Its PICA composition (player 1's tracker and hooks, TopScreen only):
     // the domain its command lists go out in (Unknown, Ui from its HUD
     // phase) and its UI spans for the renderer.
