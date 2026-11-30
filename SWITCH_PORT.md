@@ -1590,8 +1590,14 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     (hearts 63-82, magic 59-62, rupee 26, key 27, carrots 86-91) and the native rupee and key
     counters are copied with SariaUI's own per-element math (`MoveQuad`, its `Quads`: anchor, scale,
     `TopPose` routing offsets, heart spacing, magic row); the Single Screen button circles, item
-    icons, labels and counts and the D-pad (our `custom_ui01` cross and icons) are moved and sized
-    onto SariaUI's button diamond, B and D-pad slots (`RelocateSariaHudControls`). The guest-drawn
+    icons, labels and counts are moved and sized onto SariaUI's button diamond and B, and the D-pad
+    (our `custom_ui01` cross and icons) is moved into SariaUI's D-pad slot (`RelocateSariaHudControls`)
+    at Single Screen's on-screen size: cross 28 and icons 14 at Single Screen's HUD scale
+    (`topscreen_ui.json`, 0.75: a 63-pixel cross cell at 720p), times the player's D-pad and overall
+    scale over SariaUI's default (`saria_hud.ini`), grown right and down from the top-left corner of
+    SariaUI's group (its icon slots 20 out, 20 wide) so it keeps SariaUI's margin to the screen edge
+    and the magic meter. Before, it took SariaUI's own D-pad size (a 19-pixel cross against Single
+    Screen's 48). The guest-drawn
     parts keep SariaUI's guest edits: its HUD site 1 at the Single Screen A-atlas hook 0x0042B884
     (A, special B, Navi's label, map arrows, clock, minigame quad), its model-view site 0x003FB918
     (minimap and markers with the visible-corner lock, timer, minigame, Shard of Agony, targeting;
