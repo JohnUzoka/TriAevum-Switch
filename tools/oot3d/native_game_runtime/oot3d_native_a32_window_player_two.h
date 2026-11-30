@@ -10,13 +10,13 @@
 // the TopScreen block-entry policy, its product hook (the source port) and
 // a step before each refresh. Instance 2 runs the same, with its own state:
 // - the policy (ApplyNativeWidescreenProjectionPolicy) at the TopScreen,
-//   UI-lifecycle and SariaUI HUD hook PCs of player 1's list
-//   (Oot3dNativeBlockEntryHookSources: a subset of the whole-AOT hook
-//   gates) and the frustum with fill=tall;
+//   UI-lifecycle and SariaUI HUD, pause page, map, save menu and song list
+//   hook PCs of player 1's list (Oot3dNativeBlockEntryHookSources: a subset
+//   of the whole-AOT hook gates) and the frustum with fill=tall;
 // - the product hook (ExecuteProductTopScreenHook) with its own dispatcher
-//   and pause, System page, item description, page projection (Items not
-//   widened: its picture is the 3DS's 5:3) and song text runtimes, over the
-//   same block lists (BuildTopScreenHookBlocks);
+//   and pause, System page, item description, page projection (Items
+//   widened as player 1's) and song text runtimes, over the same block
+//   lists (BuildTopScreenHookBlocks);
 // - the layout patch on its memory before its guest runs;
 // - before each refresh: START routing and its pause transactions, item
 //   I/II and D-pad items, the View/Ocarina D-pad actions, the free camera's
@@ -25,6 +25,15 @@
 //   camera option, the ocarina lane with its song text), textures read on
 //   this thread; the session's render thread draws the newest over its half
 //   (TakeHud). The pages are its own game's draws, in its picture.
+// With SariaUI on, its own SariaUI pause pages (maps and save menu
+// included) and song list, as player 1's (oot3d_saria_pause.h,
+// oot3d_saria_songs.h): routed by its dispatcher and policy, the pages' L/R
+// and the song list's Start/B filtered in its input step, the item preview
+// at the half's scale; their art (the save throbber's pixels, the maps'
+// composed images) is player 1's, shared at the start (ShareArt), nothing
+// read from RomFS again. Their button prompts and the song list's corner
+// vignette are host UI: made on this thread after each closed frame and
+// drawn by the session's ImGui pass on its half (SariaPrompts).
 // It keeps its copy of player 1's TopScreen settings from the start: its
 // Items page picker and minimap toggle change its own copy only.
 //
@@ -60,6 +69,11 @@
 #include "oot3d_native_ui_lifecycle_bridge.h"
 #include "oot3d_native_ui_texture_provider.h"
 #include "oot3d_saria_hud.h"
+#include "oot3d_saria_hud_textures.h"
+#include "oot3d_saria_pause.h"
+#include "oot3d_saria_pause_buttons.h"
+#include "oot3d_saria_pause_prompts.h"
+#include "oot3d_saria_songs.h"
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_top_screen_config.h"
 
@@ -138,6 +152,29 @@ class SplitScreenSeats {
     std::string mHint;
 };
 
+// Player 2's composition spans as its renderer sees them: its UI views only
+// (the HUD, pause and other 2D views: the split HUD canvas and SariaUI's
+// bubbles, A and B need their source PC, PlanPicaSplitHudView). Its world
+// spans (CMB passes, atmosphere, light bindings) are dropped: the
+// renderer's world effects (per-pixel lighting, shadows, grass) follow
+// player 1's scene, so player 2's world stays unattributed as before.
+class SplitScreenUiComposition final : public Oot3dNativeGame::Oot3dPicaCommandListCompositionProvider {
+  public:
+    explicit SplitScreenUiComposition(Oot3dNativeGame::Oot3dNativePicaCompositionTracker& tracker)
+        : mTracker(tracker) {}
+    bool TakeCommandListCompositionSpans(uint32_t commandListAddress, uint32_t commandListSize,
+                                         std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans,
+                                         std::string* error = nullptr) override;
+    bool TakeCommandListPassSpans(uint32_t commandListAddress, uint32_t commandListSize,
+                                  std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans) override;
+    [[nodiscard]] uint32_t CurrentWriteGeneration() const noexcept override {
+        return mTracker.CurrentWriteGeneration();
+    }
+
+  private:
+    Oot3dNativeGame::Oot3dNativePicaCompositionTracker& mTracker;
+};
+
 class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClient {
   public:
     struct Config {
@@ -148,6 +185,14 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         bool UiAtlasAvailable = false;
         // SariaUI's layout while that interface is on.
         std::optional<Oot3dNativeGame::SariaHud::Resolved> Saria;
+        // SariaUI's pause pages: player 1's runtime, whose art (the save
+        // throbber, the maps' composed images) they share at construction
+        // (game thread; not kept), the item preview's scale on the half
+        // (SariaPauseRuntime::SetPreviewViewScale) and whether the half is
+        // fill=tall/zoom's (SetSplitHalf: the page title only over the header).
+        const Oot3dNativeGame::SariaPauseRuntime* SariaPauseArt = nullptr;
+        float SariaPreviewViewScale = 1.0F;
+        bool SariaSplitHalf = false;
         const Oot3dNativeGame::TopScreenTextureOverridePack* TexturePack = nullptr;
         Oot3dNativeGame::Oot3dNativeUiCustomTextureSource CustomTextures;
         oot3d::ui::Fast3dUiRenderBackend* UiBackend = nullptr;
@@ -170,10 +215,10 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     SplitScreenPlayerTwo(const SplitScreenPlayerTwo&) = delete;
     SplitScreenPlayerTwo& operator=(const SplitScreenPlayerTwo&) = delete;
 
-    // Its hooks on the instance's config: the block-entry policy, the
-    // TopScreen product hook and the layout patch (none without TopScreen or
-    // fill=tall).
-    void Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance);
+    // Its hooks on the instance's config (the instance's thread, before it
+    // is made): the block-entry policy, the TopScreen product hook and the
+    // layout patch (none without TopScreen or fill=tall).
+    void Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) override;
 
     void Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                 Oot3dNativeGame::NativeGuestPicaView* view) override;
@@ -216,6 +261,20 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     }
     [[nodiscard]] float FovMultiplier() const noexcept { return mConfig.FovMultiplier; }
 
+    // SariaUI's host-drawn prompts as its game shows them (made on its
+    // thread after each closed frame): its pages' (or save menu's) with
+    // their opacity, its song list's with the corner vignette. Empty
+    // layouts without SariaUI or with nothing open.
+    struct SariaPrompts {
+        Oot3dNativeGame::SariaPausePrompts::Layout Pause;
+        float PauseOpacity = 0.0F;
+        Oot3dNativeGame::SariaPausePrompts::Layout Songs;
+        float SongsOpacity = 0.0F;
+        Oot3dNativeGame::SariaSongs::VignetteGrid Vignette;
+    };
+    // Game thread, each host frame: the newest (kept until the next).
+    [[nodiscard]] SariaPrompts NewestSariaPrompts();
+
   private:
     using Npad = SplitScreenNpad;
 
@@ -225,6 +284,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // Its own TopScreen settings changed (picker, minimap).
     void ApplyTopScreenSettings();
     Oot3dNativeGame::NativeA32InputFrame ReadPad();
+    // SariaUI's prompts of this frame for the session (SariaPrompts).
+    void PublishSariaPrompts(Oot3dNativeGame::NativeA32Memory& memory);
 
     Config mConfig;
     // Probe thread: its hook state, dispatcher, bridge, runtimes, SariaUI
@@ -232,9 +293,21 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::vector<uint32_t> mBlockEntryPcs;
     std::vector<uint32_t> mObservableExitPcs;
     NativeWidescreenProjectionState mProjection;
+    // Its PICA composition (player 1's tracker and hooks, TopScreen only):
+    // the domain its command lists go out in (Unknown, Ui from its HUD
+    // phase) and its UI spans for the renderer.
+    Oot3dNativeGame::Oot3dNativePicaCompositionTracker mComposition;
+    SplitScreenUiComposition mUiComposition{mComposition};
+    Oot3dNativeGame::Oot3dPicaCompositionDomain mCompositionDomain = Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
     NativeCandidateDispatchState mDispatch;
     TopScreenGuestInputPlayer mTopScreenInput;
     Oot3dNativeGame::SariaHudRuntime mSariaHud;
+    // SariaUI's pages and song list (with SariaUI on), their L/R and Start/B
+    // filters and the pages' buttons of its last input step (the prompts').
+    Oot3dNativeGame::SariaPauseRuntime mSariaPause;
+    Oot3dNativeGame::SariaSongsRuntime mSariaSongs;
+    Oot3dNativeGame::SariaPauseMenuInput mSariaPauseMenuInput;
+    Oot3dNativeGame::SariaPauseControls mSariaPauseControls;
     std::optional<Oot3dNativeGame::Oot3dNativeUiLifecycleBridge> mBridge;
     std::optional<Oot3dNativeGame::TopScreenPauseTransactionRuntime> mPauseTransaction;
     std::optional<Oot3dNativeGame::TopScreenSystemPageRuntime> mSystemPage;
@@ -243,6 +316,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     Oot3dNativeGame::NativeGuestPicaView* mView = nullptr;
     std::optional<Oot3dNativeGame::Oot3dNativeA32UiTextureProvider> mTextures;
     std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> mOcarinaText;
+    // SariaUI's HUD styling (hearts, magic meter, HD numbers), as player 1's.
+    std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> mSariaTextures;
     std::optional<Oot3dNativeGame::TopScreenTextureOverrideRuntime> mTextureOverrides;
     std::optional<oot3d::ui::N64UiFast3dRenderer> mRenderer;
     // Its Link ghosts (with the LAN link).
@@ -260,6 +335,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::mutex mHudMutex;
     Hud mHud;
     std::atomic<std::uint8_t> mShiftFaces{0U};
+    SariaPrompts mSariaPrompts;
 };
 
 } // namespace Oot3dA32Window

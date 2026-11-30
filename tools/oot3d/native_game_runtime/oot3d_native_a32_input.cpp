@@ -347,8 +347,10 @@ NativeA32InputFrame MapNativeControlInput(
 
 namespace {
 
-// libnx HidNpadButton bit of each ThreeDsRecomp::Input::GamepadButton (the
-// Switch build's SDL reads labels: SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS);
+// libnx HidNpadButton bit of each ThreeDsRecomp::Input::GamepadButton, as
+// player 1's devkitPro SDL reports them (SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS):
+// its mapping crosses the shoulders (kGamepadShouldersAreZlZr), so a
+// LeftShoulder binding is the button labelled ZL and a LeftTrigger one L.
 // Guide has none.
 constexpr std::array<int8_t, 17> kSwitchPadButtonBits{
     0,  // A
@@ -360,14 +362,14 @@ constexpr std::array<int8_t, 17> kSwitchPadButtonBits{
     10, // Start: Plus
     4,  // LeftStick
     5,  // RightStick
-    6,  // LeftShoulder: L
-    7,  // RightShoulder: R
+    8,  // LeftShoulder: ZL
+    9,  // RightShoulder: ZR
     13, // DpadUp
     15, // DpadDown
     12, // DpadLeft
     14, // DpadRight
-    8,  // LeftTrigger: ZL
-    9,  // RightTrigger: ZR
+    6,  // LeftTrigger: L
+    7,  // RightTrigger: R
 };
 
 bool SwitchPadHeld(const NativeSwitchPadSample& pad, ThreeDsRecomp::Input::GamepadButton button) noexcept {
@@ -449,16 +451,18 @@ NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
     set(base(top), kX);
     set(base(leftmost), kY);
     set(base(start), kPlus);
-    // The 3DS touchscreen's buttons: item I, item II, Ocarina, View.
-    set(shifted(leftmost), kZr);
-    set(shifted(top), kZl);
+    // The 3DS touchscreen's buttons: item I, item II, Ocarina, View. As
+    // upright labels under player 1's crossed shoulders (kSwitchPadButtonBits):
+    // item I is R, item II L, and SL/SR the game's L/R (ZL/ZR).
+    set(shifted(leftmost), kR);
+    set(shifted(top), kL);
     pad.Ocarina = shifted(right);
     pad.View = shifted(bottom);
     pad.Menu = shifted(start);
     pad.Shift = shift;
     pad.Sideways = true;
-    set((raw & bit(left ? kLeftSl : kRightSl)) != 0U, kL);
-    set((raw & bit(left ? kLeftSr : kRightSr)) != 0U, kR);
+    set((raw & bit(left ? kLeftSl : kRightSl)) != 0U, kZl);
+    set((raw & bit(left ? kLeftSr : kRightSr)) != 0U, kZr);
     const auto negate = [](int16_t value) { return static_cast<int16_t>(value == INT16_MIN ? INT16_MAX : -value); };
     if (left) {
         pad.LeftX = negate(upright.LeftY);

@@ -268,6 +268,9 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   if (view) {
     splitFill = splitOptions.Layout;
     splitScreenOn = true;
+    // Both games' SariaUI HUDs build the same HD number atlases: the second
+    // takes the first's (player 2's first HUD stalled its game 2 s).
+    if (sariaInterface) Oot3dNativeGame::SariaHudTextures::ShareNumberAtlases(true);
   }
   SplitScreenSeats::Config seats;
   seats.Pad = pad;
@@ -295,21 +298,14 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   const auto &options = splitOptions;
   Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
   instance.Manifest = *manifest;
+  // p2file=N: the instance's thread copies player 1's file N first (the
+  // runner's playerOneSaves) and boots on the copy.
   instance.SaveDataDirectory = saveDataDirectory.parent_path() / options.SaveFolder;
-  // p2file=N: a fresh copy of player 1's file N at each join; player 2's
-  // own files stay as they were.
-  if (options.PlayerTwoFile != 0U) {
-    const auto copy = saveDataDirectory.parent_path() / Oot3dNativeGame::kSplitScreenFileCopyFolder;
-    std::string error;
-    if (Oot3dNativeGame::CopyPlayerOneFileForPlayerTwo(saveDataDirectory, copy, options.PlayerTwoFile, &error))
-      instance.SaveDataDirectory = copy;
-    else
-      WriteSplitScreenLine("splitscreen_probe: player 2 plays its own files: " + error);
-  }
   instance.RomFsOverlay = romFsOverlay;
   instance.SystemLanguage = languageSettings->SystemId();
   instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
-  instance.FastSvc = Oot3dNativeGame::ReadNativeKernelOptions().Svc;
+  // Player 1's config/kernel_svc as read at start (no SD reads here).
+  instance.FastSvc = hostConfig.FastSvc;
   const bool view = options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
   // Player 2: the TopScreen profile on its half (HUD, pages, item buttons,
   // free camera, ocarina lane; mode=view) and its pad (input=pad); fill=tall
@@ -321,7 +317,18 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.UiAtlasAvailable =
       topScreenTextureOverridePackPointer != nullptr &&
       topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
-  if (sariaInterface) playerTwo.Saria = sariaHud.Layout();
+  // Its SariaUI HUD is always on a half: its HUD canvas's layout
+  // (SplitHudSariaLayout; player 1's follows the halves, UpdateSplitHudLayout).
+  // Its SariaUI pages and song list: player 1's art (the save throbber, the
+  // maps' composed images, taken at its construction here), the item preview
+  // at the half's scale, the page title only over the header on a tall/zoom
+  // half (SetSplitHalf).
+  if (sariaInterface) {
+    playerTwo.Saria = SplitHudSariaLayout(view);
+    playerTwo.SariaPauseArt = &sariaPause;
+    playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view);
+    playerTwo.SariaSplitHalf = SplitPagesOnHalf(view);
+  }
   playerTwo.TexturePack = topScreenTextureOverridePackPointer;
   playerTwo.CustomTextures = uiCustomTextureSource;
   playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;
@@ -334,6 +341,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.Controls = controlConfigRuntime;
   // The in-process LAN link (link=on): player 1's session hosts it, player
   // 2's joins; a new wire at each join.
+  const auto linkStart = std::chrono::steady_clock::now();
   if (view && options.Link && lanMultiplayer) {
     auto link = Oot3dNativeGame::Lan::CreateInProcessLink();
     lanMultiplayer->Link(std::move(link[0]), std::nullopt, "P1");
@@ -343,19 +351,31 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
                                                       Oot3dNativeGame::Lan::kDefaultGamePort},
                         "P2");
   }
-  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr) {
+  const auto playerTwoStart = std::chrono::steady_clock::now();
+  // Its hooks go on the instance's config on the instance's thread
+  // (SplitScreenProbeClient::Install), as the p2file= copy is made there.
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr)
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
-    splitPlayerTwo->Install(instance);
-  }
+  const auto threadStart = std::chrono::steady_clock::now();
   const uint32_t join = std::max<uint32_t>(1U, splitJoin.Joins());
   splitViewFramesAtJoin = splitViewStats.Frames.load(std::memory_order_relaxed);
   splitReveal.Reset();
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
-      options, std::move(instance), *splitLog, join, splitPlayerTwo.get());
+      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory);
   splitView = splitScreenProbe->View();
-  char text[160];
-  std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 joins (game thread %.1f ms)", join,
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+  // Player 2's new textures decoded on its thread, as player 1's plan
+  // worker decodes player 1's (its first draws come after its boot).
+  if (splitView != nullptr) splitView->SetPredecodeTextures(picaPlanBuilder.PredecodeTexturesEnabled());
+  const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
+    return std::chrono::duration<double, std::milli>(to - from).count();
+  };
+  const auto now = std::chrono::steady_clock::now();
+  char text[192];
+  std::snprintf(text, sizeof(text),
+                "splitscreen_probe: join %u: player 2 joins (game thread %.1f ms: setup %.1f, link %.1f, "
+                "player 2 %.1f, thread %.1f)",
+                join, ms(started, now), ms(started, linkStart), ms(linkStart, playerTwoStart),
+                ms(playerTwoStart, threadStart), ms(threadStart, now));
   WriteSplitScreenLine(text);
 }
 

@@ -71,6 +71,10 @@ class NativeGuestPicaView {
     void SetTexturePayloadTransform(Oot3dNativePicaSubmissionQueue::TexturePayloadTransform transform) {
         mTexturePayloadTransform = std::move(transform);
     }
+    // Any thread (as player 1's plan builder's setting): its drains decode
+    // the new textures of their plans into the shared predecode cache on the
+    // instance's thread, so the render thread uploads them decoded.
+    void SetPredecodeTextures(bool enabled) noexcept { mPlanBuilder.SetPredecodeTextures(enabled); }
     // One drain pass of the work submitted since the last: plans and fills
     // and transfers into the open frame in native order, completions to the
     // guest. `signaled`: an interrupt went out (the guest runs again).

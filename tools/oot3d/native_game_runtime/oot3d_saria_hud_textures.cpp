@@ -7,7 +7,12 @@
 #include <cstring>
 #include <charconv>
 #include <cmath>
+#include <deque>
+#include <future>
+#include <memory>
+#include <mutex>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame::SariaHudTextures {
@@ -566,6 +571,119 @@ void BuildOval(float softness, UiTexturePixels &out) {
     }
 }
 
+// --- Shared number atlases (split screen) --------------------------------------
+
+namespace {
+
+struct SharedAtlas {
+  std::uint16_t Width = 0U, Height = 0U;
+  std::shared_ptr<const std::vector<std::uint8_t>> Pixels; // null: the build failed
+};
+struct AtlasMemo {
+  std::mutex Mutex;
+  bool On = false;
+  // Oldest first; an entry's future is ready once its build is done.
+  std::deque<std::pair<std::string, std::shared_future<SharedAtlas>>> Entries;
+};
+constexpr std::size_t kSharedAtlases = 8U;
+
+AtlasMemo &Memo() {
+  static AtlasMemo memo;
+  return memo;
+}
+
+// Everything the build reads: the base's size and texels (FNV-1a), the look
+// and the style's shadow and outline.
+std::string AtlasKey(char kind, const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style) {
+  std::uint64_t hash = 0xCBF29CE484222325ULL;
+  for (const std::uint8_t byte : base.Data()) hash = (hash ^ byte) * 0x100000001B3ULL;
+  std::string key(1U, kind);
+  key += '/';
+  AppendField(key, base.width);
+  AppendField(key, base.height);
+  key += std::to_string(hash);
+  key += '/';
+  AppendField(key, (look.Bold ? 1L : 0L) | (look.Shadow ? 2L : 0L) | (look.Outline ? 4L : 0L));
+  const auto bits = [&key](float value) {
+    std::uint32_t word = 0U;
+    std::memcpy(&word, &value, sizeof(word));
+    AppendField(key, static_cast<long>(word));
+  };
+  AppendField(key, style.Shadow.Enabled ? 1L : 0L);
+  for (const float value : {style.Shadow.X, style.Shadow.Y, style.Shadow.Blur, style.Shadow.Strength}) bits(value);
+  AppendField(key, style.Outline.Enabled ? 1L : 0L);
+  bits(style.Outline.Thickness);
+  for (const float value : style.Outline.Color) bits(value);
+  return key;
+}
+
+using AtlasBuild = bool (*)(const UiTexturePixels &, const NumberLook &, const SariaHud::Style &, UiTexturePixels &);
+
+bool SharedBuild(char kind, const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                 UiTexturePixels &out, AtlasBuild build) {
+  auto &memo = Memo();
+  bool on = false;
+  {
+    const std::lock_guard lock(memo.Mutex);
+    on = memo.On;
+  }
+  // A provisional base (a texture pack image still decoding) is never kept.
+  if (!on || base.provisional) return build(base, look, style, out);
+  const std::string key = AtlasKey(kind, base, look, style);
+  std::promise<SharedAtlas> promise;
+  std::shared_future<SharedAtlas> atlasFuture;
+  bool mine = false;
+  {
+    const std::lock_guard lock(memo.Mutex);
+    const auto found = std::find_if(memo.Entries.begin(), memo.Entries.end(),
+                                    [&key](const auto &entry) { return entry.first == key; });
+    if (found != memo.Entries.end()) {
+      atlasFuture = found->second;
+    } else {
+      atlasFuture = promise.get_future().share();
+      memo.Entries.emplace_back(key, atlasFuture);
+      if (memo.Entries.size() > kSharedAtlases) memo.Entries.pop_front();
+      mine = true;
+    }
+  }
+  if (mine) {
+    UiTexturePixels built;
+    SharedAtlas atlas;
+    if (build(base, look, style, built)) {
+      atlas.Width = built.width;
+      atlas.Height = built.height;
+      atlas.Pixels = std::make_shared<const std::vector<std::uint8_t>>(std::move(built.rgba8));
+    }
+    promise.set_value(std::move(atlas));
+  }
+  const SharedAtlas &atlas = atlasFuture.get();
+  if (atlas.Pixels == nullptr) return false;
+  out = {};
+  out.width = atlas.Width;
+  out.height = atlas.Height;
+  out.shared_rgba8 = atlas.Pixels;
+  return true;
+}
+
+} // namespace
+
+void ShareNumberAtlases(bool on) {
+  auto &memo = Memo();
+  const std::lock_guard lock(memo.Mutex);
+  memo.On = on;
+  if (!on) memo.Entries.clear();
+}
+
+bool SharedNumberAtlas(const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                       UiTexturePixels &out) {
+  return SharedBuild('d', base, look, style, out, &BuildNumberAtlas);
+}
+
+bool SharedNativeLayoutNumberAtlas(const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                                   UiTexturePixels &out) {
+  return SharedBuild('n', base, look, style, out, &BuildNativeLayoutNumberAtlas);
+}
+
 // --- Provider ------------------------------------------------------------------
 
 bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identity, UiTexturePixels &pixels,
@@ -590,7 +708,7 @@ bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identi
     std::array<long, 1> f{};
     UiTexturePixels base;
     if (ParseFields(name.substr(kDigits.size()), f, &baseName) && f[0] >= 0 && f[0] <= 4 && resolveBase(base)) {
-      built = BuildNumberAtlas(base, LookOf(static_cast<NumberVariant>(f[0]), mStyle), mStyle, pixels);
+      built = SharedNumberAtlas(base, LookOf(static_cast<NumberVariant>(f[0]), mStyle), mStyle, pixels);
       pixels.provisional = base.provisional;
       pixels.native_stand_in = base.native_stand_in;
     }

@@ -357,31 +357,6 @@ int main() {
             "dungeon icon hook intercepted its native continuation");
   }
 
-  // Split screen's player 2 (a 5:3 picture): Items keeps the centred page,
-  // the shared projection only; its draw and cursors stay native.
-  TopScreenWideItemsRuntime narrow(memory, false);
-  Require(memory.Write32(kItemsState, 2U) && memory.Write32(kMapState, 0U) &&
-              memory.Write32(kSystemState, 0U),
-          "cannot seed the narrow Items page");
-  WriteFloat(memory, kMatrix + 0x10U, -0.00625F);
-  WriteFloat(memory, kMatrix + 0x1CU, 1.0F);
-  auto narrowPage = CallerState(kTopScreenPageProjectionUploadCall);
-  Require(!narrow.ExecutePageProjection(narrowPage, true) && narrow.PageWide() &&
-              ReadFloat(memory, kMatrix + 0x10U) == std::bit_cast<float>(0xBBA3D70AU) &&
-              ReadFloat(memory, kMatrix + 0x1CU) == std::bit_cast<float>(0x3F4CCCCDU),
-          "the narrow Items page lost the shared page projection");
-  const float narrowGridX = ReadFloat(memory, stream);
-  auto narrowItems = CallerState(kTopScreenItemsPageDrawCall);
-  const auto narrowItemsCaller = narrowItems;
-  Require(!narrow.ExecuteItemsDraw(narrowItems, &result, &blocks) &&
-              Same(narrowItems, narrowItemsCaller) && ReadFloat(memory, stream) == narrowGridX,
-          "the narrow Items page was widened");
-  auto narrowCursor = CallerState(kTopScreenItemsCursorDrawCallA);
-  narrowCursor.r[0] = kHeap + 0x7000U;
-  WriteQuadX(memory, groupStream, 100.0F);
-  Require(!narrow.ExecuteCursorDraw(kTopScreenItemsCursorDrawCallA, narrowCursor, &result, &blocks) &&
-              narrow.WidePages() == 1U && narrow.WideItemsDraws() == 0U && narrow.CursorDraws() == 0U,
-          "the narrow Items cursor changed projection");
   std::cout << "TopScreen wide page runtime tests passed\n";
   return 0;
 }

@@ -18,7 +18,7 @@ void Require(bool condition, const char *message) {
   }
 }
 
-bool Near(float value, float expected) { return std::abs(value - expected) < 1e-6F; }
+bool Near(float value, float expected) { return std::abs(value - expected) < 1e-4F; }
 
 struct FakeMemory {
   std::map<std::uint32_t, std::uint32_t> Words;
@@ -81,10 +81,11 @@ void TestPrompt() {
   auto state = PromptState(kOwner + kSariaTitlePromptRecordOffset);
   title.Execute(kSariaTitlePromptTargetPc, state, memory);
   Require(state.r[1] == kSariaTitleUpperTarget, "the prompt is queued on the upper screen");
-  Require(memory.Float(kRect) == 250.0F && memory.Float(kRect + 4U) == 282.0F,
-          "the prompt sits 70 units under its native centre");
-  Require(memory.Float(kRect + 8U) == 96.0F && memory.Float(kRect + 12U) == 304.0F,
-          "the 320-wide layout is centred on the 400-wide screen");
+  // Bounds 180..212 x 56..264: centre (196, 160), 32x208 scaled by 0.55.
+  Require(Near(memory.Float(kRect), 257.2F) && Near(memory.Float(kRect + 4U), 274.8F),
+          "the prompt sits 70 units under its native centre, 0.55 times as tall");
+  Require(Near(memory.Float(kRect + 8U), 142.8F) && Near(memory.Float(kRect + 12U), 257.2F),
+          "the 320-wide layout is centred on the 400-wide screen, 0.55 times as wide");
 
   // The background and the version cards share the renderer and stay below.
   auto other = TitleMemory();

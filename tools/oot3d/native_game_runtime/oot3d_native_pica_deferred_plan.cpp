@@ -293,6 +293,16 @@ void RunPredecodeJobs(std::vector<PredecodeJob>& jobs) {
 
 } // namespace
 
+void Oot3dPicaDeferredPlanBuilder::PredecodeTextures(
+    const Oot3dPicaVulkanDrawPlan& plan) {
+    if (!mPredecodeTextures.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::vector<PredecodeJob> jobs;
+    CollectPredecodeJobs(plan, jobs);
+    RunPredecodeJobs(jobs);
+}
+
 uint64_t Oot3dPicaDeferredPlanBuilder::BuildSlotLocked(
     Oot3dPicaDeferredPlanBatch& batch, size_t index) {
     using Status = Oot3dPicaDeferredPlanBatch::SlotStatus;

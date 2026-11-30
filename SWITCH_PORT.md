@@ -1561,9 +1561,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   OmoteUraSelector queues PRESS START on render target 6, the lower screen, which this port never
   shows. After its `mov r1, #6` (0x002E7AA8) the hook sends only that sprite (the owner's +0x10C
   record, 208x32) to target 5, 70 units lower and 40 to the right (the 320-wide layout centred on
-  400). The draw at 0x0043FE14 (reached by fall-through, so hooked at 0x0043FE18) scales its alpha
-  by the copyright's, and both returns (0x0044016C, 0x00440194) restore the native word. SariaUI's
-  layout-editor offsets for the logo (its sites 0-2) and its HD-font prompt text are not ported.
+  400), at 0.55 times its size about its centre: SariaUI shows its own textbox-font PRESS START
+  (`title_prompt.h`, 86 units of ink at 0.75 units per pixel), and the native lettering spans 158
+  units, so 0.55 gives it SariaUI's width. The draw at 0x0043FE14 (reached by fall-through, so hooked
+  at 0x0043FE18) scales its alpha by the copyright's, and both returns (0x0044016C, 0x00440194)
+  restore the native word. SariaUI's layout-editor offsets for the logo (its sites 0-2, identity at
+  the default layout) and its font-drawn prompt mesh are not ported.
 - **Hooks:** 4 gates (`saria_title`), only with the interface on; 0x002E7AAC and 0x0043FE18 are
   observed sites (mid-block). The product refuses a title module without those block starts while
   the interface is on. The hooks check 12 EUR words (`kSariaTitleCode`) once and stay off if any
@@ -1587,8 +1590,14 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     (hearts 63-82, magic 59-62, rupee 26, key 27, carrots 86-91) and the native rupee and key
     counters are copied with SariaUI's own per-element math (`MoveQuad`, its `Quads`: anchor, scale,
     `TopPose` routing offsets, heart spacing, magic row); the Single Screen button circles, item
-    icons, labels and counts and the D-pad (our `custom_ui01` cross and icons) are moved and sized
-    onto SariaUI's button diamond, B and D-pad slots (`RelocateSariaHudControls`). The guest-drawn
+    icons, labels and counts are moved and sized onto SariaUI's button diamond and B, and the D-pad
+    (our `custom_ui01` cross and icons) is moved into SariaUI's D-pad slot (`RelocateSariaHudControls`)
+    at Single Screen's on-screen size: cross 28 and icons 14 at Single Screen's HUD scale
+    (`topscreen_ui.json`, 0.75: a 63-pixel cross cell at 720p), times the player's D-pad and overall
+    scale over SariaUI's default (`saria_hud.ini`), grown right and down from the top-left corner of
+    SariaUI's group (its icon slots 20 out, 20 wide) so it keeps SariaUI's margin to the screen edge
+    and the magic meter. Before, it took SariaUI's own D-pad size (a 19-pixel cross against Single
+    Screen's 48). The guest-drawn
     parts keep SariaUI's guest edits: its HUD site 1 at the Single Screen A-atlas hook 0x0042B884
     (A, special B, Navi's label, map arrows, clock, minigame quad), its model-view site 0x003FB918
     (minimap and markers with the visible-corner lock, timer, minigame, Shard of Agony, targeting;
@@ -1702,28 +1711,35 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     presentation.ini [PauseScreen] (slot row above the items, stacked background, upright lower gear
     panels, its green gear panels as a guest mesh, slot tint, the preview, title and description
     poses, Items/Gear cursor steps for the moved layout).
-  - **Single Screen stands down while the pages are routable** (not the save menu): no target swap,
+  - **Single Screen stands down while the pages are routable** (the save menu too): no target swap,
     page suppression, wide Items page, dungeon icon shift, System redraw or page hints; its pause
     layout patches (`IsTopScreenPausePageLayoutPatch`) and page texture overrides are not applied
     under SariaUI. With the interface off nothing changes.
   - **Hooks:** 29 `saria_pause` gates and 0x00300560 (a UI view), all existing block starts (census
     439): no observed site or program change.
-  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): L/R step Gear <-> Items <-> Map without
-    wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the map).
-    With our default bindings (3DS L/R on ZL/ZR, the slots' ZR (I) / ZL (II) on R/L) the open pages
-    get SariaUI's controls: the controller's L/R change pages, ZL equips to I and ZR to II.
+  - **Controls** (`SariaPauseMenuInput`, its `pause_input.h`): the game's L/R step Gear <-> Items <-> Map
+    without wrapping by a short touch of the native tab (the Map tab stays hidden, R from Items opens the
+    map); its ZR equips to I, its ZL to II. L3+R3 > Controls > Shortcuts > "SariaUI pause buttons"
+    (`oot3d_saria_pause_buttons.h`, `config/saria_pause_buttons` = `bumpers`, no file = triggers;
+    applied at once): **Triggers** (default, as in Single Screen) ZL/ZR change pages, R equips to I and
+    L to II (the slots the bumpers use in play); **Bumpers** (SariaUI's original) L/R change pages, ZL
+    equips to I and ZR to II. The choice swaps the open pages' roles of the game's L/R and ZL/ZR
+    (`Remap`) only while those sit on the controller's two shoulder pairs (the defaults or "Swap
+    shoulders / triggers"); with other bindings whatever is bound to the game's L/R changes pages.
+    A shoulder held across a changed mapping neither reaches the game nor pages until released.
   - **Header** (`pause_header.h`): after the page draws (0x0041EECC, inside the routed span) the green
     header (the Items atlas's crop, tiled across the 16:9 view, header_overlay tint) is a guest mesh,
     then the page title is drawn again over it; it slides in on opening and out on closing. The
     Items draw's entrance counter and icon delay (its sites 12/13, 0x00434CA4 / 0x00434CB0) no longer
     hide the routed page's contents.
   - **Prompts** (`oot3d_saria_pause_prompts.h`, its `pause_prompts.h`): host UI over the game image
-    with our font and drawn Switch glyphs: Items/Gear "L / R Change tab, A Choose, B Return, ZL - Equip
-    to I, ZR - Equip to II", Map "Move cursor, Return", the page arrows (Items "R > Map", Map
-    "< L Items").
-  - **Kept:** the dungeon floor stones (SariaUI hides them behind its floor line, the maps' step);
-    Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's heart pieces
-    and counters stay on the page as drawn, which matches SariaUI's Gear shot).
+    with our font and drawn Switch glyphs, from the buttons in use: Items/Gear "ZL / ZR Change tab, A
+    Choose, B Return, R - Equip to I, L - Equip to II" by default (Bumpers: "L / R Change tab, ...,
+    ZL - Equip to I, ZR - Equip to II"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
+    Map "< ZL Items"; Bumpers R / L).
+  - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
+    heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
+    dungeon floor stones are hidden behind the floor line since the maps' step (below).
   - **Slide** (`pause_header.h`'s shared one, `SlideMotion` in `oot3d_saria_pause_layout.h`): on
     opening the panels come in from the left, the slot row from above and the page cards from below
     over transition_seconds (0.108 s, smoothstep), and leave the same way on the accepted close; a
@@ -1755,10 +1771,220 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     at 0x004459E8): the batch colour helper's entry 0x002F8B80 returns at once for that caller; the
     closing preview (its 15/16): the model queues' loop heads 0x002FAE28 / 0x002FAD44 skip the
     preview's entry while closing.
-  - **Not yet:** the quit fade (its 21, `save_quit_backdrop.h`, with the save menu), the save menu's
-    layout, the map pages' art.
+  - **Not yet:** none here; the map pages' art is the maps' step below.
   - **Tests:** `oot3d_saria_pause_tests` (slide, shadows, close hold, cards, dim, closing preview,
     description), hook lists, census, guards.
+- **Maps** (branch `saria-maps`; `oot3d_saria_maps.h`, the artwork in `oot3d_saria_map_art.{h,cpp}`;
+  from SariaUI's `world_map*.h`, `dungeon_sides.h`, `dungeon_parchment.h`, `dungeon_floor_line.h`,
+  `map_top_fade.h`, `map_location.h`, `map_time_tint.h` and the maps' parts of `pause_header.h`,
+  `pause_shadow.h`, `pause_menu.h`, `pause_prompts.h`; the pause pages' guest helpers moved to
+  `oot3d_saria_pause_detail.h`).
+  - **Hook:** the UI model draw's entry 0x003F9680 (SariaUI's own site there). In the routed page draw
+    the world map's 30-quad model becomes its composed artwork (the map inside SariaUI's outline on
+    its three parchment stacks, top fade and time-of-day tint; one 1024x512 RGBA8 guest texture) and
+    then its other quads; the cloud model its composed copy; the dungeon atlas, key and cursor models
+    are split (parchment with SariaUI's three extra pieces, stones and map now; items, floors and
+    banner later). The paper is menu_map_parts00's (builtin texture 6), the map and clouds the live
+    textures. The art is ready before the page shows (SariaUI's world_map_assets.cpp Load/Warmup):
+    at start a worker thread reads the boot language's `menu/<EU folder>/menu_map_parts00/01.ctxb`
+    and composes the world map (plain and mirrored) and the dungeon paper for the native placements;
+    a draw uses them when its key is the same and the guest's textures hold the files' tiles. Each
+    routed pause frame starts worker threads for the world map under the pause's clock tint and,
+    once the world controller holds them, the clouds. Art that is not ready is made in the draw
+    (rows over three threads; a worker's is waited for), the page holding for it: it never shows
+    the native art first (with a worker the draw did not wait for, the native map showed for ~0.5 s
+    on a session's first open, smaps.6, user report). Each hold is logged (`saria_maps:`).
+    Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
+  - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
+    fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
+    stones' and paper's edge shadows; after the title the held-back models and the map prompts'
+    corner shade. The blocks' and the shadows' falloff is in the vertex alphas of 16 solid black
+    bands per quad (`SolidShadow`): with the 64x8 shadow texture (bytes checked in guest memory) the
+    console drew white and teal stripes along the paper's sides and under the header (smaps.3x).
+  - **Hook cost** (smaps.3x, a timer round the whole block-entry handler at 0x003F9680): ~630
+    calls/s in gameplay with the pause closed, ~1.3 us each, 0.84 ms/s (Dodongo's Cavern 1.02 ms/s),
+    i.e. ~0.03 ms per 30 Hz frame.
+  - **Location banner:** held back from the upper UI queue (the routed page covered it) and drawn
+    after the header at SariaUI's pose, tinted by half the clock's tint, rising and fading with the
+    slide on a direct opening; the world map's location panel rises and fades with it; created during
+    the map's entrance (0x0042D388 calls 0x00441688, every register kept). The dungeon item
+    descriptions (messages 0x774..0x776) are held back the same way.
+  - **Also:** the dungeon entrance's atlas offsets cleared at once (0x0042D350); the dungeon and world
+    map exits wait for the shared slide (0x0042D55C, 0x0042D574, the world loop's `vldr s16` done in
+    the hook); the selected floor grows (1.13, `GrowFloor`); the minimap arrows follow a loading room
+    map's alpha and the map opacity (`CopyArrows`, in `oot3d_saria_hud.h`).
+  - **Hooks:** 5 `saria_maps` gates, all existing block starts (census 448 with the save menu and file
+    select): no observed site.
+  - **Not ported:** off in SariaUI's defaults (map frame, extension, side shadows, dungeon
+    particles, dungeon brightness); the dungeon location paper and title (its art is in the scene
+    archives, RomFS); the maps' carry and floor holds through unpause (mid-block sites 0x0042CD6C,
+    0x0042DA1C, 0x0042C30C, 0x0042C564).
+  - **Tests:** `oot3d_saria_map_art_tests` (ETC1A4, paper, parchments, world compose, outline, tint,
+    fades, geometry, growth), `oot3d_saria_pause_tests` (TestMaps: the banner held back, drawn,
+    tinted and restored; the banner setup; the exits; the dungeon entrance; the world map colours).
+
+- **File select and name entry** (branch `saria-files`; `oot3d_saria_file_select.h`,
+  `oot3d_saria_file_select_layout.h`, `oot3d_saria_file_particles.h`,
+  `oot3d_saria_file_select_assets.h`; from SariaUI's `file_select.h`, the exchanges of
+  `file_select_timing.h`, `stone_focus.h`, `file_particles.h`, presentation.ini [FileSelect]).
+  - **Design:** not SariaUI's route. Single Screen's frontend swap already shows the lower menu
+    centred on the upper screen; the menu is laid out there in place. The board (184 quads:
+    stones grouped 0.78 and spaced 1.22 about the middle one, prompt box 0.7, actions 0.76,
+    confirmation stones 0.73, focused part +5%) is written in its fresh upload (the pause pages'
+    upload hooks; written slot, native copy of 0 bytes), Back's red tab left out. Its text and
+    cursor models get the part's pose at the model view 0x003FB910; the prompt box is widened to
+    its text. Name entry's two atlases (keyboard, box/keys) are posed per part with the slide in,
+    its letters placed in their name slots, its cursor on its part.
+  - **Upper pass:** at the scene-7 call 0x00300520 (Single Screen's; skipped there in the file
+    select) guest meshes returning to it: SariaUI's backdrop (the player's
+    `menu/02_EU_ENGLISH/common_bg01.ctxb`, two stacks, 40% bright), corner vignette, motes
+    (`tex/acto_huyuchu1.ctxb` from `actor/zelda_keep.zar`, read from the RomFS at start; a
+    transparent cover quad keeps the draw stretched over 16:9) and the stones' or keyboard's soft
+    shadows. The menu's CommonBackground00 is then omitted from the relocated canvas. The title
+    scene's logo and caption are queued after that call: their blocks 0x0045DA60 / 0x0045DB0C
+    continue at their call's return while the menu shows (new gates, existing block starts;
+    census 441, no observed site).
+  - **Exchanges:** actions out / erase confirmation in, copy rows, overwrite, the actions' entrance
+    and the other files' exit, eased on a 60 Hz presentation clock from the observed state changes.
+  - **Prompts:** host UI as the pause pages': "Select A / Back B", typing "Choose A / Clear B".
+  - **Not ported:** SariaUI's alphabetical name keyboard (own key grid in the game font, navigation
+    and cursor at eight input sites, most mid-block) - the native keyboard is posed instead, without
+    the box's edge fade; its 60 Hz menu timing and skipped second erase confirmation (behaviour);
+    the Master Quest choice cards; the save-return entrance; touch remapped to moved parts.
+  - **Tests:** `oot3d_saria_file_select_tests`, hook lists, census, guards.
+
+- **Save menu** (branch `saria-save`; `oot3d_saria_save.h`, from SariaUI's `save_menu.h`,
+  `save_quit_backdrop.h`, `stone_focus.h` and the save parts of `atlas_seams.h`; layout its shipped
+  presentation.ini [SaveMenu]).
+  - **Design:** SariaUI's: the save menu is a page of PauseUi_Draw, so it is routed with the pages
+    (`SariaPauseDetail::Routable` is the pause being up) and drawn on the upper screen over the frozen
+    gameplay at 0.8; Single Screen's swap stands down for it as for the pages. Its parts are moved in
+    the same fresh uploads (the atlas' fixed quad groups: prompt box, Save / Don't Save stones, the
+    Game Card warning, Options' controls), the pages' edits standing down: parked widgets, B Back and
+    the Options button hidden, the native horizontal slide removed; the stones rise 18 and fade in with
+    the prompt over the native clock's 8 ticks (`CurrentAnimation`), the selected one grows 5% in 0.1 s.
+    The prompt's text models get the box's pose at the model view (0x003FB910).
+  - **Backdrop:** one black rectangle over the 16:9 view after the background (0x0041EE54) at
+    1 - 0.3 x (1 - darkness): the native 0.7 tint and the layout's 0.45 in one, fading with the
+    prompt on opening and closing. The brown background's draw is collapsed at its model view, the
+    header and page title are not drawn (hide_header), and the pause's native tint (`bl 0x003339E8`
+    at 0x0041EC0C, mid-block) returns at once at the callee's entry for that caller while the
+    backdrop stands for it or the menu prepares (main state 14).
+  - **Quit blackout** (its pause site 21, 0x00300624, mid-block; hooked at the queue update's entry
+    0x00300620 before its push): after Quit the upper screen's blackout continues from the menu's
+    darkness: the scene fade's own pooled rectangle in pass 4 gets base + (1 - base) x its alpha, or
+    before it exists one is queued (0x003339E8 with four floats in scratch below sp, returning to the
+    entry, where the whole guest state is put back and the update runs).
+  - **Prompts:** host UI as the pages': "A Select" over "B Back" at the bottom right, "A OK" /
+    "B Cancel" on Options, fading with the box, none while the save is written.
+  - **Hooks:** 2 `saria_save` gates (0x00300620, 0x003339E8), existing block starts (census 441); 13
+    more EUR words checked with the pages'.
+  - **Not ported:** the Options page's help message ordering (pause_header.h foreground);
+    SariaUI's `returning_from_options` (its own options screen); the editor.
+  - **Tests:** `oot3d_saria_pause_tests` TestSaveMenu.
+- **Throbber while saving** (branch `saria-death`; `oot3d_saria_save_loading.h`, from SariaUI's
+  `save_loading.h` and `loading_icon_assets.h`): the game's own `misc/throbber.ctxb` (64x64 RGBA4,
+  read from the player's RomFS at start; log line `saria_save_loading: throbber ...`) as a guest UI
+  mesh, its three layers pulsing once per 0.4 s a third apart over one rectangle at the game's
+  upper-screen icon place (380, 220, half 8) moved by the HUD layout's LoadingIcon pose, fading in
+  over 80 ms while the menu writes and out over 100 ms. The save menu draws it in its routed page
+  pass after the pages (0x0041EECC, x scaled 0.8 for the page projection) while on its question,
+  in while states 8/9 write; the Game Over menu after its routed parts (below), in while states
+  5..7 write. SariaUI anchors it where the game's icon last was (its HUD site 5); here the icon's
+  usual place. **Console:** not seen: it shows only while a save is written, which is never done
+  on the user's files; host tests only (`oot3d_saria_pause_tests` TestThrobber).
+- **Game Over menu** (branch `saria-death`; `oot3d_saria_death.h`, from SariaUI's `death_menu.h`;
+  the EUR `misc/eu/english/gameover_*.qly` and `gameover.qan` are byte-identical to the USA ones,
+  so its pane, resource and animation numbers hold).
+  - **Design:** the native upper draw 0x00427A3C (called at 0x00300544; Single Screen's product
+    hook, where its Game Over route moves the whole lower screen into the upper one) is SariaUI's
+    route instead while the interface is on: the native draw runs (the Game Over title), then the
+    lower layout's routed panes are drawn one by one with the pane draw 0x002F1280, each call
+    returning to the entry, then the caller's registers come back and it returns to 0x00300548.
+    Single Screen's fade, renderer migration and auxiliary PauseUi_Draw are not run (its touch
+    clause keeps the Game Over touch blanked). Routed: the box (one guest UI mesh of the pane's nine
+    atlas slices with the save atlas' seams, short or tall from the bound resource; the native
+    pieces if the mesh fails), the message, the Save / Don't Save (Continue / Quit) stones and the
+    selection corners; not the brown page, the Visions stone or the pressed stone's border. Places:
+    the save menu's [SaveMenu] poses composed with its 0.8 about (200, 138) in upper-screen units
+    (the selected stone 5% larger in 0.1 s); poses at the model view (0x003FB910), opacity in the
+    material upload (0x003FB9AC / 0x003FBA10, the model's alpha set and put back): box and text
+    fade in, the stones fade in rising 18 over 4 native updates; linear filtering for each pane's
+    draw. The span (source 0x00427A3C) is presented over the wide view like the HUD
+    (`IsGlWideHudView`). "A Select" is host UI with the stones' fade.
+  - **SariaUI's other sites**, each at its block start (no observed site): 0x0041C97C (its site 2 at
+    0x0041C984: the title's exit animation 0x13, the block's call 0x00307840 made by the hook),
+    0x0041C9AC (site 3: the stones' entrance waits for it, then the title stays hidden), 0x00494EDC
+    (site 4 at 0x00494EF4: the routed panes' evaluated position/scale/rotation/UV/resource channels,
+    and the stones' grey, dropped in the evaluation's output before its copy), 0x0041CE38 (site 5 at
+    0x0041CE40: the box's pieces and the message bound to the state's text by 0x00344670, calls
+    returning to the block start), 0x00426AE0 (site 12: Visions unavailable), 0x00426FF4 (site 11:
+    B on the save question is Don't Save).
+  - **Not ported:** its sites 7-10 (A answered through the stones' touch callbacks; the Boss
+    Challenge's), 1 (the lower screen's own draw of the routed panes: not shown here), 6 (its 120 Hz
+    menu pacing and randomizer death count); touch on the moved stones; the layout editor and the
+    quit blackout's widescreen stretch (the wide view's covers already stretch).
+  - **Hooks:** 6 `saria_death` gates, all existing block starts (census 449): no observed site or
+    program change; 38 EUR words checked (a differing word leaves Single Screen's route).
+  - **Tests:** `oot3d_saria_pause_tests` TestDeathLayout, TestDeathRoute, TestDeathHooks;
+    `gl_widescreen_menu_policy_tests` WideHudViewSpans; hook lists, census.
+
+- **Song list** (branch `saria-songs`; `oot3d_saria_songs.h`, from SariaUI's `ocarina.h`,
+  `ocarina_layout.h`, `ocarina_input.h` and the song parts of `atlas_seams.h`; layout its shipped
+  presentation.ini [Ocarina]: two columns of stones at 0.63 in a left panel 107.8 wide, the staff
+  and name box at the bottom).
+  - **Design:** SariaUI's route. The game's song list (owner 0x005093E4: twelve stones, the selected
+    song's staff and name box in one 108-quad atlas of menu_okarina_parts00, a cursor, the name's
+    lettering) is on the 3DS lower screen; Single Screen draws its own song lane and melody browser
+    instead. Under SariaUI that lane, its D-pad browse and guide sound, its song text and its D-pad
+    take-over stand down, and with the ocarina out Start no longer opens the pause menu.
+  - **Input** (its `ocarina_input.h`): Start (Plus) in the playable notes enters the native list
+    branch (0x0042642C), B in the list returns to the notes (0x004261B4), at the update's dispatch
+    0x00425B2C; Start is never the game's while the ocarina is out, B in the notes still puts it
+    away. The list's D-pad moves through SariaUI's two columns (0x00425CC8, past the native left step
+    at 0x00425CFC after the move sound) and the native 4x3 cursor follows. The native entrance from
+    the right is skipped (0x00426640 / 0x00426664: its pose evaluated once, then the list at rest
+    and the native refresh 0x002F663C).
+  - **Drawing:** at the UI queue's end 0x0030055C (the pause pages' route, when they are not open)
+    the queue's call returns there, then the native list draw 0x0042676C is called returning to
+    0x00300560; that span is a UI view presented over the 16:9 view like the pages
+    (`IsGlWideHudView`: source 0x0042676C, native value 0x00300560; a new composition UI view, so
+    0x0042676C is a `pica_composition` hook in every configuration). At its entry one guest UI mesh
+    (the atlas model's material and texture, 170 quads): SariaUI's side panel (the right cap's
+    translucent fill and border texels) from the 16:9 view's left edge, the learned stones' soft
+    shadows (five black taps of their silhouettes), then the atlas laid out its way (parked quads
+    hidden, placeholders under learned stones hidden, the staff and name box seam texels). The panel
+    and stones slide in from the left and the staff and name box rise from below over 180 ms (cubic
+    ease), out the same way. At 0x00426780 the native atlas draw is skipped; the cursor and the
+    name's lettering follow, posed at the model view 0x003FB910 (the cursor on its stone, parked or
+    moving cursors hidden). The lower pass's call of the list draw (from 0x0041EE98) returns at once
+    on a routed frame.
+  - **Prompts:** host UI as the pages': "Songs +" over "Back B" in the list ("Cancel B" in the
+    notes), "Songs" only while the toggle is available, fading over 150 ms, over SariaUI's corner
+    vignette (a 12x12 grid of black alphas, strength 0.53, 156x109 units, softness 0.76).
+  - **Hooks:** 7 `saria_songs` gates plus the model view and the route's return (existing block
+    starts), one composition view (census 452 with the shops' 2): no observed site or program
+    change; 30 EUR words checked. The interface off changes nothing.
+  - **Not ported:** its free-play changes (the hidden "Play with ..." box and its rolling
+    recognizer, sites 7/8: the box and notes stay the game's), the ocarina camera's lens easing
+    (site 9), its 120 FPS slide capture (`ocarina_slide.h` interpolation routes), the title kept
+    through the Back slide (`back_title`: the name goes with the native exit), the cover/material
+    fade; `song_widescreen.h` is for its wider FOV, not needed.
+  - **Tests:** `oot3d_saria_songs_tests`, hook lists, census, guards.
+
+- **Shop prompts** (branch `saria-songs`; `oot3d_saria_shops.h`, the presentation part of SariaUI's
+  `shop_controls.h`, values its [HUD] shop_prompts and area_titles).
+  - The shared sprite rectangle 0x00347790 (its site 2, the call at 0x0034785C, hooked at that
+    call's block 0x0034783C where the float rectangle is at sp+0x14): a shop's left/right arrow and
+    stick prompts (the eight calls 0x0035DE38..0x0035E02C of 0x0032CECC; the mirrored set swaps sides)
+    move 9 units outwards; area titles (caller 0x00479524) at y 192 are drawn 74 higher at 0.94 of
+    their size.
+  - The gold bracket 0x0035E04C (its site 16): while a shelf pans, at the hand-over and on a settled
+    shelf the item's position routine 0x0034E27C runs first (bracket shown), returning there, so the
+    bracket follows the new item at once.
+  - **Hooks:** 2 `saria_shops` gates, existing block starts; 28 EUR words checked.
+  - **Not ported** (controls): its shelf pans, faster camera approach, stick/D-pad shelf input and
+    description timing.
 
 ### LAN multiplayer: L3+R3 > Game > Multiplayer (user, 11/28)
 - **Asked:** a simple LAN mode: search the network, join a Switch or PC, a Switch can host;
@@ -8057,10 +8283,9 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     640x720 per view too.
   - Under both, placed UI (UI-domain draws, orthographic panels: the games' own HUD, text boxes,
     menus) goes on the native canvas scaled whole into the half's width and centred
-    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384), and player 1's SariaUI HUD takes the
-    corners of the whole half (`PlaceSariaHudOnTallCanvas`: the lower half of its rows moves to
-    the bottom; `N64UiCanvasMode::Widescreen16x9FullHeight`). The HUD touch targets still map
-    the centred 400x240 canvas.
+    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384); SariaUI's HUD and pause pages have their
+    own canvas per half ("Split screen's HUD at the half's scale" below). The HUD touch targets
+    still map the centred 400x240 canvas.
 - **Save writes off the guest's thread (11/29).** `CtrSaveWriter`
   (`oot3d_native_a32_ctr_save_writer.h`, `NativeA32CtrHostConfig::AsyncSaveWrites`, on for the
   game and instance 2): a save file's Write/SetSize/Flush/Close, svcCloseHandle and
@@ -8121,12 +8346,13 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     reports a lone Joy-Con (style JoyLeft or JoyRight), in either setting, is read sideways
     (`MapSidewaysJoyCon`, `oot3d_native_a32_input.h`; RetroArch's rotation): the stick turned a
     quarter is the circle pad (no right stick, so no free camera); the four buttons by where they
-    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are L/R (Z-target, shield);
+    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are the game's L/R (Z-target,
+    shield; labelled ZL/ZR, as player 1's SDL crosses the shoulders);
     its Minus or Plus is START. Then the player's bindings apply as to any pad. Any other
     controller is read as it is, so a Pro Controller per player works under either setting.
   - *Sideways Joy-Con shift layer and menu chord (11/30, branch split-joycon):* the stick click
     held is a shift layer (`NativeSwitchPadSample::Shift`): the four buttons become the 3DS
-    touchscreen's buttons, Y (left) ZR (item I), X (top) ZL (item II), A (right) Ocarina, B
+    touchscreen's buttons, Y (left) R (item I), X (top) L (item II), A (right) Ocarina, B
     (bottom) View. Ocarina and View are not D-pad directions but the D-pad *actions*
     (`NativeA32InputFrame::OcarinaHeld/ViewHeld`, run by `UpdateTopScreenGuestInput` as
     `TopScreenDpadAction::Ocarina/View`), so they work whatever the player put on the D-pad.
@@ -8152,7 +8378,9 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - *The shared settings menu (11/30):* in split screen the menu is shared. A player's chord
     opens it for that player (`SplitScreenJoin::MenuOwner`); their controller then drives it
     (`Fast::Oot3d::DebugMenuPad`: the game thread publishes the seat's npad, mapped as SDL would
-    report it, and `FeedDeko3dGamepad` reads it instead of SDL's first pad), and only their chord
+    report it, and `FeedDeko3dGamepad` reads it instead of SDL's first pad; a sideways Joy-Con
+    has no D-pad and ImGui's stick only scrolls, so `SplitScreenMenuPad` gives the menu its stick
+    as the D-pad, past a dead zone, to move the selection), and only their chord
     (or the window's X) closes it. SDL's own L3+R3 still opens it while player 1 is on SDL (no
     seat then); it is ignored while player 1 reads its npad or player 2 has the menu. While it is
     open both games pause: player 1's frame shows the menu on black with the guest clock held
@@ -8280,6 +8508,70 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     hold and its reset, rejoin; TestJoinMenuLeaveAndFailure: failed boot, menu leave, cancelled
     boot; TestJoinLayout: centred prompt, glyph between the words, label above, hint below,
     shrunk to fit a narrow half); guards in `test_bug_guards.py`.
+- **Split screen's HUD at the half's scale (11/30, SariaUI, fill=tall/zoom).** The user (split.13):
+  the pause pages cut off on the left, the item icons outside their bubbles, the HUD and D-pad
+  small. Seen on the console (`runs/splithud/a-01-idle.jpg`, `b-05-pause-b.jpg`): the game's HUD
+  and pause views went on the 400-unit placed-UI canvas (1.6 px a unit, 168 px down, SariaUI's
+  16:9 parts past the 400 units clipped) while the host HUD took the 16:9 width at 1.5 px a unit
+  from the top; player 2 had no hearts, magic, rupees or counts (its renderer lacked SariaUI's
+  styled textures: "UI semantic is not a native localized texture"); player 1's pause prompts
+  were placed on the whole window and ran into player 2's half.
+  - One HUD canvas per half (`Fast::Oot3d::PlanSplitHudCanvas`): a full-height screen's scale
+    where the half's width allows, else 320 units across (the longest heart row and the button
+    diamond still apart): 2 px a unit, 320x360 units in a 640x720 half, centred on the native
+    (200,120). The player's layout moves its corners there through SariaUI's own padding
+    (`SplitHalfUserLayout`, `Padding` now float), so the game's parts (bubbles, A, minimap,
+    timer) and ours move alike. Player 1's layout follows the halves (`UpdateSplitHudLayout`,
+    placed or not); player 2's is always the half's.
+  - deko3d (`PlanPicaSplitHudView`): the HUD view (0x0042B9F4) at that scale about the middle,
+    its projection widened to reach the corners (`WidenGlProjectionView`); SariaUI's pause view
+    (return 0x00300560) fits the 16:9 width whole. The host HUD lands on the same canvas
+    (`PlaceSariaHudOnSplitHalf`); the pause prompts take player 1's half.
+  - Single Screen (SariaUI off) is unchanged: its HUD and pages stay whole and aligned on the
+    640x384 canvas (`runs/splithud/grid-c.jpg`), at 1.6 px a unit.
+  - Tests: `oot3d_saria_hud_tests` (TestSplitHalf), `oot3d_deko3d_backend_tests` (HUD and pause
+    views, projection rows).
+- **Split screen with english merged (11/30, split.15).** `splitscreen` merged `split-hud` and
+  `english` (SariaUI screens, D-pad at Single Screen's size, pause buttons, LAN, virtual stick).
+  Player 2's TopScreen input step (`UpdateTopScreenGuestInput`, shared with player 1) leaves the
+  D-pad to SariaUI's song list as english's inline copy did; the SariaUI prompts' area
+  (`SariaPromptArea`: player 1's half in split screen) also places the song list's vignette.
+  - *Player 2's PICA composition:* its game-drawn SariaUI bubbles, A "Check" and B were missing
+    (shud.1): its HUD draws carried no composition (no tracker, domain Unknown), so the renderer
+    could not tell SariaUI's HUD view (source pc 0x0042B9F4) and drew them on the old 400-unit
+    canvas, above the half. Player 2 now runs player 1's `pica_composition` hooks (existing gates,
+    no new sites) with its own `Oot3dNativePicaCompositionTracker`;
+    `NativeHeadlessInstanceConfig::PicaCompositionDomain/Provider` reach its host as player 1's
+    setup does. The domain is Unknown at each refresh and Ui from its HUD phase.
+    `SplitScreenUiComposition` hands the renderer its UI spans only: the world effects
+    (per-pixel lighting, shadows, grass) follow player 1's scene, so player 2's world stays
+    unattributed as before.
+  - *The item preview* (the red X on the Items page) drew larger and further right: it is a scene
+    model, at the scene's scale in the half (zoom: 240 rows over 720 px, 3 px a unit; tall: 400
+    units across, 1.6) while the page fits the half's 16:9 width (1.5). `PreviewMatrix` scales
+    its view-space offset and size by page over scene (`SetPreviewViewScale`: 0.5 in zoom, 0.9375
+    in tall at 640x720, 1 in letterbox and full screen).
+  - *"GPU 14.7 ms before the join":* dkperf's `gpu_ms` is `busy_ms` plus `acquire_wait_ms` (the
+    GPU waiting for the next swapchain image at 60 Hz). Every build reads 14-16 there, Single
+    Screen too (`runs/splitscreen/baseline-perf-tail.txt`: 14.95 = busy 7.85 + wait 7.10;
+    english hud-delay2: 13.99 = 7.25 + 6.74). The work is `busy_ms`: split.14 before the join
+    6.7 (the zoom half draws fewer pixels than full screen's 7.3-7.9), so nothing regressed.
+  - Tests: `oot3d_saria_pause_tests` (TestPreviewViewScale).
+  - *Console, split.15 (11/30, `split=on p2file=3 input=pad pad=1`, then `input=menu` for player
+    1's pages; SariaUI on; `runs/splitmerge/`):* join panel beside player 1 (`j-01-panel.jpg`);
+    A: the fade lands on player 2's title, 2.05 s after A (2.15 at the rejoin; `grid-join.jpg`);
+    p2file=3's copy reaches all three of player 2's slots (`j-04-p2-after-plus.jpg`). Both HUDs
+    alike with SariaUI: bubbles, A "Check", B sword, X/Y/I icons in them, hearts, magic, rupees,
+    D-pad (`j-06-p2-game.jpg`, `q-02-game.jpg`). Player 1's Items page whole with its prompts
+    and the preview at the reference's place and size (`r-01-p1pause.jpg`, `r-02-...`), Map
+    `grid-p1-tabs.jpg`; player 2's Single Screen page whole (`p-01-p2pause.jpg`). − held 2.6 s
+    left at the first hold, rejoin and second leave worked (`grid-leave-rejoin.jpg`). Player 1:
+    60.00 fps before (busy 5.68 ms, gpu_ms 14.73), 60.00 (min 59.98) with player 2 in Link's
+    house (busy 9.07, gpu_ms 15.63), 60.00 after the leave (busy 5.99). Open: each join holds
+    the game thread 84-92 ms (split.14: 6.8; now the p2file copy, written and read back there)
+    and the rejoin had 86 + 109 ms render hitches; player 2's Single Screen page shows clipped
+    bits of its left-side parts at the half's left edge; the SariaUI header title ("…S") is cut
+    at player 1's half's left edge; the Map page's art spans the half's whole height.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

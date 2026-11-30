@@ -189,6 +189,9 @@ bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
 class SplitScreenProbeClient {
   public:
     virtual ~SplitScreenProbeClient() = default;
+    // Before the instance is made (its thread, off the game thread): its
+    // hooks on the instance's config.
+    virtual void Install(NativeHeadlessInstanceConfig& instance) = 0;
     // The instance is made and not started yet: hooks on its memory and
     // view (the view's own, before it attaches).
     virtual void Attach(NativeHeadlessInstance& instance, NativeGuestPicaView* view) = 0;
@@ -214,11 +217,15 @@ class AsyncLineWriter;
 // runner). `join`: player 2's join this run (1 for the first; the drop-in
 // panel boots one instance per join): each join's view numbers its
 // completions from its own base. `client` may be null (headless, scripted
-// input).
+// input). `playerOneSaves`: player 1's save folder; with p2file=N the thread
+// first copies its file N for player 2 (CopyPlayerOneFileForPlayerTwo, into
+// kSplitScreenFileCopyFolder beside it) and boots on the copy, or on the
+// instance's own folder when that fails. The game thread only starts it.
 class SplitScreenProbeRunner {
   public:
     SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
-                           AsyncLineWriter& log, uint32_t join = 1U, SplitScreenProbeClient* client = nullptr);
+                           AsyncLineWriter& log, uint32_t join = 1U, SplitScreenProbeClient* client = nullptr,
+                           std::filesystem::path playerOneSaves = {});
     ~SplitScreenProbeRunner();
     SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
     SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;
@@ -250,6 +257,7 @@ class SplitScreenProbeRunner {
     NativeHeadlessInstanceConfig mInstanceConfig;
     AsyncLineWriter& mLog;
     SplitScreenProbeClient* mClient;
+    std::filesystem::path mPlayerOneSaves;
     std::atomic<bool> mStop{false};
     std::atomic<bool> mFinished{false};
     std::atomic<bool> mPaused{false};

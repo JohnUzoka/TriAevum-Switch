@@ -4,6 +4,7 @@
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_omote_ura_selector.h"
 #include "oot3d_saria_hud.h"
+#include "oot3d_saria_songs.h"
 #include "oot3d_top_screen_config.h"
 #include "oot3d_top_screen_items_hint.h"
 #include "oot3d_top_screen_mod_profile.h"
@@ -133,6 +134,10 @@ public:
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
   // Set, and its EUR code words match.
   bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
+  // Its song list (oot3d_saria_songs.h): set, and its code words match, the
+  // Single Screen song lane, browser and guide stand down.
+  void SetSariaSongs(SariaSongsRuntime *songs) noexcept { mSariaSongs = songs; }
+  bool SariaSongsActive() { return mSariaSongs != nullptr && mSariaSongs->CodeMatches(mMemory); }
   bool ReadOcarinaGeometry(TopScreenOcarinaGeometry &geometry, std::string *error) {
     return ReadTopScreenOcarinaGeometry(mMemory, mTopScreenOcarina, &geometry, error);
   }
@@ -229,6 +234,7 @@ private:
   // A's action word's width at the A atlas hook (1: untouched).
   float mShiftActionLabelWidth = 1.0F;
   std::atomic<std::uint8_t> mShiftFaces{0U};
+  SariaSongsRuntime *mSariaSongs = nullptr;
 };
 
 } // namespace Oot3dNativeGame

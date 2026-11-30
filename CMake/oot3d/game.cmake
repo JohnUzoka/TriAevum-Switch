@@ -200,15 +200,76 @@ target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a
-# moved upload, the routed view, the cursor steps and the layout.
+# moved upload, the routed view, the cursor steps, the layout and the pages'
+# buttons and prompts (oot3d_saria_pause_buttons.h); and their maps
+# (oot3d_saria_maps.h, the artwork in oot3d_saria_map_art.cpp).
 add_executable(oot3d_saria_pause_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_saria_pause_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
 )
 target_include_directories(oot3d_saria_pause_tests PRIVATE
     tools/oot3d/native_a32_runtime/upstream
-    tools/oot3d/native_game_runtime)
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
 target_compile_features(oot3d_saria_pause_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_saria_pause_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI pause maps (oot3d_saria_map_art.h): ETC1A4 texels, the parchment
+# and world map compositions, the outline, the tint and fade, the geometry.
+add_executable(oot3d_saria_map_art_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_map_art_tests.cpp
+)
+target_include_directories(oot3d_saria_map_art_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime)
+target_compile_features(oot3d_saria_map_art_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_map_art_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI interface: the file select and name entry
+# (oot3d_saria_file_select.h): the board in its upload slot, the lettering,
+# the exchanges, the name parts, the upper-pass layers, the RomFS assets.
+add_executable(oot3d_saria_file_select_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_file_select_tests.cpp
+)
+target_include_directories(oot3d_saria_file_select_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
+target_compile_features(oot3d_saria_file_select_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_file_select_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI interface: the song list (oot3d_saria_songs.h) and shop prompts
+# (oot3d_saria_shops.h): the layout, the composed atlas, the toggles and
+# grid, the route and its posed models, the prompts; the shop rectangles.
+add_executable(oot3d_saria_songs_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_songs_tests.cpp
+)
+target_include_directories(oot3d_saria_songs_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime
+    tools/three_ds/input)
+target_compile_features(oot3d_saria_songs_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_songs_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# SariaUI interface: the dialogue (oot3d_saria_text.h): the controller
+# messages' labels, rendering and table (oot3d_saria_messages.cpp, the
+# compiled catalogs), the lookup's guest copy, the opening step, the
+# textbox's pose and the RomFS overlay carrying eu.qm.
+add_executable(oot3d_saria_text_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_saria_text_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_messages.cpp
+    tools/oot3d/native_game_runtime/oot3d_native_a32_romfs_overlay.cpp
+)
+target_include_directories(oot3d_saria_text_tests PRIVATE
+    tools/oot3d/native_a32_runtime/upstream
+    tools/oot3d/native_game_runtime
+    tools/oot3d/ui_topscreen
+    tools/three_ds/input)
+target_compile_features(oot3d_saria_text_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_saria_text_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Link ghosts (oot3d_link_ghost.h): the pose capture and wire form, the echo
 # delay and each staged native call on a synthetic guest.
@@ -735,6 +796,8 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_heap_bin_check.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp
+        tools/oot3d/native_game_runtime/oot3d_saria_map_art.cpp
+        tools/oot3d/native_game_runtime/oot3d_saria_messages.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_item_description_runtime.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp

@@ -8,32 +8,63 @@
 // image (oot3d_native_a32_window_frame.cpp DrawSariaPausePrompts) with our
 // font and Switch button glyphs. This header is the part tested on the host:
 // which prompts a page shows and where.
-//  - Items and Gear: a bottom row "L / R Change tab", "A Choose",
-//    "B Return", "ZL - Equip to I", "ZR - Equip to II" (the controls
-//    SariaPauseMenuInput gives the pages);
+//  - Items and Gear: a bottom row "<page buttons> Change tab", "A Choose",
+//    "B Return", "<I> - Equip to I", "<II> - Equip to II", the buttons
+//    SariaPauseMenuInput gives the pages (oot3d_saria_pause_buttons.h: by
+//    default "ZL / ZR Change tab", "R - Equip to I", "L - Equip to II";
+//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers);
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
-//  - the page arrows: Items "R > Map" at the right edge, Map "< L Items" at
-//    the left.
+//  - the save menu (its pause_prompts.h SavePrompts): "A Select" over
+//    "B Back" at the bottom right, "A OK" / "B Cancel" on its Options page,
+//    fading with the prompt box and gone while saving;
+//  - the page arrows: Items "<right> > Map" at the right edge, Map
+//    "< <left> Items" at the left;
+//  - the file select (file_select.h Prompts): "Select A" and "Back B"
+//    stacked at the bottom right, name entry "Choose A" and "Clear B";
+//  - the song list (ocarina.h Prompts, oot3d_saria_songs.h): "Songs +" over
+//    "Back B" in the list, "Cancel B" in the notes;
+//  - the Game Over menu (its SavePrompts with select_only): "A Select" at
+//    the bottom right, fading with the stones (oot3d_saria_death.h).
 // Positions are fractions of the game image (16:9 upper screen).
 
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_songs.h"
+#include "oot3d_saria_pause_buttons.h"
 
 #include <array>
 #include <cstdint>
 #include <string_view>
 
 namespace Oot3dNativeGame::SariaPausePrompts {
+enum class Page : std::uint8_t { None, Items, Gear, Map, Save, Options };
 
-enum class Page : std::uint8_t { None, Items, Gear, Map };
+// pause_prompts.h SavePromptsVisible: the question's states up to 15 (its
+// transitions included, so the prompts fade before saving) or Options.
+template <typename M> bool SavePromptsVisible(M &m) {
+  const std::uint32_t page = SariaSave::Page(m);
+  return page == 3U || (page == 2U && SariaSave::SubState(m) <= 15U);
+}
 
 // The page the prompts follow: the routed pages open, not closing; the map
 // once its controller runs (both controllers idle while a page builds).
 template <typename M> Page CurrentPage(M &m) {
   using namespace SariaPauseDetail;
-  if (!Routable(m) || Closing(m)) return Page::None;
+  if (!Routable(m)) return Page::None;
+  if (SariaSave::Active(m))
+    return !SavePromptsVisible(m) ? Page::None : SariaSave::OptionsActive(m) ? Page::Options : Page::Save;
+  if (Closing(m)) return Page::None;
   if (ItemPage(m)) return Page::Items;
   if (GearPage(m)) return Page::Gear;
   return Read(m, kMap + 0x38U).value_or(0U) != 0U ? Page::Map : Page::None;
+}
+// The prompts' opacity: the save menu's fade with its prompt box (none while
+// the save is being written, states 7..9); the pages' are opaque.
+template <typename M> float Opacity(M &m, Page page) {
+  if (page != Page::Save) return 1.0F;
+  const std::uint32_t state = SariaSave::SubState(m);
+  if (state >= 7U && state <= 9U) return 0.0F;
+  return state == 15U ? 1.0F : std::clamp(SariaSave::CurrentAnimation(m).Prompt, 0.0F, 1.0F);
 }
 
 // A glyph: a round face button, a shoulder or trigger, or the stick.
@@ -51,44 +82,120 @@ struct Prompt {
 };
 
 inline constexpr unsigned kRowCount = 5U;
-inline constexpr std::array<Prompt, kRowCount> kRow{{
-    {{{{Glyph::Shoulder, "L"}, {Glyph::Shoulder, "R"}}}, "Change tab"},
-    {{{{Glyph::Round, "A"}, {}}}, "Choose"},
-    {{{{Glyph::Round, "B"}, {}}}, "Return"},
-    {{{{Glyph::None, "ZL"}, {}}}, "- Equip to I"},
-    {{{{Glyph::None, "ZR"}, {}}}, "- Equip to II"},
-}};
 inline constexpr std::array<Prompt, 2> kMapColumn{{
     {{{{Glyph::Stick, ""}, {}}}, "Move cursor", true},
     {{{{Glyph::Round, "B"}, {}}}, "Return", true},
 }};
+inline constexpr std::array<Prompt, 2> kSaveColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Select"},
+    {{{{Glyph::Round, "B"}, {}}}, "Back"},
+}};
+inline constexpr std::array<Prompt, 2> kOptionsColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "OK"},
+    {{{{Glyph::Round, "B"}, {}}}, "Cancel"},
+}};
+
+// A controller button's glyph: a shoulder or trigger, a face button, else
+// its label as text.
+constexpr Button GlyphOf(ThreeDsRecomp::Input::GamepadButton button, bool shouldersAreZlZr) noexcept {
+  using B = ThreeDsRecomp::Input::GamepadButton;
+  const auto label = SwitchButtonLabel(button, shouldersAreZlZr);
+  switch (button) {
+  case B::LeftShoulder:
+  case B::RightShoulder:
+  case B::LeftTrigger:
+  case B::RightTrigger: return {Glyph::Shoulder, label};
+  case B::A:
+  case B::B:
+  case B::X:
+  case B::Y: return {Glyph::Round, label};
+  default: return {Glyph::None, label};
+  }
+}
 
 // The prompts of `page` (empty for None) and where they go.
 struct Layout {
-  const Prompt *Row = nullptr;  // the bottom row, right-aligned
+  std::array<Prompt, kRowCount> Row{};  // the bottom row, right-aligned
   unsigned RowCount = 0U;
-  const Prompt *Column = nullptr;  // stacked at the bottom right
+  std::array<Prompt, 2> Column{};  // stacked at the bottom right
   unsigned ColumnCount = 0U;
   // The page arrow: none, to the right (Items > Map) or left (Map < Items).
   int Arrow = 0;
-  std::string_view ArrowButton, ArrowText;
+  Button ArrowButton;
+  std::string_view ArrowText;
 };
-inline Layout LayoutFor(Page page) {
+inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
+  const bool crossed = controls.ShouldersAreZlZr;
   Layout l;
   switch (page) {
   case Page::Items:
-    l.Arrow = 1, l.ArrowButton = "R", l.ArrowText = "Map";
+    l.Arrow = 1, l.ArrowButton = GlyphOf(controls.PageRight, crossed), l.ArrowText = "Map";
     [[fallthrough]];
   case Page::Gear:
-    l.Row = kRow.data(), l.RowCount = kRowCount;
+    // SariaUI's row: the slots' buttons as text ("ZL - Equip to I").
+    l.Row = {{
+        {{GlyphOf(controls.PageLeft, crossed), GlyphOf(controls.PageRight, crossed)}, "Change tab"},
+        {{{{Glyph::Round, "A"}, {}}}, "Choose"},
+        {{{{Glyph::Round, "B"}, {}}}, "Return"},
+        {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, "- Equip to I"},
+        {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, "- Equip to II"},
+    }};
+    l.RowCount = kRowCount;
     break;
   case Page::Map:
-    l.Column = kMapColumn.data(), l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
-    l.Arrow = -1, l.ArrowButton = "L", l.ArrowText = "Items";
+    l.Column = kMapColumn, l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
+    l.Arrow = -1, l.ArrowButton = GlyphOf(controls.PageLeft, crossed), l.ArrowText = "Items";
+    break;
+  case Page::Save:
+    l.Column = kSaveColumn, l.ColumnCount = static_cast<unsigned>(kSaveColumn.size());
+    break;
+  case Page::Options:
+    l.Column = kOptionsColumn, l.ColumnCount = static_cast<unsigned>(kOptionsColumn.size());
     break;
   case Page::None:
     break;
   }
+  return l;
+}
+
+// The file select's (or name entry's) prompts: stacked at the bottom right,
+// the text before its button as in SariaUI's shot.
+inline constexpr std::array<Prompt, 2> kFilesColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Select", true},
+    {{{{Glyph::Round, "B"}, {}}}, "Back", true},
+}};
+inline constexpr std::array<Prompt, 2> kNameColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Choose", true},
+    {{{{Glyph::Round, "B"}, {}}}, "Clear", true},
+}};
+inline Layout LayoutFor(SariaFilesPrompts prompts) {
+  Layout l;
+  if (prompts == SariaFilesPrompts::Files) l.Column = kFilesColumn, l.ColumnCount = 2U;
+  if (prompts == SariaFilesPrompts::Name) l.Column = kNameColumn, l.ColumnCount = 2U;
+  return l;
+}
+
+// The song list's (ocarina.h Prompts): "Songs" with Start (the Switch's
+// Plus) over "Back" in the list or "Cancel" in the notes, both B, stacked at
+// the bottom right; "Songs" only while the toggle is available.
+inline constexpr Prompt kSongsPrompt{{{{Glyph::Round, "+"}, {}}}, "Songs", true};
+inline constexpr Prompt kSongsBackPrompt{{{{Glyph::Round, "B"}, {}}}, "Back", true};
+inline constexpr Prompt kSongsCancelPrompt{{{{Glyph::Round, "B"}, {}}}, "Cancel", true};
+inline Layout LayoutFor(const SariaSongsPrompts &prompts) {
+  Layout l;
+  if (prompts.Alpha <= 0.0F) return l;
+  if (prompts.Songs) l.Column[l.ColumnCount++] = kSongsPrompt;
+  l.Column[l.ColumnCount++] = prompts.List ? kSongsBackPrompt : kSongsCancelPrompt;
+  return l;
+}
+
+// The Game Over menu's one prompt (shown at SariaDeathRuntime::PromptOpacity).
+inline constexpr std::array<Prompt, 1> kDeathColumn{{
+    {{{{Glyph::Round, "A"}, {}}}, "Select"},
+}};
+inline Layout DeathLayout() {
+  Layout l;
+  l.Column[0] = kDeathColumn[0], l.ColumnCount = 1U;
   return l;
 }
 

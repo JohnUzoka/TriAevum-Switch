@@ -140,12 +140,14 @@ struct NativeSidewaysJoyConState {
 //   right stick (no free camera);
 // - its four buttons by where they sit sideways: right A, bottom B, top X,
 //   left Y;
-// - SL and SR (the rail's shoulders) are L and R (Z-target, shield);
+// - SL and SR (the rail's shoulders) are the game's L and R (Z-target,
+//   shield), labelled ZL and ZR (kSwitchPadButtonBits crosses the shoulders
+//   as player 1's SDL does);
 // - its Minus or Plus is Plus (START);
 // - its stick click held is the shift layer (Shift): the 3DS touchscreen's
-//   buttons on the four buttons, left (Y) ZR (item I), top (X) ZL (item
-//   II), right (A) Ocarina, bottom (B) View, and its Minus or Plus the
-//   settings menu (Menu, no START);
+//   buttons on the four buttons, left (Y) R (item I), top (X) L (item II),
+//   right (A) Ocarina, bottom (B) View, and its Minus or Plus the settings
+//   menu (Menu, no START);
 // - its own trigger (ZL/ZR) and bumper (L/R) do nothing (awkward sideways).
 NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
                                         NativeJoyConSide side,

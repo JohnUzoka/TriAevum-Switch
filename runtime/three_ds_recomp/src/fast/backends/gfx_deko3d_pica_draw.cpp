@@ -474,21 +474,61 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     // SariaUI's HUD view (Oot3d::GlWideHudView): its projection narrowed by
     // the widescreen factor, stretched over the target in RecordPicaDraw.
     // Only draws placed on the centred canvas: a cover of the whole target
-    // (a fade) keeps stretching as it is.
+    // (a fade) keeps stretching as it is. Split screen (fill=tall/zoom,
+    // CanvasFactor < 1): the HUD at the half's HUD scale and the pause
+    // pages whole (PlanPicaSplitHudView), the projection widened to match;
+    // a page's textured cover (the maps' art) on the page's band
+    // (PlanPicaSplitPageCover), as a full screen's 16:9 is the page's.
     std::span<const uint8_t> vertexUniforms = draw.VertexUniformBytes;
     mDrawWideHud = false;
+    mSplitHudView.reset();
     if (target->Extent.Wide && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Ui &&
         Oot3d::IsGlWideHudView(draw.Composition.SourcePc, draw.Composition.NativeValue) &&
         Oot3d::GlWideHudView().load(std::memory_order_relaxed) &&
         draw.VertexUniformBytes.size() >= Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
-        const float factor = target->Extent.ScaleY / target->Extent.Scale;
         std::array<float, 16> rows{};
         std::memcpy(rows.data(), draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexFloatOffset, sizeof(rows));
-        if (ResolveWidescreenPlacement(draw, factor).Canvas && Oot3d::NarrowGlWideHudProjection(rows, factor)) {
+        bool changed = false;
+        if (target->Extent.CanvasFactor < 1.0F) {
+            const auto placement = ResolveWidescreenPlacement(draw, 1.0F);
+            if (placement.Canvas && !placement.FillTarget) {
+                // The shown band in native units: the 400 across, 240 / CanvasFactor down.
+                const float units =
+                    draw.Composition.SourcePc == Oot3d::kGlWideHudViewSourcePc
+                        ? Oot3d::PlanSplitHudCanvas(static_cast<float>(Oot3d::kNativeTopScreenLogicalWidth),
+                                                    static_cast<float>(Oot3d::kNativeTopScreenLogicalHeight) /
+                                                        target->Extent.CanvasFactor)
+                              .Width
+                        : Oot3d::kSplitPauseCanvasUnits;
+                const auto view = PlanPicaSplitHudView(target->Extent, draw.FramebufferWidth, draw.FramebufferHeight,
+                                                       units, draw.ViewportX, draw.ViewportY, draw.ViewportWidth,
+                                                       draw.ViewportHeight, draw.ScissorMode, draw.ScissorX1,
+                                                       draw.ScissorY1, draw.ScissorX2, draw.ScissorY2);
+                if (Oot3d::WidenGlProjectionView(rows, view.WidenX, view.WidenY)) {
+                    mSplitHudView = view;
+                    changed = view.WidenX != 1.0F || view.WidenY != 1.0F;
+                }
+            } else if (Oot3d::IsSplitPageCover(draw.Composition.SourcePc, draw.Composition.NativeValue,
+                                               !draw.Textures.empty(),
+                                               std::any_of(draw.Textures.begin(), draw.Textures.end(),
+                                                           [](const auto& texture) {
+                                                               return !texture.CopyReferences.empty();
+                                                           }))) {
+                mSplitHudView = PlanPicaSplitPageCover(
+                    target->Extent, draw.FramebufferWidth, draw.FramebufferHeight, Oot3d::kSplitPauseCanvasUnits,
+                    draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight, draw.ScissorMode,
+                    draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2);
+            }
+        } else {
+            const float factor = target->Extent.ScaleY / target->Extent.Scale;
+            mDrawWideHud =
+                ResolveWidescreenPlacement(draw, factor).Canvas && Oot3d::NarrowGlWideHudProjection(rows, factor);
+            changed = mDrawWideHud;
+        }
+        if (changed) {
             mWideHudUniforms.assign(draw.VertexUniformBytes.begin(), draw.VertexUniformBytes.end());
             std::memcpy(mWideHudUniforms.data() + Oot3d::kPicaPackedVertexFloatOffset, rows.data(), sizeof(rows));
             vertexUniforms = mWideHudUniforms;
-            mDrawWideHud = true;
         }
     }
     std::string why;
@@ -689,9 +729,13 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
         // (tall: the half's shape, which the game's taller frustum matches;
         // zoom: the 3DS's, of which only the middle band is shown, so the
         // rest is not drawn); placed UI (the game's HUD and menus) goes on a
-        // native canvas scaled whole into the shown width, centred.
+        // native canvas scaled whole into the shown width, centred; SariaUI's
+        // HUD and pause views at their own scale (mSplitHudView).
         const auto placement = ResolveWidescreenPlacement(draw, 1.0F);
-        if (placement.Canvas && !placement.FillTarget) {
+        if (mSplitHudView.has_value()) {
+            viewport = mSplitHudView->Viewport;
+            scissor = mSplitHudView->Scissor;
+        } else if (placement.Canvas && !placement.FillTarget) {
             PlanPicaCanvasDraw(PlanPicaCanvas(target.Extent, draw.FramebufferWidth, draw.FramebufferHeight),
                                draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
                                draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,

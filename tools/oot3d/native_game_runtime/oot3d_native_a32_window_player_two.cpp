@@ -4,6 +4,7 @@
 
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_game_log.h"
+#include "oot3d_message_button_glyphs.h"
 #include "oot3d_native_block_entry_hooks.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_mod_profile.h"
@@ -70,8 +71,11 @@ namespace {
 constexpr uint64_t kHandheldIdMask = 1ULL << 0x20U;
 constexpr uint64_t kController1IdMask = 1ULL << 0U;
 
-// Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources).
-constexpr std::array<std::string_view, 9> kPlayerTwoHookSources{
+// Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources;
+// the SariaUI ones exist only with that interface on): SariaUI's HUD, pause
+// pages, maps, save menu (routed with the pages) and song list.
+constexpr std::array<std::string_view, 14> kPlayerTwoHookSources{
+    "pica_composition",
     "ui_lifecycle",
     "top_screen",
     "top_screen_source_port",
@@ -81,6 +85,10 @@ constexpr std::array<std::string_view, 9> kPlayerTwoHookSources{
     "top_screen_item_dispatch",
     "top_screen_input_boundary",
     "saria_hud",
+    "saria_pause",
+    "saria_maps",
+    "saria_save",
+    "saria_songs",
 };
 
 } // namespace
@@ -144,6 +152,14 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
     : mConfig(std::move(config)),
       mSariaHud(mConfig.Saria.value_or(Oot3dNativeGame::SariaHud::Resolve())) {
     if (mConfig.Pad) mPad = std::make_unique<Npad>(1ULL << (mConfig.PadNumber - 1U), mConfig.JoyConTest);
+    if (mConfig.Saria.has_value()) {
+        // Its pages: player 1's art, the item preview at the half's scale,
+        // the page title only over the header on a tall/zoom half.
+        if (mConfig.SariaPauseArt != nullptr) mSariaPause.ShareArt(*mConfig.SariaPauseArt);
+        mConfig.SariaPauseArt = nullptr;
+        mSariaPause.SetPreviewViewScale(mConfig.SariaPreviewViewScale);
+        mSariaPause.SetSplitHalf(mConfig.SariaSplitHalf);
+    }
     if (mConfig.TallPresentation.has_value()) {
         mProjection.Projection.Presentation = *mConfig.TallPresentation;
         mProjection.Projection.FovMultiplier = mConfig.FovMultiplier;
@@ -167,6 +183,26 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
 }
 
 SplitScreenPlayerTwo::~SplitScreenPlayerTwo() = default;
+
+bool SplitScreenUiComposition::TakeCommandListCompositionSpans(
+    uint32_t commandListAddress, uint32_t commandListSize,
+    std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans, std::string* error) {
+    if (!mTracker.TakeCommandListCompositionSpans(commandListAddress, commandListSize, spans, error)) return false;
+    std::erase_if(spans, [](const Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan& span) {
+        return span.Attribution.Layer != Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui;
+    });
+    return true;
+}
+
+bool SplitScreenUiComposition::TakeCommandListPassSpans(
+    uint32_t commandListAddress, uint32_t commandListSize,
+    std::vector<Oot3dNativeGame::Oot3dPicaCommandListCompositionSpan>& spans) {
+    // The tracker's pass spans are consumed (else they pile up to its
+    // limit) and none is handed on: they are world.
+    mTracker.TakeCommandListPassSpans(commandListAddress, commandListSize, spans);
+    spans.clear();
+    return false;
+}
 
 void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) {
     // Its frustum: the half's 8:9 shape (only the frustum PC; its actor
@@ -193,6 +229,13 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
     if (mBlockEntryPcs.empty()) return;
     instance.BlockEntry = {&ApplyNativeWidescreenProjectionPolicy, &mProjection, mBlockEntryPcs};
     if (!mConfig.TopScreen) return;
+    // Its composition tracker on its hooks; the domain flips to Ui at its HUD
+    // phase (the policy's UI lifecycle observation) and back before each
+    // refresh (Input).
+    mProjection.PicaCompositionTracker = &mComposition;
+    mProjection.PicaCompositionDomain = &mCompositionDomain;
+    instance.PicaCompositionDomain = &mCompositionDomain;
+    instance.PicaCompositionProvider = &mUiComposition;
     auto blocks = BuildTopScreenHookBlocks();
 #if defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
     // The product's source port (player 1's lists, checked against the title
@@ -223,12 +266,14 @@ void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& insta
     bridge.SetTopScreenUiAtlasAvailable(mConfig.UiAtlasAvailable);
     bridge.SetVersionChoiceRevealRequired(true);
     bridge.SetSariaHud(mConfig.Saria.has_value() ? &mSariaHud : nullptr);
+    // Its song list replaces Single Screen's song lane and browser.
+    bridge.SetSariaSongs(mConfig.Saria.has_value() ? &mSariaSongs : nullptr);
     auto& pauseTransaction = mPauseTransaction.emplace(memory);
     auto& systemPage = mSystemPage.emplace(memory);
     auto& itemDescription = mItemDescription.emplace(memory);
-    // Its picture is the 3DS's 5:3: Items stays the centred page, as Map
-    // (player 1's 16:9 one has room for the widened grid).
-    auto& wideItems = mWideItems.emplace(memory, false);
+    // The widened Items page, as player 1's: its pages go on the half's
+    // 400-unit placed-UI canvas, where the widened page fits whole.
+    auto& wideItems = mWideItems.emplace(memory);
     // Player 1's dispatcher wiring (oot3d_native_a32_window_setup.cpp) with
     // this object's state.
     mDispatch.BlockEntry = &ApplyNativeWidescreenProjectionPolicy;
@@ -259,7 +304,15 @@ void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& insta
     mProjection.PauseTransaction = &pauseTransaction;
     mProjection.SystemPage = &systemPage;
     mProjection.ItemDescription = &itemDescription;
-    if (mConfig.Saria.has_value()) mProjection.SariaHud = &mSariaHud;
+    if (mConfig.Saria.has_value()) {
+        // SariaUI's HUD, pages (routed at the System page's boundary) and
+        // song list (at the same boundary when the pages are not open).
+        mProjection.SariaHud = &mSariaHud;
+        mProjection.SariaPause = &mSariaPause;
+        mProjection.SariaSongs = &mSariaSongs;
+        mDispatch.SariaPause = &mSariaPause;
+        mDispatch.SariaSongs = &mSariaSongs;
+    }
     // Its pause textures through player 1's TopScreen texture pack, on this
     // thread's drains (the runtime is made once the view is attached).
     if (mConfig.TexturePack != nullptr)
@@ -274,7 +327,9 @@ bool SplitScreenPlayerTwo::Mounted(Oot3dNativeGame::NativeA32Process& process, s
     // As player 1's ApplySelectedUiProfile, before its guest runs.
     Oot3dNativeGame::TopScreenLayoutApplyStats layout;
     std::string patchError;
-    if (!Oot3dNativeGame::ApplyTopScreenVerifiedLayout(process.Memory(), &layout, &patchError) ||
+    // SariaUI's pause pages keep their native layout.
+    if (!Oot3dNativeGame::ApplyTopScreenVerifiedLayout(process.Memory(), &layout, &patchError,
+                                                       !mConfig.Saria.has_value()) ||
         (layout.WordsChanged != 0U &&
          !Oot3dNativeGame::RebindTopScreenVerifiedRuntimeGeometry(process.Memory(), nullptr, &patchError))) {
         if (error != nullptr) *error = "player 2's TopScreen layout: " + patchError;
@@ -291,7 +346,15 @@ bool SplitScreenPlayerTwo::Mounted(Oot3dNativeGame::NativeA32Process& process, s
     auto& ocarinaText = mOcarinaText.emplace(process.Memory(), textures);
     mDispatch.OcarinaText = &ocarinaText;
     mProjection.OcarinaText = &ocarinaText;
-    if (mConfig.UiBackend != nullptr) mRenderer.emplace(*mConfig.UiBackend, &ocarinaText);
+    // SariaUI's styled HUD textures in front, as player 1's (without them
+    // its hearts, magic, rupees and counts drew nothing).
+    const oot3d::ui::UiTextureProvider* uiTextures = &ocarinaText;
+    if (mConfig.Saria.has_value()) {
+        auto& styled = mSariaTextures.emplace(ocarinaText);
+        styled.SetStyle(mConfig.Saria->Hud.Style);
+        uiTextures = &styled;
+    }
+    if (mConfig.UiBackend != nullptr) mRenderer.emplace(*mConfig.UiBackend, uiTextures);
     if (mConfig.TexturePack != nullptr) mTextureOverrides.emplace(*mConfig.TexturePack, *memory);
     return true;
 }
@@ -331,33 +394,65 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
         frame.Hid = scripted;
     }
     if (!mBridge.has_value()) return frame.Hid;
+    // A new refresh: its lists are no longer in the last one's HUD phase.
+    mCompositionDomain = Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
     // As player 1's SampleGuestRefreshInput and UpdateGuestServicesForRefresh
     // (oot3d_native_a32_window_frame.cpp), on its game: START's latch and
-    // routing, the title's version choice, then the TopScreen step.
+    // routing, the title's version choice, SariaUI's page and song list
+    // buttons, then the TopScreen step.
     auto& process = instance.Process();
     auto& bridge = *mBridge;
     const bool pageOpen = ResolveNativeA32TouchInputEnabled(process.Memory(), bridge, mDispatch);
     uint32_t gameMode = UINT32_MAX;
+    // With SariaUI's song list Start belongs to the ocarina (its list).
     const bool startRoutingEligible =
         bridge.NativeGameplayPresentationActive() &&
         process.Memory().Read32(kNativeGameMode, &gameMode) &&
         Oot3dNativeGame::IsTopScreenGameplayInputMode(gameMode) &&
-        Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode);
+        Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode) &&
+        !(mConfig.Saria.has_value() && mSariaSongs.OcarinaOut(process.Memory()));
     frame = ResolveNativeA32GuestInput(frame, mNoTimeline, 0U, 0U, pageOpen, startRoutingEligible, true,
                                        mDispatch.StartButtonLatch, mDispatch.TopScreenStartRouting);
     if (Oot3dNativeGame::ApplyTopScreenVersionChoiceReveal(frame, bridge.NativeVersionChoiceAwaitingReveal(),
                                                            bridge.NativeVersionChoicePrompting(),
                                                            mDispatch.TopScreenVersionChoiceReveal))
         bridge.RevealNativeVersionChoice();
+    if (mConfig.Saria.has_value()) {
+        // SariaUI's pages: the game's L/R step Gear <-> Items <-> Map by a
+        // tab touch, its ZR/ZL the I/II slots, with player 1's bindings and
+        // "SariaUI pause buttons" choice; its song list: Start opens the
+        // list, B returns to the notes.
+        using Oot3dNativeGame::NativeControlAction;
+        const auto controls = mConfig.Controls != nullptr ? mConfig.Controls->Snapshot().Config
+                                                          : Oot3dNativeGame::NativeControlDefaults();
+        const auto gamepad = [&](NativeControlAction action) {
+            return controls.Bindings[static_cast<std::size_t>(action)].Gamepad;
+        };
+        mSariaPauseControls = Oot3dNativeGame::ResolveSariaPauseControls(
+            {gamepad(NativeControlAction::L), gamepad(NativeControlAction::R), gamepad(NativeControlAction::Zl),
+             gamepad(NativeControlAction::Zr)},
+            Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
+            Oot3dNativeGame::kGamepadShouldersAreZlZr);
+        if (const auto touchX = mSariaPauseMenuInput.Filter(process.Memory(), frame.Hid.Buttons,
+                                                            !mSariaPause.CodeDiffers(), mSariaPauseControls.Remap)) {
+            frame.Hid.TouchX = *touchX;
+            frame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
+            frame.Hid.TouchPressed = true;
+        }
+        mSariaSongs.FilterButtons(process.Memory(), frame.Hid.Buttons);
+    }
     UpdateTopScreenGuestInput(process, mDispatch, bridge, mConfig.TopScreenSettings, startRoutingEligible,
                               false, mTopScreenInput, frame);
     return frame.Hid;
 }
 
-void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&, bool frameClosed) {
+void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed) {
     if (!mBridge.has_value()) return;
-    // Player 1 observes once per host frame, before its refresh's draws.
-    if (mTextureOverrides.has_value()) mTextureOverrides->Observe(*mBridge);
+    // Player 1 observes once per host frame, before its refresh's draws
+    // (SariaUI's pages keep the game's art).
+    if (mTextureOverrides.has_value()) mTextureOverrides->Observe(*mBridge, !mConfig.Saria.has_value());
+    // SariaUI's prompts of the closed frame (the session draws them).
+    if (frameClosed && mConfig.Saria.has_value()) PublishSariaPrompts(instance.Process().Memory());
     if (!frameClosed || !mRenderer.has_value()) return;
     auto& bridge = *mBridge;
     bridge.BeginHostFrame(++mHudFrames);
@@ -388,6 +483,33 @@ SplitScreenPlayerTwo::Hud SplitScreenPlayerTwo::TakeHud() {
     mHud.Renderer = hud.Renderer;
     mHud.Saria = hud.Saria;
     return hud;
+}
+
+void SplitScreenPlayerTwo::PublishSariaPrompts(Oot3dNativeGame::NativeA32Memory& memory) {
+    namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
+    // As player 1's DrawSariaPausePrompts and DrawSariaSongsPrompts
+    // (oot3d_native_a32_window_frame.cpp), read from its game here.
+    SariaPrompts prompts;
+    if (mSariaPause.CodeMatches(memory)) {
+        const auto page = Prompts::CurrentPage(memory);
+        prompts.Pause = Prompts::LayoutFor(page, mSariaPauseControls);
+        prompts.PauseOpacity = Prompts::Opacity(memory, page);
+    }
+    // The song list's fade advances in the upper pass; none once the
+    // ocarina is away.
+    if (const auto songs = mSariaSongs.Prompts(); songs.Alpha > 0.0F && mSariaSongs.OcarinaOut(memory)) {
+        prompts.Vignette =
+            Oot3dNativeGame::SariaSongs::PromptVignette(mSariaSongs.Layout().PromptVignette, songs.Alpha);
+        prompts.Songs = Prompts::LayoutFor(songs);
+        prompts.SongsOpacity = songs.Alpha;
+    }
+    const std::scoped_lock lock(mHudMutex);
+    mSariaPrompts = prompts;
+}
+
+SplitScreenPlayerTwo::SariaPrompts SplitScreenPlayerTwo::NewestSariaPrompts() {
+    const std::scoped_lock lock(mHudMutex);
+    return mSariaPrompts;
 }
 
 } // namespace Oot3dA32Window

@@ -2794,6 +2794,64 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaPauseHookPcs\.begin\(\),',
           "oot3d_native_block_entry_hooks_tests"),
+    # --- 11/29: SariaUI maps (oot3d_saria_maps.h) at the model draw's entry ---
+    Guard("SariaUI maps: the product title module must start a block at each of its hooks",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaMapsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI maps: their hooks reach the pause runtime (the model draw's entry is no pause pc)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
+          "oot3d_saria_pause_tests (TestMaps)"),
+    # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
+    Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaSongsHookPcs\.begin\(\),.*?'
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaShopsHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI songs: Single Screen's song lane, browser and D-pad take-over stand down under its list "
+          "(two song menus at once otherwise, and the list could not be browsed)",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'if \(ocarinaLane && SariaSongsActive\(\)\) \{\s+return output;.*?'
+          r'if \(!SariaSongsActive\(\) && ReadTopScreenOcarinaState\(mMemory, &state\)\)',
+          "oot3d_saria_songs_tests"),
+    Guard("SariaUI songs: the routed list draw (0x0042676C returning to 0x00300560) is a UI view over the 16:9 view",
+          "runtime/three_ds_recomp/include/fast/oot3d/gl_widescreen_menu_policy.h",
+          r'\(sourcePc == kGlWidePauseViewSourcePc \|\| sourcePc == kGlWideSongsViewSourcePc\) &&\s+'
+          r'nativeValue == kGlWidePauseViewReturnPc',
+          "oot3d_saria_songs_tests (TestRoute)"),
+    Guard("SariaUI songs: Plus did not open the song list with the ocarina out (english.6 on the console): the "
+          "first refresh of a frame kept Single Screen's Start routing, which took Start before the list's "
+          "filter; every refresh's eligibility now comes from one helper that stands down for the ocarina",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'bool topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(topScreenGameplayInputMode, topScreenNativeGameMode\);.*?'
+          r'bool NativeA32WindowSession::TopScreenStartRoutingEligible\(bool gameplayInputMode, uint32_t gameMode\) \{.*?'
+          r'!\(sariaInterface && sariaSongs\.OcarinaOut\(processStorage->Memory\(\)\)\);.*?'
+          r'topScreenStartRoutingEligible =\s+'
+          r'TopScreenStartRoutingEligible\(refreshedTopScreenGameplayInputMode, topScreenNativeGameMode\);',
+          "",
+          forbid=r'IsTopScreenStartRoutingMode\(topScreenNativeGameMode\)'),
+    # --- 11/29: SariaUI dialogue (oot3d_saria_text.h, oot3d_saria_messages.h) ---
+    Guard("SariaUI text: the product title module must start a block at the message lookup and pane step",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'required\.insert\(required\.end\(\), Oot3dNativeGame::SariaText::kHookPcs\.begin\(\),',
+          "oot3d_native_block_entry_hooks_tests"),
+    Guard("SariaUI text: the controller messages change eu.qm only under SariaUI (Single Screen keeps the "
+          "game's text) and never stop the game when no catalog matches",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'if \(sariaInterface && !manifest->RomFsImagePath\.empty\(\)\) \{.*?'
+          r'FindRomFsFile\(readView, viewSize, "message/eu/eu\.qm"\).*?'
+          r'BuildTable\(.*?if \(!table\) \{\s+line \+= "game text kept \(" \+ error \+ "\)";.*?'
+          r'hostConfig\.RomFsOverlay = std::move\(overlay\);.*?sariaText\.Install\(std::move\(\*table\)\);',
+          "oot3d_saria_text_tests (TestBuildTable, TestOverlay)"),
+    Guard("SariaUI text: its textbox pose stands down for the pause pages' description (their own pose) "
+          "and the HUD's model view is then not applied",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
+          r'if \(runtime\.SariaText != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView\) \{.*?'
+          r'sariaPauseView = memory\.Read32\(state\.r\[4\] \+ 0x354U, &model\) &&\s+'
+          r'runtime\.SariaText->TransformModelView\(',
+          "oot3d_saria_text_tests (TestTextboxPose)"),
     # --- 11/08: N4 hook gates (--sparse-block-entries) ---
     # Sparse whole-AOT code calls the block-entry callback only at the PCs of
     # whole_aot_hook_gates.json, the census of Oot3dNativeBlockEntryHookPcs: a
@@ -3387,6 +3445,59 @@ GUARDS = [
           r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
           r'.*?if \(copied != bytes\)',
           "oot3d_splitscreen_probe_tests (p2file copy)"),
+    Guard("split screen's player 2 had no SariaUI bubbles, A or B (shud.1, 11/30): its HUD draws carried no "
+          "composition, so the renderer drew SariaUI's HUD view on the old canvas above the half. Player 2 runs "
+          "the pica_composition hooks with its own tracker, its UI spans only reaching the renderer",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"pica_composition",.*?return span\.Attribution\.Layer != Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui;'
+          r'.*?instance\.PicaCompositionProvider = &mUiComposition;',
+          "console (split.15)"),
+    Guard("split screen's SariaUI item preview drew larger and further right than its page (shud.1, 11/30): a "
+          "scene model at the scene's scale in the half; PreviewMatrix scales it to the page's",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
+          r'sariaPause\.SetPreviewViewScale\(previewScale\);',
+          "oot3d_saria_pause_tests (TestPreviewViewScale)"),
+    Guard("split screen's player 2 got Single Screen pause pages and song lane with SariaUI on (split.15, 11/30): "
+          "it runs player 1's saria_pause/maps/save/songs hooks with its own SariaPauseRuntime and "
+          "SariaSongsRuntime (player 1's art shared, the pages' layout left native, their L/R and Start/B filtered "
+          "in its input step)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"saria_pause",\s+"saria_maps",\s+"saria_save",\s+"saria_songs",.*?'
+          r'mSariaPause\.ShareArt\(\*mConfig\.SariaPauseArt\);.*?'
+          r'bridge\.SetSariaSongs\(mConfig\.Saria\.has_value\(\) \? &mSariaSongs : nullptr\);.*?'
+          r'mDispatch\.SariaPause = &mSariaPause;\s+mDispatch\.SariaSongs = &mSariaSongs;.*?'
+          r'ApplyTopScreenVerifiedLayout\(process\.Memory\(\), &layout, &patchError,\s+!mConfig\.Saria\.has_value\(\)\).*?'
+          r'mSariaPauseMenuInput\.Filter\(.*?mSariaSongs\.FilterButtons\(process\.Memory\(\), frame\.Hid\.Buttons\);\s+\}\s+'
+          r'UpdateTopScreenGuestInput\(',
+          "console"),
+    Guard("split screen: player 2's SariaUI prompts (pages, song list, vignette) are made on its thread and drawn by "
+          "the game thread's ImGui pass on its half, only while it plays",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'DrawSariaDeathPrompts\(\);\s+DrawPlayerTwoSariaPrompts\(\);.*?'
+          r'splitJoin\.Current\(\) != Oot3dNativeGame::SplitScreenJoin::Phase::Playing\)\)\s+return;\s+'
+          r'const auto prompts = splitPlayerTwo->NewestSariaPrompts\(\);\s+const auto area = SariaPromptArea\(true\);',
+          "console"),
+    Guard("split screen's player 2 Single Screen Items page showed clipped bits (SELECT, 1, F) at its half's left "
+          "edge and was smaller than player 1's (split.15, 11/30): the TopScreen layout patch's Items anchors only "
+          "fit the widened page; both players' pages go on the half's 400-unit canvas, so both widen Items",
+          "tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.h",
+          r'explicit TopScreenWideItemsRuntime\(NativeA32Memory &memory\) : mMemory\(memory\) \{\}',
+          "console (split.16)",
+          forbid=r'widenItems'),
+    Guard("split screen's SariaUI page title showed a second, larger pill (\"...S\") above and left of the page "
+          "(split.15, 11/30): the HUD pass's title, at the half's HUD scale; collapsed in a split half, the "
+          "header's title draws",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'if \(SariaSave::HideHeader\(m, mSaveLayout\) \|\| mSplitHalf\.load\(std::memory_order_relaxed\)\)\s+'
+          r'return HideModel\(m, view\);',
+          "oot3d_saria_pause_tests (TestModelView)"),
+    Guard("split screen's SariaUI Map art filled the half's whole height at the scene's scale (split.15, 11/30): "
+          "a page's textured cover takes the page's 16:9 band (PlanPicaSplitPageCover)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'Oot3d::IsSplitPageCover\(draw\.Composition\.SourcePc, draw\.Composition\.NativeValue,.*?'
+          r'mSplitHudView = PlanPicaSplitPageCover\(',
+          "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

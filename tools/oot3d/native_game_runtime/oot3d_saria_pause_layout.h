@@ -51,10 +51,53 @@ struct Shadow {
 struct TabShadow {
   float Softness = 3.0F, X = 0.0F, Y = 1.0F, Strength = 0.5F;
 };
-// The dungeon pages' side blocks (dungeon_sides.h, the maps step): only
-// their reach is used here, by the panels' slide.
+// The dungeon pages' side blocks (dungeon_sides.h Blocks): a shade `Width`
+// wide against each map background's inner edge (moved by X, Y), fading
+// out over its last `Fade` units.
 struct DungeonBlock {
-  float X = 0.0F, Width = 72.0F;
+  bool Enabled = true;
+  float X = 0.0F, Y = 0.0F, Width = 72.0F, Height = 240.0F, Fade = 40.0F, Opacity = 0.65F;
+};
+// world_map.h's overworld parchment stacks: two copies of the dungeon
+// parchment `Spacing` apart vertically about each pose.
+struct WorldParchmentStack {
+  bool Enabled = true;
+  Pose Place{};
+  float Spacing = 88.0F;
+};
+// map_top_fade.h: a colour fading down from a paper's top edge.
+struct MapTopFade {
+  bool Enabled = false;
+  float Opacity = 0.65F, Height = 48.0F, Y = 0.0F, Softness = 1.0F;
+  std::array<float, 3> Color{0.0F, 0.0F, 0.0F};
+};
+// An extra dungeon parchment piece (dungeon_parchment.h), its pose like the
+// dungeon map's.
+struct DungeonParchment {
+  bool Enabled = false;
+  Pose Place{};
+};
+// dungeon_floor_line.h: the rounded dark line behind the floor buttons.
+struct DungeonFloorLine {
+  bool Enabled = true;
+  Pose Place{};
+  float Width = 4.0F, Height = 184.0F, Opacity = 0.8F, Roundness = 1.0F;
+};
+// dungeon_sides.h TopShadow: a shadow cast up from the paper's top edge.
+struct DungeonTopShadow {
+  bool Enabled = true;
+  float Height = 32.0F, Opacity = 0.65F, Y = 0.0F;
+};
+// pause_menu.h FloorGrowth: the selected floor (or item) grows to `Size`.
+struct FloorGrowth {
+  bool Enabled = false;
+  float Size = 1.25F, Speed = 1.0F;
+};
+// pause_prompts.h PromptCorner: a soft dark corner behind the map prompts.
+struct PromptCorner {
+  bool Enabled = true;
+  float Strength = 0.55F, Width = 128.0F, Height = 72.0F, Softness = 0.9F, X = 0.0F, Y = 0.0F;
+  std::array<float, 3> Color{0.0F, 0.0F, 0.0F};
 };
 struct Layout {
   std::array<Pose, PartCount> Parts{};
@@ -75,17 +118,16 @@ struct Layout {
   ColorOverlay DungeonRightOverlay{{1.0F, 0.0F, 0.0F}, 0.66F};
   float DungeonBrightness = 1.0F;
   std::array<float, 2> DungeonSpacing{0.95F, 1.03F}; // items, floors
-  float DungeonFloorLineY = 12.4F;
-  // SariaUI hides the floor stones behind its drawn floor line (the maps
-  // step); kept until that line is drawn.
-  bool HideDungeonFloorStones = false;
+  // The floor stones hidden behind the drawn floor line.
+  bool HideDungeonFloorStones = true;
   float DungeonCursorScale = 0.83F;
   // [Textboxes] width: the description's background width.
   float DescriptionWidth = 1.05F;
   // pause_shadow.h.
   Shadow HeaderShadow{}, SlotsShadow{}, BackgroundShadow{}, ItemsShadow{};
   std::array<Shadow, 2> GearShadows{};
-  Shadow DungeonRightShadow{1.63F, 0.45F}, DungeonEdgeShadow{1.0F, 0.45F};
+  Shadow DungeonLeftShadow{1.0F, 0.45F}, DungeonRightShadow{1.63F, 0.45F}, DungeonEdgeShadow{1.0F, 0.45F};
+  bool DungeonEdgeShadows = true;
   // Solid shades over the brown background and the map pages' backgrounds.
   float BackgroundDarkness = 0.1F;
   std::array<float, 2> MapBackgroundDarkness{0.46F, 0.46F}, DungeonBackgroundDarkness{0.64F, 0.64F};
@@ -93,12 +135,34 @@ struct Layout {
   // edge (not on the map pages).
   float BottomGradientHeight = 23.0F, BottomGradientOpacity = 0.49F;
   TabShadow PageTabShadow{};
-  std::array<DungeonBlock, 2> DungeonBlocks{{{-164.2F, 72.0F}, {164.4F, 72.0F}}};
+  std::array<DungeonBlock, 2> DungeonBlocks{{{true, -164.2F, 0.0F, 72.0F, 240.4F, 24.8F, 0.75F},
+                                             {true, 164.4F, 0.0F, 72.0F, 240.0F, 24.8F, 0.75F}}};
+  // The maps (world_map.h, dungeon_sides.h, map_time_tint.h, ...).
+  float MapDarkness = 0.0F;
+  // The location panel's key tile and Skulltula moved together (map\skulltula_*).
+  float WorldSkulltulaX = 4.4F, WorldSkulltulaY = 0.0F, WorldSkulltulaScale = 1.0F;
+  bool WorldMapTimeTint = true;
+  std::array<WorldParchmentStack, 3> WorldParchments{{{true, {-17.0F, -6.2F, 1.05F}, 128.6F},
+                                                      {true, {130.4F, -18.2F, 1.05F}, 88.0F},
+                                                      {true, {-155.8F, -17.0F, 1.06F}, 88.0F}}};
+  float WorldParchmentBlend = 75.9F, WorldParchmentDarkness = 0.11F;
+  bool WorldMapOutline = true;
+  float WorldMapShadowOpacity = 0.0F, WorldMapShadowWidth = 0.0F;
+  MapTopFade WorldMapTopFade{true, 0.65F, 56.0F, 0.0F, 1.0F, {0.22058821F, 0.16572739F, 0.096237018F}};
+  MapTopFade DungeonMapTopFade{true, 0.44F, 61.2F, 0.0F, 1.0F, {0.23289901F, 0.11768383F, 0.091414757F}};
+  std::array<DungeonParchment, 3> DungeonParchments{
+      {{true, {81.2F, 32.0F, 1.0F}}, {true, {-81.0F, -68.2F, 1.0F}}, {true, {81.2F, -68.8F, 1.0F}}}};
+  float ParchmentBlend = 31.4F;
+  DungeonTopShadow DungeonMapTopShadow{true, 8.3F, 0.45F, 0.0F};
+  DungeonFloorLine FloorLine{true, {1.2F, 12.4F, 1.04F}, 42.0F, 184.0F, 0.59F, 0.56F};
+  FloorGrowth DungeonFloorGrowth{true, 1.13F, 3.48F};
+  PromptCorner WorldPromptVignette{true, 0.33F, 114.2F, 72.0F, 0.9F, 0.0F, 0.0F, {0.0F, 0.0F, 0.0F}};
+  PromptCorner DungeonPromptVignette{true, 0.55F, 128.0F, 72.0F, 0.9F, 0.0F, 0.0F, {0.0F, 0.0F, 0.0F}};
   // The shared open/close slide (pause_header.h transition_seconds).
   float TransitionSeconds = 0.108F;
 };
 // Off in SariaUI's defaults and not ported: the background vignette, the
-// map's side shadows, frame and extension.
+// map's side shadows, frame and extension, the dungeon pages' particles.
 
 inline Layout DefaultLayout() {
   Layout l;
@@ -244,7 +308,8 @@ inline float DungeonRowShift(Part part, unsigned row, const Layout &l, unsigned 
     // Stone centres are 28 + 46 * row (0x004D4E94, a 52x40 stone), the
     // available rows compacted about the floor line.
     const float center = 120.0F + 46.0F * (float(rank) - float(count - 1U) * 0.5F) * factor;
-    return center - (28.0F + 46.0F * float(row)) + l.DungeonFloorLineY / (kScale * l.Parts[DungeonFloors].Scale);
+    const float lineY = Valid(l.FloorLine.Place) ? l.FloorLine.Place.Y : 0.0F;
+    return center - (28.0F + 46.0F * float(row)) + lineY / (kScale * l.Parts[DungeonFloors].Scale);
   }
   return (DungeonRowCenter(part, row) - kAnchors[part][1]) * (factor - 1.0F);
 }
@@ -342,8 +407,9 @@ inline float BottomTravel(const Layout &l) {
 inline Travels SlideTravels(const Layout &l) { return {PanelTravel(l), SlotsTravel(l), BottomTravel(l)}; }
 
 // The offsets at `progress` (0 out, 1 at rest), upper-screen units.
+// `Panel`: the world map location panel's rise (oot3d_saria_maps.h).
 struct Motion {
-  float X = 0.0F, Slots = 0.0F, Bottom = 0.0F, Title = 0.0F;
+  float X = 0.0F, Slots = 0.0F, Bottom = 0.0F, Title = 0.0F, Panel = 0.0F;
 };
 inline float Remaining(float progress) {
   const float p = std::clamp(progress, 0.0F, 1.0F);
@@ -359,6 +425,7 @@ inline std::array<float, 2> PartMotion(Part p, const Motion &m) {
   return {x ? m.X : 0.0F, p == Slots                         ? m.Slots
                           : p == Titles || p == DungeonBanner ? m.Title
                           : IsTab(p)                          ? m.Bottom
+                          : p == WorldLocationPanel           ? m.Panel
                                                               : 0.0F};
 }
 // Move, then the slide (pause_menu.h AnimatedMove).

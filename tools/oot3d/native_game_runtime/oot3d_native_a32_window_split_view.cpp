@@ -13,8 +13,12 @@
 // - zoom: both draw the 3DS's 5:3 picture (the middle of the 16:9 one) and
 //   the half shows its middle 8:9, cut at the sides.
 // In tall and zoom the games' placed UI is drawn on a native canvas scaled
-// whole into the half's width (gfx_deko3d_pica_pipeline.h PlanPicaCanvas)
-// and player 1's SariaUI HUD takes the corners of the whole half. Player 1's
+// whole into the half's width (gfx_deko3d_pica_pipeline.h PlanPicaCanvas);
+// SariaUI's HUD, the game's view of it and the host's, takes the half's HUD
+// canvas (Fast::Oot3d::PlanSplitHudCanvas: a full-height screen's scale
+// where the half's width allows) with the player's layout moved to its
+// corners (SplitHalfUserLayout), and its pause pages fit the half's width
+// whole (PlanPicaSplitHudView). Player 1's
 // HUD and its touch targets take the left half once the renderer placed the
 // halves. The renderer singletons (grass colliders, player shadow,
 // texture-pack scene, scene environment, emission follow set, dynamic
@@ -78,18 +82,68 @@ Fast::Oot3d::ScenePresentationPolicy NativeA32WindowSession::SplitHalfPresentati
                                                      std::max<uint32_t>(1U, window.GetHeight()));
 }
 
+Fast::Oot3d::SplitHudCanvas NativeA32WindowSession::SplitHalfHudCanvas() const {
+  return Fast::Oot3d::PlanSplitHudCanvas(static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetWidth() / 2U)),
+                                         static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight())));
+}
+
+Oot3dNativeGame::SariaHud::Resolved NativeA32WindowSession::SplitHudSariaLayout(bool onHalf) const {
+  if (!onHalf || splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox ||
+      !Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed))
+    return Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout);
+  const auto canvas = SplitHalfHudCanvas();
+  return Oot3dNativeGame::SariaHud::Resolve(
+      Oot3dNativeGame::SplitHalfUserLayout(sariaUserLayout, canvas.Width, canvas.Height));
+}
+
+bool NativeA32WindowSession::SplitPagesOnHalf(bool onHalf) const {
+  // The SariaUI pages fit the half's 16:9 width (PlanPicaSplitHudView) in
+  // tall and zoom, with SariaUI's wide HUD view.
+  return onHalf && splitFill != Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox &&
+         Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
+}
+
+float NativeA32WindowSession::SplitPreviewViewScale(bool onHalf) const {
+  // The pause page's item preview is a scene model: in tall and zoom the
+  // scene fills the half (tall: the 3DS's 400 units across; zoom: its 240
+  // rows down) while the pages fit the half's 16:9 width, so the preview is
+  // drawn at the page's pixels a unit over the scene's.
+  if (!SplitPagesOnHalf(onHalf)) return 1.0F;
+  const float width = static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetWidth() / 2U));
+  const float height = static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight()));
+  const float across = width / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalWidth);
+  const float down = height / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalHeight);
+  const float scene = splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? std::max(across, down)
+                                                                                       : std::min(across, down);
+  const float previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;
+  return previewScale;
+}
+
+void NativeA32WindowSession::UpdateSplitHudLayout() {
+  if (!sariaInterface) return;
+  const bool onHalf = splitRegionsPlaced.load(std::memory_order_relaxed);
+  if (onHalf == sariaHudOnHalf) return;
+  sariaHudOnHalf = onHalf;
+  sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
+  // Player 2's are set once at its join (BootSplitScreenPlayerTwo).
+  const float previewScale = SplitPreviewViewScale(onHalf);
+  sariaPause.SetPreviewViewScale(previewScale);
+  // The HUD pass's copy of the page title (at the HUD canvas's scale, left
+  // of the half) stays hidden; the header's is drawn.
+  sariaPause.SetSplitHalf(SplitPagesOnHalf(onHalf));
+}
+
 oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
     std::vector<oot3d::ui::UiPrimitive> &primitives, bool saria, uint32_t width,
     uint32_t height) const {
   if (!saria) return oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240;
-  Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
   if (width == 0U || !splitRegionsPlaced.load(std::memory_order_relaxed) ||
-      splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox)
+      splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox) {
+    Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
     return oot3d::ui::N64UiCanvasMode::Widescreen16x9;
-  Oot3dNativeGame::PlaceSariaHudOnTallCanvas(
-      primitives, Oot3dNativeGame::kSariaHudWideCanvasWidth * static_cast<float>(height) /
-                          static_cast<float>(width) -
-                      240.0F);
+  }
+  const auto canvas = Fast::Oot3d::PlanSplitHudCanvas(static_cast<float>(width), static_cast<float>(height));
+  Oot3dNativeGame::PlaceSariaHudOnSplitHalf(primitives, canvas.Width, canvas.Height);
   return oot3d::ui::N64UiCanvasMode::Widescreen16x9FullHeight;
 }
 
@@ -474,6 +528,8 @@ void NativeA32WindowSession::PresentSplitView() {
   renderStream.Submit([&, frames, hud, gameplayCanvas, left, width, height,
                        serial = presentationFrameCount] {
     if (renderStream.ShutdownRequested()) return;
+    const auto started = std::chrono::steady_clock::now();
+    const size_t prepared = hud != nullptr ? hud->Prepared.size() : 0U;
     if (hud != nullptr) {
       // Its textures are staged whether or not this frame draws (each is
       // prepared once).
@@ -485,7 +541,7 @@ void NativeA32WindowSession::PresentSplitView() {
       if (hud->Ocarina.has_value()) splitHudOcarina = std::move(*hud->Ocarina);
     }
     if (rendererFrameSkipped) return;
-    const auto started = std::chrono::steady_clock::now();
+    const auto replayStarted = std::chrono::steady_clock::now();
     auto &api = *apiPointer;
     splitViewScheduler.BeginPresentation(serial);
     const auto &closed = frames->Closed;
@@ -520,6 +576,7 @@ void NativeA32WindowSession::PresentSplitView() {
       splitViewShown.reset();
     }
     // Its HUD over its picture (scanned out above), in the right half.
+    const auto hudStarted = std::chrono::steady_clock::now();
     if (hud != nullptr && splitViewShown.has_value() &&
         splitRegionsPlaced.load(std::memory_order_relaxed)) {
       auto &renderer = *hud->Renderer;
@@ -532,12 +589,24 @@ void NativeA32WindowSession::PresentSplitView() {
       if (!drawn && splitViewStats.HudFailures.fetch_add(1U, std::memory_order_relaxed) < 8U)
         Oot3dNativeGame::WriteGameLog("splitscreen_probe: player 2's HUD: " + hudError);
     }
-    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - started)
-                                 .count();
+    const auto finished = std::chrono::steady_clock::now();
+    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(finished - started).count();
     splitViewStats.Nanoseconds.fetch_add(static_cast<uint64_t>(nanoseconds),
                                          std::memory_order_relaxed);
     renderFrameCpuMs += static_cast<double>(nanoseconds) / 1.0e6;
+    // A slow one (player 1's render thread waited that long): where it went.
+    if (nanoseconds >= 20'000'000 && splitViewStats.SlowPresents.fetch_add(1U, std::memory_order_relaxed) < 32U) {
+      const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
+        return std::chrono::duration<double, std::milli>(to - from).count();
+      };
+      char text[192];
+      std::snprintf(text, sizeof(text),
+                    "splitscreen_probe: slow view present %.1f ms: stage %.1f (%zu textures), replay %.1f (%zu "
+                    "frames), hud %.1f",
+                    ms(started, finished), ms(started, replayStarted), prepared, ms(replayStarted, hudStarted),
+                    closed.size(), ms(hudStarted, finished));
+      WriteSplitScreenLine(text);
+    }
   });
 }
 

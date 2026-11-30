@@ -451,19 +451,25 @@ struct GlWidescreenPresentedAxis {
 // shows that by presenting the top screen over the whole 16:9 width with the
 // presented horizontal clip coordinate scaled by native/16:9 (its
 // vk_rasterizer clip_scale_y). Here only the HUD draw's UI view does
-// (kGlWideHudViewSourcePc, its composition source pc), and its pause pages,
-// which it draws with PauseUi_Draw in the upper pass returning to
-// kGlWidePauseViewReturnPc (the span's native value; Single Screen's page
-// draws return elsewhere and keep their placed canvas): they are stretched
-// over the target like the scene (no Canvas) and their projection's row 1
-// (clip y) is divided by the widescreen factor, so they keep their native
-// proportions and centre while what lies past the 400 units shows at the sides.
+// (kGlWideHudViewSourcePc, its composition source pc), its pause pages and
+// song list, which it draws with PauseUi_Draw / the list draw in the upper
+// pass returning to kGlWidePauseViewReturnPc (the span's native value;
+// Single Screen's page draws return elsewhere and keep their placed canvas),
+// and its Game Over menu, drawn from the native upper draw
+// kGlWideDeathViewSourcePc (Single Screen does not draw there under
+// SariaUI): they are stretched over the target like the scene (no Canvas)
+// and their projection's row 1 (clip y) is divided by the widescreen factor,
+// so they keep their native proportions and centre while what lies past the
+// 400 units shows at the sides.
 inline constexpr std::uint32_t kGlWideHudViewSourcePc = 0x0042B9F4U;
 inline constexpr std::uint32_t kGlWidePauseViewSourcePc = 0x0041EC50U;
+inline constexpr std::uint32_t kGlWideSongsViewSourcePc = 0x0042676CU;
 inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
+inline constexpr std::uint32_t kGlWideDeathViewSourcePc = 0x00427A3CU;
 [[nodiscard]] constexpr bool IsGlWideHudView(std::uint32_t sourcePc, std::uint32_t nativeValue) noexcept {
-    return sourcePc == kGlWideHudViewSourcePc ||
-           (sourcePc == kGlWidePauseViewSourcePc && nativeValue == kGlWidePauseViewReturnPc);
+    return sourcePc == kGlWideHudViewSourcePc || sourcePc == kGlWideDeathViewSourcePc ||
+           ((sourcePc == kGlWidePauseViewSourcePc || sourcePc == kGlWideSongsViewSourcePc) &&
+            nativeValue == kGlWidePauseViewReturnPc);
 }
 
 // Set by the game at window setup (the interface is fixed for a start).
@@ -479,6 +485,58 @@ inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
         DecodeGlProjection(rows).Shape == GlProjectionShape::Unknown)
         return false;
     for (std::size_t index = 4; index < 8; ++index) rows[index] /= factor;
+    return true;
+}
+
+// Split screen (fill=tall/zoom): SariaUI's HUD in a half is drawn at one
+// scale on both axes, the half's height over the 3DS's 240 rows (as on a
+// full-height screen), unless the half is too narrow for its layout: then at
+// kSplitHudCanvasUnits across, where the longest heart row (left) and the
+// button diamond (right) still keep apart. The canvas (native units across
+// and down the half) is centred on the native screen's middle (200,120);
+// the game moves its HUD's corners in to the canvas's
+// (oot3d_saria_hud_layout.h SplitHalfUserLayout), and the host HUD and the
+// game's HUD view are mapped onto the half alike. Its pause pages fit the
+// 16:9 width (kSplitPauseCanvasUnits) whole.
+inline constexpr float kSplitHudCanvasUnits = 320.0F;
+inline constexpr float kSplitPauseCanvasUnits =
+    static_cast<float>(kNativeTopScreenLogicalHeight) * 16.0F / 9.0F;
+struct SplitHudCanvas {
+    float Width = static_cast<float>(kNativeTopScreenLogicalWidth);
+    float Height = static_cast<float>(kNativeTopScreenLogicalHeight);
+};
+[[nodiscard]] inline SplitHudCanvas PlanSplitHudCanvas(float width, float height) noexcept {
+    if (!(width > 0.0F) || !(height > 0.0F) || !std::isfinite(width) || !std::isfinite(height)) return {};
+    const float scale =
+        std::min(height / static_cast<float>(kNativeTopScreenLogicalHeight), width / kSplitHudCanvasUnits);
+    return {width / scale, height / scale};
+}
+
+// Split screen: a draw of SariaUI's pages or song list (the upper pass's
+// view returning to kGlWidePauseViewReturnPc) that covers its whole
+// framebuffer (not placed on the canvas) and is the page's own art
+// (textured, no copy of the rendered frame: the maps' world and paper, the
+// save backdrop) takes the page's 16:9 band, as on a full screen it takes
+// the 16:9 screen (gfx_deko3d_pica_pipeline.h PlanPicaSplitPageCover).
+// Solid covers (the pause's tint, fades) and the HUD view's keep stretching
+// over the whole half.
+[[nodiscard]] constexpr bool IsSplitPageCover(std::uint32_t sourcePc, std::uint32_t nativeValue, bool textured,
+                                              bool samplesRenderedCopy) noexcept {
+    return (sourcePc == kGlWidePauseViewSourcePc || sourcePc == kGlWideSongsViewSourcePc) &&
+           nativeValue == kGlWidePauseViewReturnPc && textured && !samplesRenderedCopy;
+}
+
+// The c0-c3 rows with row 0 (clip x, presented vertical) divided by
+// `vertical` and row 1 (clip y, presented horizontal) by `horizontal`: the
+// view shows that much more about its middle. False (rows unchanged) when
+// they are no projection DecodeGlProjection recognises.
+[[nodiscard]] inline bool WidenGlProjectionView(std::array<float, 16>& rows, float vertical,
+                                                float horizontal) noexcept {
+    if (!std::isfinite(vertical) || !std::isfinite(horizontal) || !(vertical > 0.0F) || !(horizontal > 0.0F) ||
+        DecodeGlProjection(rows).Shape == GlProjectionShape::Unknown)
+        return false;
+    for (std::size_t index = 0; index < 4; ++index) rows[index] /= vertical;
+    for (std::size_t index = 4; index < 8; ++index) rows[index] /= horizontal;
     return true;
 }
 

@@ -7,6 +7,7 @@
 #include "three_ds_sdl_controller.h"
 #include "oot3d_prebackend_budget.h"
 #include "oot3d_cpu_phase_probe.h"
+#include "oot3d_saria_pause_prompts.h"
 #include "fast/renderer/frame_time_distribution.h"
 #include "fast/renderer/slow_frame_samples.h"
 #include "fast/renderer3ds/pica_program_preparation.h"
@@ -43,6 +44,7 @@
 #include "oot3d_native_a32_scene_view.h"
 #include "oot3d_native_actor_interactions.h"
 #include "fast/oot3d/grass_interaction_bridge.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_timing_probe.h"
 #include "oot3d_native_compiled_functions.h"
 #include "oot3d_native_guest_profile.h"
@@ -302,6 +304,10 @@ private:
   bool UpdateGuestServicesForRefresh(
       bool &topScreenStartRoutingEligible,
       Oot3dNativeGame::NativeA32InputFrame &inputFrame);
+  // Single Screen's Start routing (Start opens the last pause page) for a
+  // refresh: gameplay in a routing mode, and not while SariaUI's ocarina is
+  // out (its song list takes Start, oot3d_saria_songs.h).
+  bool TopScreenStartRoutingEligible(bool gameplayInputMode, uint32_t gameMode);
   // dspAudioFrames frames: HLE mix, DSP interrupt, then (runGuest) the guest
   // threads it woke on the game thread, then the host audio output.
   void DeliverDspAudioFrames(uint32_t dspAudioFrames, bool runGuest = true);
@@ -349,11 +355,28 @@ private:
   Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
   // A TopScreen HUD's primitives placed on its canvas (player 1's, and
   // player 2's in split screen): SariaUI's (`saria`: its GameplayHud with
-  // that interface on) on the 16:9 canvas, over the whole half with
-  // fill=tall/zoom once the halves are placed; the others on the native
-  // 400x240. `width`: the HUD's (a half once the halves are placed).
+  // that interface on) on the 16:9 canvas, or on the half's HUD canvas
+  // (SplitHalfHudCanvas) with fill=tall/zoom once the halves are placed;
+  // the others on the native 400x240. `width`: the HUD's (a half once the
+  // halves are placed).
   oot3d::ui::N64UiCanvasMode PlaceTopScreenHud(std::vector<oot3d::ui::UiPrimitive> &primitives,
                                                bool saria, uint32_t width, uint32_t height) const;
+  // Split screen: SariaUI's HUD canvas in a half of the window
+  // (Fast::Oot3d::PlanSplitHudCanvas), in native units.
+  Fast::Oot3d::SplitHudCanvas SplitHalfHudCanvas() const;
+  // The player's SariaUI layout, with its corners moved to a half's HUD
+  // canvas when `onHalf` under fill=tall/zoom (SplitHalfUserLayout; only
+  // where the game's HUD view is drawn that way, GlWideHudView).
+  Oot3dNativeGame::SariaHud::Resolved SplitHudSariaLayout(bool onHalf) const;
+  // The SariaUI pages fit a half (`onHalf`, fill=tall/zoom, the wide HUD
+  // view): the preview's scale and SariaPauseRuntime::SetSplitHalf follow.
+  bool SplitPagesOnHalf(bool onHalf) const;
+  // The SariaUI item preview's scale (SariaPauseRuntime::SetPreviewViewScale)
+  // in a half when `onHalf` under fill=tall/zoom, 1 elsewhere: both players'.
+  float SplitPreviewViewScale(bool onHalf) const;
+  // Game thread, each host frame: player 1's SariaUI layout follows the
+  // halves (placed or not, as the join and leave change them).
+  void UpdateSplitHudLayout();
   // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
   // for this host frame's poll.
   void UpdateSplitScreenPads();
@@ -405,7 +428,23 @@ private:
                         const Oot3dNativeGame::LanOverlay::Rect &area,
                         const Oot3dNativeGame::LanOverlay::Rect &picture,
                         const Fast::Oot3d::ScenePresentationPolicy *presentation, float fovMultiplier);
+  // Where the SariaUI prompts go: the 16:9 view, or the 16:9 band of a half
+  // (player 1's left, player 2's right).
+  struct SariaPromptRect {
+    float Left, Top, Width, Height;
+  };
+  SariaPromptRect SariaPromptArea(bool playerTwo) const;
   void DrawSariaPausePrompts();
+  void DrawSariaFilesPrompts();
+  void DrawSariaSongsPrompts();
+  void DrawSariaDeathPrompts();
+  // Split screen: player 2's (SplitScreenPlayerTwo::NewestSariaPrompts) on
+  // its half while it plays.
+  void DrawPlayerTwoSariaPrompts();
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity,
+                        const SariaPromptRect &area);
+  // The song list's corner vignette under its prompts.
+  void DrawSariaSongsVignette(const Oot3dNativeGame::SariaSongs::VignetteGrid &grid, const SariaPromptRect &area);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -613,8 +652,23 @@ private:
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  // config/saria_hud.ini as read at setup; whether sariaHud has it on a
+  // split-screen half's canvas now (UpdateSplitHudLayout).
+  Oot3dNativeGame::SariaHud::UserLayout sariaUserLayout;
+  bool sariaHudOnHalf = false;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
+  // Its file select and name entry (oot3d_saria_file_select.h).
+  Oot3dNativeGame::SariaFilesRuntime sariaFiles;
+  // Its song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h).
+  Oot3dNativeGame::SariaSongsRuntime sariaSongs;
+  Oot3dNativeGame::SariaShopsRuntime sariaShops;
+  // Its Game Over menu (oot3d_saria_death.h).
+  Oot3dNativeGame::SariaDeathRuntime sariaDeath;
+  // Its dialogue: textbox layout and controller messages (oot3d_saria_text.h).
+  Oot3dNativeGame::SariaTextRuntime sariaText;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
+  // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
+  Oot3dNativeGame::SariaPauseControls sariaPauseControls;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
   Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
   std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
@@ -1123,6 +1177,8 @@ private:
     std::atomic<uint64_t> Failures{0U};
     std::atomic<uint64_t> Nanoseconds{0U};
     std::atomic<uint64_t> HudFailures{0U};
+    // Presents of 20 ms or more (the first 32 logged with their parts).
+    std::atomic<uint64_t> SlowPresents{0U};
   } splitViewStats;
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;

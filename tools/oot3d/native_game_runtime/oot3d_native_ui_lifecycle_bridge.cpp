@@ -331,6 +331,10 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   if (index >= mObservedSubsystems.size()) {
     return output;
   }
+  // SariaUI's song list (oot3d_saria_songs.h) replaces the lane.
+  if (ocarinaLane && SariaSongsActive()) {
+    return output;
+  }
   if (ocarinaLane) {
     const auto ocarinaTexture = NativePauseSharedTextureIdentity(
         oot3d::ui::UiPauseSharedTextureSlot::OcarinaPage);
@@ -677,6 +681,8 @@ float Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       primitive.color.alpha *= naviPulse;
     primitive.color.alpha *= opacity;
   }
+  // Our D-pad keeps Single Screen's on-screen size (its HUD scale).
+  mSariaHud->SetSingleScreenHudScale(mTopScreenConfig.HudScale);
   // The game draws SariaUI's own bubbles, letters and sword when its pass
   // draw did last frame (oot3d_saria_hud_buttons.h): ours then keep only
   // the item icons and counts, in its HD numbers.
@@ -705,7 +711,8 @@ void Oot3dNativeUiLifecycleBridge::SetTopScreenInputFrame(
     const TopScreenExtendedInputFrame &input) noexcept {
   mTopScreenInput = input;
   TopScreenOcarinaState state;
-  if (ReadTopScreenOcarinaState(mMemory, &state)) {
+  // SariaUI's song list (oot3d_saria_songs.h) owns the ocarina's D-pad.
+  if (!SariaSongsActive() && ReadTopScreenOcarinaState(mMemory, &state)) {
     mTopScreenOcarina.Advance(state, input.DpadLeftHeld || input.DpadLeftPressed,
                             input.DpadRightHeld || input.DpadRightPressed,
                             input.DpadLeftPressed, input.DpadRightPressed,

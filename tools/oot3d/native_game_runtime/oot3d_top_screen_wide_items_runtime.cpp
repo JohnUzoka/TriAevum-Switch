@@ -288,7 +288,7 @@ bool TopScreenWideItemsRuntime::ExecutePageProjection(oot3d::recomp::a32::GuestS
       !mMemory.Write32(state.r[1] + 0x1CU, kPageOffset))
     throw std::runtime_error("TopScreen cannot write the wide page projection");
   mPageWide = true;
-  mItemsWide = mWidenItems && page.ItemsActive;
+  mItemsWide = page.ItemsActive;
   ++mWidePages;
   return false;
 }
