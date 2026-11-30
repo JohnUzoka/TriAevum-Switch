@@ -102,14 +102,21 @@ void NativeA32WindowSession::ApplySplitScreenRegions(uint32_t width, uint32_t he
     api.SetPicaScanoutRegion(kReducedVisualRenderTargetNamespace, std::nullopt);
     api.SetPicaScanoutRegion(kSplitViewRenderTargetNamespace, std::nullopt);
   }
-  if (halves != splitRegionsSet) {
+  // A half's fill switched (its player's scene load) while split: timed as
+  // a layout change.
+  const bool fillSwitch = halves && splitRegionsSet && fills != splitRegionFills;
+  if (halves != splitRegionsSet || fillSwitch) {
     timing.RebuildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
     timing.ToHalves = halves;
+    timing.FillSwitch = fillSwitch;
+    timing.FillsBefore = splitRegionFills;
+    timing.Fills = fills;
     timing.LongestFrameMs = 0.0;
     timing.FirstFrameMs = 0.0;
     timing.FramesLeft = kSplitLayoutFrames;
   }
   splitRegionsSet = halves;
+  splitRegionFills = fills;
   splitRegionsPlaced.store(placed, std::memory_order_relaxed);
 }
 
@@ -267,17 +274,42 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   namespace Join = Oot3dNativeGame::SplitScreenJoin;
   const double now = SplitScreenSeconds();
   char text[224];
-  // The last layout change's timing, once its frames are over (render thread).
+  // The last layout change's (or fill switch's) timing, once its frames
+  // are over (render thread).
   const uint32_t timed = splitLayoutTiming.Serial.load(std::memory_order_acquire);
   if (timed != splitLayoutLogged) {
     splitLayoutLogged = timed;
+    const auto &timing = splitLayoutTiming;
+    std::string change;
+    if (timing.FillSwitch) {
+      for (std::size_t half = 0U; half < timing.Fills.size(); ++half) {
+        if (timing.Fills[half] == timing.FillsBefore[half]) continue;
+        if (!change.empty()) change += ", ";
+        change.append(half == 0U ? "player 1's half " : "player 2's half ")
+            .append(Oot3dNativeGame::SplitScreenFillName(timing.FillsBefore[half]))
+            .append(" -> ")
+            .append(Oot3dNativeGame::SplitScreenFillName(timing.Fills[half]));
+      }
+      change = "fill switch (" + change + ")";
+    } else {
+      change = timing.ToHalves ? "layout full screen -> halves" : "layout halves -> full screen";
+    }
     std::snprintf(text, sizeof(text),
-                  "splitscreen_probe: layout %s: targets dropped in %.2f ms at the frame begin; next frame "
+                  "splitscreen_probe: %s: targets dropped in %.2f ms at the frame begin; next frame "
                   "%.1f ms, longest of the next %u %.1f ms",
-                  splitLayoutTiming.ToHalves ? "full screen -> halves" : "halves -> full screen",
-                  splitLayoutTiming.RebuildMs, splitLayoutTiming.FirstFrameMs, kSplitLayoutFrames,
-                  splitLayoutTiming.LongestFrameMs);
+                  change.c_str(), timing.RebuildMs, timing.FirstFrameMs, kSplitLayoutFrames, timing.LongestFrameMs);
     WriteSplitScreenLine(text);
+  }
+  // Player 2's half's fill switches (its thread picks at its scene loads).
+  if (splitPlayerTwo != nullptr) {
+    using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+    const auto switches = splitPlayerTwo->FillSwitchesSoFar();
+    if (switches.Count != splitPlayerTwoFillsLogged) {
+      splitPlayerTwoFillsLogged = switches.Count;
+      const SplitFill shown = splitPlayerTwo->Zoomed() ? SplitFill::Zoom : splitFill;
+      WriteSplitScreenLine(Oot3dNativeGame::SplitScreenFillSwitchLine(
+          2U, switches.Scene, shown == SplitFill::Zoom ? splitFill : SplitFill::Zoom, shown, splitHalves));
+    }
   }
   const bool on = splitJoinControl->DropIn.load(std::memory_order_acquire);
   const auto before = splitJoin.Current();

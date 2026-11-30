@@ -271,6 +271,17 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     }
     // fill=tall in one of the zoom rooms: its half is shown as fill=zoom's.
     [[nodiscard]] bool Zoomed() const noexcept { return mZoomed.load(std::memory_order_relaxed); }
+    // Its half's fill switches so far (a new scene in or out of the zoom
+    // rooms, AfterRefresh) and the scene id of the last one: the session
+    // logs each (SplitScreenFillSwitchLine). Any thread.
+    struct FillSwitches {
+        std::uint32_t Count = 0U;
+        int Scene = -1;
+    };
+    [[nodiscard]] FillSwitches FillSwitchesSoFar() const noexcept {
+        const std::uint32_t count = mFillSwitches.load(std::memory_order_acquire);
+        return {count, mFillScene.load(std::memory_order_relaxed)};
+    }
     [[nodiscard]] float FovMultiplier() const noexcept { return mConfig.FovMultiplier; }
 
     // SariaUI's host-drawn prompts as its game shows them (made on its
@@ -307,6 +318,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     NativeWidescreenProjectionState mProjection;
     Oot3dNativeGame::SplitScreenFillFollower mFill;
     std::atomic<bool> mZoomed{false};
+    std::atomic<int> mFillScene{-1};
+    std::atomic<std::uint32_t> mFillSwitches{0U};
     // Its PICA composition (player 1's tracker and hooks, TopScreen only):
     // the domain its command lists go out in (Unknown, Ui from its HUD
     // phase) and its UI spans for the renderer.

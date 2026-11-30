@@ -1172,11 +1172,13 @@ private:
   // dip result, or always with headless/scripted player 2.
   bool splitHalves = false;
   // Render thread: the halves are set in the renderer (a change rebuilds
-  // player 1's top-screen targets), and the timing of the last change: the
-  // rebuild's milliseconds at the frame begin and the longest frame begin
-  // to begin over the kSplitLayoutFrames after it (the hitch), handed to
-  // the game thread's log by Serial.
+  // player 1's top-screen targets) with each half's fill (a fill switch at
+  // a scene load reshapes that half's), and the timing of the last change:
+  // the rebuild's milliseconds at the frame begin and the longest frame
+  // begin to begin over the kSplitLayoutFrames after it (the hitch), handed
+  // to the game thread's log by Serial.
   bool splitRegionsSet = false;
+  std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> splitRegionFills{};
   struct SplitLayoutTiming {
     std::chrono::steady_clock::time_point LastBegin{};
     uint32_t FramesLeft = 0U;
@@ -1184,6 +1186,11 @@ private:
     double LongestFrameMs = 0.0;
     double FirstFrameMs = 0.0;
     bool ToHalves = false;
+    // A fill switch within the halves (not a layout change): each half's
+    // fill before and now.
+    bool FillSwitch = false;
+    std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> FillsBefore{};
+    std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> Fills{};
     std::atomic<uint32_t> Serial{0U};
   } splitLayoutTiming;
   uint32_t splitLayoutLogged = 0U;
@@ -1270,6 +1277,9 @@ private:
   // oot3d_native_a32_window_player_two.h), made at each join. Before
   // splitScreenProbe, so it outlives the instance's thread.
   std::unique_ptr<SplitScreenPlayerTwo> splitPlayerTwo;
+  // Its half's fill switches logged so far (UpdateSplitScreenJoin; 0 at
+  // each join).
+  uint32_t splitPlayerTwoFillsLogged = 0U;
   // Render thread only: player 2's newest HUD (drawn again until the next)
   // and the renderer it was built for.
   std::vector<oot3d::ui::UiPrimitive> splitHudGameplay;

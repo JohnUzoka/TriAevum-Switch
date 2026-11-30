@@ -5028,8 +5028,14 @@ void NativeA32WindowSession::PublishNativeSceneView() {
   // and the publish belong to the renderer and run in its order.
   auto snapshot = sceneViewProbe.Capture(process.Memory());
   // fill=tall: a new scene (its first frames black) picks player 1's half's
-  // fill; the next frame begin and presentation apply it.
-  if (snapshot && snapshot->SceneId.has_value()) splitPlayerOneFill.Observe(*snapshot->SceneId);
+  // fill; the next frame begin and presentation apply it (timed there:
+  // splitLayoutTiming).
+  if (snapshot && snapshot->SceneId.has_value()) {
+    const auto before = splitPlayerOneFill.Shown();
+    if (splitPlayerOneFill.Observe(*snapshot->SceneId))
+      WriteSplitScreenLine(Oot3dNativeGame::SplitScreenFillSwitchLine(1U, *snapshot->SceneId, before,
+                                                                       splitPlayerOneFill.Shown(), splitHalves));
+  }
   auto environmentTime = snapshot
       ? Oot3dNativeGame::CaptureSceneEnvironmentTime(snapshot->PlayStateAddress, process.Memory())
       : std::nullopt;

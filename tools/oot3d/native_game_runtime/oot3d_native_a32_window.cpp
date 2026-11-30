@@ -365,6 +365,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   // (SplitScreenProbeClient::Install), as the p2file= copy is made there.
   if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr)
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
+  splitPlayerTwoFillsLogged = 0U;
   const auto threadStart = std::chrono::steady_clock::now();
   const uint32_t join = std::max<uint32_t>(1U, splitJoin.Joins());
   splitViewFramesAtJoin = splitViewStats.Frames.load(std::memory_order_relaxed);

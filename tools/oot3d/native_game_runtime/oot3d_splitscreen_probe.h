@@ -186,6 +186,16 @@ class SplitScreenFillFollower {
     int mScene = -1;
 };
 
+// The log's word for a fill: "letterbox", "tall", "zoom".
+[[nodiscard]] std::string_view SplitScreenFillName(SplitScreenProbeOptions::Fill fill) noexcept;
+
+// logs/splitscreen_probe.txt's line when player `player`'s half switches
+// fill at a scene load (SplitScreenFillFollower::Observe true): the scene id
+// that picked it, the fill before and now; `halves`: the screen is split
+// now (else player 1 plays alone and the half shows it at the next join).
+[[nodiscard]] std::string SplitScreenFillSwitchLine(unsigned player, int scene, SplitScreenProbeOptions::Fill from,
+                                                    SplitScreenProbeOptions::Fill to, bool halves);
+
 // The scripted input of refresh `refresh` (0-based); `inGameplay`: its game
 // has reached gameplay (input=menu stops pressing from then on).
 NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,

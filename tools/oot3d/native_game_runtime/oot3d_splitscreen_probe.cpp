@@ -145,6 +145,26 @@ bool SplitScreenFillFollower::Observe(int scene) noexcept {
     return true;
 }
 
+std::string_view SplitScreenFillName(SplitScreenProbeOptions::Fill fill) noexcept {
+    switch (fill) {
+    case SplitScreenProbeOptions::Fill::Tall: return "tall";
+    case SplitScreenProbeOptions::Fill::Zoom: return "zoom";
+    case SplitScreenProbeOptions::Fill::Letterbox: break;
+    }
+    return "letterbox";
+}
+
+std::string SplitScreenFillSwitchLine(unsigned player, int scene, SplitScreenProbeOptions::Fill from,
+                                      SplitScreenProbeOptions::Fill to, bool halves) {
+    char head[96];
+    std::snprintf(head, sizeof(head), "splitscreen_probe: player %u's half: scene %d (0x%X) loads: ", player, scene,
+                  static_cast<unsigned>(scene));
+    std::string line = head;
+    line.append(SplitScreenFillName(from)).append(" -> ").append(SplitScreenFillName(to));
+    if (!halves) line += " (full screen now: the half shows it at the next join)";
+    return line;
+}
+
 NativeA32HidState SplitScreenProbeInput(SplitScreenProbeOptions::Input script, uint64_t refresh,
                                         bool inGameplay) {
     NativeA32HidState state;

@@ -256,6 +256,16 @@ void TestTallFill() {
     Require(!zoomed.Observe(85) && zoomed.Shown() == Fill::Zoom && !boxed.Observe(52) &&
                 boxed.Shown() == Fill::Letterbox,
             "fill=zoom and fill=letterbox never switch");
+    // The log line at a switch: player, scene (decimal and hex, as the game
+    // log's hud entry), before -> now, and a note while full screen.
+    Require(SplitScreenFillSwitchLine(2U, 52, Fill::Tall, Fill::Zoom, true) ==
+                "splitscreen_probe: player 2's half: scene 52 (0x34) loads: tall -> zoom",
+            "player 2 enters Link's house: its line");
+    Require(SplitScreenFillSwitchLine(1U, 85, Fill::Zoom, Fill::Tall, false) ==
+                "splitscreen_probe: player 1's half: scene 85 (0x55) loads: zoom -> tall (full screen now: the half "
+                "shows it at the next join)",
+            "player 1 alone leaves it: the line says full screen");
+    Require(SplitScreenFillName(Fill::Letterbox) == "letterbox", "letterbox's word");
 }
 
 // p2file=N: player 1's file N as each of player 2's files, in its own folder.

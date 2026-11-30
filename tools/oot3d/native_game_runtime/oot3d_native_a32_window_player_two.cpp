@@ -517,6 +517,8 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
         if (mConfig.Saria.has_value())
             mSariaPause.SetPreviewViewScale(zoom ? mConfig.SariaZoomPreviewViewScale : mConfig.SariaPreviewViewScale);
         mZoomed.store(zoom, std::memory_order_relaxed);
+        mFillScene.store(view.Scene, std::memory_order_relaxed);
+        mFillSwitches.fetch_add(1U, std::memory_order_release);
     }
     if (!mBridge.has_value()) return;
     // Where a slow one goes (the runner's slow refresh after=): one game log
