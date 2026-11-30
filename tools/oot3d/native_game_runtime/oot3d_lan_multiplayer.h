@@ -26,7 +26,15 @@
 
 namespace Oot3dNativeGame {
 
+class NativeA32Memory;
 class NativeA32Process;
+
+// The camera the names over the ghosts are projected with (play + 0x5BB4):
+// gameplay's, none outside gameplay or while the pause (its pages, maps and
+// save menu) or the Game Over menu is up: those are drawn over the frozen
+// scene, whose camera still projects the ghosts (split screen showed "P1"
+// on player 2's map and gear pages, int.2).
+std::optional<LanOverlay::Matrix> ReadLanTagCamera(NativeA32Memory &memory);
 
 inline constexpr const char *kLanNameConfigName = "lan_name";
 // The address last typed in "Join by address" (a.b.c.d:port).

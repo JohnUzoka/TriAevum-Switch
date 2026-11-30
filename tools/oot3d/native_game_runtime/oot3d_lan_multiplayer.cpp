@@ -5,6 +5,7 @@
 #include "oot3d_native_a32_process.h"
 #include "oot3d_native_area.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
+#include "oot3d_saria_pause_detail.h"
 
 #include <array>
 #include <bit>
@@ -445,24 +446,33 @@ void LanMultiplayer::SyncGhosts(NativeA32Process &process) {
   mGhostsShown = shown;
 }
 
-void LanMultiplayer::UpdateTags(NativeA32Process &process) {
-  auto &memory = process.Memory();
-  const bool session = mSession && (mSession->State() == Lan::SessionState::Host ||
-                                    mSession->State() == Lan::SessionState::Client);
+std::optional<LanOverlay::Matrix> ReadLanTagCamera(NativeA32Memory &memory) {
   std::uint32_t mode = 1U, play = 0U;
   std::uint8_t type = 0U;
-  bool camera = session && mGhosts != nullptr && memory.Read32(kNativeGameMode, &mode) && mode == 0U &&
-                memory.Read32(kNativeGameStatePointer, &play) && play != 0U &&
-                memory.Read8(play + kNativeGameStateTypeOffset, &type) && type == kNativeGameStatePlay;
+  if (!memory.Read32(kNativeGameMode, &mode) || mode != 0U || !memory.Read32(kNativeGameStatePointer, &play) ||
+      play == 0U || !memory.Read8(play + kNativeGameStateTypeOffset, &type) || type != kNativeGameStatePlay)
+    return std::nullopt;
+  // The game's own menus over its scene (SariaUI reads them as the game's
+  // state, whatever the interface).
+  if (SariaPauseDetail::PauseActive(memory) || SariaPauseDetail::SaveMenuActive(memory) ||
+      SariaPauseDetail::DeathMenuActive(memory))
+    return std::nullopt;
   LanOverlay::Matrix matrix{};
-  for (std::uint32_t index = 0; camera && index < matrix.size(); ++index) {
+  for (std::uint32_t index = 0; index < matrix.size(); ++index) {
     std::uint32_t bits = 0U;
-    camera = memory.Read32(play + kPlayCullingViewProjection + 4U * index, &bits);
+    if (!memory.Read32(play + kPlayCullingViewProjection + 4U * index, &bits)) return std::nullopt;
     matrix[index] = std::bit_cast<float>(bits);
   }
+  return matrix;
+}
+
+void LanMultiplayer::UpdateTags(NativeA32Process &process) {
+  const bool session = mSession && (mSession->State() == Lan::SessionState::Host ||
+                                    mSession->State() == Lan::SessionState::Client);
+  const auto camera = session && mGhosts != nullptr ? ReadLanTagCamera(process.Memory()) : std::nullopt;
   std::lock_guard lock(mMutex);
-  mOverlay.Camera = camera;
-  mOverlay.ViewProjection = matrix;
+  mOverlay.Camera = camera.has_value();
+  mOverlay.ViewProjection = camera.value_or(LanOverlay::Matrix{});
   mOverlay.Tags.clear();
   if (!camera) return;
   for (const Lan::PlayerInfo &player : mSession->Players()) {

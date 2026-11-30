@@ -8,6 +8,7 @@
 #include "oot3d_lan_socket.h"
 #include "oot3d_native_a32_process.h"
 
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -131,10 +132,51 @@ void TestSplitScreenJoin() {
   std::filesystem::remove_all(config, error);
 }
 
+// The names over the ghosts: projected in gameplay only, never over the
+// pause pages (int.2: "P1" on player 2's map and gear pages), the save menu
+// or outside gameplay.
+void TestTagCamera() {
+  constexpr std::uint32_t kPlay = 0x08000000U, kUi = 0x005043D4U, kSaveMenu = 0x0050A508U;
+  NativeA32Memory memory;
+  std::string error;
+  Require(memory.MapRegion({"globals", 0x00504000U, 0x1000U, true, false, {}}, &error) &&
+              memory.MapRegion({"save menu", 0x0050A000U, 0x1000U, true, false, {}}, &error) &&
+              memory.MapRegion({"game mode", 0x00588000U, 0x1000U, true, false, {}}, &error) &&
+              memory.MapRegion({"play", kPlay, 0x6000U, true, false, {}}, &error),
+          "cannot map the guest");
+  const auto write32 = [&](std::uint32_t address, std::uint32_t value) {
+    Require(memory.Write32(address, value), "cannot write the guest");
+  };
+  write32(0x00588E3CU, 0U); // game mode: running
+  write32(kUi + 0xCU, kPlay);
+  write32(kPlay + 0x100U, 3U); // a gameplay state
+  for (std::uint32_t index = 0; index < 16U; ++index)
+    write32(kPlay + 0x5BB4U + 4U * index, std::bit_cast<std::uint32_t>(static_cast<float>(index + 1U)));
+  const auto camera = ReadLanTagCamera(memory);
+  Require(camera && (*camera)[0] == 1.0F && (*camera)[15] == 16.0F, "gameplay: the names follow its camera");
+
+  // The pause up (as SariaUI reads it: its UI flags in a gameplay scene).
+  write32(kUi + 0x14U, 1U);
+  write32(kUi + 0x20U, 0U);
+  write32(kUi + 0x24U, 1U);
+  Require(!ReadLanTagCamera(memory), "the pause pages showed the other player's name");
+  write32(kUi + 0x14U, 0U);
+  Require(ReadLanTagCamera(memory).has_value(), "the pause closed: the names are back");
+
+  // The save menu (its page 1..3), then outside gameplay (the file select).
+  write32(kSaveMenu + 0x28U, 2U);
+  Require(!ReadLanTagCamera(memory), "the save menu showed the other player's name");
+  write32(kSaveMenu + 0x28U, 0U);
+  Require(ReadLanTagCamera(memory).has_value(), "the save menu closed: the names are back");
+  write32(kPlay + 0x100U, 5U);
+  Require(!ReadLanTagCamera(memory), "outside gameplay: no names");
+}
+
 } // namespace
 
 int main() {
   TestSplitScreenJoin();
+  TestTagCamera();
   std::printf("oot3d_lan_multiplayer_tests: ok\n");
   return 0;
 }
