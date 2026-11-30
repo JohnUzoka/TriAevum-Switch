@@ -100,6 +100,22 @@ void NativeA32WindowSession::UpdateSplitHudLayout() {
   if (onHalf == sariaHudOnHalf) return;
   sariaHudOnHalf = onHalf;
   sariaHud.SetLayout(SplitHudSariaLayout(onHalf));
+  // The pause page's item preview is a scene model: in tall and zoom the
+  // scene fills the half (tall: the 3DS's 400 units across; zoom: its 240
+  // rows down) while the pages fit the half's 16:9 width, so the preview is
+  // drawn at the page's pixels a unit over the scene's.
+  float previewScale = 1.0F;
+  if (onHalf && splitFill != Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox &&
+      Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed)) {
+    const float width = static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetWidth() / 2U));
+    const float height = static_cast<float>(std::max<uint32_t>(1U, windowPointer->GetHeight()));
+    const float across = width / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalWidth);
+    const float down = height / static_cast<float>(Fast::Oot3d::kNativeTopScreenLogicalHeight);
+    const float scene = splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? std::max(across, down)
+                                                                                         : std::min(across, down);
+    previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;
+  }
+  sariaPause.SetPreviewViewScale(previewScale);
 }
 
 oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(

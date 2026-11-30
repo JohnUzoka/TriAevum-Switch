@@ -79,6 +79,7 @@
 #include "oot3d_saria_save_loading.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -254,6 +255,10 @@ public:
     mLayout = layout;
     mTravels = SariaPause::SlideTravels(layout);
   }
+  // Split screen: the page's pixels a unit over the scene's in the half (1
+  // elsewhere): the item preview, a scene model, is drawn at the page's
+  // scale (PreviewMatrix). Set on the game thread, read in its hooks.
+  void SetPreviewViewScale(float scale) noexcept { mPreviewViewScale.store(scale, std::memory_order_relaxed); }
   const SariaPause::Layout &Layout() const noexcept { return mLayout; }
   // The save menu's throbber (oot3d_saria_save_loading.h): its art and pose.
   void SetThrobber(std::vector<U32> pixels, SariaSaveLoading::Pose pose) { mThrobber.SetArt(std::move(pixels), pose); }
@@ -420,7 +425,7 @@ public:
       return BeginTabShadow(state, m, false, kSariaPauseGearPanelPc);
     case kSariaPausePreviewPc:
       PreviewMatrix(m, state.r[4], Read(m, state.r[6] + 0xFCU).value_or(0U), state.r[8],
-                    mLayout.Parts[SariaPause::Preview]);
+                    mLayout.Parts[SariaPause::Preview], mPreviewViewScale.load(std::memory_order_relaxed));
       return std::nullopt;
     case kSariaPauseItemsNavPc:
     case kSariaPauseEquipNavPc:
@@ -884,6 +889,7 @@ private:
   }
 
   SariaPause::Layout mLayout = SariaPause::DefaultLayout();
+  std::atomic<float> mPreviewViewScale{1.0F};
   SariaSave::Layout mSaveLayout = SariaSave::DefaultLayout();
   SariaSave::StoneFocus mSaveFocus;
   std::optional<std::chrono::steady_clock::time_point> mSaveClock;
