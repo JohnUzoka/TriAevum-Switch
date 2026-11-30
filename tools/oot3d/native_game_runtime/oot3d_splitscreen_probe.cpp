@@ -100,6 +100,15 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             if (value == "on") options.Link = true;
             else if (value == "off") options.Link = false;
             else accepted = false;
+        } else if (key == "split") {
+            if (value == "on") options.On = true;
+            else if (value == "off") options.On = false;
+            else accepted = false;
+        } else if (key == "p2file") {
+            if (value == "own") options.PlayerTwoFile = 0U;
+            else if (value == "1" || value == "2" || value == "3")
+                options.PlayerTwoFile = static_cast<uint8_t>(value[0] - '0');
+            else accepted = false;
         } else {
             accepted = false;
         }
@@ -156,18 +165,65 @@ std::string SplitScreenProbeWindow::TakeLine(double seconds) {
     return text;
 }
 
-std::optional<std::string> ReadSplitScreenProbeConfig() {
-#if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/splitscreen_probe");
+std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& configDirectory) {
+#if !defined(__SWITCH__)
+    if (const char* value = std::getenv("TRIAEVUM_SPLITSCREEN_PROBE")) return std::string(value);
+#endif
+    std::ifstream input(configDirectory / kSplitScreenConfigName);
     if (!input) return std::nullopt;
     std::string text;
     std::getline(input, text, '\0');
     return text;
-#else
-    const char* value = std::getenv("TRIAEVUM_SPLITSCREEN_PROBE");
-    if (value == nullptr) return std::nullopt;
-    return std::string(value);
-#endif
+}
+
+std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting) {
+    using Fill = SplitScreenProbeOptions::Fill;
+    std::string out = std::string("split=") + (setting.On ? "on" : "off") + " p2file=" +
+                      (setting.PlayerTwoFile == 0U ? std::string("own")
+                                                   : std::to_string(setting.PlayerTwoFile)) +
+                      " fill=" +
+                      (setting.Layout == Fill::Zoom   ? "zoom"
+                       : setting.Layout == Fill::Tall ? "tall"
+                                                      : "letterbox") +
+                      " link=" + (setting.Link ? "on" : "off") + " controllers=" +
+                      (setting.Holding == SplitScreenProbeOptions::Controllers::JoyCons ? "joycons"
+                                                                                         : "separate");
+    size_t begin = 0U;
+    while (begin < text.size()) {
+        const size_t start = text.find_first_not_of(" \t\r\n", begin);
+        if (start == std::string_view::npos) break;
+        size_t end = text.find_first_of(" \t\r\n", start);
+        if (end == std::string_view::npos) end = text.size();
+        const std::string_view word = text.substr(start, end - start);
+        const std::string_view key = word.substr(0U, word.find('='));
+        if (key != "split" && key != "p2file" && key != "fill" && key != "link" && key != "controllers") {
+            out += ' ';
+            out += word;
+        }
+        begin = end;
+    }
+    return out + '\n';
+}
+
+bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
+                                   const std::filesystem::path& copyDirectory, uint8_t file,
+                                   std::string* error) {
+    const auto source = saveDirectory / ("save0" + std::to_string(file - 1U) + ".bin");
+    std::error_code code;
+    if (file < 1U || file > 3U || !std::filesystem::is_regular_file(source, code)) {
+        if (error != nullptr) *error = "player 1 has no file " + std::to_string(file);
+        return false;
+    }
+    std::filesystem::create_directories(copyDirectory, code);
+    for (int slot = 0; slot < 3; ++slot) {
+        const auto target = copyDirectory / ("save0" + std::to_string(slot) + ".bin");
+        if (!std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing,
+                                        code)) {
+            if (error != nullptr) *error = "copying to " + target.string() + ": " + code.message();
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace Oot3dNativeGame

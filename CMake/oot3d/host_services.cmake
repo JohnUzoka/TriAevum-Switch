@@ -236,7 +236,7 @@ oot3d_guest_window_host_alloc(oot3d_native_a32_ctr_host_tests)
 # Split screen: a further game instance in the same process
 # (oot3d_native_headless_instance.h), without presentation or with its GPU
 # work drawn by the game's renderer (oot3d_native_guest_pica_view.h), and the
-# options and windows of the config/splitscreen_probe that runs one (its
+# options and windows of the config/split_screen that runs one (its
 # thread: the game's oot3d_splitscreen_probe_runner.cpp).
 add_library(oot3d_native_headless_instance STATIC EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_native_headless_instance.cpp

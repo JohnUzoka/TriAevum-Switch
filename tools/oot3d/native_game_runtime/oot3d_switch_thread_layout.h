@@ -45,7 +45,7 @@ enum class SwitchThreadRole : uint8_t {
     SdlAudio,   // SDL audio thread (audren)
     Service,    // any other pthread (log, Mesa, resources, loaders)
     GuestCore1, // config/second_core: the guest threads that asked for processor 1
-    GuestInstance, // config/splitscreen_probe: a second game instance (headless)
+    GuestInstance, // config/split_screen: a second game instance (player 2)
     Count
 };
 
@@ -59,7 +59,7 @@ inline constexpr int kSwitchPicaPlanPriority = 0x2E;
 // wall time), at the render thread's priority (on core 2), above the
 // time-sliced service threads.
 inline constexpr int kSwitchGuestCore1Priority = 0x2D;
-// A second game instance (config/splitscreen_probe): pinned to core 1 under
+// A second game instance (config/split_screen): pinned to core 1 under
 // the audio threads, which preempt it there, and above the plan worker, so
 // the render thread keeps core 2 to itself and the game core 0. Below the
 // plan worker (0x2F, split.9 session) it waited out player 1's loads there:

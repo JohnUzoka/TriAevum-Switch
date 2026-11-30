@@ -8161,6 +8161,30 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     that game's rendered frustum (player 1's presentation and FOV; player 2's own frustum, or
     the half's with tall). Test: `oot3d_lan_session_tests` (TestInProcessLink, a session per
     side on two threads), `oot3d_lan_overlay_tests` (TestPlacePicture).
+  - *Console, split.12 (11/29):* both games in Link's house see each other's Link with its name
+    tag in their own half (`runs/splitscreen/lan/c-ghost-07-both.jpg`, `kf1-09.jpg`). With player
+    2 on a copy of file 2 (adult, elsewhere) the join set 10 flags in its room; player 1 60.00 fps
+    over the last 60 s. Item give: player 1 on a copy of file 3 without Deku Nuts, player 2 on
+    file 3: when player 2 loaded its file, player 1's game logged `feed: P2 got Deku Nuts!`
+    (Item_Give into player 1's item menu, `give-04-*.jpg`). A chest opened by one player in the
+    other's room was not tried: every chest near Link's house is already open in the user's files.
+    In pad=1 the stick merge (No1 + handheld) moved player 1 with player 2's stick; fixed: no
+    merge under PadOverride.
+  - *Instance 2's thread, Kokiri Forest (player 1 walked out, 60 s windows):* second core off,
+    0x2D: player 1 60.00 fps, +0 hitches, GPU 9.6 ms, instance 2 60.0 Hz, 3 wait refreshes;
+    off, 0x2F: 60.00, +0, 10.1 ms, 8 waits; second core on, 0x2F: 60.00, +0/+4, 10.7 ms, 20 waits
+    (max 105 ms); on, 0x2D (indoors only): 59.97, 3 waits; on, `core=2` (indoors): 53.9 fps,
+    +246 logic/+992 render hitches, 185 waits. The default stays 0x2D on core 1.
+- **The setting: L3+R3 > Game > Split screen (11/29, `oot3d_split_screen_panel.cpp`).**
+  `config/split_screen` replaces `config/splitscreen_probe`: `split=on|off` (default off),
+  `p2file=own|1|2|3` (player 2's own files in savedata-p2, or a copy of player 1's file N made
+  again at each start in savedata-p2-copy, so player 2 never writes player 1's saves),
+  `fill=` (default zoom), `link=` (default on), `controllers=`. The defaults are now the real
+  ones (`mode=view input=pad pad=2 minutes=0`); the other words stay as test words and the panel
+  keeps them when it rewrites the file. Read at start: a change applies at the next start. While
+  linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
+  no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
+  TestSettingText, TestFileCopy).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

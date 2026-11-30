@@ -1,13 +1,17 @@
 // Split-screen step 1 (oot3d_native_headless_instance.h,
 // oot3d_splitscreen_probe.h): the headless GPU's interrupts (the frontend's
 // IRQ rule, masks, grouped writes, auto-stop, transfers without a copy), the
-// probe's options, its scripted input and its window line.
+// options, the panel's text, player 2's file copy, the scripted input and the
+// window line.
 #include "oot3d_native_headless_instance.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_splitscreen_probe.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -104,15 +108,15 @@ void TestTransfers() {
 
 void TestOptions() {
     const auto defaults = ParseSplitScreenProbeOptions("");
-    Require(defaults.Minutes == 5U && defaults.LogSeconds == 5U &&
+    Require(!defaults.On && defaults.PlayerTwoFile == 0U && defaults.Minutes == 0U && defaults.LogSeconds == 5U &&
                 defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
-                defaults.Script == SplitScreenProbeOptions::Input::Idle &&
+                defaults.Script == SplitScreenProbeOptions::Input::Pad &&
                 defaults.SaveFolder == "savedata-p2" &&
-                defaults.Presentation == SplitScreenProbeOptions::Mode::Headless &&
-                defaults.Layout == SplitScreenProbeOptions::Fill::Letterbox && defaults.Pad == 2U &&
+                defaults.Presentation == SplitScreenProbeOptions::Mode::View &&
+                defaults.Layout == SplitScreenProbeOptions::Fill::Zoom && defaults.Pad == 2U &&
                 defaults.Priority == 0U && defaults.Holding == SplitScreenProbeOptions::Controllers::Separate &&
                 defaults.Link,
-            "defaults");
+            "defaults: off; when on, player 2 on controller 2 in the right half, zoomed, linked");
     std::vector<std::string> rejected;
     const auto options = ParseSplitScreenProbeOptions(
         " minutes=12\tcore=2 input=menu log_s=10 save=savedata-p3 mode=view fill=tall\n", &rejected);
@@ -154,14 +158,74 @@ void TestOptions() {
     rejected.clear();
     const auto bad = ParseSplitScreenProbeOptions(
         "minutes=x core=3 log_s=0 save=../savedata save=savedata input=walk loud mode=split fill=wide pad=0 pad=9 "
-        "priority=0x2B priority=60 priority=0x priority= controllers=sideways link=yes",
+        "priority=0x2B priority=60 priority=0x priority= controllers=sideways link=yes split=yes p2file=4 p2file=0",
         &rejected);
-    Require(rejected.size() == 17U && bad.Minutes == 5U && bad.SaveFolder == "savedata" + std::string("-p2") &&
+    Require(rejected.size() == 20U && bad.Minutes == 0U && bad.SaveFolder == "savedata" + std::string("-p2") &&
                 bad.Pad == 2U && bad.Priority == 0U &&
-                bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link &&
-                bad.Presentation == SplitScreenProbeOptions::Mode::Headless &&
-                bad.Layout == SplitScreenProbeOptions::Fill::Letterbox,
+                bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link && !bad.On &&
+                bad.PlayerTwoFile == 0U && bad.Presentation == SplitScreenProbeOptions::Mode::View &&
+                bad.Layout == SplitScreenProbeOptions::Fill::Zoom,
             "malformed words keep the defaults and are named");
+    rejected.clear();
+    const auto on = ParseSplitScreenProbeOptions("split=on p2file=3", &rejected);
+    Require(rejected.empty() && on.On && on.PlayerTwoFile == 3U &&
+                ParseSplitScreenProbeOptions("p2file=2 p2file=own").PlayerTwoFile == 0U &&
+                !ParseSplitScreenProbeOptions("split=on split=off").On,
+            "split=on|off, p2file=own|1|2|3");
+}
+
+// The panel's words replace theirs; the test words stay.
+void TestSettingText() {
+    SplitScreenProbeOptions setting;
+    Require(UpdateSplitScreenSettingText("", setting) ==
+                "split=off p2file=own fill=zoom link=on controllers=separate\n",
+            "the panel's words from nothing");
+    setting.On = true;
+    setting.PlayerTwoFile = 2U;
+    setting.Layout = SplitScreenProbeOptions::Fill::Letterbox;
+    setting.Link = false;
+    setting.Holding = SplitScreenProbeOptions::Controllers::JoyCons;
+    const std::string text = UpdateSplitScreenSettingText(
+        "minutes=0 mode=view fill=zoom input=menu split=off\tpriority=0x2F link=on\n", setting);
+    Require(text == "split=on p2file=2 fill=letterbox link=off controllers=joycons minutes=0 mode=view input=menu "
+                    "priority=0x2F\n",
+            "test words kept, the panel's replaced");
+    std::vector<std::string> rejected;
+    const auto parsed = ParseSplitScreenProbeOptions(text, &rejected);
+    Require(rejected.empty() && parsed.On && parsed.PlayerTwoFile == 2U &&
+                parsed.Layout == SplitScreenProbeOptions::Fill::Letterbox && !parsed.Link &&
+                parsed.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
+                parsed.Script == SplitScreenProbeOptions::Input::Menu && parsed.Priority == 0x2FU,
+            "the written text reads back");
+}
+
+// p2file=N: player 1's file N as each of player 2's files, in its own folder.
+void TestFileCopy() {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "oot3d_splitscreen_copy_test";
+    fs::remove_all(root);
+    fs::create_directories(root / "savedata");
+    {
+        std::ofstream(root / "savedata" / "save01.bin", std::ios::binary) << "file two";
+    }
+    std::string error;
+    Require(!CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 3U, &error) &&
+                error == "player 1 has no file 3" && !fs::exists(root / "copy"),
+            "a file player 1 has not: nothing copied");
+    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 2U, &error), "file 2 copied");
+    for (const char* name : {"save00.bin", "save01.bin", "save02.bin"}) {
+        std::ifstream in(root / "copy" / name, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        Require(text == "file two", "each of player 2's files is the copy");
+    }
+    {
+        std::ofstream(root / "savedata" / "save01.bin", std::ios::binary | std::ios::trunc) << "newer";
+    }
+    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 2U, &error), "copied again");
+    std::ifstream again(root / "copy" / "save02.bin", std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
+    Require(text == "newer", "each start copies again over player 2's changes");
+    fs::remove_all(root);
 }
 
 void TestInput() {
@@ -202,6 +266,8 @@ int main() {
     TestCommandListInterrupts();
     TestTransfers();
     TestOptions();
+    TestSettingText();
+    TestFileCopy();
     TestInput();
     TestWindowLine();
     std::puts("oot3d_splitscreen_probe_tests: ok");

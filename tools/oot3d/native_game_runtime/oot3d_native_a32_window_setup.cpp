@@ -3,6 +3,7 @@
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_gameplay_settings_panel.h"
 #include "oot3d_tunic_colors_panel.h"
+#include "oot3d_split_screen_panel.h"
 #include "oot3d_draw_distance_config.h"
 #include "oot3d_landing_roll.h"
 #include "oot3d_roll_dash.h"
@@ -1059,6 +1060,7 @@ void NativeA32WindowSession::Setup() {
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig));
 #if defined(__SWITCH__)
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/oot3dre/config"));

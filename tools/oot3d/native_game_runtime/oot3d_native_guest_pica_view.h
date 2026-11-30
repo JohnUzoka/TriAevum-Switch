@@ -1,6 +1,6 @@
 #pragma once
 
-// Split screen, slice 1 (config/splitscreen_probe mode=view): the GPU side
+// Split screen, slice 1 (config/split_screen mode=view): the GPU side
 // of a further game instance (oot3d_native_headless_instance.h) that the
 // session's one renderer draws beside player 1.
 //

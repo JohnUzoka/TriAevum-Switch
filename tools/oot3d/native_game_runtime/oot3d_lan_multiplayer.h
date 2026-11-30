@@ -52,6 +52,8 @@ public:
     std::size_t ProgressQueued = 0U;
     std::uint32_t ChestsOpened = 0U, ItemsRemoved = 0U, DoorsUnlocked = 0U;
     std::uint8_t GhostsShown = 0U;
+    // Split screen's in-process link (Link): Wi-Fi play is off meanwhile.
+    bool Linked = false;
   };
 
   explicit LanMultiplayer(std::filesystem::path config);

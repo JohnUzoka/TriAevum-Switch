@@ -1,4 +1,4 @@
-// Native A32 window session: split screen, slice 1 (config/splitscreen_probe
+// Native A32 window session: split screen, slice 1 (config/split_screen
 // mode=view). Player 1's picture fills the left half of the window and the
 // second instance's (oot3d_native_guest_pica_view.h) the right half. fill=
 // says how each picture fills its 640x720 half:

@@ -168,7 +168,7 @@ inline constexpr uint64_t kVisualInterpolationRenderTargetNamespace = 2ULL;
 // Reduced-resolution in-between frames (config/interp_scale): images of
 // their own, at the lower scale, so the full-scale ones stay intact.
 inline constexpr uint64_t kReducedVisualRenderTargetNamespace = 3ULL;
-// Split screen (config/splitscreen_probe mode=view): the second instance's
+// Split screen (config/split_screen): the second instance's
 // images. The two games use the same PICA addresses; the namespace keeps
 // their targets and display images apart in the one renderer.
 inline constexpr uint64_t kSplitViewRenderTargetNamespace = 0x100ULL;
@@ -606,7 +606,7 @@ struct NativeControlPollingState {
   ThreeDsRecomp::Input::VirtualMotionState VirtualMotion;
   uint32_t PreviousControllerButtons = 0;
   uint32_t PendingControllerButtons = 0;
-  // Split screen (config/splitscreen_probe mode=view): player 1's HUD is
+  // Split screen (config/split_screen): player 1's HUD is
   // drawn on the left half's canvas, so its touch targets map there too.
   bool HudOnLeftHalf = false;
   // Split screen's pad=1 test mode after its hand-off: player 1's controls

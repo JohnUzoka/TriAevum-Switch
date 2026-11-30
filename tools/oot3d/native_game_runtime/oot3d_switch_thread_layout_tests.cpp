@@ -149,7 +149,7 @@ void TestGuestCore1() {
             "second guest core is named in the threads: summary");
 }
 
-// config/splitscreen_probe: a second game instance never shares core 0 with
+// config/split_screen: a second game instance never shares core 0 with
 // the game thread nor core 2 with the render thread; it preempts the plan
 // worker on core 1 (player 1's loads made it wait there), never the audio
 // threads, and stays above the time-sliced service threads.

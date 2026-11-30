@@ -1,6 +1,6 @@
 #pragma once
 
-// Split screen (config/splitscreen_probe mode=view, oot3d_splitscreen_probe.h):
+// Split screen (config/split_screen, oot3d_splitscreen_probe.h):
 // what makes the second instance player 2, on the probe's thread
 // (Oot3dNativeGame::SplitScreenProbeClient).
 //

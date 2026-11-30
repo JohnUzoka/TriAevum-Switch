@@ -1,24 +1,34 @@
 #pragma once
 
-// config/splitscreen_probe (developer only; SWITCH_PORT.md "Split-screen
-// probe"): a second game instance (oot3d_native_headless_instance.h) boots
-// beside the game and runs on its own host thread at the 3DS's 60 Hz
-// refresh, with its own save folder (savedata-p2), no sound and scripted
-// input; headless (no picture), or drawn by the game's renderer in the
-// right half of the screen (mode=view, split screen slice 1: player 1 in
-// the left half). It measures what a second instance costs:
+// Split screen (L3+R3 > Game > Split screen, oot3d_split_screen_panel.h;
+// config/split_screen, read at start, so a change applies at the next start;
+// SWITCH_PORT.md "Split-screen probe"): a second game instance
+// (oot3d_native_headless_instance.h) boots beside the game and runs on its
+// own host thread at the 3DS's 60 Hz refresh, with its own save folder
+// (savedata-p2) and no sound, drawn by the game's renderer in the right half
+// of the screen (player 1 in the left half) with player 2's own controller.
 // logs/splitscreen_probe.txt gets one line per window (guest ms per refresh,
 // pacing, heap, where its game is), the game log the start, every change of
-// its game state and the end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE holds the
-// file's text.
+// its game state and the end. Desktop: TRIAEVUM_SPLITSCREEN_PROBE, when set,
+// replaces the file's text.
 //
-// The file's text, words separated by spaces (all optional):
-//   minutes=N     stop after N minutes (default 5; 0 = until the game exits)
+// The file's text, words separated by spaces (all optional). The panel
+// writes split=, p2file=, fill=, link= and controllers= and keeps every other
+// word (the test words below):
+//   split=on|off  player 2 starts with the game (default off)
+//   p2file=own|1|2|3  player 2's files: its own (savedata-p2, default), or a
+//                 copy of player 1's file N, made at each start in
+//                 savedata-p2-copy (as each of its three files; player 2
+//                 never writes player 1's saves)
+// Test words (sys-autopilot sessions, measurements):
+//   minutes=N     stop after N minutes (default 0 = until the game exits)
 //   core=1|2|any  the host cores it may run on (default 1, as the
 //                 guest_instance thread role; any = 1 or 2)
 //   priority=N    its host thread's priority, 0x2C-0x3B (hex with 0x, or
 //                 decimal; default the guest_instance role's)
-//   input=idle|menu|save|pad  idle; menu: START and A taps in turn every
+//   input=idle|menu|save|pad  pad (default): player 2's own controller
+//                 (pad=), sticks included, with player 1's button bindings;
+//                 idle; menu: START and A taps in turn every
 //                 1.5 s, which walk the title and file select into the
 //                 first file, and stop once its game is in gameplay (so it
 //                 never reaches the pause menu's Save page); save: the same
@@ -56,10 +66,11 @@
 //                 with its name in their half. Player 1's Multiplayer panel
 //                 shows that session and takes no commands meanwhile.
 //   log_s=N       seconds per logs/splitscreen_probe.txt line (default 5)
-//   save=NAME     its save folder beside savedata (default savedata-p2)
-//   mode=headless|view  no picture (default), or its GPU work through its
-//                 own PICA frontend and queue into the right half
-//                 (oot3d_native_guest_pica_view.h)
+//   save=NAME     its save folder beside savedata (default savedata-p2;
+//                 p2file= copies go to savedata-p2-copy instead)
+//   mode=headless|view  view (default): its GPU work through its own PICA
+//                 frontend and queue into the right half
+//                 (oot3d_native_guest_pica_view.h); headless: no picture
 //   fill=letterbox|tall|zoom  mode=view: how each picture fills its 640x720
 //                 half. letterbox (default): the whole frame fitted, bars
 //                 above and below. tall: an 8:9 picture, the 3DS's
@@ -92,13 +103,17 @@ struct SplitScreenProbeOptions {
     enum class Input : uint8_t { Idle, Menu, Save, Pad };
     enum class Mode : uint8_t { Headless, View };
     enum class Fill : uint8_t { Letterbox, Tall, Zoom };
-    uint32_t Minutes = 5U;
+    // split=: player 2 starts with the game.
+    bool On = false;
+    // p2file=: 0 = player 2's own files, 1-3 = a copy of player 1's file N.
+    uint8_t PlayerTwoFile = 0U;
+    uint32_t Minutes = 0U;
     Cores HostCores = Cores::Core1;
-    Input Script = Input::Idle;
+    Input Script = Input::Pad;
     uint32_t LogSeconds = 5U;
     std::string SaveFolder = "savedata-p2";
-    Mode Presentation = Mode::Headless;
-    Fill Layout = Fill::Letterbox;
+    Mode Presentation = Mode::View;
+    Fill Layout = Fill::Zoom;
     // input=pad: player 2's controller number (1-8).
     uint32_t Pad = 2U;
     // Its host thread's priority; 0 = the guest_instance role's.
@@ -137,8 +152,25 @@ class SplitScreenProbeWindow {
     uint64_t mSkipped = 0U;
 };
 
-// The file's text (or the variable's), or nothing when the probe is off.
-std::optional<std::string> ReadSplitScreenProbeConfig();
+// config/split_screen (the panel's file), beside the game's other settings.
+inline constexpr const char* kSplitScreenConfigName = "split_screen";
+// p2file=N: the copy of player 1's file N, beside savedata.
+inline constexpr const char* kSplitScreenFileCopyFolder = "savedata-p2-copy";
+
+// The file's text in `configDirectory` (desktop: the variable's, when set),
+// or nothing when there is none.
+std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& configDirectory);
+
+// `text` with the panel's words (split=, p2file=, fill=, link=,
+// controllers=) set from `setting`; every other word kept as it is.
+std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting);
+
+// p2file=N: player 1's file N (savedata/save0{N-1}.bin) copied as each of
+// player 2's three files into `copyDirectory`; false (and `error`) when
+// player 1 has no such file or a copy failed.
+bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
+                                   const std::filesystem::path& copyDirectory, uint8_t file,
+                                   std::string* error);
 
 // The game's side of the instance (the session, mode=view), called on the
 // probe's thread; it outlives the runner's thread.

@@ -308,7 +308,7 @@ private:
   void StartSecondCore();
   void StopSecondCore() noexcept;
   void StartSplitScreenProbe();
-  // Split screen slice 1 (config/splitscreen_probe mode=view,
+  // Split screen slice 1 (config/split_screen,
   // oot3d_native_a32_window_split_view.cpp): the scanout halves at a frame's
   // begin, and the second instance's frames replayed into the right half.
   void ApplySplitScreenRegions(uint32_t width, uint32_t height);
@@ -1067,7 +1067,7 @@ private:
   bool parallelPresentation{};
   Fast::Fast3dGui *fast3dGui{};
   std::optional<GuiRendererRoutingReset> guiRendererRoutingReset;
-  // config/splitscreen_probe mode=view: the second instance's GPU work
+  // config/split_screen mode=view: the second instance's GPU work
   // (splitScreenProbe's), drawn in the right half.
   Oot3dNativeGame::NativeGuestPicaView *splitView = nullptr;
   // The renderer placed the two pictures in their halves (render thread
@@ -1108,7 +1108,7 @@ private:
   // Player 1's controls read from their npad this frame (controllers=joycons,
   // or pad=1 after the hand-off: the handheld).
   Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
-  // config/splitscreen_probe (oot3d_splitscreen_probe.h): a second game
+  // config/split_screen (oot3d_splitscreen_probe.h): a second game
   // instance on its own host thread. Last: it goes first.
   std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
 };

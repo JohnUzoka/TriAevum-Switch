@@ -202,14 +202,22 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
   process.Kernel().Unlock();
 }
 
-// config/splitscreen_probe (oot3d_splitscreen_probe.h): boots a second game
-// instance beside this one, on its own host thread, with the same image,
-// RomFS mods and language and its own save folder beside savedata.
+// Split screen (L3+R3 > Game > Split screen, config/split_screen,
+// oot3d_splitscreen_probe.h): boots a second game instance beside this one,
+// on its own host thread, with the same image, RomFS mods and language and
+// its own save folder beside savedata.
 void NativeA32WindowSession::StartSplitScreenProbe() {
-  const auto text = Oot3dNativeGame::ReadSplitScreenProbeConfig();
+#if defined(__SWITCH__)
+  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
+#else
+  const std::filesystem::path gameConfig =
+      std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
+#endif
+  const auto text = Oot3dNativeGame::ReadSplitScreenConfig(gameConfig);
   if (!text.has_value()) return;
   std::vector<std::string> rejected;
   auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(*text, &rejected);
+  if (!options.On) return;
   std::string line = "splitscreen_probe: minutes=" + std::to_string(options.Minutes) +
                      " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
                      (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View
@@ -224,12 +232,24 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                      (options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons
                           ? " controllers=joycons"
                           : " controllers=separate") +
-                     (options.Link ? " link=on" : " link=off");
+                     (options.Link ? " link=on" : " link=off") +
+                     (options.PlayerTwoFile == 0U ? " p2file=own"
+                                                  : " p2file=" + std::to_string(options.PlayerTwoFile));
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
   Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
   instance.Manifest = *manifest;
   instance.SaveDataDirectory = saveDataDirectory.parent_path() / options.SaveFolder;
+  // p2file=N: a fresh copy of player 1's file N at each start; player 2's
+  // own files stay as they were.
+  if (options.PlayerTwoFile != 0U) {
+    const auto copy = saveDataDirectory.parent_path() / Oot3dNativeGame::kSplitScreenFileCopyFolder;
+    std::string error;
+    if (Oot3dNativeGame::CopyPlayerOneFileForPlayerTwo(saveDataDirectory, copy, options.PlayerTwoFile, &error))
+      instance.SaveDataDirectory = copy;
+    else
+      Oot3dNativeGame::WriteGameLog("splitscreen_probe: player 2 plays its own files: " + error);
+  }
   instance.RomFsOverlay = romFsOverlay;
   instance.SystemLanguage = languageSettings->SystemId();
   instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
@@ -262,12 +282,6 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   if (view && options.Link && lanMultiplayer) {
     auto link = Oot3dNativeGame::Lan::CreateInProcessLink();
     lanMultiplayer->Link(std::move(link[0]), std::nullopt, "P1");
-#if defined(__SWITCH__)
-    const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
-#else
-    const std::filesystem::path gameConfig =
-        std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
-#endif
     playerTwo.Lan = std::make_unique<Oot3dNativeGame::LanMultiplayer>(gameConfig);
     playerTwo.Lan->Link(std::move(link[1]),
                         Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0),

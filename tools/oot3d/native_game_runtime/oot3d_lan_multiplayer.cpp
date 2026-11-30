@@ -476,6 +476,7 @@ void LanMultiplayer::Link(std::unique_ptr<Lan::Transport> transport, std::option
   mLinkName = std::move(name);
   std::lock_guard lock(mMutex);
   mStatus.Name = mLinkName;
+  mStatus.Linked = true;
 }
 
 void LanMultiplayer::RunLink(std::uint64_t nowMs) {

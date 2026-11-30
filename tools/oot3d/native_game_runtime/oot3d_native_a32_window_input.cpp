@@ -443,9 +443,10 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   // SDL pad 0 takes each stick from the handheld unless it rests at exactly
   // (0, 0) (libnx padUpdate), so a controller on No1 never moved Link while
   // its buttons worked (oot3d_switch_sticks.h). Its sticks are replaced by
-  // the merge over both devices.
+  // the merge over both devices. Not with split screen's PadOverride: player
+  // 1 reads that npad alone (with pad=1, No1 is player 2's).
   std::optional<SwitchSticks> playerOneSticks;
-  if (selectedController.InstanceId == 0) playerOneSticks = ReadPlayerOneSticks();
+  if (selectedController.InstanceId == 0 && padOverride == nullptr) playerOneSticks = ReadPlayerOneSticks();
   if (playerOneSticks && config.ControllerEnabled && !hostGuiVisible) {
     host.LeftStickX = playerOneSticks->Left.X;
     host.LeftStickY = playerOneSticks->Left.Y;
