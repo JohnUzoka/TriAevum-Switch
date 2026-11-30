@@ -40,6 +40,9 @@ struct NativeA32InputFrame : ThreeDsRecomp::Input::InputFrame {
     // assignment put those (UpdateTopScreenGuestInput).
     bool ViewHeld = false;
     bool OcarinaHeld = false;
+    // That shift layer held (L3 on the Joy-Con): the HUD's face buttons turn
+    // to its actions (Oot3dNativeUiLifecycleBridge::SetShiftLayerHeld).
+    bool ShiftHeld = false;
 };
 
 bool ResolveNativeGameplayMouseOwnership(

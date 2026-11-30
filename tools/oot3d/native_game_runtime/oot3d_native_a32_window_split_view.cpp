@@ -378,22 +378,31 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
   const bool halves = splitRegionsPlaced.load(std::memory_order_relaxed);
   const float left = halves ? std::floor(viewport->Size.x * 0.5F) : viewport->Size.x;
   const auto colour = [](int r, int g, int b, int a) { return IM_COL32(r, g, b, a); };
-  // A pill under that half's item buttons (the HUD's top-right corner): for
-  // each of the shift layer's buttons, where it sits on the Joy-Con (a
-  // diamond of four, that one lit) and what it does: item I, item II, the
-  // Ocarina, View.
-  const auto hint = [&](float halfX, float halfWidth) {
+  // A pill under that half's item buttons (the HUD's top-right corner), for
+  // the shift layer's buttons the HUD did not turn to their actions
+  // (TopScreenShiftFace; the HUD hidden: all four): where each sits on the
+  // Joy-Con (a diamond of four, that one lit) and what it does: item I, item
+  // II, the Ocarina, View.
+  const auto hint = [&](float halfX, float halfWidth, std::uint8_t turned) {
+    constexpr std::array<std::uint8_t, 4> kFaces{
+        Oot3dNativeGame::kTopScreenShiftFaceY, Oot3dNativeGame::kTopScreenShiftFaceX,
+        Oot3dNativeGame::kTopScreenShiftFaceA, Oot3dNativeGame::kTopScreenShiftFaceB};
+    std::size_t shown = 0U;
+    for (const auto face : kFaces) shown += (turned & face) == 0U ? 1U : 0U;
+    if (shown == 0U) return;
     const float size = viewport->Size.y * 0.034F;
     const float cell = size * 2.3F, pad = size * 0.45F;
-    const float width = pad * 2.0F + cell * 4.0F, height = size * 1.5F;
+    const float width = pad * 2.0F + cell * static_cast<float>(shown), height = size * 1.5F;
     const float x0 = halfX + halfWidth - width - halfWidth * 0.03F;
     const float y0 = viewport->Pos.y + viewport->Size.y * 0.30F;
     draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + width, y0 + height), colour(8, 18, 22, 190), height * 0.5F);
     const float cy = y0 + height * 0.5F;
     // Left (Y), top (X), right (A), bottom (B), as the D-pad's offsets.
     constexpr std::array<std::array<float, 2>, 4> kAt{{{-1.0F, 0.0F}, {0.0F, -1.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}}};
+    std::size_t slot = 0U;
     for (std::size_t entry = 0U; entry < kAt.size(); ++entry) {
-      const float cellX = x0 + pad + cell * static_cast<float>(entry);
+      if ((turned & kFaces[entry]) != 0U) continue;
+      const float cellX = x0 + pad + cell * static_cast<float>(slot++);
       // The diamond.
       const float dx = cellX + size * 0.45F, dot = size * 0.13F, spread = size * 0.27F;
       for (std::size_t at = 0U; at < kAt.size(); ++at) {
@@ -436,8 +445,10 @@ void NativeA32WindowSession::DrawSplitScreenShiftHints() {
       }
     }
   };
-  if (playerOne) hint(viewport->Pos.x, left);
-  if (playerTwo && halves) hint(viewport->Pos.x + left, viewport->Size.x - left);
+  if (playerOne)
+    hint(viewport->Pos.x, left, uiLifecycleBridgeStorage.has_value() ? uiLifecycleBridgeStorage->ShiftFacesShown() : 0U);
+  if (playerTwo && halves)
+    hint(viewport->Pos.x + left, viewport->Size.x - left, splitPlayerTwo != nullptr ? splitPlayerTwo->ShiftFacesShown() : 0U);
 }
 
 void NativeA32WindowSession::PresentSplitView() {

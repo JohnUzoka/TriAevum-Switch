@@ -3,6 +3,7 @@
 #include "oot3d_top_screen_mod_profile_internal.h"
 
 #include "oot3d_gameplay_player.h"
+#include "oot3d_ui/ui_pause_atlas_regions.h"
 
 namespace Oot3dNativeGame {
 
@@ -753,7 +754,8 @@ bool AppendTopScreenNativeItemIconCopies(
     NativeA32Memory &memory, float nativeAlpha,
     const oot3d::ui::UiTextureIdentity &itemIcons,
     std::vector<oot3d::ui::UiPrimitive> &output, std::string *error,
-    bool renderDpadIcons, TopScreenNativeItemOpacity *itemOpacity) {
+    bool renderDpadIcons, TopScreenNativeItemOpacity *itemOpacity,
+    const TopScreenShiftFlip *shift) {
   if (itemIcons.semantic_name.empty()) {
     SetError(error, "native TopScreen item-icon texture is unavailable");
     return false;
@@ -789,6 +791,9 @@ bool AppendTopScreenNativeItemIconCopies(
   };
   const float alphaScale = std::clamp(nativeAlpha, 0.0F, 1.0F);
   TopScreenNativeItemOpacity observedOpacity;
+  // Each region's primitive in `output` (kNativeItemIconRegions.size(): none).
+  std::array<std::size_t, kNativeItemIconRegions.size()> byRegion{};
+  byRegion.fill(kNativeItemIconRegions.size());
   for (std::uint32_t source = 0U; source < 5U; ++source) {
     std::array<float, 12> positions{};
     std::array<float, 8> uvs{};
@@ -862,11 +867,204 @@ bool AppendTopScreenNativeItemIconCopies(
     primitive.color = {colors[0], colors[1], colors[2], colors[3] * alphaScale};
     primitive.layer = 13U;
     primitive.visible = primitive.color.alpha != 0.0F;
+    if (region != nullptr) byRegion[regionIndex] = output.size();
     output.push_back(std::move(primitive));
   }
   if (itemOpacity != nullptr)
     *itemOpacity = observedOpacity;
+  if (shift == nullptr || !(shift->Progress > 0.0F)) return true;
+  // A sideways Joy-Con's shift layer: Y's lane shows item I's icon, X's item
+  // II's, and the action icon (B's item) goes for View; a card turn, the
+  // shifted icons from its middle.
+  constexpr std::size_t kNone = kNativeItemIconRegions.size();
+  // {target region, source region}: X <- II, Y <- I, action <- nothing.
+  constexpr std::array<std::array<std::size_t, 2>, 3> kLanes{{{1U, 3U}, {2U, 0U}, {5U, kNone}}};
+  const bool swapped = shift->Swapped();
+  std::array<std::optional<oot3d::ui::UiPrimitive>, kLanes.size()> sources{};
+  for (std::size_t lane = 0; lane < kLanes.size(); ++lane)
+    if (kLanes[lane][1] != kNone && byRegion[kLanes[lane][1]] != kNone)
+      sources[lane] = output[byRegion[kLanes[lane][1]]];
+  for (std::size_t lane = 0; lane < kLanes.size(); ++lane) {
+    const std::size_t target = kLanes[lane][0];
+    std::size_t index = byRegion[target];
+    if (swapped) {
+      if (!sources[lane].has_value()) {
+        if (index != kNone) output[index].visible = false;
+        continue;
+      }
+      // The source's icon, moved as its region maps to the target's (both
+      // regions share the scale).
+      auto copy = *sources[lane];
+      const auto &from = kNativeItemIconRegions[kLanes[lane][1]];
+      const auto &to = kNativeItemIconRegions[target];
+      copy.destination.x += static_cast<float>(to.DestinationCenterX - from.DestinationCenterX);
+      copy.destination.y += static_cast<float>(to.DestinationCenterY - from.DestinationCenterY);
+      if (index == kNone) {
+        index = output.size();
+        output.push_back(std::move(copy));
+      } else {
+        output[index] = std::move(copy);
+      }
+    }
+    if (index == kNone) continue;
+    auto &d = output[index].destination;
+    SqueezeTopScreenPrimitives(std::span(&output[index], 1U), d.x + d.width * 0.5F, shift->Width());
+  }
   return true;
+}
+
+void SqueezeTopScreenPrimitives(std::span<oot3d::ui::UiPrimitive> primitives,
+                                float centreX, float width) noexcept {
+  const float w = std::clamp(width, 0.0F, 1.0F);
+  for (auto &primitive : primitives) {
+    auto &d = primitive.destination;
+    d.x = centreX + (d.x - centreX) * w;
+    d.width *= w;
+    if (w == 0.0F) primitive.visible = false;
+  }
+}
+
+void ApplyTopScreenShiftFlipToAmmo(std::vector<oot3d::ui::UiPrimitive> &output,
+                                   std::size_t first,
+                                   const TopScreenShiftFlip &shift) {
+  if (!(shift.Progress > 0.0F) || first >= output.size()) return;
+  // AppendTopScreenNativeCounters' lanes: X, Y, Item I, Item II.
+  constexpr std::array<TopScreenVec2, 4> kLanes{{{358.0F, 20.0F}, {334.0F, 44.0F}, {382.0F, 44.0F}, {358.0F, 68.0F}}};
+  // The lane a count's digits belong to (its quad within 16 units).
+  const auto laneOf = [&](const oot3d::ui::UiPrimitive &p) -> std::optional<std::size_t> {
+    if (p.role != oot3d::ui::UiPrimitiveRole::CounterDigit &&
+        p.role != oot3d::ui::UiPrimitiveRole::AmmoCounter)
+      return std::nullopt;
+    const float x = p.destination.x + p.destination.width * 0.5F;
+    const float y = p.destination.y + p.destination.height * 0.5F;
+    for (std::size_t lane = 0; lane < kLanes.size(); ++lane)
+      if (std::abs(x - kLanes[lane].X) <= 16.0F && std::abs(y - kLanes[lane].Y) <= 16.0F) return lane;
+    return std::nullopt;
+  };
+  const std::size_t end = output.size();
+  const bool swapped = shift.Swapped();
+  for (std::size_t index = first; index < end; ++index) {
+    const auto lane = laneOf(output[index]);
+    if (!lane.has_value()) continue;
+    if (*lane < 2U) {
+      // X's and Y's own counts turn out.
+      SqueezeTopScreenPrimitives(std::span(&output[index], 1U), kLanes[*lane].X, shift.NativeWidth());
+    } else if (swapped) {
+      // Item I's count also in Y's lane, item II's in X's.
+      const std::size_t target = *lane == 2U ? 1U : 0U;
+      auto copy = output[index];
+      copy.destination.x += kLanes[target].X - kLanes[*lane].X;
+      copy.destination.y += kLanes[target].Y - kLanes[*lane].Y;
+      output.push_back(std::move(copy));
+      SqueezeTopScreenPrimitives(std::span(&output.back(), 1U), kLanes[target].X, shift.Width());
+    }
+  }
+}
+
+std::optional<TopScreenActionButtonQuads>
+ReadTopScreenActionButtonQuads(NativeA32Memory &memory) {
+  constexpr std::uint32_t kQuestRenderBufferBinding = 0x004FC660U;
+  std::uint32_t buffer = 0U, count = 0U, positions = 0U;
+  if (!memory.Read32(kQuestRenderBufferBinding, &buffer) || buffer == 0U ||
+      !memory.Read32(buffer, &count) || count != 8U ||
+      !memory.Read32(buffer + 0x10U, &positions) || positions == 0U)
+    return std::nullopt;
+  std::array<oot3d::ui::UiRect, 2> rects{};
+  for (std::uint32_t quad = 0U; quad < 2U; ++quad) {
+    std::array<float, 12> v{};
+    if (!memory.ReadBytes(positions + quad * 0x30U,
+                          std::span<std::uint8_t>(reinterpret_cast<std::uint8_t *>(v.data()), sizeof(v))))
+      return std::nullopt;
+    const float left = std::min({v[0], v[3], v[6], v[9]}), right = std::max({v[0], v[3], v[6], v[9]});
+    const float top = std::min({v[1], v[4], v[7], v[10]}), bottom = std::max({v[1], v[4], v[7], v[10]});
+    rects[quad] = {left, top, right - left, bottom - top};
+  }
+  // The ring is the square one (the native order puts it first).
+  const auto square = [](const oot3d::ui::UiRect &r) {
+    return r.width > 1.0F && r.height > 1.0F && r.height * 1.4F >= r.width && r.height * 0.6F <= r.width;
+  };
+  TopScreenActionButtonQuads result;
+  result.Positions = positions;
+  if (!square(rects[0]) && square(rects[1])) result.RingQuad = 1U, result.LabelQuad = 0U;
+  result.Ring = rects[result.RingQuad];
+  // Hidden quads sit at (500, 300).
+  const float x = result.Ring.x + result.Ring.width * 0.5F, y = result.Ring.y + result.Ring.height * 0.5F;
+  if (!square(result.Ring) || x < -100.0F || x > 480.0F || y < -100.0F || y > 280.0F) return std::nullopt;
+  return result;
+}
+
+bool SqueezeTopScreenActionLabel(NativeA32Memory &memory, float width) {
+  const auto quads = ReadTopScreenActionButtonQuads(memory);
+  if (!quads.has_value()) return false;
+  const std::uint32_t address = quads->Positions + quads->LabelQuad * 0x30U;
+  std::array<float, 12> v{};
+  const auto bytes = std::span<std::uint8_t>(reinterpret_cast<std::uint8_t *>(v.data()), sizeof(v));
+  if (!memory.ReadBytes(address, bytes)) return false;
+  const float w = std::clamp(width, 0.0F, 1.0F);
+  const float centreX = (std::min({v[0], v[3], v[6], v[9]}) + std::max({v[0], v[3], v[6], v[9]})) * 0.5F;
+  const float centreY = (std::min({v[1], v[4], v[7], v[10]}) + std::max({v[1], v[4], v[7], v[10]})) * 0.5F;
+  for (std::size_t vertex = 0U; vertex < 12U; vertex += 3U) {
+    if (w == 0.0F) {
+      v[vertex] += 500.0F - centreX;
+      v[vertex + 1U] += 300.0F - centreY;
+    } else {
+      v[vertex] = centreX + (v[vertex] - centreX) * w;
+    }
+  }
+  return memory.WriteBytes(address, std::span<const std::uint8_t>(bytes.data(), bytes.size()));
+}
+
+std::uint8_t AppendTopScreenShiftFaces(
+    const TopScreenShiftFlip &shift, const TopScreenShiftFaceInputs &inputs,
+    const oot3d::ui::UiTextureIdentity &itemIcons,
+    const oot3d::ui::UiTextureIdentity &uiAtlas,
+    std::vector<oot3d::ui::UiPrimitive> &output) {
+  std::uint8_t faces = 0U;
+  const float alpha = std::clamp(inputs.Alpha, 0.0F, 1.0F);
+  const auto *ocarina = inputs.Ocarina != 0U
+                            ? oot3d::ui::Oot3dItemIconAtlasRegion(static_cast<oot3d::ui::ItemId>(inputs.Ocarina))
+                            : nullptr;
+  const auto append = [&](oot3d::ui::UiPrimitive primitive, float centreX) {
+    primitive.subsystem = oot3d::ui::UiSubsystem::GameplayHud;
+    primitive.role = oot3d::ui::UiPrimitiveRole::ActionButton;
+    primitive.owner_address = 0x005D4A8CU;
+    primitive.color.alpha *= alpha;
+    primitive.layer = 13U;
+    if (!shift.Swapped() || !(alpha > 0.0F)) return;
+    output.push_back(std::move(primitive));
+    SqueezeTopScreenPrimitives(std::span(&output.back(), 1U), centreX, shift.Width());
+  };
+  if (inputs.ARing.has_value() && ocarina != nullptr && ocarina->IsDrawable() && !itemIcons.semantic_name.empty()) {
+    faces |= kTopScreenShiftFaceA;
+    // As the item icons fill their circles.
+    const auto &ring = *inputs.ARing;
+    const float size = ring.width * 0.72F;
+    const float x = ring.x + ring.width * 0.5F, y = ring.y + ring.height * 0.5F;
+    oot3d::ui::UiPrimitive primitive;
+    primitive.source_quad = 42U;
+    primitive.texture = itemIcons;
+    primitive.destination = {x - size * 0.5F, y - size * 0.5F, size, size};
+    primitive.uv = {ocarina->rect.x / 512.0F, ocarina->rect.y / 512.0F, ocarina->rect.width / 512.0F,
+                    ocarina->rect.height / 512.0F};
+    append(std::move(primitive), x);
+  }
+  if (inputs.BCentre.has_value() && inputs.View.has_value() && inputs.View->Size.X > 0.0F &&
+      !uiAtlas.semantic_name.empty()) {
+    faces |= kTopScreenShiftFaceB;
+    const auto &view = *inputs.View;
+    const float width = inputs.BSize, height = inputs.BSize * view.Size.Y / view.Size.X;
+    const auto centre = *inputs.BCentre;
+    oot3d::ui::UiPrimitive primitive;
+    primitive.source_quad = 43U;
+    primitive.texture = uiAtlas;
+    primitive.destination = {centre.X - width * 0.5F, centre.Y - height * 0.5F, width, height};
+    primitive.uv = {view.AtlasOrigin.X / 512.0F, view.AtlasOrigin.Y / 256.0F, view.AtlasSize.X / 512.0F,
+                    view.AtlasSize.Y / 256.0F};
+    primitive.color = view.Color;
+    primitive.color.alpha = 1.0F;
+    append(std::move(primitive), centre.X);
+  }
+  return faces;
 }
 
 std::size_t AppendTopScreenQuestBButtonCopiesPresentation(

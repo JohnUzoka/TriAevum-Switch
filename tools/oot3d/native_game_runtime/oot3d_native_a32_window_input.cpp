@@ -671,6 +671,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   }
   frame.ViewHeld = shortcutHeld[0];
   frame.OcarinaHeld = shortcutHeld[1];
+  frame.ShiftHeld = padOverride != nullptr && config.ControllerEnabled && padOverride->Shift;
   return frame;
 }
 

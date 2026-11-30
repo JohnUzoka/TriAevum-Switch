@@ -8133,9 +8133,18 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     Each press keeps the layer it began in until it is released (`NativeSidewaysJoyConState`:
     letting go of the stick first does not turn the Ocarina into an A press). The old mappings
     to the Joy-Con's own top trigger (item II), bumper (D-pad while held) and stick click (item
-    I) are gone: awkward sideways. While a player holds the stick click a small pill under that
-    half's item buttons shows the four: a diamond with the button's position lit and its icon
-    (I, II, an ocarina, an eye; `DrawSplitScreenShiftHints`, ImGui). The stick click + the
+    I) are gone: awkward sideways. While a player holds the stick click their HUD's face buttons
+    turn to the shifted actions (`TopScreenShiftFlip`, a 0.18 s card turn each way, per player:
+    `NativeA32InputFrame::ShiftHeld` → `Oot3dNativeUiLifecycleBridge::SetShiftLayerHeld`): Y
+    shows item I's icon and count, X item II's (`AppendTopScreenNativeItemIconCopies`,
+    `ApplyTopScreenShiftFlipToAmmo`), A the Ocarina owned (its action word narrowed at the A
+    atlas hook, `SqueezeTopScreenActionLabel`; the icon over A's ring) and B the touchscreen's
+    View button (eye, Navi or camera; SariaUI's guest sword narrowed in
+    `SariaHudButtons::Runtime`, Single Screen's B copies squeezed), both from
+    `AppendTopScreenShiftFaces`, in SariaUI's HUD and Single Screen's. A small pill under that
+    half's item buttons (`DrawSplitScreenShiftHints`, ImGui) shows only the buttons the HUD
+    could not turn (no Ocarina owned, no HD UI atlas, the HUD hidden): a diamond with the
+    button's position lit and its icon (I, II, an ocarina, an eye). The stick click + the
     Joy-Con's own + or − is the menu chord (`Menu`, no START); a full controller read from its
     npad (player 2's, or player 1's in pad=1/Joy-Con mode) has L3 + R3. Player 2's leave hold
     (`ResolveSplitScreenSeatButtons`) is that Joy-Con's + or − only as START, so the chord never

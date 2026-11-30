@@ -63,6 +63,7 @@
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_top_screen_config.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -195,6 +196,11 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     };
     // Game thread, once per host frame.
     [[nodiscard]] Hud TakeHud();
+    // Its HUD's face buttons the shift layer turns (TopScreenShiftFace bits,
+    // any thread): the shift hint shows the others.
+    [[nodiscard]] std::uint8_t ShiftFacesShown() const noexcept {
+        return mShiftFaces.load(std::memory_order_relaxed);
+    }
 
     // Its HUD's renderer (null before its first frame), for the session to
     // release on the render thread once the instance's thread is over.
@@ -253,6 +259,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
 
     std::mutex mHudMutex;
     Hud mHud;
+    std::atomic<std::uint8_t> mShiftFaces{0U};
 };
 
 } // namespace Oot3dA32Window

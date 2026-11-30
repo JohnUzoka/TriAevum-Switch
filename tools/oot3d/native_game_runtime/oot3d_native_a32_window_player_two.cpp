@@ -311,6 +311,7 @@ Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
     // A sideways Joy-Con's shift layer: the touchscreen's View and Ocarina.
     frame.ViewHeld = pad.View;
     frame.OcarinaHeld = pad.Ocarina;
+    frame.ShiftHeld = pad.Shift;
     return frame;
 }
 
@@ -361,6 +362,7 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
     auto& bridge = *mBridge;
     bridge.BeginHostFrame(++mHudFrames);
     auto gameplay = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::GameplayHud);
+    mShiftFaces.store(bridge.ShiftFacesShown(), std::memory_order_relaxed);
     Oot3dNativeGame::AppendTopScreenFreeCameraOptionPresentation(mDispatch.TopScreenCamera.Camera, gameplay);
     auto ocarina = bridge.BuildTopScreenPresentation(oot3d::ui::UiSubsystem::TouchControls);
     mOcarinaText->Append(ocarina);

@@ -316,7 +316,7 @@ GUARDS = [
           "oot3d_top_screen_mod_profile_tests"),
     Guard("B icon copies: captured around (248, 24) after the HUD transform, native quads moved off screen",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_mod_profile_quest.cpp",
-          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\);.*?'
+          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\),.*?'
           r'vertex\.X \+= 500\.0F - quadX;',
           "oot3d_top_screen_mod_profile_tests"),
     Guard("lower-screen controls (circles, rupees, D-pad) stayed on screen in cutscenes (6f478bcc: "
@@ -2762,9 +2762,17 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
           r'if \(saria\) \{\s+if \(mSariaHud->TransformActionGroup\(.*?return true;\s+\}\s+'
           r'context\.HudScale = mTopScreenConfig\.HudScale;.*?'
-          r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
+          r'if \(saria\) \{\s+const float opacity = ComposeSariaHud\(output, \*texture, naviCalling\);.*?\} else \{\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
+    # --- 11/30: a sideways Joy-Con's shift layer turns the HUD's face buttons (split-joycon) ---
+    Guard("shift layer: A's action word turns out after either A placement (SariaUI's and Single Screen's), "
+          "not only one of them",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'TransformActionGroup\(.*?SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);\s+return true;.*?'
+          r'\+\+mStats\.topscreen_quest_transforms;\s+if \(mShiftActionLabelWidth < 1\.0F\) '
+          r'\(void\)SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);',
+          "oot3d_top_screen_hud_touch_tests"),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",
