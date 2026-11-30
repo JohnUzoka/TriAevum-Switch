@@ -251,7 +251,15 @@ bool SplitScreenPlayerTwo::Mounted(Oot3dNativeGame::NativeA32Process& process, s
     auto& ocarinaText = mOcarinaText.emplace(process.Memory(), textures);
     mDispatch.OcarinaText = &ocarinaText;
     mProjection.OcarinaText = &ocarinaText;
-    if (mConfig.UiBackend != nullptr) mRenderer.emplace(*mConfig.UiBackend, &ocarinaText);
+    // SariaUI's styled HUD textures in front, as player 1's (without them
+    // its hearts, magic, rupees and counts drew nothing).
+    const oot3d::ui::UiTextureProvider* uiTextures = &ocarinaText;
+    if (mConfig.Saria.has_value()) {
+        auto& styled = mSariaTextures.emplace(ocarinaText);
+        styled.SetStyle(mConfig.Saria->Hud.Style);
+        uiTextures = &styled;
+    }
+    if (mConfig.UiBackend != nullptr) mRenderer.emplace(*mConfig.UiBackend, uiTextures);
     if (mConfig.TexturePack != nullptr) mTextureOverrides.emplace(*mConfig.TexturePack, *memory);
     return true;
 }

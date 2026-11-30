@@ -57,6 +57,7 @@
 #include "oot3d_native_ui_lifecycle_bridge.h"
 #include "oot3d_native_ui_texture_provider.h"
 #include "oot3d_saria_hud.h"
+#include "oot3d_saria_hud_textures.h"
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_top_screen_config.h"
 
@@ -177,6 +178,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     Oot3dNativeGame::NativeGuestPicaView* mView = nullptr;
     std::optional<Oot3dNativeGame::Oot3dNativeA32UiTextureProvider> mTextures;
     std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> mOcarinaText;
+    // SariaUI's HUD styling (hearts, magic meter, HD numbers), as player 1's.
+    std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> mSariaTextures;
     std::optional<Oot3dNativeGame::TopScreenTextureOverrideRuntime> mTextureOverrides;
     std::optional<oot3d::ui::N64UiFast3dRenderer> mRenderer;
     // Its Link ghosts (with the LAN link).
