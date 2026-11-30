@@ -551,6 +551,30 @@ void TestMaps() {
           "nothing to change at rest at noon");
 }
 
+// oot3d_saria_maps.h Prepared: a worker's value is found once done, waited
+// for by a draw that needs its key, and another key is made at the draw.
+void TestPreparedArt() {
+  using Art = SariaMapsDetail::Prepared<int, int>;
+  Art art;
+  Require(art.Startable(1) && art.Find(1) == nullptr && art.Kept() == nullptr, "nothing yet");
+  art.Start(1, [] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return std::optional<int>{10};
+  });
+  Require(!art.Startable(2), "one worker at a time");
+  bool made = false;
+  const auto *value = art.Get(1, [&] { made = true; return std::optional<int>{11}; }, "test");
+  Require(value != nullptr && *value == 10 && !made, "the draw waits for the worker's");
+  Require(art.Find(1) != nullptr && !art.Startable(1) && art.Startable(2), "kept, the next key free");
+  value = art.Get(2, [] { return std::optional<int>{20}; }, "test");
+  Require(value != nullptr && *value == 20 && *art.Kept() == 20, "another key made at the draw");
+  Require(art.Get(3, [] { return std::optional<int>{}; }, "test") == nullptr && *art.Kept() == 20,
+          "nothing made: nothing drawn, the last kept");
+  art.Start(4, [] { return std::optional<int>{40}; });
+  for (int i = 0; i < 200 && art.Find(4) == nullptr; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  Require(art.Find(4) != nullptr && *art.Find(4) == 40, "a finished worker's found without waiting");
+}
+
 // pause_description.h: built and revealed in one update.
 void TestDescription() {
   using SariaPauseGuest::kMessage;
@@ -1199,6 +1223,7 @@ int main() {
   TestClosingPreview();
   TestDescription();
   TestMaps();
+  TestPreparedArt();
   TestSaveMenu();
   TestThrobber();
   TestDeathLayout();

@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -162,14 +163,13 @@ float TopFadeOpacity(float y, float top, const SariaPause::MapTopFade &fade);
 struct LightingCache {
   std::vector<Color> Base;
   std::array<std::array<float, 3>, kHeight> Additive{};
-  std::array<float, 3> Tint{1.0F, 1.0F, 1.0F};
   void Reset() { Base.assign(std::size_t(kWidth) * kHeight, Color{}); }
   void Row(unsigned y, float shade, const std::array<float, 3> &color);
   void Store(unsigned x, unsigned y, Color color, float shade) {
     for (unsigned c = 0; c < 3U; ++c) color[c] *= 1.0F - shade;
     Base[y * kWidth + x] = color;
   }
-  Pixels Apply(const std::array<float, 3> &tint);
+  Pixels Apply(const std::array<float, 3> &tint) const;
 };
 
 // world_map_assets.h Outline: the retained map's polygon (map texels),
@@ -229,6 +229,39 @@ LightingCache ComposeClouds(std::span<const CloudQuad> quads, const std::vector<
                             bool reflected, float mapTop, float mapBottom, float fadeTop,
                             const SariaPause::MapTopFade &fade, float brightness, const Outline *outline,
                             unsigned workers = 1U);
+
+// world_map_assets.cpp Load: the texture words of a menu_map_parts ctxb (one
+// 512x256 ETC1A4 texture, laid out as the guest holds it), empty when the
+// file is not one.
+std::vector<U32> MapPartsWords(std::span<const std::uint8_t> ctxb);
+// Whether two 512x256 ETC1A4 textures hold the same 8x8 tiles over `region`
+// (texels): the ones a composition decodes, whatever the rest of the atlas
+// (its labels) holds.
+bool SameTiles(std::span<const U32> a, std::span<const U32> b, Crop region);
+// The map in menu_map_parts01 (the world atlas) and the 208x176 parchment in
+// menu_map_parts00 (world_map_assets.h ExtractPaper; the dungeon atlas).
+inline constexpr Crop kWorldMapRegion{0, 0, 320, 240}, kPaperRegion{256, 0, 464, 176};
+
+// world_map.h WarmRecipe / Warmer and world_map_assets.cpp Warmup: the art
+// composed from the game's files before any map opens, for the native
+// placements: the world map (plain, and mirrored for Master Quest) at the
+// Map pose of its (0, 0)-(320, 240) quad on its whole crop, its colour the
+// map brightness; the dungeon map's paper from quad 0's (56, 32)-(264, 208)
+// on its kPaperRegion crop. A draw uses them when its key is the same and
+// the guest's textures hold the files' tiles.
+struct WarmArt {
+  std::vector<U32> Parts, Map; // menu_map_parts00 and 01
+  bool Outline = false;
+  std::array<std::vector<float>, 2> WorldKeys; // WorldArtwork::Key, plain and mirrored
+  std::array<std::shared_ptr<const LightingCache>, 2> World;
+  std::vector<float> DungeonKey; // DungeonRecipe::Key, then the crop
+  std::shared_ptr<const Pixels> Dungeon;
+};
+// The world (when the Map pose is valid) and the dungeon paper (when an
+// extra parchment is on); `parts`/`map` from MapPartsWords. Slow: a worker's.
+WarmArt MakeWarmArt(const SariaPause::Layout &layout, std::vector<U32> parts, std::vector<U32> map);
+// The dungeon composition's key: the recipe's, then the paper's crop.
+std::vector<float> DungeonKey(const DungeonRecipe &recipe, Crop crop);
 
 // Geometry in upper-screen units as SariaUI builds it.
 GuestUi::QuadGeometry<33> TopFadeGeometry(const SariaPause::MapTopFade &fade, Rect paper, float alpha);

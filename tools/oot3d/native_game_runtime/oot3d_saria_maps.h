@@ -27,8 +27,9 @@
 //     - Before the route (the upper UI queue) the location banner, its
 //       preview and the dungeon item descriptions are held back and drawn
 //       after the header, where the page no longer covers them.
-//    Each of our calls returns to the hook pc; the composed images are
-//    built on a worker thread and the native draw stays until they are.
+//    Each of our calls returns to the hook pc. The composed images are
+//    ready before the page shows (see SariaMaps::Warm and Prefetch); when
+//    one is not, the draw makes it and the page holds for it.
 //  - 0x0041EECC (oot3d_saria_pause.h's header hook): before the header the
 //    dungeon pages' side blocks, the paper's top fade and top shadow, the
 //    floor line, the held-back controls and the stones' and paper's edge
@@ -47,6 +48,7 @@
 // maps' carry and floor holds through unpause (mid-block reads), the
 // dungeon brightness (1 in its defaults).
 
+#include "oot3d_game_log.h"
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_map_art.h"
 #include "oot3d_saria_pause_detail.h"
@@ -55,11 +57,15 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -321,39 +327,101 @@ template <typename M> std::optional<std::array<Rect, 2>> Backgrounds(M &m, const
   return out;
 }
 
-// A composition for a key, made in the draw when the key is new, as SariaUI
-// does (world_map.h Prepare): the page never shows the native art first. A
-// worker thread meant the native map for ~0.5 s on a session's first open.
-// The rows are split over kComposeWorkers threads (the emulation thread and
-// two more: the Switch gives a game three cores).
+// A composition made in the draw has its rows split over kComposeWorkers
+// threads (the emulation thread and two more: a game has three cores).
 inline constexpr unsigned kComposeWorkers = 3U;
-template <class Result> class Composition {
+// Milliseconds since `start`, for the log.
+inline std::string MillisecondsSince(std::chrono::steady_clock::time_point start) {
+  const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  return std::to_string(unsigned(ms + 0.5));
+}
+
+// A value made for a key, on a worker thread ahead of its use (Start: host
+// copies only) or at its use (Get). Each artwork takes 50-120 ms of a
+// desktop core (several times that on the Switch): made at its use the page
+// holds (a hitch); made on a worker the draw did not wait for, the native
+// map showed for ~0.5 s on a session's first open (smaps.6, user report).
+template <class Key, class Value> class Prepared {
 public:
-  // The result for `key`; `compose` (nothing when the guest's words cannot be
-  // read) runs only for a new key.
-  template <class F> Result *Get(const std::vector<float> &key, F &&compose) {
-    if (!mResult || mKey != key) {
-      auto result = compose();
-      if (!result) return nullptr;
-      mResult = std::move(*result);
-      mKey = key;
-      ++mGeneration;
-    }
-    return &*mResult;
+  // Whether Start would make `key`: not kept, no worker busy.
+  bool Startable(const Key &key) {
+    Collect();
+    return !Has(key) && !mJob.valid();
   }
-  // Counts the results: a new one has a new number.
-  unsigned Generation() const { return mGeneration; }
+  template <class F> void Start(Key key, F &&make) {
+    mJobKey = std::move(key);
+    mJob = std::async(std::launch::async, std::forward<F>(make));
+  }
+  // The value kept for `key` (a finished worker's included), never waiting.
+  const Value *Find(const Key &key) {
+    Collect();
+    return Has(key) ? &*mValue : nullptr;
+  }
+  // The value kept last, whatever its key.
+  const Value *Kept() const { return mValue ? &*mValue : nullptr; }
+  // The value for `key`: kept, the worker's (waited for) or `make()` now;
+  // nothing when `make` has nothing (the guest's words unreadable). A wait
+  // or a make is logged with `name` and the time the page held.
+  template <class F> const Value *Get(const Key &key, F &&make, const char *name) {
+    Collect();
+    if (Has(key)) return &*mValue;
+    const auto start = std::chrono::steady_clock::now();
+    const bool waited = mJob.valid() && mJobKey == key;
+    if (waited) Adopt();
+    if (!Has(key)) {
+      auto made = make();
+      if (!made) return nullptr;
+      mValue = std::move(*made), mKey = key;
+    }
+    WriteGameLog(std::string("saria_maps: ") + name + " held the page " + MillisecondsSince(start) + " ms (" +
+                 (waited ? "waited for its worker" : "made in the draw") + ")");
+    return &*mValue;
+  }
 
 private:
-  std::optional<Result> mResult;
-  std::vector<float> mKey;
-  unsigned mGeneration = 0U;
+  bool Has(const Key &key) const { return mValue && mKey == key; }
+  void Collect() {
+    if (mJob.valid() && mJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) Adopt();
+  }
+  void Adopt() {
+    if (auto made = mJob.get()) mValue = std::move(*made), mKey = mJobKey;
+  }
+  std::future<std::optional<Value>> mJob;
+  Key mJobKey{}, mKey{};
+  std::optional<Value> mValue;
+};
+// A composed artwork under a clock's tint (LightingCache::Apply).
+struct Tinted {
+  std::shared_ptr<const Art::LightingCache> Source;
+  std::array<float, 3> Tint{};
+  bool operator==(const Tinted &) const = default;
+};
+using LightingArt = Prepared<std::vector<float>, std::shared_ptr<const Art::LightingCache>>;
+using PixelArt = Prepared<std::vector<float>, std::shared_ptr<const Art::Pixels>>;
+using TintedArt = Prepared<Tinted, std::shared_ptr<const Art::Pixels>>;
+inline std::optional<std::shared_ptr<const Art::Pixels>> ApplyTint(const Tinted &t) {
+  return std::make_shared<const Art::Pixels>(t.Source->Apply(t.Tint));
+}
+
+// world_map_clouds.h Prepare: what the cloud model's composition reads.
+struct CloudScene {
+  std::vector<float> Key;
+  std::array<Art::CloudQuad, 16> Quads{};
+  Art::Crop Crop{};
+  bool Reflected = false;
+  Rect Map{};
+  float Alpha = 0.0F, Z = 0.0F, FadeTop = 0.0F, Brightness = 1.0F;
+  U32 Texture = 0U;
 };
 
-inline const Art::Pixels &PixelsOf(const Art::Pixels &p) { return p; }
-template <class P> const Art::Pixels &PixelsOf(const std::shared_ptr<P> &p) { return *p; }
-
 } // namespace SariaMapsDetail
+
+// The maps' art files: menu_map_parts00's and 01's words
+// (SariaMapArt::MapPartsWords; empty: missing) and their folder.
+struct SariaMapFiles {
+  std::vector<std::uint32_t> Parts, Map;
+  std::string Folder;
+};
 
 // What the pause runtime knows of the frame.
 struct SariaMapsFrame {
@@ -370,6 +438,23 @@ public:
   using State = oot3d::recomp::a32::GuestState;
   static constexpr U32 kHeaderPc = kSariaPauseHeaderPc;
   static constexpr U32 kModelDraw = kSariaMapsModelDrawPc;
+
+  // world_map_assets.cpp Load and Warmup: the world map and dungeon paper
+  // composed on a worker thread from the start, from the files `load`
+  // (SariaMapFiles()) reads there, long before a map can open.
+  template <class Load> void Warm(const SariaPause::Layout &l, Load load) {
+    mWarmJob = std::async(std::launch::async, [l, load = std::move(load)] {
+      const auto start = std::chrono::steady_clock::now();
+      SariaMapFiles files = load();
+      const std::string folder = files.Folder.empty() ? "no menu_map_parts files" : files.Folder;
+      auto warm = std::make_shared<const SariaMapArt::WarmArt>(
+          SariaMapArt::MakeWarmArt(l, std::move(files.Parts), std::move(files.Map)));
+      WriteGameLog("saria_maps: " + folder + " art composed in " + SariaMapsDetail::MillisecondsSince(start) +
+                   " ms (world map " + (warm->World[0] ? "plain and mirrored" : "missing") + ", dungeon paper " +
+                   (warm->Dungeon ? "made" : "missing") + ")");
+      return warm;
+    });
+  }
 
   // The location widgets' entrance and exit (pause_header.h Update), the
   // floor growth, once per routed frame. `pageChanged`: the page changed
@@ -390,6 +475,7 @@ public:
     mLocationAlpha = world || dungeon ? visibility : 1.0F;
     mGrowth.Update(elapsed, dungeon && Read(m, kMap + 0x38U).value_or(0U) != 0U, !open,
                    Read(m, kMap + 0x30U).value_or(5U), DungeonFloorRows(m), l.DungeonFloorGrowth);
+    Prefetch(m, l);
   }
   // Not routed: everything at rest for the next opening.
   void Rest() noexcept {
@@ -526,7 +612,6 @@ private:
   template <unsigned N> using SolidMesh = GuestUi::Mesh<GuestUi::QuadGeometry<N>, 8U, 8U, 0U, false, true, false>;
   static constexpr unsigned kBands = SariaMapArt::kShadowBands;
   using Lighting = SariaMapArt::LightingCache;
-  using Applied = decltype(std::declval<Lighting &>().Apply(std::array<float, 3>{}));
 
   // The mesh a header-hook sequence is drawing.
   enum class Piece : std::uint8_t { None, Blocks, TopFade, TopShadow, FloorLine, Front, Edges, Corner };
@@ -738,21 +823,38 @@ private:
     key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
     PushKey(key, Fingerprint(m, texture, 32768U));
     PushKey(key, Fingerprint(m, paperPixels, 32768U));
-    auto *lighting = mWorldArt.Get(key, [&]() -> std::optional<Lighting> {
-      const auto atlas = ReadWords(m, texture, 32768U), paperWords = ReadWords(m, paperPixels, 32768U);
-      if (!atlas || !paperWords) return std::nullopt;
-      SariaMapArt::Paper paper;
-      paper.Set(SariaMapArt::DecodeEtc1a4(*paperWords, 512U, 256U, 0U, kPaperWidth, kPaperHeight), kPaperWidth,
-                kPaperHeight);
-      return artwork.Compose(paper, SariaMapArt::DecodeEtc1a4(*atlas, 512U, 0U, 0U, 320U, 240U),
-                             l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, kComposeWorkers);
-    });
+    const auto *lighting = mWorldLighting.Get(
+        key,
+        [&]() -> std::optional<std::shared_ptr<const Lighting>> {
+          const auto atlas = ReadWords(m, texture, 32768U), paperWords = ReadWords(m, paperPixels, 32768U);
+          if (!atlas || !paperWords) return std::nullopt;
+          // The files' art when this is its key and the guest holds their
+          // map and paper.
+          const char *miss = "no files' art";
+          if (const auto *warm = ReadyWarm(true); warm && warm->World[reflected]) {
+            miss = warm->WorldKeys[reflected] != artwork.Key || warm->Outline != l.WorldMapOutline ? "another key"
+                   : !SariaMapArt::SameTiles(*atlas, warm->Map, SariaMapArt::kWorldMapRegion) ||
+                           !SariaMapArt::SameTiles(*paperWords, warm->Parts, SariaMapArt::kPaperRegion)
+                       ? "other textures"
+                       : nullptr;
+            if (miss == nullptr) return warm->World[reflected];
+          }
+          WriteGameLog(std::string("saria_maps: world map composed in the draw: ") + miss + " (map " +
+                       std::to_string(map.Left) + ", " + std::to_string(map.Top) + ", " + std::to_string(map.Right) +
+                       ", " + std::to_string(map.Bottom) + "; colour " + std::to_string(base[0]) + ")");
+          const auto &r = SariaMapArt::kPaperRegion;
+          const auto w = unsigned(r.Right - r.Left), h = unsigned(r.Bottom - r.Top);
+          SariaMapArt::Paper paper;
+          paper.Set(SariaMapArt::DecodeEtc1a4(*paperWords, 512U, unsigned(r.Left), unsigned(r.Top), w, h), w, h);
+          return std::make_shared<const Lighting>(
+              artwork.Compose(paper, SariaMapArt::DecodeEtc1a4(*atlas, 512U, 0U, 0U, 320U, 240U),
+                              l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, kComposeWorkers));
+        },
+        "world map");
     if (lighting == nullptr) return std::nullopt;
-    if (mWorldArt.Generation() != mWorldGeneration || tint != mWorldTint) {
-      mWorldPixels = std::make_shared<Applied>(lighting->Apply(tint));
-      mWorldGeneration = mWorldArt.Generation();
-      mWorldTint = tint;
-    }
+    mWorldReflected = reflected;
+    const Tinted tinted{*lighting, tint};
+    const auto *pixels = mWorldPixels[reflected].Get(tinted, [&] { return ApplyTint(tinted); }, "world map tint");
     GuestUi::QuadGeometry<1> image;
     const auto &b = artwork.Bounds;
     const float motion = f.Motion.X / kScale;
@@ -762,15 +864,44 @@ private:
     image.Colors.fill(1.0F);
     for (unsigned i = 0; i < 4U; ++i) image.Colors[4U * i + 3U] = mapColor[4U * i + 3U];
     image.Count = 1U;
-    return StartImage(state, m, mWorldImage, Sequence::WorldImage, image, PixelsOf(*mWorldPixels), model);
+    return StartImage(state, m, mWorldImage, Sequence::WorldImage, image, **pixels, model);
   }
 
   // world_map_clouds.h: the world controller's 16-quad cloud model (+0x28),
   // its live geometry after the discovery flags and pause transforms.
   template <typename M> std::optional<U32> CloudsDraw(State &state, M &m, const SariaMapsFrame &f, U32 model) {
     using namespace SariaMapsDetail;
-    constexpr U32 quads = 16U, vertices = 64U;
     const auto &l = f.Layout;
+    const auto scene = ObserveClouds(m, l, model);
+    if (!scene) return std::nullopt;
+    const auto *lighting = mCloudLighting.Get(
+        scene->Key,
+        [&]() -> std::optional<std::shared_ptr<const Lighting>> {
+          const auto atlas = ReadWords(m, scene->Texture, 16384U);
+          if (!atlas) return std::nullopt;
+          return ComposeClouds(*scene, *atlas, l, kComposeWorkers);
+        },
+        "clouds");
+    if (lighting == nullptr) return std::nullopt;
+    const Tinted tinted{*lighting, TimeTint(m, l.WorldMapTimeTint)};
+    const auto *pixels = mCloudPixels.Get(tinted, [&] { return ApplyTint(tinted); }, "clouds tint");
+    const auto &map = scene->Map;
+    const float z = scene->Z;
+    GuestUi::QuadGeometry<1> image;
+    image.Positions = {map.Left, map.Top, z, map.Right, map.Top, z, map.Left, map.Bottom, z, map.Right, map.Bottom, z};
+    image.Uvs = {0, 0, 1, 0, 0, 1, 1, 1};
+    image.Colors.fill(1.0F);
+    for (unsigned i = 0; i < 4U; ++i) image.Colors[4U * i + 3U] = scene->Alpha;
+    image.Count = 1U;
+    return StartImage(state, m, mClouds, Sequence::Clouds, image, **pixels, model);
+  }
+  // world_map_clouds.h Prepare: the cloud `model`'s sprites over the map,
+  // their texture and the composition's key; nothing when the art is off or
+  // the model is not the world controller's.
+  template <typename M>
+  static std::optional<SariaMapsDetail::CloudScene> ObserveClouds(M &m, const SariaPause::Layout &l, U32 model) {
+    using namespace SariaMapsDetail;
+    constexpr U32 quads = 16U, vertices = 64U;
     const U32 owner = Read(m, kMap + 0x28U).value_or(0U);
     if (!l.WorldMapOutline && !l.WorldMapTimeTint && l.MapDarkness == 0.0F && !l.WorldMapTopFade.Enabled)
       return std::nullopt;
@@ -797,10 +928,10 @@ private:
     if (!ReadFloats(m, mapModel + 0xCU, mapMatrix) || !ReadFloats(m, model + 0xCU, cloudMatrix)) return std::nullopt;
     const float determinant = cloudMatrix[0] * cloudMatrix[5] - cloudMatrix[1] * cloudMatrix[4];
     if (std::abs(determinant) < 1e-6F) return std::nullopt;
-    Rect map{};
-    SariaMapArt::Crop crop{};
+    CloudScene s;
+    s.Texture = texture;
+    auto &map = s.Map;
     unsigned found = 0U;
-    bool reflected = false;
     for (unsigned q = 0; q < 30U; ++q) {
       std::array<float, 8> uv{};
       if (!ReadFloats(m, mapLive + 120U * 12U + q * 32U, uv)) return std::nullopt;
@@ -831,12 +962,10 @@ private:
         mirror &= vertical && std::abs(p[3U * i] - std::lerp(map.Right, map.Left, tx)) <= 0.05F;
       }
       if (!normal && !mirror) return std::nullopt;
-      reflected = !normal && mirror;
-      crop = c;
+      s.Reflected = !normal && mirror;
+      s.Crop = c;
     }
     if (found != 1U) return std::nullopt;
-    std::array<SariaMapArt::CloudQuad, quads> cloud{};
-    float alpha = 0.0F, z = 0.0F;
     for (unsigned q = 0; q < quads; ++q) {
       Quad v;
       if (!ReadQuad(m, live, vertices, q, !constantColor, v)) return std::nullopt;
@@ -848,56 +977,45 @@ private:
           v.P[1] >= map.Bottom)
         continue;
       for (unsigned i = 0; i < 4U; ++i) {
-        alpha = std::max(alpha, std::clamp(v.Rgba[4U * i + 3U], 0.0F, 1.0F));
+        s.Alpha = std::max(s.Alpha, std::clamp(v.Rgba[4U * i + 3U], 0.0F, 1.0F));
         v.P[3U * i] = std::round((v.P[3U * i] - map.Left) / (map.Right - map.Left) * 4096.0F) / 4096.0F;
         v.P[3U * i + 1U] = std::round((v.P[3U * i + 1U] - map.Top) / (map.Bottom - map.Top) * 4096.0F) / 4096.0F;
       }
-      z = v.P[2];
-      cloud[q] = {v.P, v.Uv, v.Rgba};
+      s.Z = v.P[2];
+      s.Quads[q] = {v.P, v.Uv, v.Rgba};
     }
-    const auto tint = TimeTint(m, l.WorldMapTimeTint);
-    const float brightness = SariaMapArt::MapBrightness(l.MapDarkness);
+    s.Brightness = SariaMapArt::MapBrightness(l.MapDarkness);
     const auto &fade = l.WorldMapTopFade;
-    float fadeTop = map.Top;
+    s.FadeTop = map.Top;
     const auto pieces = SariaMapArt::WorldPieces(l);
     if (!pieces.empty()) {
-      fadeTop = pieces[0].Top;
-      for (const auto &p : pieces) fadeTop = std::min(fadeTop, p.Top);
+      s.FadeTop = pieces[0].Top;
+      for (const auto &p : pieces) s.FadeTop = std::min(s.FadeTop, p.Top);
     }
-    std::vector<float> key{float(crop.Left), float(crop.Top), float(crop.Right), float(crop.Bottom), brightness};
+    auto &key = s.Key;
+    key = {float(s.Crop.Left), float(s.Crop.Top), float(s.Crop.Right), float(s.Crop.Bottom), s.Brightness};
     if (fade.Enabled) {
-      key.insert(key.end(), {map.Top, map.Bottom, fadeTop, fade.Opacity, fade.Height, fade.Y, fade.Softness});
+      key.insert(key.end(), {map.Top, map.Bottom, s.FadeTop, fade.Opacity, fade.Height, fade.Y, fade.Softness});
       key.insert(key.end(), fade.Color.begin(), fade.Color.end());
     }
-    for (auto &q : cloud) {
-      for (unsigned i = 0; i < 4U; ++i) q.Rgba[4U * i + 3U] = alpha > 0.0F ? q.Rgba[4U * i + 3U] / alpha : 0.0F;
+    for (auto &q : s.Quads) {
+      for (unsigned i = 0; i < 4U; ++i) q.Rgba[4U * i + 3U] = s.Alpha > 0.0F ? q.Rgba[4U * i + 3U] / s.Alpha : 0.0F;
       for (unsigned i = 0; i < 4U; ++i) key.insert(key.end(), {q.P[3U * i], q.P[3U * i + 1U]});
       key.insert(key.end(), q.Uv.begin(), q.Uv.end());
       key.insert(key.end(), q.Rgba.begin(), q.Rgba.end());
     }
-    key.push_back(float(reflected));
+    key.push_back(float(s.Reflected));
     key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
     PushKey(key, Fingerprint(m, texture, 16384U));
-    auto *lighting = mCloudArt.Get(key, [&]() -> std::optional<Lighting> {
-      const auto atlas = ReadWords(m, texture, 16384U);
-      if (!atlas) return std::nullopt;
-      return SariaMapArt::ComposeClouds(cloud, SariaMapArt::DecodeEtc1a4(*atlas, 256U, 0U, 0U, 256U, 256U), crop,
-                                        reflected, map.Top, map.Bottom, fadeTop, fade, brightness,
-                                        l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, kComposeWorkers);
-    });
-    if (lighting == nullptr) return std::nullopt;
-    if (mCloudArt.Generation() != mCloudGeneration || tint != mCloudTint) {
-      mCloudPixels = std::make_shared<Applied>(lighting->Apply(tint));
-      mCloudGeneration = mCloudArt.Generation();
-      mCloudTint = tint;
-    }
-    GuestUi::QuadGeometry<1> image;
-    image.Positions = {map.Left, map.Top, z, map.Right, map.Top, z, map.Left, map.Bottom, z, map.Right, map.Bottom, z};
-    image.Uvs = {0, 0, 1, 0, 0, 1, 1, 1};
-    image.Colors.fill(1.0F);
-    for (unsigned i = 0; i < 4U; ++i) image.Colors[4U * i + 3U] = alpha;
-    image.Count = 1U;
-    return StartImage(state, m, mClouds, Sequence::Clouds, image, PixelsOf(*mCloudPixels), model);
+    return s;
+  }
+  // The clouds' composition from their texture's words (host copies).
+  static std::shared_ptr<const Lighting> ComposeClouds(const SariaMapsDetail::CloudScene &s, const std::vector<U32> &atlas,
+                                                       const SariaPause::Layout &l, unsigned workers) {
+    return std::make_shared<const Lighting>(SariaMapArt::ComposeClouds(
+        s.Quads, SariaMapArt::DecodeEtc1a4(atlas, 256U, 0U, 0U, 256U, 256U), s.Crop, s.Reflected, s.Map.Top,
+        s.Map.Bottom, s.FadeTop, l.WorldMapTopFade, s.Brightness,
+        l.WorldMapOutline ? &SariaMapArt::DefaultOutline() : nullptr, workers));
   }
 
   // dungeon_sides.h NativeDraw: a dungeon model split; its items, floors and
@@ -953,7 +1071,7 @@ private:
     mNativeModel = model;
     if (parchment) {
       if (const auto first =
-              StartImage(state, m, mParchment, Sequence::Parchment, mParchmentGeometry, PixelsOf(*mParchmentPixels), model))
+              StartImage(state, m, mParchment, Sequence::Parchment, mParchmentGeometry, *mParchmentPixels, model))
         return first;
       mFrontGeometry[mSlot] = {};
       return std::nullopt; // the native paper if it cannot be drawn
@@ -998,17 +1116,25 @@ private:
         crop.Bottom - crop.Top < 16)
       return false;
     const SariaMapArt::DungeonRecipe recipe(l, raw);
-    std::vector<float> key(recipe.Key.begin(), recipe.Key.end());
-    key.insert(key.end(), {float(crop.Left), float(crop.Top), float(crop.Right), float(crop.Bottom)});
+    const auto artKey = SariaMapArt::DungeonKey(recipe, crop);
+    auto key = artKey;
     PushKey(key, Fingerprint(m, texture, 32768U));
-    const auto *pixels = mParchmentArt.Get(key, [&]() -> std::optional<std::shared_ptr<const SariaMapArt::Pixels>> {
-      const auto atlas = ReadWords(m, texture, 32768U);
-      if (!atlas) return std::nullopt;
-      const unsigned w = unsigned(crop.Right - crop.Left), h = unsigned(crop.Bottom - crop.Top);
-      SariaMapArt::Paper source;
-      source.Set(SariaMapArt::DecodeEtc1a4(*atlas, 512U, unsigned(crop.Left), unsigned(crop.Top), w, h), w, h);
-      return std::make_shared<const SariaMapArt::Pixels>(recipe.Render(source, kComposeWorkers));
-    });
+    const auto *pixels = mParchmentArt.Get(
+        key,
+        [&]() -> std::optional<std::shared_ptr<const SariaMapArt::Pixels>> {
+          const auto atlas = ReadWords(m, texture, 32768U);
+          if (!atlas) return std::nullopt;
+          // The files' paper when this is its key and the atlas holds it.
+          if (const auto *warm = ReadyWarm(true);
+              warm && warm->Dungeon && warm->DungeonKey == artKey && SariaMapArt::SameTiles(*atlas, warm->Parts, crop))
+            return warm->Dungeon;
+          WriteGameLog("saria_maps: dungeon paper composed in the draw");
+          const unsigned w = unsigned(crop.Right - crop.Left), h = unsigned(crop.Bottom - crop.Top);
+          SariaMapArt::Paper source;
+          source.Set(SariaMapArt::DecodeEtc1a4(*atlas, 512U, unsigned(crop.Left), unsigned(crop.Top), w, h), w, h);
+          return std::make_shared<const SariaMapArt::Pixels>(recipe.Render(source, kComposeWorkers));
+        },
+        "dungeon paper");
     if (pixels == nullptr) return false;
     mParchmentPixels = *pixels;
     const auto b = recipe.Bounds();
@@ -1192,10 +1318,49 @@ private:
     return finished ? kSariaMapsWorldCloseDonePc : kSariaMapsWorldCloseWaitPc;
   }
 
-
-  // The 208x176 parchment in menu_map_parts00 at (256, 0) (world_map_assets.h
-  // ExtractPaper).
-  static constexpr unsigned kPaperWidth = 208U, kPaperHeight = 176U;
+  // --- the art ahead of the draw -------------------------------------------
+  // The files' art (Warm); `wait`: until it is composed.
+  const SariaMapArt::WarmArt *ReadyWarm(bool wait) {
+    if (mWarmJob.valid() && (wait || mWarmJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready))
+      mWarm = mWarmJob.get();
+    return mWarm.get();
+  }
+  // world_map_assets.cpp Warmup, each routed frame: this pause's clock on
+  // the world art, and the clouds once the world controller holds them,
+  // made on worker threads while another page shows, so the map's first
+  // frame finds them. The world art is the one shown last, else the files'
+  // (plain and mirrored until a draw tells which).
+  template <typename M> void Prefetch(M &m, const SariaPause::Layout &l) {
+    using namespace SariaMapsDetail;
+    const auto tint = TimeTint(m, l.WorldMapTimeTint);
+    std::array<std::shared_ptr<const Lighting>, 2> world{};
+    if (const auto *kept = mWorldLighting.Kept(); kept && mWorldReflected) world[*mWorldReflected] = *kept;
+    else if (const auto *warm = ReadyWarm(false)) world = warm->World;
+    for (unsigned r = 0; r < 2U; ++r) {
+      const Tinted tinted{world[r], tint};
+      if (world[r] && mWorldPixels[r].Startable(tinted)) mWorldPixels[r].Start(tinted, [tinted] { return ApplyTint(tinted); });
+    }
+    const U32 owner = Read(m, kMap + 0x28U).value_or(0U);
+    if (!Pointer(owner, 0x10U)) return;
+    auto scene = ObserveClouds(m, l, Read(m, owner + 4U).value_or(0U));
+    if (!scene || scene->Alpha <= 0.0F) return;
+    if (const auto *lighting = mCloudLighting.Find(scene->Key)) {
+      const Tinted tinted{*lighting, tint};
+      if (mCloudPixels.Startable(tinted)) mCloudPixels.Start(tinted, [tinted] { return ApplyTint(tinted); });
+      return;
+    }
+    if (!mCloudLighting.Startable(scene->Key)) return;
+    auto atlas = ReadWords(m, scene->Texture, 16384U);
+    if (!atlas) return;
+    auto key = scene->Key;
+    mCloudLighting.Start(std::move(key), [scene = std::move(*scene), atlas = std::move(*atlas), l]()
+                                             -> std::optional<std::shared_ptr<const Lighting>> {
+      const auto start = std::chrono::steady_clock::now();
+      auto lighting = ComposeClouds(scene, atlas, l, 1U);
+      WriteGameLog("saria_maps: clouds composed ahead in " + MillisecondsSince(start) + " ms");
+      return lighting;
+    });
+  }
 
   struct Edges {
     std::optional<SariaPauseShadow::Rect> Paper;
@@ -1227,11 +1392,15 @@ private:
   Image mWorldImage, mClouds, mParchment;
   Layer mWorldContents;
   GuestUi::QuadGeometry<50> mContents{};
-  SariaMapsDetail::Composition<Lighting> mWorldArt, mCloudArt;
-  SariaMapsDetail::Composition<std::shared_ptr<const SariaMapArt::Pixels>> mParchmentArt;
-  unsigned mWorldGeneration = ~0U, mCloudGeneration = ~0U;
-  std::array<float, 3> mWorldTint{}, mCloudTint{};
-  std::shared_ptr<Applied> mWorldPixels, mCloudPixels;
+  // The art: the files' (Warm), then each artwork as composed and under the
+  // clock's tint (the world's plain and mirrored apart).
+  std::future<std::shared_ptr<const SariaMapArt::WarmArt>> mWarmJob;
+  std::shared_ptr<const SariaMapArt::WarmArt> mWarm;
+  SariaMapsDetail::LightingArt mWorldLighting, mCloudLighting;
+  std::optional<bool> mWorldReflected;
+  std::array<SariaMapsDetail::TintedArt, 2> mWorldPixels;
+  SariaMapsDetail::TintedArt mCloudPixels;
+  SariaMapsDetail::PixelArt mParchmentArt;
   // The dungeon's pieces this frame.
   std::array<Layer, 4> mBacks{}, mFronts{};
   std::array<U32, 4> mSources{};

@@ -281,7 +281,7 @@ void LightingCache::Row(unsigned y, float shade, const std::array<float, 3> &col
     Additive[y][c] = 255.0F * target * shade;
   }
 }
-Pixels LightingCache::Apply(const std::array<float, 3> &tint) {
+Pixels LightingCache::Apply(const std::array<float, 3> &tint) const {
   Pixels result(std::size_t(kWidth) * kHeight);
   for (unsigned y = 0; y < kHeight; ++y)
     for (unsigned x = 0; x < kWidth; ++x) {
@@ -289,7 +289,6 @@ Pixels LightingCache::Apply(const std::array<float, 3> &tint) {
       for (unsigned c = 0; c < 3U; ++c) color[c] = color[c] * tint[c] + Additive[y][c];
       result[TiledOffset(x, kHeight - 1U - y)] = Pack(color);
     }
-  Tint = tint;
   return result;
 }
 
@@ -534,6 +533,76 @@ LightingCache ComposeClouds(std::span<const CloudQuad> quads, const std::vector<
     }
   });
   return lighting;
+}
+
+std::vector<U32> MapPartsWords(std::span<const std::uint8_t> b) {
+  constexpr std::size_t kHeader = 72U, kBytes = 512U * 256U;
+  const auto le32 = [&](std::size_t at) {
+    return U32(b[at]) | U32(b[at + 1U]) << 8U | U32(b[at + 2U]) << 16U | U32(b[at + 3U]) << 24U;
+  };
+  if (b.size() != kHeader + kBytes || le32(0U) != 0x62787463U || le32(4U) != b.size() || le32(8U) != 1U ||
+      le32(20U) != kHeader || le32(44U) != (512U | (256U << 16U)) || le32(48U) != 0x675BU)
+    return {};
+  std::vector<U32> words(kBytes / 4U);
+  for (std::size_t i = 0; i < words.size(); ++i) words[i] = le32(kHeader + 4U * i);
+  return words;
+}
+
+bool SameTiles(std::span<const U32> a, std::span<const U32> b, Crop region) {
+  // ETC1A4: 64 8x8 tiles a row, 16 words each.
+  constexpr std::size_t kWords = 512U * 256U / 4U;
+  if (a.size() != kWords || b.size() != kWords || region.Left < 0 || region.Top < 0 || region.Right > 512 ||
+      region.Bottom > 256)
+    return false;
+  for (int ty = region.Top / 8; ty < (region.Bottom + 7) / 8; ++ty)
+    for (int tx = region.Left / 8; tx < (region.Right + 7) / 8; ++tx) {
+      const std::size_t at = (std::size_t(ty) * 64U + std::size_t(tx)) * 16U;
+      if (!std::equal(a.begin() + at, a.begin() + at + 16U, b.begin() + at)) return false;
+    }
+  return true;
+}
+
+std::vector<float> DungeonKey(const DungeonRecipe &recipe, Crop crop) {
+  std::vector<float> key(recipe.Key.begin(), recipe.Key.end());
+  key.insert(key.end(), {float(crop.Left), float(crop.Top), float(crop.Right), float(crop.Bottom)});
+  return key;
+}
+
+WarmArt MakeWarmArt(const SariaPause::Layout &layout, std::vector<U32> parts, std::vector<U32> map) {
+  WarmArt warm;
+  warm.Parts = std::move(parts), warm.Map = std::move(map);
+  warm.Outline = layout.WorldMapOutline;
+  constexpr std::size_t kWords = 512U * 256U / 4U;
+  if (warm.Parts.size() != kWords) return warm;
+  const auto w = unsigned(kPaperRegion.Right - kPaperRegion.Left), h = unsigned(kPaperRegion.Bottom - kPaperRegion.Top);
+  Paper paper;
+  paper.Set(DecodeEtc1a4(warm.Parts, 512U, unsigned(kPaperRegion.Left), unsigned(kPaperRegion.Top), w, h), w, h);
+  const auto &pose = layout.Parts[SariaPause::Map];
+  if (warm.Map.size() == kWords && SariaPause::Valid(pose)) {
+    // USA Rev 1's world constructor 0x00480BB8 (EUR 0x00480BD8): the map
+    // quad (0, 0)-(320, 240), moved by CopyPositions; its colour the
+    // brightness (CopyWorldMapColors) over the clock's tint.
+    const auto a = SariaPause::Move(0.0F, 0.0F, SariaPause::Map, pose);
+    const auto b = SariaPause::Move(320.0F, 240.0F, SariaPause::Map, pose);
+    const auto round = [](float x) { return std::round(x * 1024.0F) / 1024.0F; };
+    const float brightness = std::round(MapBrightness(layout.MapDarkness) * 65536.0F) / 65536.0F;
+    const auto pixels = DecodeEtc1a4(warm.Map, 512U, 0U, 0U, kMapWidth, kMapHeight);
+    for (unsigned r = 0; r < 2U; ++r) {
+      const WorldArtwork artwork(layout, WorldPieces(layout), {round(a[0]), round(a[1]), round(b[0]), round(b[1])},
+                                 kWorldMapRegion, r != 0U, {brightness, brightness, brightness});
+      warm.WorldKeys[r] = artwork.Key;
+      warm.World[r] = std::make_shared<const LightingCache>(
+          artwork.Compose(paper, pixels, warm.Outline ? &DefaultOutline() : nullptr));
+    }
+  }
+  const bool extra = std::any_of(layout.DungeonParchments.begin(), layout.DungeonParchments.end(),
+                                 [](const auto &p) { return p.Enabled && SariaPause::Valid(p.Place); });
+  if (extra && SariaPause::Valid(layout.Parts[SariaPause::DungeonMap])) {
+    const DungeonRecipe recipe(layout, {56.0F, 32.0F, 264.0F, 208.0F});
+    warm.DungeonKey = DungeonKey(recipe, kPaperRegion);
+    warm.Dungeon = std::make_shared<const Pixels>(recipe.Render(paper));
+  }
+  return warm;
 }
 
 GuestUi::QuadGeometry<33> TopFadeGeometry(const SariaPause::MapTopFade &fade, Rect paper, float alpha) {

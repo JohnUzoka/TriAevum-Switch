@@ -122,6 +122,49 @@ void TestClouds() {
   Require(pixels[TiledOffset(300U, kHeight - 1U - 300U)] == 0x14283CFFU, "cloud sprite colour * brightness");
 }
 
+// The files' art (MakeWarmArt) is what a draw composes for the native
+// placements, and the tile check sees only the map's own tiles.
+void TestWarmArt() {
+  std::vector<std::uint8_t> file(72U + 512U * 256U);
+  const auto put = [&](std::size_t at, U32 v) {
+    for (unsigned i = 0; i < 4U; ++i) file[at + i] = std::uint8_t(v >> (8U * i));
+  };
+  put(0U, 0x62787463U), put(4U, U32(file.size())), put(8U, 1U), put(20U, 72U), put(44U, 512U | (256U << 16));
+  put(48U, 0x675BU);
+  for (U32 i = 0; i < 32768U; ++i) put(72U + 4U * i, i * 2654435761U);
+  const auto words = MapPartsWords(file);
+  Require(words.size() == 32768U && words[5] == 5U * 2654435761U, "menu_map_parts words");
+  auto other = file;
+  other[48] = 0x5A;
+  Require(MapPartsWords(other).empty(), "an ETC1 texture is not one");
+
+  auto changed = words;
+  changed[(30U * 64U + 40U) * 16U] ^= 1U; // tile (40, 30): x 320.., y 240..
+  Require(SameTiles(words, changed, kWorldMapRegion), "a label tile is not the map's");
+  changed[(29U * 64U + 39U) * 16U + 3U] ^= 1U; // tile (39, 29): x 312..319, y 232..239
+  Require(!SameTiles(words, changed, kWorldMapRegion) && SameTiles(words, changed, kPaperRegion),
+          "a map tile is the map's, not the paper's");
+
+  const auto layout = SariaPause::DefaultLayout();
+  const auto warm = MakeWarmArt(layout, words, words);
+  Paper paper;
+  paper.Set(DecodeEtc1a4(words, 512U, 256U, 0U, 208U, 176U), 208U, 176U);
+  const DungeonRecipe recipe(layout, {56, 32, 264, 208});
+  Require(warm.Dungeon && warm.DungeonKey == DungeonKey(recipe, kPaperRegion) && *warm.Dungeon == recipe.Render(paper, 3U),
+          "the files' dungeon paper");
+  const auto a = SariaPause::Move(0, 0, SariaPause::Map, layout.Parts[SariaPause::Map]);
+  const auto b = SariaPause::Move(320, 240, SariaPause::Map, layout.Parts[SariaPause::Map]);
+  const auto round = [](float x) { return std::round(x * 1024.0F) / 1024.0F; };
+  const WorldArtwork mirrored(layout, WorldPieces(layout), {round(a[0]), round(a[1]), round(b[0]), round(b[1])}, {},
+                              true, {1, 1, 1});
+  Require(warm.Outline && warm.World[0] && warm.World[1] && warm.WorldKeys[1] == mirrored.Key &&
+              warm.WorldKeys[0] != warm.WorldKeys[1],
+          "the files' world keys");
+  const auto composed = mirrored.Compose(paper, DecodeEtc1a4(words, 512U, 0U, 0U, 320U, 240U), &DefaultOutline(), 3U);
+  Require(warm.World[1]->Apply({1.0F, 0.9F, 0.8F}) == composed.Apply({1.0F, 0.9F, 0.8F}), "the files' world map");
+  Require(!MakeWarmArt(layout, {}, words).World[0], "no paper, no art");
+}
+
 void TestBoundary() {
   const Outline square{{{0, 0}, {100, 0}, {100, 100}, {0, 100}}, 0.0F, 20.0F};
   const auto points = Boundary(square);
@@ -223,6 +266,7 @@ int main() {
   TestDungeonRecipe();
   TestWorldArtwork();
   TestClouds();
+  TestWarmArt();
   TestBoundary();
   TestTintAndFade();
   TestGeometry();
