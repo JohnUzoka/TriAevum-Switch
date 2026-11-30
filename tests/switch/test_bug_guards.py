@@ -2093,6 +2093,11 @@ GUARDS = [
     Guard("Exit game / Close game (L3+R3) close the window like HOME > Close",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(physicalInputFrame\.Exit \|\| devLabQuit \|\| Fast::Oot3d::ExitGameRequested\(\)\) \{'),
+    Guard("'Exit game?' warning: B cancels it (ImGui closes no modal on B; the two-player warning stayed up)",
+          "runtime/three_ds_recomp/src/fast/Fast3dGui.cpp",
+          r'static void DrawExitGame\(float fontScale\) \{.*?'
+          r'if \(ImGui::Button\("Cancel"\) \|\| ImGui::IsKeyPressed\(ImGuiKey_GamepadFaceRight, false\)\)\s+'
+          r'ImGui::CloseCurrentPopup\(\);'),
     # --- 04/11: crash on Exit game (hbl + 0x3810, 2001-0106) and right after the ROM import ---
     Guard("Exit game must leave through AM: returning to hbl crashed it (InvalidCurrentMemory), svcExitProcess still showed a crash",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",

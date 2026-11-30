@@ -414,7 +414,10 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        // B is Cancel (ImGui closes no modal on it; a sideways Joy-Con's B
+        // arrives as the same key).
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+            ImGui::CloseCurrentPopup();
         // The safe choice has the controller's focus.
         ImGui::SetItemDefaultFocus();
         ImGui::EndPopup();
