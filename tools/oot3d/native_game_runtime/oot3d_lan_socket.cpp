@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <deque>
 #include <mutex>
+#include <utility>
 
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -301,6 +303,104 @@ void ReleaseSocketDriver() {
 #elif defined(_WIN32)
   WSACleanup();
 #endif
+}
+
+namespace {
+
+// The wire of CreateInProcessLink: every socket bound on either side, each
+// with its queue.
+struct InProcessWire {
+  struct Endpoint {
+    Address Local;
+    std::deque<std::pair<Address, std::vector<std::uint8_t>>> Queue;
+  };
+  std::mutex Mutex;
+  std::vector<Endpoint *> Bound;
+  std::uint16_t NextEphemeral = 49152U;
+
+  // Under Mutex.
+  bool Taken(const Address &address) const {
+    return std::any_of(Bound.begin(), Bound.end(), [&](const Endpoint *bound) { return bound->Local == address; });
+  }
+};
+
+class InProcessSocket final : public DatagramSocket {
+public:
+  // Bound by the caller, under the wire's mutex.
+  InProcessSocket(std::shared_ptr<InProcessWire> wire, const Address &local) : mWire(std::move(wire)) {
+    mEndpoint.Local = local;
+  }
+  ~InProcessSocket() override {
+    const std::lock_guard lock(mWire->Mutex);
+    std::erase(mWire->Bound, &mEndpoint);
+  }
+  InProcessWire::Endpoint *Endpoint() noexcept { return &mEndpoint; }
+
+  bool Send(const Address &to, std::span<const std::uint8_t> bytes) override {
+    const std::lock_guard lock(mWire->Mutex);
+    for (InProcessWire::Endpoint *bound : mWire->Bound) {
+      if (bound->Local != to) continue;
+      if (bound->Queue.size() < kInProcessQueueLimit)
+        bound->Queue.emplace_back(mEndpoint.Local, std::vector<std::uint8_t>(bytes.begin(), bytes.end()));
+      break;
+    }
+    // Handed to the wire, delivered or not (as a datagram on a network).
+    return true;
+  }
+  std::optional<std::size_t> Receive(std::span<std::uint8_t> buffer, Address *from) override {
+    std::pair<Address, std::vector<std::uint8_t>> datagram;
+    {
+      const std::lock_guard lock(mWire->Mutex);
+      if (mEndpoint.Queue.empty()) return std::nullopt;
+      datagram = std::move(mEndpoint.Queue.front());
+      mEndpoint.Queue.pop_front();
+    }
+    *from = datagram.first;
+    const std::size_t size = std::min(datagram.second.size(), buffer.size());
+    std::copy_n(datagram.second.begin(), size, buffer.begin());
+    return size;
+  }
+  std::uint16_t LocalPort() const override { return mEndpoint.Local.Port; }
+
+private:
+  std::shared_ptr<InProcessWire> mWire;
+  InProcessWire::Endpoint mEndpoint;
+};
+
+class InProcessTransport final : public Transport {
+public:
+  InProcessTransport(std::shared_ptr<InProcessWire> wire, std::uint32_t ip) : mWire(std::move(wire)), mIp(ip) {}
+
+  // `shared` is not needed: nothing searches on this wire.
+  std::unique_ptr<DatagramSocket> Open(std::uint16_t port, bool) override {
+    const std::lock_guard lock(mWire->Mutex);
+    if (port == 0U) {
+      for (std::uint32_t tries = 0U; tries < 16384U && port == 0U; ++tries) {
+        const std::uint16_t candidate = mWire->NextEphemeral;
+        mWire->NextEphemeral = candidate == 65535U ? 49152U : static_cast<std::uint16_t>(candidate + 1U);
+        if (!mWire->Taken({mIp, candidate})) port = candidate;
+      }
+      if (port == 0U) return nullptr;
+    } else if (mWire->Taken({mIp, port})) {
+      return nullptr;
+    }
+    auto socket = std::make_unique<InProcessSocket>(mWire, Address{mIp, port});
+    mWire->Bound.push_back(socket->Endpoint());
+    return socket;
+  }
+  void Subnets(std::vector<Subnet> *subnets) override { subnets->clear(); }
+
+private:
+  std::shared_ptr<InProcessWire> mWire;
+  std::uint32_t mIp;
+};
+
+} // namespace
+
+std::array<std::unique_ptr<Transport>, 2> CreateInProcessLink() {
+  auto wire = std::make_shared<InProcessWire>();
+  return {std::make_unique<InProcessTransport>(wire, InProcessLinkIp(0)),
+          std::make_unique<InProcessTransport>(wire, InProcessLinkIp(1))};
 }
 
 } // namespace Oot3dNativeGame::Lan

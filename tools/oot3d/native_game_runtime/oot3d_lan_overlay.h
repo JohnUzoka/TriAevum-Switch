@@ -110,6 +110,17 @@ struct Point {
   float X = 0.0F, Y = 0.0F;
 };
 
+// The rectangle a picture `aspect` wide (per unit of height) takes in `area`,
+// centred: whole inside it (`cover` false: bars beside or above and below),
+// or covering it and cut at the sides or top and bottom (`cover` true; split
+// screen's fill=zoom).
+inline Rect PlacePicture(const Rect &area, float aspect, bool cover) noexcept {
+  const bool widthBound = (area.Width / area.Height < aspect) != cover;
+  const float width = widthBound ? area.Width : area.Height * aspect;
+  const float height = widthBound ? area.Width / aspect : area.Height;
+  return {area.X + (area.Width - width) * 0.5F, area.Y + (area.Height - height) * 0.5F, width, height};
+}
+
 // The pixel of `world` in `scene` (the rectangle the game image fills), or
 // nothing when it is behind the camera (w below 1, where the title stops
 // dividing) or outside the presented view.

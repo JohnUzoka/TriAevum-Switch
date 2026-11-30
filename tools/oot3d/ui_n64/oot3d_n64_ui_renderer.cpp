@@ -515,10 +515,16 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
         canvasMode == N64UiCanvasMode::NativeTopScreen400x240
             ? kNativeTopScreenCanvasWidth
             : kWidescreenCanvasWidth;
+    // Widescreen16x9FullHeight: the 16:9 canvas's width over the whole
+    // framebuffer, as many rows as its shape gives.
+    const float canvasHeight =
+        canvasMode == N64UiCanvasMode::Widescreen16x9FullHeight
+            ? canvasWidth * static_cast<float>(height) / static_cast<float>(width)
+            : kCanvasHeight;
     const auto viewport = Oot3d::Renderer::FitUiPresentationViewport(
-        width, height, canvasWidth, kCanvasHeight);
+        width, height, canvasWidth, canvasHeight);
     if (!rendering_api_.PrepareUiOverlay(
-            {viewport.X, viewport.Y, viewport.Width, viewport.Height},
+            {viewport.X + viewport_origin_x_, viewport.Y, viewport.Width, viewport.Height},
             error)) {
         return false;
     }
@@ -546,7 +552,7 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
             textureId = texture->renderer_id;
         }
         const auto vertices =
-            BuildQuad(*primitive, canvasWidth, kCanvasHeight, invertY);
+            BuildQuad(*primitive, canvasWidth, canvasHeight, invertY);
         if (!rendering_api_.DrawUiTriangles(vertices, textureId, error)) {
             return false;
         }

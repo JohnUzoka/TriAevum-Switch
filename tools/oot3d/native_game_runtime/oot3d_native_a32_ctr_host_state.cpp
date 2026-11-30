@@ -47,6 +47,8 @@ std::filesystem::path RebindCtrSavePath(const std::filesystem::path& saveDirecto
 } // namespace
 
 nlohmann::json NativeA32CtrHostServices::CaptureState() const {
+    // AsyncSaveWrites: the state names save files whose writes are settled.
+    DrainSaveWrites();
     std::unordered_map<const KernelObject*, uint32_t> objectIds;
     std::vector<std::shared_ptr<KernelObject>> objects;
     const auto registerObject =
@@ -307,6 +309,7 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
         // The first save access may be this restore: journal recovery
         // (interrupted swap) runs before rebinding the files.
         SaveJournal();
+        DrainSaveWrites();
         NativeA32CtrHostServices staged(mConfig);
         const auto normalizedAbsolute = [](const std::filesystem::path& path) {
             return std::filesystem::absolute(path).lexically_normal();
@@ -744,6 +747,7 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
         // The save journal belongs to the run, not the savestate: pending writes,
         // backups already made and recovery stay in effect.
         staged.mSaveJournal = mSaveJournal;
+        staged.mSaveWriter = mSaveWriter;
         if (mSaveJournal) {
             // Pending writers that do not exist in the restored state must not
             // hold back the commit forever.

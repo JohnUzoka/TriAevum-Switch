@@ -111,6 +111,9 @@ class Oot3dPicaDeferredPlanBuilder final {
     void SetPredecodeTextures(bool enabled) noexcept {
         mPredecodeTextures.store(enabled, std::memory_order_relaxed);
     }
+    [[nodiscard]] bool PredecodeTexturesEnabled() const noexcept {
+        return mPredecodeTextures.load(std::memory_order_relaxed);
+    }
     // Joins the worker (it finishes at most the plan it is building). Plans
     // still pending are built when resolved.
     void StopWorker();
@@ -126,6 +129,11 @@ class Oot3dPicaDeferredPlanBuilder final {
     // Builds immediately on the calling thread (the serial path).
     bool Build(Oot3dPicaDrawSubmission& submission,
                Oot3dPicaVulkanDrawPlan& plan, std::string* error = nullptr);
+    // With SetPredecodeTextures: decodes the new textures of `plan` (a
+    // serial Build's) on the calling thread into the shared predecode cache,
+    // as the worker does for its plans (split screen's view, on its
+    // instance's thread: the render thread decoded them otherwise).
+    void PredecodeTextures(const Oot3dPicaVulkanDrawPlan& plan);
 
     // Takes the drained submissions by swapping vectors: `drained` comes back
     // empty with the capacity of a recycled batch, ready for the submission

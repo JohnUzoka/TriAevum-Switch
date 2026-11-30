@@ -1182,12 +1182,12 @@ void TestMemoryStoreCards() {
     // monitor), thread B reserves the same granule and stores; back on A,
     // its reservation is gone.
     Expect(memory.LoadExclusive(0x10200U, 4, &loaded, &token, nullptr), "A's LDREX");
-    Oot3dNativeGame::SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Expect(memory.LoadExclusive(0x10204U, 4, &loaded, &other, nullptr) &&
                memory.StoreExclusive(0x10204U, 4, 4U, other, nullptr) ==
                    ExclusiveStoreResult::Success,
            "B's pair succeeds");
-    Oot3dNativeGame::SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Expect(memory.StoreExclusive(0x10200U, 4, 3U, token, nullptr) ==
                ExclusiveStoreResult::ReservationLost,
            "a context switch loses the first reservation");

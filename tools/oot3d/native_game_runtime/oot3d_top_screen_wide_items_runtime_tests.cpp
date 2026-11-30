@@ -356,6 +356,7 @@ int main() {
                 Same(resume, resumeCaller) && resume.r[15] == resumeCaller.r[15],
             "dungeon icon hook intercepted its native continuation");
   }
+
   std::cout << "TopScreen wide page runtime tests passed\n";
   return 0;
 }

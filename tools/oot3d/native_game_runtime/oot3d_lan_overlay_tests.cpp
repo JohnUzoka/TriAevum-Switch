@@ -85,12 +85,35 @@ void TestProjection() {
   Require(!Project(m, {0.0F, 0.0F, -100.0F}, 0.0F, 1.0F, scene), "no scale, no tag");
 }
 
+// Split screen: each player's picture in its 640x720 half.
+void TestPlacePicture() {
+  const Rect right{640.0F, 0.0F, 640.0F, 720.0F};
+  const auto near = [](const Rect &r, float x, float y, float w, float h) {
+    return Near(r.X, x) && Near(r.Y, y) && Near(r.Width, w) && Near(r.Height, h);
+  };
+  Require(near(PlacePicture(right, 5.0F / 3.0F, false), 640.0F, 168.0F, 640.0F, 384.0F),
+          "letterbox: 5:3 whole at 640x384, bars above and below");
+  Require(near(PlacePicture(right, 5.0F / 3.0F, true), 360.0F, 0.0F, 1200.0F, 720.0F),
+          "zoom: 5:3 at the half's height, cut at the sides");
+  Require(near(PlacePicture(right, 640.0F / 720.0F, false), 640.0F, 0.0F, 640.0F, 720.0F) &&
+              near(PlacePicture(right, 640.0F / 720.0F, true), 640.0F, 0.0F, 640.0F, 720.0F),
+          "tall: the half's own shape fills it either way");
+  const Rect whole{0.0F, 0.0F, 1280.0F, 720.0F};
+  Require(near(PlacePicture(whole, 5.0F / 3.0F, false), 40.0F, 0.0F, 1200.0F, 720.0F),
+          "5:3 in 16:9: pillarboxed");
+  // A tag at the native view's middle lands at the half's middle when cropped.
+  const Matrix m = Camera();
+  const auto at = Project(m, {0.0F, 0.0F, -100.0F}, 1.0F, 1.0F, PlacePicture(right, 5.0F / 3.0F, true));
+  Require(at && Near(at->X, 960.0F) && Near(at->Y, 360.0F), "zoom keeps the centre");
+}
+
 } // namespace
 
 int main() {
   TestItemNames();
   TestFeed();
   TestProjection();
+  TestPlacePicture();
   std::puts("oot3d_lan_overlay_tests: ok");
   return 0;
 }

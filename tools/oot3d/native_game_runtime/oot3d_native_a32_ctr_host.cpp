@@ -562,8 +562,14 @@ bool NativeA32CtrHostServices::CloseHandle(uint32_t handle) {
                 object->SaveJournalWriter != 0U &&
                 std::none_of(mHandles.begin(), mHandles.end(),
                              [&](const HandleRecord& other) { return other.Object == object; })) {
-                if (auto* journal = SaveJournal(); journal != nullptr && journal->Covers(object->FilePath))
-                    journal->Close(object->FilePath, object->SaveJournalWriter);
+                if (auto* journal = SaveJournal(); journal != nullptr && journal->Covers(object->FilePath)) {
+                    if (auto* writer = SaveWriter(); writer != nullptr) {
+                        writer->Post([journal = mSaveJournal, path = object->FilePath,
+                                      id = object->SaveJournalWriter] { return journal->Close(path, id); });
+                    } else {
+                        journal->Close(object->FilePath, object->SaveJournalWriter);
+                    }
+                }
                 object->FileClosed = true;
             }
             return true;
@@ -972,12 +978,12 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         }
 
         const bool decrement = type == 2U || type == 4U;
-        if (SecondCore::Active()) {
+        if (memory.Kernel().Active()) {
             // With the second core on, the other core may LDREX/STREX the
             // word right now: read it atomically and, for
             // DecrementAndWaitIfLessThan, compare and decrement as the CTR
             // kernel does, with an exclusive pair on the calling core (the
-            // global monitor). The wake-up stays race-free because the
+            // image's monitor). The wake-up stays race-free because the
             // check and the parking below both happen under the kernel lock,
             // which a signal (type 0) needs as well.
             for (;;) {
@@ -991,14 +997,14 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
                 }
                 const int32_t memoryValue = static_cast<int32_t>(loaded);
                 if (memoryValue >= value) {
-                    SecondCore::ClearExclusive();
+                    memory.ClearExclusive();
                     state.r[0] = kResultSuccess;
                     event.Handled = true;
                     mSvcEvents.push_back(std::move(event));
                     return {NativeA32HostAction::Resume};
                 }
                 if (!decrement) {
-                    SecondCore::ClearExclusive();
+                    memory.ClearExclusive();
                     break;
                 }
                 const auto stored = memory.StoreExclusive(

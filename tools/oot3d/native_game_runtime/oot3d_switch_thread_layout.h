@@ -45,6 +45,7 @@ enum class SwitchThreadRole : uint8_t {
     SdlAudio,   // SDL audio thread (audren)
     Service,    // any other pthread (log, Mesa, resources, loaders)
     GuestCore1, // config/second_core: the guest threads that asked for processor 1
+    GuestInstance, // config/split_screen: a second game instance (player 2)
     Count
 };
 
@@ -58,6 +59,14 @@ inline constexpr int kSwitchPicaPlanPriority = 0x2E;
 // wall time), at the render thread's priority (on core 2), above the
 // time-sliced service threads.
 inline constexpr int kSwitchGuestCore1Priority = 0x2D;
+// A second game instance (config/split_screen): pinned to core 1 under
+// the audio threads, which preempt it there, and above the plan worker, so
+// the render thread keeps core 2 to itself and the game core 0. Below the
+// plan worker (0x2F, split.9 session) it waited out player 1's loads there:
+// 45-60 ms refreshes with ~16 ms of its own CPU time; at 0x2D none, player
+// 1's fps, hitches and GPU unchanged (the plan worker's misses fall to the
+// render thread). Above the time-sliced service threads.
+inline constexpr int kSwitchGuestInstancePriority = 0x2D;
 inline constexpr int kSwitchAudioPriority = 0x2B;
 // The only priority with time-slicing; below all the others.
 inline constexpr int kSwitchServicePriority = 0x3B;
@@ -97,6 +106,7 @@ struct SwitchThreadLayoutConfig {
     case SwitchThreadRole::SdlAudio: return "sdl_audio";
     case SwitchThreadRole::Service: return "service";
     case SwitchThreadRole::GuestCore1: return "guest_core1";
+    case SwitchThreadRole::GuestInstance: return "guest_instance";
     case SwitchThreadRole::Count: break;
     }
     return "?";
@@ -194,6 +204,9 @@ struct SwitchThreadLayoutConfig {
         break;
     case SwitchThreadRole::GuestCore1:
         placement = {kSwitchGuestCore1Priority, 1, 0x2U};
+        break;
+    case SwitchThreadRole::GuestInstance:
+        placement = {kSwitchGuestInstancePriority, 1, 0x2U};
         break;
     case SwitchThreadRole::Service:
     case SwitchThreadRole::Count:

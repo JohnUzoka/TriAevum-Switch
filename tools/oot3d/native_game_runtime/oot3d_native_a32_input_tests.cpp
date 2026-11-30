@@ -183,6 +183,128 @@ ScreenPoint SwitchScreenPoint(const PageDraw& page, float pageX, float pageY) {
     return {static_cast<int32_t>(std::lround(screenX)), static_cast<int32_t>(std::lround(screenY))};
 }
 
+// Split screen's second pad (libnx bits, as player 1's devkitPro SDL with
+// button labels reports them, shoulders crossed): A is the A action, Plus
+// START, R the ZR item and ZR the game's R (as player 1's), D-pad Up the
+// D-pad, and the sticks keep SDL's up-positive Y.
+void TestSwitchPadSample() {
+    constexpr uint64_t kA = 1ULL << 0, kPlus = 1ULL << 10, kR = 1ULL << 7, kZr = 1ULL << 9, kUp = 1ULL << 13,
+                       kMinus = 1ULL << 11;
+    const auto config = NativeControlPreset(NativeControlProfile::Controller);
+    const auto mapped = [&](const NativeSwitchPadSample& pad) {
+        return MapNativeControlInput(config, MapNativeSwitchPadHostInput(config, pad));
+    };
+    const auto buttons = [&](uint64_t bits) {
+        NativeSwitchPadSample pad;
+        pad.Buttons = bits;
+        return mapped(pad).Hid.Buttons;
+    };
+    Require(buttons(kA) == NativeA32HidButtonMask(NativeA32HidButton::A), "pad A is not the A action");
+    Require(buttons(kPlus) == NativeA32HidButtonMask(NativeA32HidButton::Start), "pad Plus is not START");
+    Require(buttons(kMinus) == NativeA32HidButtonMask(NativeA32HidButton::Select), "pad Minus is not SELECT");
+    Require(buttons(kR) == NativeA32HidButtonMask(NativeA32HidButton::Zr), "pad R is not the ZR item");
+    Require(buttons(kZr) == NativeA32HidButtonMask(NativeA32HidButton::R), "pad ZR is not the game's R");
+    Require(buttons(kUp) == NativeA32HidButtonMask(NativeA32HidButton::DpadUp), "pad D-pad Up is not Up");
+    Require(buttons(0U) == 0U, "an idle pad pressed a button");
+    NativeSwitchPadSample stick;
+    stick.LeftY = 32767;
+    stick.RightX = 32767;
+    const auto moved = mapped(stick);
+    Require(moved.Hid.CirclePadY == 154 && moved.Hid.CirclePadX == 0 && moved.CStick.X == 154,
+            "pad sticks did not reach the circle pad (up) and the C-stick");
+    ThreeDsRecomp::Input::PhysicalInputState sampled;
+    NativeSwitchPadSample triggers;
+    triggers.Buttons = (1ULL << 6) | kR | kA;
+    SampleNativeSwitchPad(triggers, sampled);
+    Require(sampled.ControllerButtons == ((1U << 30) | (1U << 31) | 1U),
+            "pad triggers are not SDL's trigger bits");
+    auto disabled = config;
+    disabled.ControllerEnabled = false;
+    NativeSwitchPadSample pressed;
+    pressed.Buttons = kA;
+    pressed.LeftX = 32767;
+    const auto none = MapNativeSwitchPadHostInput(disabled, pressed);
+    Require(none.LeftStickX == 0 && std::none_of(none.Actions.begin(), none.Actions.end(), [](bool held) { return held; }),
+            "a disabled controller still moved player 2");
+}
+
+// Split screen's controllers=joycons: one Joy-Con per player, held
+// sideways. Each Joy-Con's buttons by where they sit sideways, its rail
+// shoulders as L/R, its stick turned a quarter, and the bumper turning the
+// four buttons into the D-pad; then the player's bindings as for any pad.
+void TestSidewaysJoyCon() {
+    constexpr uint64_t kA = 1ULL << 0, kB = 1ULL << 1, kX = 1ULL << 2, kY = 1ULL << 3,
+                       kStickL = 1ULL << 4, kStickR = 1ULL << 5, kL = 1ULL << 6, kR = 1ULL << 7,
+                       kZl = 1ULL << 8, kZr = 1ULL << 9, kPlus = 1ULL << 10, kMinus = 1ULL << 11,
+                       kLeft = 1ULL << 12, kUp = 1ULL << 13, kRight = 1ULL << 14, kDown = 1ULL << 15,
+                       kLeftSl = 1ULL << 24, kLeftSr = 1ULL << 25, kRightSl = 1ULL << 26,
+                       kRightSr = 1ULL << 27;
+    const auto map = [](uint64_t bits, NativeJoyConSide side) {
+        NativeSwitchPadSample upright;
+        upright.Buttons = bits;
+        return MapSidewaysJoyCon(upright, side).Buttons;
+    };
+    constexpr auto Left = NativeJoyConSide::Left;
+    constexpr auto Right = NativeJoyConSide::Right;
+    // Left Joy-Con: Down is on the right, Left at the bottom, Right on top,
+    // Up on the left.
+    Require(map(kDown, Left) == kA && map(kLeft, Left) == kB && map(kRight, Left) == kX &&
+                map(kUp, Left) == kY,
+            "left Joy-Con: its arrows are not A/B/X/Y by position");
+    // Right Joy-Con: X on the right, A at the bottom, Y on top, B on the left.
+    Require(map(kX, Right) == kA && map(kA, Right) == kB && map(kY, Right) == kX &&
+                map(kB, Right) == kY,
+            "right Joy-Con: its buttons are not A/B/X/Y by position");
+    Require(map(kLeftSl, Left) == kZl && map(kLeftSr, Left) == kZr && map(kRightSl, Right) == kZl &&
+                map(kRightSr, Right) == kZr,
+            "SL/SR are not the game's L/R (ZL/ZR)");
+    Require(map(kStickL, Left) == kR && map(kStickR, Right) == kR && map(kZl, Left) == kL &&
+                map(kZr, Right) == kL,
+            "stick click and trigger are not item I (R) and item II (L)");
+    Require(map(kMinus, Left) == kPlus && map(kPlus, Right) == kPlus, "Minus/Plus is not START");
+    // The other Joy-Con's buttons in the same npad word mean nothing.
+    Require(map(kA | kX | kStickR | kRightSl | kPlus, Left) == 0U &&
+                map(kDown | kStickL | kLeftSl | kMinus, Right) == 0U,
+            "a lone Joy-Con took the other one's buttons");
+    // Bumper held: the four buttons are the D-pad, by the same positions.
+    Require(map(kL | kDown, Left) == kRight && map(kL | kLeft, Left) == kDown &&
+                map(kL | kRight, Left) == kUp && map(kL | kUp, Left) == kLeft &&
+                map(kR | kX, Right) == kRight && map(kR | kA, Right) == kDown &&
+                map(kR | kY, Right) == kUp && map(kR | kB, Right) == kLeft,
+            "the bumper did not turn the buttons into the D-pad");
+    Require(map(kL, Left) == 0U && map(kR, Right) == 0U, "the bumper alone pressed something");
+    // The stick turned a quarter: pushed toward the player's right sideways is
+    // the left Joy-Con's down (-Y) and the right Joy-Con's up (+Y).
+    NativeSwitchPadSample leftStick;
+    leftStick.LeftY = -32767;
+    auto sideways = MapSidewaysJoyCon(leftStick, Left);
+    Require(sideways.LeftX == 32767 && sideways.LeftY == 0, "left Joy-Con: right is not +X");
+    leftStick = {};
+    leftStick.LeftX = 32767;
+    sideways = MapSidewaysJoyCon(leftStick, Left);
+    Require(sideways.LeftX == 0 && sideways.LeftY == 32767, "left Joy-Con: up is not +Y");
+    NativeSwitchPadSample rightStick;
+    rightStick.RightY = 32767;
+    sideways = MapSidewaysJoyCon(rightStick, Right);
+    Require(sideways.LeftX == 32767 && sideways.LeftY == 0 && sideways.RightX == 0 && sideways.RightY == 0,
+            "right Joy-Con: right is not +X on the left stick");
+    rightStick = {};
+    rightStick.RightX = -32767;
+    sideways = MapSidewaysJoyCon(rightStick, Right);
+    Require(sideways.LeftX == 0 && sideways.LeftY == 32767, "right Joy-Con: up is not +Y");
+    // Through the controller bindings: the sideways A is the A action and
+    // the stick moves the circle pad.
+    const auto config = NativeControlPreset(NativeControlProfile::Controller);
+    NativeSwitchPadSample press;
+    press.Buttons = kX;
+    press.RightY = 32767;
+    const auto frame = MapNativeControlInput(
+        config, MapNativeSwitchPadHostInput(config, MapSidewaysJoyCon(press, Right)));
+    Require(frame.Hid.Buttons == NativeA32HidButtonMask(NativeA32HidButton::A) &&
+                frame.Hid.CirclePadX == 154 && frame.Hid.CirclePadY == 0,
+            "a sideways Joy-Con did not reach A and the circle pad");
+}
+
 // 05/11 console bug: on the TopScreen Items page a tap on an item selected
 // the one to its right (left side of the page). The touch mapping scaled
 // the 400-wide top screen down to the 320-wide touch screen, but the page is
@@ -403,6 +525,8 @@ int main(int argc, char** argv) {
     Require(argc == 1, "usage: [--emit-mouse-aim FILE pitch|yaw]");
     TestShoulderMappings();
     TestSwitchPageTouchLandsOnTheTappedElement();
+    TestSwitchPadSample();
+    TestSidewaysJoyCon();
     TestSwitchDungeonMapTapLandsOnTheDrawnColumns();
     TestQuickSwitchMapTapReachesEitherUpdatePhase();
     const auto mousePreset = NativeControlPreset(NativeControlProfile::KeyboardMouse);

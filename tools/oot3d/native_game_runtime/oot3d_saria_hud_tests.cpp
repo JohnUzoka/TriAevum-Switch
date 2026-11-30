@@ -449,6 +449,50 @@ void TestWideCanvas() {
           "past the 16:9 edge: clipped with its UVs");
 }
 
+// Split screen (fill=tall/zoom): a 640x720 half's HUD canvas, 320x360
+// native units centred on (200,120). Every element moves from its own edge
+// to the canvas's, the same way for the game's parts and ours; the host HUD
+// is scaled whole onto the half's 16:9-wide canvas.
+void TestSplitHalf() {
+  const auto r = SariaHud::Resolve();
+  const auto split = SariaHud::Resolve(SplitHalfUserLayout({}, 320.0F, 360.0F));
+  const float side = (kSariaHudWideCanvasWidth - 320.0F) * 0.5F;
+  const auto moved = [&](SariaHud::Element e, float dx, float dy, const char *message) {
+    const auto &a = r.Hud[e], &b = split.Hud[e];
+    Require(Near(b.X, a.X + dx) && Near(b.Y, a.Y + dy) && Near(b.Scale, a.Scale), message);
+  };
+  moved(SariaHud::Hearts, side, -60.0F, "hearts: the canvas's top-left corner");
+  moved(SariaHud::Magic, side, -60.0F, "magic: with the hearts");
+  moved(SariaHud::Rupees, side, 60.0F, "rupees: bottom-left");
+  moved(SariaHud::Keys, side, 60.0F, "keys: with the rupees");
+  moved(SariaHud::Minimap, -side, 60.0F, "minimap: bottom-right");
+  moved(SariaHud::AButton, -side, -60.0F, "A: top-right");
+  moved(SariaHud::Timer, 0.0F, 60.0F, "timer: bottom, centred");
+  const auto &b0 = r.Buttons.Buttons[SariaHud::B].Placement, &b1 = split.Buttons.Buttons[SariaHud::B].Placement;
+  Require(Near(b1.X, b0.X - side) && Near(b1.Y, b0.Y - 60.0F) && Near(b1.Scale, b0.Scale), "B: top-right");
+  const auto ii0 = SariaHud::ItemPose(r.Buttons, SariaHud::II, SariaHud::ItemPivot(r.Buttons));
+  const auto ii1 = SariaHud::ItemPose(split.Buttons, SariaHud::II, SariaHud::ItemPivot(split.Buttons));
+  Require(Near(ii1.X, ii0.X - side) && Near(ii1.Y, ii0.Y - 60.0F) && Near(ii1.Scale, ii0.Scale),
+          "item buttons: top-right");
+  Require(Near(split.Dpad.Group.X, r.Dpad.Group.X + side) && Near(split.Dpad.Group.Y, r.Dpad.Group.Y - 60.0F) &&
+              Near(split.Dpad.Group.ScaleX, r.Dpad.Group.ScaleX),
+          "D-pad: with the hearts");
+  // Their right edge (II) and left edge (the hearts) stay inside the canvas.
+  Require(ii1.X + 20.0F * ii1.Scale <= 360.0F && split.Hud[SariaHud::Hearts].X + 12.0F >= 40.0F,
+          "the corners inside the 320 units");
+
+  std::vector<UiPrimitive> output{Control(45, -55, 10), Control(360, 300, 10), Control(30, 100, 10)};
+  PlaceSariaHudOnSplitHalf(output, 320.0F, 360.0F);
+  const float scale = kSariaHudWideCanvasWidth / 320.0F;
+  Require(Near(output[0].destination.x, 0.0F) && Near(output[0].destination.y, 0.0F) &&
+              Near(output[0].destination.width, 10.0F * scale) && output[0].visible,
+          "the canvas's top-left corner: the half's");
+  Require(Near(output[1].destination.x + output[1].destination.width, kSariaHudWideCanvasWidth) &&
+              Near(output[1].destination.y + output[1].destination.height, 360.0F * scale) && output[1].visible,
+          "past the bottom-right corner: clipped");
+  Require(!output[2].visible, "left of the canvas: hidden");
+}
+
 void TestNaviPulse() {
   Require(Near(SariaNaviOpacity(0, 1.0F), 1.0F) && Near(SariaNaviOpacity(600000, 1.0F), 0.3F),
           "Navi's call pulse: full, then 30% half a cycle later");
@@ -604,6 +648,32 @@ void TestStyle() {
               native.rgba8[((6U * 4U) * 1024U + 18U * 4U) * 4U + 3U] > 200U &&
               native.rgba8[((60U * 4U) * 1024U + 18U * 4U) * 4U + 3U] == 0U,
           "native-layout HD numbers: '1' in its own cell, an empty row stays empty");
+  // Split screen: the second game takes the first's atlas (the same shared
+  // pixels, never built again); another style or base is its own; off,
+  // each call builds as before.
+  {
+    oot3d::ui::UiTexturePixels first, second, other, plain;
+    ShareNumberAtlases(true);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, first) &&
+                SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, second) &&
+                first.shared_rgba8 != nullptr && first.shared_rgba8 == second.shared_rgba8 &&
+                first.rgba8.empty() && second.width == hd.width && second.height == hd.height &&
+                *second.shared_rgba8 == hd.rgba8,
+            "shared HD numbers: the first build's pixels, handed on");
+    auto outlined = style;
+    outlined.Outline.Enabled = !outlined.Outline.Enabled;
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, outlined), outlined, other) &&
+                other.shared_rgba8 != first.shared_rgba8,
+            "shared HD numbers: another style builds its own");
+    oot3d::ui::UiTexturePixels sharedNative;
+    Require(SharedNativeLayoutNumberAtlas(base, LookOf(NumberVariant::Timer, style), style, sharedNative) &&
+                sharedNative.shared_rgba8 != nullptr && *sharedNative.shared_rgba8 == native.rgba8,
+            "shared native-layout numbers: the same pixels");
+    ShareNumberAtlases(false);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, plain) &&
+                plain.shared_rgba8 == nullptr && plain.rgba8 == hd.rgba8,
+            "unshared HD numbers: built as before");
+  }
   std::vector<std::uint8_t> encoded(256U * 128U * 2U, 0U);
   encoded[2] = 0x0F; // texel (1,0) of the first tile: alpha only
   oot3d::ui::UiTexturePixels decoded;
@@ -808,6 +878,7 @@ int main() {
   TestActionGroup();
   TestModelView();
   TestLoadingIcon();
+  TestSplitHalf();
   TestControls();
   TestWideCanvas();
   TestNaviPulse();

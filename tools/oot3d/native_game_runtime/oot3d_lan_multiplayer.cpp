@@ -306,6 +306,8 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
 }
 
 void LanMultiplayer::RememberPlayer(std::uint8_t player) {
+  // The in-process link's addresses are no hosts to search for again.
+  if (mLinked) return;
   const auto address = mSession->PlayerAddress(player);
   if (!address || (!mKnownHosts.empty() && mKnownHosts.front() == address->Ip)) return;
   Lan::RememberHost(mKnownHosts, address->Ip);
@@ -465,14 +467,72 @@ void LanMultiplayer::UpdateTags(NativeA32Process &process) {
   }
 }
 
+void LanMultiplayer::EndSession() {
+  if (mSession && mSession->State() != Lan::SessionState::Idle) {
+    mSession->Leave();
+    mSession->Poll();
+  }
+  // The session before the transport it sends through.
+  mSession.reset();
+  mTransport.reset();
+  mProgress.Reset();
+  mRemotePoses = {};
+  mRemotePoseAge = {};
+  if (mGhostsShown != 0U && mGhosts != nullptr) mGhosts->SetRemotePoses({});
+  mGhostsShown = 0U;
+}
+
+void LanMultiplayer::Link(std::unique_ptr<Lan::Transport> transport, std::optional<Lan::Address> host,
+                          std::string name) {
+  // A Wi-Fi session (player 1's, when player 2 drops in) ends first.
+  EndSession();
+  mTransport = std::move(transport);
+  mSession = std::make_unique<Lan::Session>(*mTransport);
+  mLinked = true;
+  mLinkHost = host;
+  mLinkName = std::move(name);
+  mLinkRetryMs = 0U;
+  std::lock_guard lock(mMutex);
+  mStatus.Name = mLinkName;
+  mStatus.Linked = true;
+}
+
+void LanMultiplayer::Unlink() {
+  if (!mLinked) return;
+  EndSession();
+  mLinked = false;
+  mLinkHost.reset();
+  SetMessage("split screen: the link ended (player 2 left)");
+  std::lock_guard lock(mMutex);
+  mStatus.Name = mName;
+  mStatus.Linked = false;
+}
+
+void LanMultiplayer::RunLink(std::uint64_t nowMs) {
+  if (mSession->State() != Lan::SessionState::Idle || nowMs < mLinkRetryMs) return;
+  mLinkRetryMs = nowMs + 1000U;
+  if (!mLinkHost) {
+    if (mSession->Host(mLinkName, 2))
+      SetMessage("split screen: hosting the other half's game as " + mSession->LocalName());
+    else
+      SetMessage("split screen: could not open the in-process link");
+  } else if (mSession->Join(*mLinkHost, mLinkName)) {
+    SetMessage("split screen: joining the other half's game as " + mLinkName);
+  }
+}
+
 void LanMultiplayer::Tick(NativeA32Process &process) {
   std::vector<PendingCommand> commands;
   {
     std::lock_guard lock(mMutex);
     commands.swap(mCommands);
   }
-  for (const PendingCommand &command : commands) RunCommand(command);
-  RunLobby(NowMs());
+  if (mLinked) {
+    RunLink(NowMs());
+  } else {
+    for (const PendingCommand &command : commands) RunCommand(command);
+    RunLobby(NowMs());
+  }
   if (mSession) {
     HandleEvents(mSession->Poll());
     const auto state = mSession->State();
@@ -484,8 +544,8 @@ void LanMultiplayer::Tick(NativeA32Process &process) {
       mGhostsShown = 0U;
     }
     // Neither in a session nor browsing: close the sockets (and release the
-    // console's socket driver).
-    if (state == Lan::SessionState::Idle && !mSession->Browsing()) {
+    // console's socket driver). The in-process link keeps its own.
+    if (!mLinked && state == Lan::SessionState::Idle && !mSession->Browsing()) {
       mSession.reset();
       mTransport.reset();
       mProgress.Reset();

@@ -46,6 +46,73 @@ bool ReadExtDataLowPath(NativeA32Memory& memory, uint32_t type, uint32_t size, u
            memory.Read32(address + 4U, low) && memory.Read32(address + 8U, high);
 }
 
+// FSFILE_Write of a directory-backend file, through the journal for a save
+// file (its temporary copy): the synchronous path and the save writer
+// (AsyncSaveWrites) both run this. config/unlock_master_quest: the 0xBE in
+// RAM does not go to disk (KeptOffDisk).
+struct DirectoryWrite {
+    bool Success = false;
+    bool KeptOffDisk = false;
+    uint64_t Size = 0U;
+    const char* Failure = nullptr;
+};
+
+DirectoryWrite WriteDirectoryFile(CtrSaveJournal* journal, const std::filesystem::path& file,
+                                  uint64_t& writer, uint64_t offset, std::vector<uint8_t>& bytes,
+                                  bool masterQuestUnlock) {
+    DirectoryWrite result;
+    const auto diskPath = [&] { return journal != nullptr ? journal->ActivePath(file) : file; };
+    if (masterQuestUnlock) {
+        std::optional<uint8_t> diskFirstByte;
+        std::array<uint8_t, 1> first{};
+        std::ifstream stream(diskPath(), std::ios::binary);
+        if (stream.read(reinterpret_cast<char*>(first.data()), 1)) diskFirstByte = first[0];
+        result.KeptOffDisk = GuardMasterQuestUnlockOnSystemDataWrite(offset, bytes, diskFirstByte);
+    }
+    if (journal != nullptr && !journal->BeginWrite(file, writer)) {
+        result.Failure = "save-journal-begin-failed";
+        return result;
+    }
+    const auto target = diskPath();
+    std::fstream stream(target, std::ios::binary | std::ios::in | std::ios::out);
+    stream.seekp(static_cast<std::streamoff>(offset));
+    if (!bytes.empty()) stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    // Each write reaches the file it targets before it counts as done. For
+    // save files that is the journal copy (<name>.triaevum-tmp);
+    // Flush/Close/ControlArchive swap it in. Extdata is direct.
+    stream.flush();
+    bool success = static_cast<bool>(stream);
+    stream.close();
+    success = success && !stream.fail();
+    std::error_code error;
+    const auto size = std::filesystem::file_size(target, error);
+    success = success && !error;
+    if (!success) {
+        // SD full/error midway: the transaction must not be committed.
+        if (journal != nullptr) journal->MarkFailed(file);
+        result.Failure = "backend-write-failed";
+        return result;
+    }
+    result.Success = true;
+    result.Size = size;
+    return result;
+}
+
+// FSFILE_SetSize of a directory-backend file (the save writer runs it too).
+bool ResizeDirectoryFile(CtrSaveJournal* journal, const std::filesystem::path& file, uint64_t& writer,
+                         uint64_t size) {
+    if (journal != nullptr && !journal->BeginWrite(file, writer)) return false;
+    std::error_code error;
+    std::filesystem::resize_file(journal != nullptr ? journal->ActivePath(file) : file, size, error);
+    if (error && journal != nullptr) journal->MarkFailed(file);
+    return !error;
+}
+
+void LogSaveWriterFailure(const std::filesystem::path& file, std::string_view what) {
+    WriteGameLog("save writer: " + std::string(what) + " failed for " + file.string() +
+                 " (the previous save stays; oot3d_native_a32_ctr_save_safety.h)");
+}
+
 } // namespace
 
 CtrSaveJournal* NativeA32CtrHostServices::SaveJournal() {
@@ -58,6 +125,20 @@ CtrSaveJournal* NativeA32CtrHostServices::SaveJournal() {
         mSaveJournal->RecoverOnce();
     }
     return mSaveJournal.get();
+}
+
+CtrSaveWriter* NativeA32CtrHostServices::SaveWriter() {
+    if (!mConfig.AsyncSaveWrites) return nullptr;
+    if (!mSaveWriter) mSaveWriter = std::make_shared<CtrSaveWriter>();
+    return mSaveWriter.get();
+}
+
+void NativeA32CtrHostServices::DrainSaveWrites() const {
+    if (mSaveWriter) mSaveWriter->Drain();
+}
+
+CtrSaveWriter::Stats NativeA32CtrHostServices::SaveWriterStats() const {
+    return mSaveWriter ? mSaveWriter->ReadStats() : CtrSaveWriter::Stats{};
 }
 
 void NativeA32CtrHostServices::WriteFsRequestSummary() const {
@@ -180,6 +261,16 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
                                   ? SaveJournal() : nullptr;
     if (journal != nullptr && !journal->Covers(file.FilePath)) journal = nullptr;
     const auto diskPath = [&]() { return journal ? journal->ActivePath(file.FilePath) : file.FilePath; };
+    // AsyncSaveWrites: the writes, resizes and commits of a save file go to
+    // the writer thread; anything else on it waits for them first.
+    CtrSaveWriter* saveWriter = journal != nullptr ? SaveWriter() : nullptr;
+    const bool posted = saveWriter != nullptr &&
+                        (event.Detail == kFileWriteRequest || event.Detail == kFileSetSizeRequest ||
+                         event.Detail == kFileFlushRequest || event.Detail == kFileCloseRequest);
+    if (saveWriter != nullptr && !posted) saveWriter->Drain();
+    if (posted && file.SaveJournalWriter == 0U &&
+        (event.Detail == kFileWriteRequest || event.Detail == kFileSetSizeRequest))
+        file.SaveJournalWriter = saveWriter->NewWriterId();
     // Validate the reply BEFORE any disk mutation or backend allocation.
     const uint32_t replyBytes = event.Detail == kFileReadRequest || event.Detail == kFileWriteRequest
                                     ? 20U : event.Detail == kFileGetSizeRequest ? 16U : 8U;
@@ -205,7 +296,7 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
     };
-    if (!romfs) {
+    if (!romfs && !posted) {
         if (file.FileBackend) {
             file.FileSize = file.FileBackend->Size();
         } else {
@@ -258,49 +349,41 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
             if (length && !memory.ReadBytes(address, bytes)) {
                 return fail(kInvalidBufferDescriptor, "source-read-failed", offset, length);
             }
-            if (masterQuestUnlock) {
-                // config/unlock_master_quest: the 0xBE in RAM does not go to disk.
-                std::optional<uint8_t> diskFirstByte;
-                std::array<uint8_t, 1> first{};
-                uint32_t firstCount = 0U;
-                if (file.FileBackend) {
+            if (file.FileBackend) {
+                if (masterQuestUnlock) {
+                    // config/unlock_master_quest: the 0xBE in RAM does not go to disk.
+                    std::optional<uint8_t> diskFirstByte;
+                    std::array<uint8_t, 1> first{};
+                    uint32_t firstCount = 0U;
                     if (file.FileBackend->Read(0U, first, &firstCount) && firstCount == 1U)
                         diskFirstByte = first[0];
-                } else {
-                    std::ifstream stream(diskPath(), std::ios::binary);
-                    if (stream.read(reinterpret_cast<char*>(first.data()), 1)) diskFirstByte = first[0];
+                    if (GuardMasterQuestUnlockOnSystemDataWrite(offset, bytes, diskFirstByte))
+                        event.Name += ":MasterQuestUnlockKeptOffDisk";
                 }
-                if (GuardMasterQuestUnlockOnSystemDataWrite(offset, bytes, diskFirstByte))
-                    event.Name += ":MasterQuestUnlockKeptOffDisk";
+                uint32_t written = 0U;
+                if (!file.FileBackend->Write(offset, bytes, &written) || written != length)
+                    return fail(kFsBackendFailure, "backend-write-failed", offset, length);
+                file.FileSize = file.FileBackend->Size();
+                return reply(kFileWriteResponse, "Write", written, descriptor, address);
             }
-            bool success = false;
-            uint32_t written = 0U;
-            if (file.FileBackend) {
-                success = file.FileBackend->Write(offset, bytes, &written) && written == length;
-                if (success) file.FileSize = file.FileBackend->Size();
-            } else {
-                if (journal != nullptr && !journal->BeginWrite(file.FilePath, file.SaveJournalWriter))
-                    return fail(kFsBackendFailure, "save-journal-begin-failed", offset, length);
-                const auto target = diskPath();
-                std::fstream stream(target, std::ios::binary | std::ios::in | std::ios::out);
-                stream.seekp(static_cast<std::streamoff>(offset));
-                if (length) stream.write(reinterpret_cast<const char*>(bytes.data()), length);
-                // Each write reaches the file it targets before replying. For
-                // save files that is the journal copy (<name>.triaevum-tmp);
-                // Flush/Close/ControlArchive swap it in. Extdata is direct.
-                stream.flush();
-                success = static_cast<bool>(stream);
-                stream.close();
-                success = success && !stream.fail();
-                std::error_code error;
-                const auto size = std::filesystem::file_size(target, error);
-                success = success && !error;
-                if (success) { file.FileSize = size; written = length; }
-                // SD full/error midway: the transaction must not be committed.
-                if (!success && journal != nullptr) journal->MarkFailed(file.FilePath);
+            if (posted) {
+                saveWriter->Post([journal = mSaveJournal, path = file.FilePath,
+                                  writer = file.SaveJournalWriter, offset, bytes = std::move(bytes),
+                                  masterQuestUnlock]() mutable {
+                    const auto result =
+                        WriteDirectoryFile(journal.get(), path, writer, offset, bytes, masterQuestUnlock);
+                    if (!result.Success) LogSaveWriterFailure(path, result.Failure);
+                    return result.Success;
+                });
+                file.FileSize = std::max<uint64_t>(file.FileSize, offset + length);
+                return reply(kFileWriteResponse, "Write:Posted", length, descriptor, address);
             }
-            if (!success) return fail(kFsBackendFailure, "backend-write-failed", offset, length);
-            return reply(kFileWriteResponse, "Write", written, descriptor, address);
+            const auto result = WriteDirectoryFile(journal, file.FilePath, file.SaveJournalWriter, offset,
+                                                   bytes, masterQuestUnlock);
+            if (result.KeptOffDisk) event.Name += ":MasterQuestUnlockKeptOffDisk";
+            if (!result.Success) return fail(kFsBackendFailure, result.Failure, offset, length);
+            file.FileSize = result.Size;
+            return reply(kFileWriteResponse, "Write", length, descriptor, address);
         }
         // A read across EOF is a successful short read. For the RomFS service
         // view, do not expose bytes past its configured slice of the image.
@@ -357,14 +440,19 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
             return fail(kFsInvalidOpenFlags, "open-mode", 0U, size);
         if (size > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()))
             return fail(kFsOutOfRange, "size-overflow", 0U, size);
-        bool resized = false;
-        if (file.FileBackend) resized = file.FileBackend->Resize(size);
-        else if (journal == nullptr || journal->BeginWrite(file.FilePath, file.SaveJournalWriter)) {
-            std::error_code error;
-            std::filesystem::resize_file(diskPath(), size, error);
-            resized = !error;
-            if (!resized && journal != nullptr) journal->MarkFailed(file.FilePath);
+        if (posted) {
+            saveWriter->Post([journal = mSaveJournal, path = file.FilePath,
+                              writer = file.SaveJournalWriter, size]() mutable {
+                const bool resized = ResizeDirectoryFile(journal.get(), path, writer, size);
+                if (!resized) LogSaveWriterFailure(path, "a resize");
+                return resized;
+            });
+            file.FileSize = size;
+            return reply(kFileSetSizeResponse, "SetSize:Posted");
         }
+        const bool resized = file.FileBackend ? file.FileBackend->Resize(size)
+                                              : ResizeDirectoryFile(journal, file.FilePath,
+                                                                    file.SaveJournalWriter, size);
         if (!resized) return fail(kFsBackendFailure, "backend-resize-failed", 0U, size);
         file.FileSize = size;
         return reply(kFileSetSizeResponse, "SetSize");
@@ -372,6 +460,14 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
     if (event.Detail == kFileFlushRequest) {
         // RootedFilesystemBackendV1::Write flushes before returning success.
         // Directory backend: commit the save transaction (atomic swap).
+        if (posted) {
+            saveWriter->Post([journal = mSaveJournal, path = file.FilePath, writer = file.SaveJournalWriter] {
+                const bool committed = journal->Flush(path, writer);
+                if (!committed) LogSaveWriterFailure(path, "the commit at Flush");
+                return committed;
+            });
+            return reply(kFileFlushResponse, "Flush:Posted");
+        }
         if (journal != nullptr && !journal->Flush(file.FilePath, file.SaveJournalWriter))
             return fail(kFsBackendFailure, "save-commit-failed");
         return reply(kFileFlushResponse, "Flush");
@@ -379,12 +475,21 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
     if (event.Detail == kFileCloseRequest) {
         // FSFILE_Close releases the backing stream. svcCloseHandle separately
         // releases the session handle; keep it valid until that SVC arrives.
-        const bool committed = journal == nullptr || journal->Close(file.FilePath, file.SaveJournalWriter);
+        bool committed = true;
+        if (posted) {
+            saveWriter->Post([journal = mSaveJournal, path = file.FilePath, writer = file.SaveJournalWriter] {
+                const bool closed = journal->Close(path, writer);
+                if (!closed) LogSaveWriterFailure(path, "the commit at Close");
+                return closed;
+            });
+        } else {
+            committed = journal == nullptr || journal->Close(file.FilePath, file.SaveJournalWriter);
+        }
         file.FileBackend.reset();
         file.RomFsBacking.reset();
         file.FileClosed = true;
         if (!committed) return fail(kFsBackendFailure, "save-commit-failed");
-        return reply(kFileCloseResponse, "Close");
+        return reply(kFileCloseResponse, posted ? "Close:Posted" : "Close");
     }
     return fail(kFsNotImplemented, "unsupported-file-command");
 }
@@ -394,6 +499,9 @@ NativeA32HostResult NativeA32CtrHostServices::HandleFsRequest(
     oot3d::recomp::a32::GuestState& state, NativeA32Memory& memory,
     NativeA32HostContext& context, const std::optional<std::string>& sessionType,
     uint32_t commandBuffer, NativeA32CtrSvcEvent event) {
+    // AsyncSaveWrites: archive and file-system commands see the disk after
+    // the posted save writes (ControlArchive's commit is posted after them).
+    if (event.Detail != kFsControlArchiveRequest) DrainSaveWrites();
     // Validate before opening, creating, deleting, or resizing host files.
     const uint32_t replyBytes = event.Detail == kFsOpenFileRequest ||
                                 event.Detail == kFsOpenFileDirectlyRequest ||
@@ -979,8 +1087,17 @@ NativeA32HostResult NativeA32CtrHostServices::HandleFsRequest(
             // ControlArchive on the save (OoT3D calls it when saving): commits the
             // journal's pending writes.
             if (archive != mArchives.end() && archive->Id == kFsSaveDataArchiveId) {
-                if (auto* journal = SaveJournal(); journal != nullptr && !journal->CommitAll())
-                    result = kFsBackendFailure;
+                if (auto* journal = SaveJournal(); journal != nullptr) {
+                    if (auto* writer = SaveWriter(); writer != nullptr) {
+                        writer->Post([journal = mSaveJournal] {
+                            const bool committed = journal->CommitAll();
+                            if (!committed) LogSaveWriterFailure(journal->Directory(), "ControlArchive's commit");
+                            return committed;
+                        });
+                    } else if (!journal->CommitAll()) {
+                        result = kFsBackendFailure;
+                    }
+                }
             }
             const bool outputInitialized =
                 result != kResultSuccess || outputSize == 0U ||

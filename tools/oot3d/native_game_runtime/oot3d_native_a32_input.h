@@ -83,6 +83,66 @@ NativeA32InputFrame MapNativeControlInput(
     bool advanceRightStickState = true,
     ThreeDsRecomp::Input::VirtualMotionState* virtualMotion = nullptr) noexcept;
 
+// A Switch pad read straight from its npad (libnx), for a player SDL does
+// not tell apart: SDL's pad 0 is No.1 and the handheld together, so split
+// screen reads player 2's pad (and, in its test mode, player 1's handheld
+// controls) here. Buttons are libnx HidNpadButton bits; sticks -32767..32767
+// with Y up. Both report what devkitPro's SDL game controller would for
+// the same pad: its buttons by label, ZL/ZR as full triggers, Plus/Minus as
+// Start/Back.
+struct NativeSwitchPadSample {
+    uint64_t Buttons = 0U;
+    int16_t LeftX = 0;
+    int16_t LeftY = 0;
+    int16_t RightX = 0;
+    int16_t RightY = 0;
+};
+
+// A lone Joy-Con (single assignment: one Joy-Con per player in split
+// screen) as its npad reports it: buttons and stick as held upright.
+enum class NativeJoyConSide : uint8_t { Left, Right };
+
+// That Joy-Con held sideways, as a whole pad (the player's bindings then
+// apply as to any pad):
+// - its stick, turned a quarter, is the left stick (circle pad); there is no
+//   right stick (no free camera);
+// - its four buttons by where they sit sideways: right A, bottom B, top X,
+//   left Y;
+// - SL and SR (the rail's shoulders) are L and R;
+// - its stick click is ZR (item I), its trigger (ZL or ZR) ZL (item II);
+// - while its bumper (L or R) is held the four buttons are the D-pad
+//   instead (D-pad items, View, Ocarina): right, down, up, left;
+// - its Minus or Plus is Plus (START).
+NativeSwitchPadSample MapSidewaysJoyCon(const NativeSwitchPadSample& upright,
+                                        NativeJoyConSide side) noexcept;
+
+// The pad as a binding source (keyboard and mouse never held).
+class NativeSwitchPadButtonSource final
+    : public ThreeDsRecomp::Input::HostButtonSource {
+  public:
+    explicit NativeSwitchPadButtonSource(const NativeSwitchPadSample& pad) noexcept
+        : mPad(pad) {}
+    [[nodiscard]] bool IsKeyboardKeyHeld(
+        ThreeDsRecomp::Input::KeyboardKey) const noexcept override { return false; }
+    [[nodiscard]] bool IsMouseButtonHeld(
+        ThreeDsRecomp::Input::MouseButton) const noexcept override { return false; }
+    [[nodiscard]] bool IsGamepadButtonHeld(
+        ThreeDsRecomp::Input::GamepadButton button) const noexcept override;
+
+  private:
+    const NativeSwitchPadSample& mPad;
+};
+
+// SampleSdlController's buttons (SDL_GameControllerButton bits, ZL/ZR at
+// bits 30/31) and sticks for the pad; motion and touch cleared.
+void SampleNativeSwitchPad(const NativeSwitchPadSample& pad,
+                           ThreeDsRecomp::Input::PhysicalInputState& state) noexcept;
+
+// One guest refresh's host input from the pad alone, with `config`'s
+// bindings (controller only: keyboard and mouse belong to player 1).
+NativeControlHostInputState MapNativeSwitchPadHostInput(
+    const NativeControlConfig& config, const NativeSwitchPadSample& pad) noexcept;
+
 using NativeA32TouchMapping = ThreeDsRecomp::Input::TouchMapping;
 
 // Where the window shows the native touch screen. TopScreen draws the lower

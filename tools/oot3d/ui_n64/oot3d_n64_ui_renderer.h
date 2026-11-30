@@ -18,6 +18,9 @@ namespace oot3d::ui {
 enum class N64UiCanvasMode : std::uint8_t {
     Widescreen16x9,
     NativeTopScreen400x240,
+    // Split screen's fill=tall/zoom: the 16:9 canvas's width over a half,
+    // with the rows its shape gives (PlaceSariaHudOnSplitHalf).
+    Widescreen16x9FullHeight,
 };
 
 struct N64UiRendererStats {
@@ -179,6 +182,9 @@ class N64UiFast3dRenderer {
                 std::uint32_t framebufferHeight, N64UiCanvasMode canvasMode,
                 PreparedUiTextures prepared, std::string* error = nullptr);
     void SetTextureProvider(const UiTextureProvider* textureProvider) noexcept;
+    // The framebuffer column its Render's `framebufferWidth` starts at
+    // (split screen: the second player's half); 0 by default.
+    void SetViewportOriginX(std::uint32_t x) noexcept { viewport_origin_x_ = x; }
     void Release() noexcept;
 
     const N64UiRendererStats& Stats() const noexcept;
@@ -194,6 +200,7 @@ class N64UiFast3dRenderer {
                                           std::string* error, bool* held);
     Oot3d::Renderer::UiRenderBackend& rendering_api_;
     const UiTextureProvider* texture_provider_ = nullptr;
+    std::uint32_t viewport_origin_x_ = 0;
     std::unordered_map<std::string, ResidentTexture> textures_;
     std::unordered_set<std::string> failed_textures_;
     // Preparing side: keys already handed to the renderer at this revision,

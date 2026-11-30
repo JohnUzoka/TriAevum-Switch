@@ -196,6 +196,16 @@ void TestModelView() {
   const auto titles = SariaPause::DefaultLayout().Parts[SariaPause::Titles];
   Require(Near(m.Float(kView), titles.Scale) && Near(m.Float(kView + 12U), titles.X + 200.0F * (1.0F - titles.Scale)),
           "the page title's pose about its anchor");
+  // In a split half the HUD view has the half's HUD scale, not the page's:
+  // the HUD pass's title is collapsed (the header draws it in the page pass).
+  pause.SetSplitHalf(true);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && m.Float(kView) == 0.0F && m.Float(kView + 20U) == 0.0F,
+          "no HUD-pass page title in a split half");
+  pause.SetSplitHalf(false);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && Near(m.Float(kView), titles.Scale),
+          "the HUD-pass page title back on a full screen");
 }
 
 void TestNavigationAndPanels() {
@@ -385,6 +395,33 @@ void TestClosingPreview() {
           "skipped as an empty entry while closing");
   state.r[4] = 0U;
   Require(!pause.Execute(kSariaPauseOpaqueQueuePc, state, m, true), "other models are drawn");
+}
+
+// The preview's matrix: moved and scaled by its pose; in a split screen
+// half also scaled about the view's middle to the page's scale.
+void TestPreviewViewScale() {
+  constexpr std::uint32_t kOwner = 0x08900000U, kPreview = 0x08910000U, kMatrix = 0x08930000U;
+  const auto matrix = [&](float viewScale) {
+    FakeMemory m;
+    m.Words[SariaPauseGuest::kAction + 0x34U] = kOwner;
+    m.Words[kOwner + 0xFCU] = kPreview;
+    const std::array<float, 12> v{1, 0, 0, 10, 0, 1, 0, 5, 0, 0, 1, -100};
+    for (unsigned i = 0; i < 12U; ++i) m.PutFloat(kMatrix + i * 4U, v[i]);
+    Require(SariaPauseDetail::PreviewMatrix(m, kOwner, kPreview, kMatrix, {20.0F, 10.0F, 0.5F}, viewScale),
+            "preview matrix written");
+    std::array<float, 12> out{};
+    for (unsigned i = 0; i < 12U; ++i) out[i] = m.Float(kMatrix + i * 4U);
+    return out;
+  };
+  const float units = 100.0F * 2.0F * 0.5773502692F / 240.0F;
+  const auto whole = matrix(1.0F);
+  Require(Near(whole[3], 10.0F + 20.0F * units) && Near(whole[7], 5.0F - 10.0F * units) && Near(whole[0], 0.5F) &&
+              Near(whole[11], -100.0F),
+          "full screen: the pose alone");
+  const auto half = matrix(0.5F);
+  Require(Near(half[3], whole[3] * 0.5F) && Near(half[7], whole[7] * 0.5F) && Near(half[0], 0.25F) &&
+              Near(half[5], 0.25F) && Near(half[10], 0.25F) && Near(half[11], -100.0F),
+          "split zoom: offset and size halved at the same depth");
 }
 
 // oot3d_saria_maps.h: the world map page with the location banner held back
@@ -1221,6 +1258,7 @@ int main() {
   TestPanelShadows();
   TestCloseAndCards();
   TestClosingPreview();
+  TestPreviewViewScale();
   TestDescription();
   TestMaps();
   TestPreparedArt();

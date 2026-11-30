@@ -149,6 +149,27 @@ void TestGuestCore1() {
             "second guest core is named in the threads: summary");
 }
 
+// config/split_screen: a second game instance never shares core 0 with
+// the game thread nor core 2 with the render thread; it preempts the plan
+// worker on core 1 (player 1's loads made it wait there), never the audio
+// threads, and stays above the time-sliced service threads.
+void TestGuestInstance() {
+    for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
+                              SwitchThreadLayout::Legacy}) {
+        const auto instance = Place(layout, SwitchThreadRole::GuestInstance);
+        Require(instance.CoreMask == 0x2U && instance.IdealCore == 1,
+                "second instance pinned to core 1 (core 2 stays the render thread's)");
+        Require(instance.Priority < Place(layout, SwitchThreadRole::PicaPlan).Priority &&
+                    instance.Priority > Place(layout, SwitchThreadRole::HostAudio).Priority &&
+                    instance.Priority > Place(layout, SwitchThreadRole::SdlAudio).Priority &&
+                    instance.Priority < kSwitchServicePriority,
+                "second instance above the plan worker, below audio, above services");
+    }
+    Require(std::string_view(SwitchThreadRoleName(SwitchThreadRole::GuestInstance)) ==
+                "guest_instance",
+            "second instance is named in the threads: summary");
+}
+
 } // namespace
 
 int main() {
@@ -157,6 +178,7 @@ int main() {
     TestLayouts();
     TestProcessMask();
     TestGuestCore1();
+    TestGuestInstance();
     std::cout << "oot3d_switch_thread_layout_tests: ok\n";
     return 0;
 }

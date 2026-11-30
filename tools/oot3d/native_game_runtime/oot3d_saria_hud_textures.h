@@ -111,6 +111,19 @@ bool DecodeNumberAtlas(std::span<const std::uint8_t> encoded, oot3d::ui::UiTextu
 // inside each digit's cell; cells without digits keep the native art.
 bool BuildNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look,
                                   const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
+// Split screen: both games build the same HD number atlases (the same game
+// art and style) at their first HUD frames, ~0.6 s of CPU each on the Switch
+// (split.15: player 2's refreshes stalled 0.73 + 1.23 s after its first file
+// load, as player 1's game thread does at its own). While sharing is on (the
+// session turns it on with split screen) the Shared* builds keep each atlas
+// (the 8 newest, shared pixels in `out.shared_rgba8`) and hand it to the
+// other game, which never builds it again; a build the other game has
+// started is waited for. Off: they build, as the functions above.
+void ShareNumberAtlases(bool on);
+bool SharedNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                       oot3d::ui::UiTexturePixels &out);
+bool SharedNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look,
+                                   const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
 // In front of the regular provider: "saria/..." textures are built here (their
 // base resolved through `base`); everything else passes through.
 //

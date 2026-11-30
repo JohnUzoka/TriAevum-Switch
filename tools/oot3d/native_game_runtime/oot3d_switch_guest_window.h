@@ -1,15 +1,17 @@
 #pragma once
 
-// fastmem: the guest window (SWITCH_PORT.md "fastmem window").
+// fastmem: the guest windows (SWITCH_PORT.md "fastmem window").
 //
-// A 4 GiB + 2 MiB address-space reservation, its base rounded up to 2 MiB, in
-// which every guest region of one NativeA32Memory (the owner: the process's
-// image) is backed at window_base + guest_address. Region::Bytes stays a
+// A window is a 4 GiB + 2 MiB address-space reservation, its base rounded up
+// to 2 MiB, in which every guest region of one NativeA32Memory (its owner: a
+// process's image) is backed at window_base + guest_address. There are two:
+// window 0 for the game's process, window 1 for a second game instance
+// (split screen), reserved at its first claim. Region::Bytes stays a
 // std::vector, whose buffer the allocator hook places at the window address
-// (Reserve). Phase 2: every image whose regions are here keeps a page-flag
-// table (oot3d_native_a32_memory.h), and the inline typed paths of the
-// shards load and store at window_base + address when a page's flag allows
-// it.
+// (Reserve). Phase 2: every image whose regions are in a window keeps a
+// page-flag table (oot3d_native_a32_memory.h) and its own window base, and
+// the inline typed paths of the shards load and store at window_base +
+// address when a page's flag allows it.
 //
 // Not shard-visible: only oot3d_native_a32_memory.cpp, the process, the
 // allocator wrappers and the session's log line include this header.
@@ -43,6 +45,8 @@ inline constexpr size_t kSlabSize = size_t{2} << 20;
 inline constexpr uint64_t kGuestSpan = uint64_t{1} << 32;
 inline constexpr uint64_t kReservationSize = kGuestSpan + kSlabSize;
 inline constexpr size_t kSlabCount = static_cast<size_t>(kGuestSpan / kSlabSize);
+// Window 0: the game's process; window 1: a second game instance.
+inline constexpr size_t kWindowCount = 2;
 
 enum class Mode : uint8_t { Off, On, Verify };
 // The config file's text or the environment variable: empty, "1" or "on" =
@@ -50,6 +54,7 @@ enum class Mode : uint8_t { Off, On, Verify };
 Mode ParseMode(std::string_view text) noexcept;
 
 struct Status {
+    size_t Window = 0;
     bool Requested = false;  // not turned off (Switch file, host variable)
     bool On = false;         // reserved and taking placements
     bool Verify = false;
@@ -60,37 +65,41 @@ struct Status {
     uint64_t Conflicts = 0;  // placements refused: range held by another buffer
     uint64_t Misses = 0;     // the allocator did not take a placement
     uint64_t Placed = 0;     // placements made since the start
-    uint64_t ShadowChecks = 0;      // verify mode: flag-table checks
+    uint64_t ShadowChecks = 0;      // verify mode: flag-table checks (all windows)
     uint64_t ShadowMismatches = 0;  // pages whose flag disagreed with its entry
     const char* Route = "";  // "direct", "shadow" (Switch) or "host"
     std::string Reason;      // why off, or why placements stopped
 };
-Status CurrentStatus();
+Status CurrentStatus(size_t window = 0);
 // "fastmem_window: on base=0x… regions=N mapped_kb=… slabs=… region_kb=… route=…"
-// or "fastmem_window: off (reason)".
+// or "fastmem_window: off (reason)"; window 1's line starts "fastmem_window_2:".
 std::string FormatStatus(const Status& status);
 
-// True while new regions may be placed in the window. The first call reads
-// the configuration and reserves the window.
+// True while new regions may be placed in window 0. The first call reads the
+// configuration and reserves window 0.
 bool Accepting();
-// The memory image whose regions live in the window (compared, never
-// dereferenced). The process claims its image; otherwise the first image
-// that maps a region while no buffer lives in the window claims it.
-void Claim(const void* memory) noexcept;
-bool IsOwner(const void* memory) noexcept;
-bool ClaimIfVacant(const void* memory) noexcept;
-size_t LivePlacements() noexcept;
-uint8_t* Base() noexcept;  // null while off
+// `memory` (compared, never dereferenced) becomes the owner of `window`,
+// which is reserved first if it is not yet: true when the window takes
+// placements. A process claims its image; otherwise the first image that
+// maps a region while no buffer lives in window 0 claims that one.
+bool Claim(const void* memory, size_t window = 0);
+bool IsOwner(const void* memory) noexcept;  // of any window
+bool ClaimIfVacant(const void* memory);     // window 0
+size_t LivePlacements() noexcept;           // all windows
+uint8_t* Base(size_t window = 0) noexcept;  // null while that window is off
+uint8_t* BaseOf(const void* memory) noexcept;  // the owner's window; null otherwise
+// The base of the window in which `data` is the buffer of guest `address`
+// (data == base + address), whoever owns it; null when it is in none.
+uint8_t* HomeBase(const uint8_t* data, uint32_t address) noexcept;
+inline bool Placed(const uint8_t* data, uint32_t address) noexcept {
+    return HomeBase(data, address) != nullptr;
+}
 
 // Gives the empty vector `bytes` a capacity of exactly `size` bytes at
-// Base() + address (slabs mapped as needed). False: nothing placed, `bytes`
-// still empty with no buffer. Callers fill it with assign/resize (no
+// BaseOf(owner) + address (slabs mapped as needed). False: nothing placed,
+// `bytes` still empty with no buffer. Callers fill it with assign/resize (no
 // reallocation within that capacity).
-bool Reserve(std::vector<uint8_t>& bytes, uint32_t address, size_t size);
-inline bool Placed(const uint8_t* data, uint32_t address) noexcept {
-    const uint8_t* base = Base();
-    return base != nullptr && data == base + address;
-}
+bool Reserve(const void* owner, std::vector<uint8_t>& bytes, uint32_t address, size_t size);
 
 // Verify mode (the config file's text "verify").
 bool Verifying() noexcept;
@@ -107,7 +116,8 @@ void ReleaseAllocation(void* pointer) noexcept;
 size_t AllocationSize(const void* pointer) noexcept;
 
 // Host tests only, with no live placement: restart in `mode` (host backend),
-// optionally failing every slab mapping from the given one on.
+// both windows released, optionally failing every slab mapping from the
+// given one on (counted over both windows).
 bool ResetForTesting(Mode mode, size_t failSlabsAfter = SIZE_MAX);
 
 } // namespace Oot3dNativeGame::GuestWindow

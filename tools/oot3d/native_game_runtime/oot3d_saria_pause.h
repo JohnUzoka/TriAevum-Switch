@@ -79,6 +79,7 @@
 #include "oot3d_saria_save_loading.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -254,12 +255,30 @@ public:
     mLayout = layout;
     mTravels = SariaPause::SlideTravels(layout);
   }
+  // Split screen: the page's pixels a unit over the scene's in the half (1
+  // elsewhere): the item preview, a scene model, is drawn at the page's
+  // scale (PreviewMatrix). Set on the game thread, read in its hooks.
+  void SetPreviewViewScale(float scale) noexcept { mPreviewViewScale.store(scale, std::memory_order_relaxed); }
+  // Split screen (fill=tall/zoom): the HUD view takes the half's HUD scale
+  // (Fast::Oot3d::PlanSplitHudCanvas, 2 px a unit in a 640x720 half), not
+  // the pages' (kSplitPauseCanvasUnits, 1.5), so the page title the HUD pass
+  // draws (under the header on a full screen) would sit above and left of
+  // the page: it is then drawn only over the header (HeaderTitle). Set on
+  // the game thread, read in its hooks.
+  void SetSplitHalf(bool split) noexcept { mSplitHalf.store(split, std::memory_order_relaxed); }
   const SariaPause::Layout &Layout() const noexcept { return mLayout; }
   // The save menu's throbber (oot3d_saria_save_loading.h): its art and pose.
   void SetThrobber(std::vector<U32> pixels, SariaSaveLoading::Pose pose) { mThrobber.SetArt(std::move(pixels), pose); }
   // The maps' art from the files `load` reads (SariaMaps::Warm), composed on
   // a worker thread from the start.
   template <class Load> void WarmMaps(Load load) { mMaps.Warm(mLayout, std::move(load)); }
+  // Split screen: player 2's pages take player 1's art (the throbber's pixels
+  // and pose, the maps' composed art). Game thread, before player 2's guest
+  // runs.
+  void ShareArt(const SariaPauseRuntime &from) {
+    mThrobber.SetArt(from.mThrobber.Pixels(), from.mThrobber.ArtPose());
+    mMaps.ShareWarm(from.mMaps);
+  }
 
   template <typename M> bool CodeMatches(M &m) {
     if (mCode == Code::Unchecked) {
@@ -420,7 +439,7 @@ public:
       return BeginTabShadow(state, m, false, kSariaPauseGearPanelPc);
     case kSariaPausePreviewPc:
       PreviewMatrix(m, state.r[4], Read(m, state.r[6] + 0xFCU).value_or(0U), state.r[8],
-                    mLayout.Parts[SariaPause::Preview]);
+                    mLayout.Parts[SariaPause::Preview], mPreviewViewScale.load(std::memory_order_relaxed));
       return std::nullopt;
     case kSariaPauseItemsNavPc:
     case kSariaPauseEquipNavPc:
@@ -487,8 +506,10 @@ public:
     }
     if (!SariaPauseDetail::Routable(m)) return false;
     if (Is(m, kAction + 0x28U, model)) {
-      // No page title over the save menu (its hide_header).
-      if (SariaSave::HideHeader(m, mSaveLayout)) return HideModel(m, view);
+      // No page title over the save menu (its hide_header); in a split half
+      // only the header's (SetSplitHalf).
+      if (SariaSave::HideHeader(m, mSaveLayout) || mSplitHalf.load(std::memory_order_relaxed))
+        return HideModel(m, view);
       TitleView(m, view);
       return true;
     }
@@ -884,6 +905,8 @@ private:
   }
 
   SariaPause::Layout mLayout = SariaPause::DefaultLayout();
+  std::atomic<float> mPreviewViewScale{1.0F};
+  std::atomic<bool> mSplitHalf{false};
   SariaSave::Layout mSaveLayout = SariaSave::DefaultLayout();
   SariaSave::StoneFocus mSaveFocus;
   std::optional<std::chrono::steady_clock::time_point> mSaveClock;

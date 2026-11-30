@@ -229,6 +229,22 @@ struct Guest {
     NativeA32Process process;
 };
 
+// config/kernel_wake for every process a test turns its second core on in.
+bool gQuietWakes = false;
+
+// EnableSecondCore from the thread that then holds the process's kernel
+// lock (as the window session's game thread does), and its reverse.
+void EnableSecondCoreHeld(NativeA32Process& process) {
+    process.Kernel().QuietWakes = gQuietWakes;
+    process.EnableSecondCore();
+    process.Kernel().Lock();
+}
+
+void DisableSecondCoreHeld(NativeA32Process& process) {
+    process.DisableSecondCore();
+    process.Kernel().Unlock();
+}
+
 // The game thread's side of a two-core run: the calling thread holds the
 // kernel lock (as the window session's game thread does) and the second
 // core's host thread runs RunSecondCore.
@@ -236,8 +252,7 @@ class TwoCores {
   public:
     explicit TwoCores(NativeA32Process& process, uint32_t budget = kBudget)
         : mProcess(process) {
-        mProcess.EnableSecondCore();
-        SecondCore::LockKernel();
+        EnableSecondCoreHeld(mProcess);
         mRunner = std::thread([this, budget] { mProcess.RunSecondCore(budget); });
     }
     ~TwoCores() { Stop(); }
@@ -246,11 +261,10 @@ class TwoCores {
         if (!mRunner.joinable()) return;
         mProcess.RequestSecondCoreStop();
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(mProcess.Kernel());
             mRunner.join();
         }
-        mProcess.DisableSecondCore();
-        SecondCore::UnlockKernel();
+        DisableSecondCoreHeld(mProcess);
     }
 
     // Runs the cooperative scheduler until `done` (evaluated under the
@@ -263,7 +277,7 @@ class TwoCores {
             Require(result.Kind != NativeA32ProcessRunKind::Faulted,
                     "unexpected fault: " + result.Error);
             if (result.Kind != NativeA32ProcessRunKind::Yielded) {
-                SecondCore::WaitKernelFor(std::chrono::milliseconds(50), [&] {
+                mProcess.Kernel().WaitFor(std::chrono::milliseconds(50), [&] {
                     return done() || Core0Ready();
                 });
             }
@@ -291,17 +305,19 @@ bool Terminated(const NativeA32Process& process, uint32_t id) {
     return process.ThreadStatus(id) == NativeA32ThreadStatus::Terminated;
 }
 
-// --- The global exclusive monitor, memory level ------------------------------
+// --- The exclusive monitor (one per image), memory level ---------------------
 
+// Each test's image is new, so its monitor starts with no reservation; its
+// kernel is the image's own.
 struct ActiveScope {
-    ActiveScope() {
-        SecondCore::ResetExclusiveMonitor();
-        SecondCore::SetActive(true);
+    explicit ActiveScope(NativeA32Memory& memory) : Memory(memory) {
+        Memory.Kernel().SetActive(true);
     }
     ~ActiveScope() {
         SecondCore::tProcessor = 0U;
-        SecondCore::SetActive(false);
+        Memory.Kernel().SetActive(false);
     }
+    NativeA32Memory& Memory;
 };
 
 uint64_t Load(NativeA32Memory& memory, uint8_t processor, uint32_t address,
@@ -326,7 +342,7 @@ void TestMonitorSemantics() {
     NativeA32Memory memory;
     std::string error;
     Require(memory.MapRegion({"data", 0x1000, 0x2000, true, false, {}}, &error), error);
-    const ActiveScope active;
+    const ActiveScope active(memory);
     constexpr uint32_t a = 0x1000U;
     Require(memory.Write32(a, 5U), "seed");
 
@@ -376,7 +392,7 @@ void TestMonitorSemantics() {
     // A context switch (CLREX) ends it; a STREX ends it either way.
     token = Load(memory, 0, a);
     SecondCore::tProcessor = 0U;
-    SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Require(Store(memory, 0, a, 15U, token) == ExclusiveStoreResult::ReservationLost,
             "STREX after ClearExclusive must fail");
     token = Load(memory, 0, a);
@@ -433,8 +449,7 @@ void TestMonitorInactive() {
     NativeA32Memory memory;
     std::string error;
     Require(memory.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error), error);
-    Require(!SecondCore::Active(), "monitor must start inactive");
-    SecondCore::ResetExclusiveMonitor();
+    Require(!memory.Kernel().Active(), "monitor must start inactive");
     uint64_t value = 0;
     uint64_t token = 0;
     uint32_t fault = 0;
@@ -451,7 +466,7 @@ void TestMonitorInactive() {
                     ExclusiveStoreResult::ReservationLost,
             "inactive STREX fails when the reserved word changed");
     Require(memory.LoadExclusive(0x1000U, 4U, &value, &token, &fault), "LDREX");
-    SecondCore::ClearExclusive();
+    memory.ClearExclusive();
     Require(memory.StoreExclusive(0x1000U, 4U, 10U, token, &fault) ==
                 ExclusiveStoreResult::ReservationLost,
             "inactive STREX fails after a context switch");
@@ -462,7 +477,7 @@ void TestMonitorInactive() {
                     ExclusiveStoreResult::ReservationLost,
             "inactive SWP to the granule clears the reservation");
     Require(memory.LoadExclusive(0x1000U, 4U, &value, &token, &fault), "LDREX");
-    SecondCore::ResetExclusiveMonitor();
+    memory.ResetExclusiveMonitor();
     Require(memory.StoreExclusive(0x1000U, 4U, 10U, token, &fault) ==
                 ExclusiveStoreResult::ReservationLost,
             "a savestate load (monitor reset) costs one STREX retry");
@@ -473,12 +488,46 @@ void TestMonitorInactive() {
             "the retry succeeds");
 }
 
+// Two game instances in one process (split screen): each image has its own
+// monitor. Instance 2's LDREX, STREX, context switch and savestate reset on
+// its host core leave instance 1's reservation on the same core slot alone.
+void TestMonitorPerImage() {
+    NativeA32Memory first;
+    NativeA32Memory second;
+    std::string error;
+    Require(first.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error) &&
+                second.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error),
+            error);
+    uint64_t value = 0;
+    uint64_t token = 0;
+    uint64_t other = 0;
+    uint32_t fault = 0;
+    Require(first.LoadExclusive(0x1000U, 4U, &value, &token, &fault) &&
+                second.LoadExclusive(0x1008U, 4U, &value, &other, &fault),
+            "both LDREX");
+    second.ClearExclusive();
+    second.ResetExclusiveMonitor();
+    Require(first.StoreExclusive(0x1000U, 4U, 1U, token, &fault) == ExclusiveStoreResult::Success,
+            "instance 2's context switch and reset leave instance 1's reservation");
+    Require(first.LoadExclusive(0x1000U, 4U, &value, &token, &fault) &&
+                second.LoadExclusive(0x1000U, 4U, &value, &other, &fault) &&
+                second.StoreExclusive(0x1000U, 4U, 2U, other, &fault) ==
+                    ExclusiveStoreResult::Success &&
+                first.StoreExclusive(0x1000U, 4U, 3U, token, &fault) ==
+                    ExclusiveStoreResult::Success,
+            "a STREX to the same guest address in the other image keeps the reservation");
+    uint32_t word = 0;
+    Require(first.Read32(0x1000U, &word) && word == 3U && second.Read32(0x1000U, &word) &&
+                word == 2U,
+            "each image stored its own word");
+}
+
 // Two host threads, one guest word: no lost update, no false success.
 void TestMonitorTwoThreads(uint32_t pairs) {
     NativeA32Memory memory;
     std::string error;
     Require(memory.MapRegion({"data", 0x1000, 0x1000, true, false, {}}, &error), error);
-    const ActiveScope active;
+    const ActiveScope active(memory);
     constexpr uint32_t shared = 0x1000U;
     std::array<uint64_t, 2> successes{};
     std::array<uint64_t, 2> failures{};
@@ -558,8 +607,7 @@ void TestSchedulerExclusion() {
         guest.Boot(counter, kData);
         guest.Write32(kData + 4U, 10U);
         guest.Write32(kData + 0x100U + 4U, 10U);
-        guest.process.EnableSecondCore();
-        SecondCore::LockKernel();
+        EnableSecondCoreHeld(guest.process);
         const uint32_t id = guest.CreateThread(counter, 1, kData + 0x100U);
         Require(guest.process.ThreadHostCore(id) == 1U, "processor 1 is a second-core thread");
         const uint32_t pc = guest.process.ThreadState(id)->r[15];
@@ -575,8 +623,7 @@ void TestSchedulerExclusion() {
         Require(guest.Read32(kData + 0x100U) == 0U &&
                     guest.process.GuestThreadProfile().Ticks[id] == 0U,
                 "a second-core thread must not have run on the game thread");
-        guest.process.DisableSecondCore();
-        SecondCore::UnlockKernel();
+        DisableSecondCoreHeld(guest.process);
     }
     // Switch absent: processor 1 runs on the cooperative scheduler.
     {
@@ -585,7 +632,7 @@ void TestSchedulerExclusion() {
         guest.Write32(kData + 4U, 10U);
         guest.Write32(kData + 0x100U + 4U, 10U);
         const uint32_t id = guest.CreateThread(counter, 1, kData + 0x100U);
-        Require(guest.process.ThreadHostCore(id) == 0U && !SecondCore::Active(),
+        Require(guest.process.ThreadHostCore(id) == 0U && !guest.process.Kernel().Active(),
                 "without EnableSecondCore every thread is cooperative");
         for (int run = 0; run < 100 && !Terminated(guest.process, id); ++run) {
             Require(guest.process.Run(kBudget).Kind != NativeA32ProcessRunKind::Faulted,
@@ -619,6 +666,65 @@ void TestGuestCounter(uint32_t increments) {
     Require(profile.SecondCoreTicks != 0U && profile.Ticks[id] != 0U,
             "the second core's time is charged to its thread");
     std::cout << "  guest counter: " << 2U * increments << " increments\n";
+}
+
+// Split screen (B1): two processes, each with its second core on, each run
+// by its own game thread at the same time. Each image has its own kernel
+// lock, world stops and counters: while instance 1's game thread holds a
+// world stop (its second core parked at a dispatch boundary), instance 2
+// starts, runs both its cores to the end and stops; then instance 1 goes on.
+// Both counters are exact.
+void TestTwoKernels(uint32_t increments) {
+    Program& program = Programs().emplace_back(kText);
+    const uint32_t counter = EmitCounter(program);
+    Guest first(program.Seal());
+    Guest second(program.Seal());
+    for (Guest* guest : {&first, &second}) {
+        guest->Boot(counter, kData);
+        guest->Write32(kData + 4U, increments);
+    }
+    Require(&first.process.Kernel() != &second.process.Kernel(), "one kernel per process");
+    std::atomic<bool> stopped{false};
+    std::atomic<bool> secondDone{false};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(600);
+    std::thread firstGame([&] {
+        TwoCores cores(first.process);
+        const uint32_t id = first.CreateThread(counter, 1, kData);
+        // Its second core counts for a while before the stop.
+        first.process.Kernel().WaitFor(std::chrono::seconds(10),
+                                       [&] { return first.Read32(kData) != 0U; });
+        {
+            const SecondCore::WorldStop stop(first.process.Kernel());
+            const uint32_t frozen = first.Read32(kData);
+            stopped.store(true);
+            while (!secondDone.load()) {
+                Require(std::chrono::steady_clock::now() < deadline,
+                        "instance 2 did not finish while instance 1 was stopped");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            Require(first.Read32(kData) == frozen, "instance 1's second core ran in its world stop");
+        }
+        cores.RunUntil([&] { return Terminated(first.process, 0) && Terminated(first.process, id); });
+        cores.Stop();
+    });
+    while (!stopped.load()) {
+        Require(std::chrono::steady_clock::now() < deadline, "instance 1 never stopped");
+        std::this_thread::yield();
+    }
+    {
+        Require(first.process.Kernel().Active() && !second.process.Kernel().Active(),
+                "turning one instance's second core on must leave the other's kernel alone");
+        TwoCores cores(second.process);
+        const uint32_t id = second.CreateThread(counter, 1, kData);
+        cores.RunUntil([&] { return Terminated(second.process, 0) && Terminated(second.process, id); },
+                       std::chrono::seconds(600));
+        cores.Stop();
+    }
+    secondDone.store(true);
+    firstGame.join();
+    Require(first.Read32(kData) == 2U * increments && second.Read32(kData) == 2U * increments,
+            "an instance lost an update");
+    std::cout << "  two kernels: " << 2U * increments << " increments in each instance\n";
 }
 
 // Event ping-pong: the game thread signals A and waits B, the second core
@@ -749,7 +855,7 @@ void TestArbitrationDecrement() {
     guest.Write32(kData + 16U, static_cast<uint32_t>(-1));
     const uint32_t id = guest.CreateThread(waiter, 1, kData);
     // The second core decrements (-1 -> -2) and parks.
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10), [&] {
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10), [&] {
                 return guest.process.ThreadStatus(id) == NativeA32ThreadStatus::Waiting;
             }),
             "the decrement-and-wait did not park");
@@ -761,7 +867,7 @@ void TestArbitrationDecrement() {
     signal.r[2] = 0U;
     signal.r[3] = 1U;
     guest.Svc(kSvcArbitrateAddress, signal);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10),
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10),
                                       [&] { return Terminated(guest.process, id); }),
             "the signal from the game thread did not wake the second core");
 }
@@ -784,17 +890,17 @@ void TestSleepTimeout() {
     guest.Boot(idle, kData);
     TwoCores cores(guest.process);
     const uint32_t id = guest.CreateThread(sleeper, 1, kData);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10), [&] {
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10), [&] {
                 return guest.process.ThreadStatus(id) == NativeA32ThreadStatus::Waiting;
             }),
             "the second-core sleep did not park");
     Require(guest.host.PendingSleepCount() == 1U, "one timer pending");
     guest.host.AdvanceSystemTicks(1U);
-    Require(!SecondCore::WaitKernelFor(std::chrono::milliseconds(50),
+    Require(!guest.process.Kernel().WaitFor(std::chrono::milliseconds(50),
                                        [&] { return Terminated(guest.process, id); }),
             "the sleep ended before its deadline");
     guest.host.AdvanceSystemTicks(1'000'000U);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10),
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10),
                                       [&] { return Terminated(guest.process, id); }),
             "the timer from the game thread did not wake the second core");
     cores.Stop();
@@ -824,7 +930,7 @@ void TestSecondCoreFault() {
         }
         Require(std::chrono::steady_clock::now() < deadline,
                 "the second core's fault never reached Run()");
-        const SecondCore::KernelRelease release;
+        const SecondCore::KernelRelease release(guest.process.Kernel());
         std::this_thread::yield();
     }
 }
@@ -837,8 +943,7 @@ void TestSavestate() {
     program.Branch(Condition::Al, idle);
     Guest guest(program.Seal());
     guest.Boot(idle, kData);
-    guest.process.EnableSecondCore();
-    SecondCore::LockKernel();
+    EnableSecondCoreHeld(guest.process);
     const uint32_t id = guest.CreateThread(idle, 1, kData);
     const auto saved = guest.process.CaptureState();
     Require(saved.at("secondary_threads").at(0).at("processor_id").get<int32_t>() == 1,
@@ -847,8 +952,7 @@ void TestSavestate() {
     Require(guest.process.RestoreState(saved, &error) &&
                 guest.process.ThreadHostCore(id) == 1U,
             "a restore places the thread on the second core: " + error);
-    guest.process.DisableSecondCore();
-    SecondCore::UnlockKernel();
+    DisableSecondCoreHeld(guest.process);
     // Switch absent: the record is as before (no processor field).
     Guest plain(program.Seal());
     plain.Boot(idle, kData);
@@ -1003,7 +1107,7 @@ DspSchedule RunDspSchedule(bool secondCore, uint32_t refreshes, uint32_t soundWo
         {[&] { return pending != 0U; },
          [&] {
              Require(secondCore, "switch absent: the idle work ran");
-             Require(SecondCore::Processor() == 1U && SecondCore::KernelHeld(),
+             Require(SecondCore::Processor() == 1U && process.Kernel().Held(),
                      "idle work on the second core with the kernel lock");
              if (!dsp.SoundParked()) ++schedule.Overlaps;
              recordWait(pending > refreshPending);
@@ -1038,7 +1142,7 @@ DspSchedule RunDspSchedule(bool secondCore, uint32_t refreshes, uint32_t soundWo
         // frames and goes on.
         refreshPending = kDspFramesPerRefresh;
         pending += kDspFramesPerRefresh;
-        SecondCore::NotifyKernel();
+        process.Kernel().Notify();
         dsp.Signal(4);
         for (;;) {
             // Thread records are read under the kernel lock (guest memory
@@ -1053,11 +1157,11 @@ DspSchedule RunDspSchedule(bool secondCore, uint32_t refreshes, uint32_t soundWo
                     "unexpected fault: " + result.Error);
             if (result.Kind != NativeA32ProcessRunKind::Yielded) break;
         }
-        const SecondCore::KernelRelease release;
+        const SecondCore::KernelRelease release(process.Kernel());
         std::this_thread::sleep_for(hostWork);
     }
     if (secondCore) {
-        Require(SecondCore::WaitKernelFor(std::chrono::seconds(600),
+        Require(process.Kernel().WaitFor(std::chrono::seconds(600),
                                           [&] { return pending == 0U && dsp.SoundParked(); }),
                 "the second core did not deliver every frame");
         cores->Stop();
@@ -1067,6 +1171,7 @@ DspSchedule RunDspSchedule(bool secondCore, uint32_t refreshes, uint32_t soundWo
                         FormatNativeA32SecondCoreLine(process.GuestThreadProfile(),
                                                       profileStart, {}, refreshes);
     } else {
+        Require(!process.Kernel().Active(), "switch absent: the kernel lock stays inert");
         RunCore0UntilWait(process);
         schedule.Line = FormatNativeA32GuestThreadsLine(process, {}, refreshes, refreshes);
     }
@@ -1086,7 +1191,6 @@ void TestDspOnSecondCore(uint32_t refreshes) {
     constexpr uint32_t kMainWork = 400'000U;   // per refresh: a slow guest
     constexpr auto kHostWork = std::chrono::milliseconds(10);
     const auto off = RunDspSchedule(false, refreshes, kSoundWork, kMainWork, kHostWork);
-    Require(!SecondCore::Active(), "switch absent: the kernel lock stays inert");
     Require(off.Consumed == refreshes * kDspFramesPerRefresh,
             "switch off: the sound thread consumed every frame");
     const auto on = RunDspSchedule(true, refreshes, kSoundWork, kMainWork, kHostWork);
@@ -1128,7 +1232,7 @@ void TestIdleWorkFault() {
                                    }});
     TwoCores cores(process);
     dsp.Create(1U, 1U);
-    SecondCore::NotifyKernel();
+    process.Kernel().Notify();
     const auto deadline = Clock::now() + std::chrono::seconds(60);
     for (;;) {
         const auto result = process.Run(kBudget);
@@ -1138,7 +1242,7 @@ void TestIdleWorkFault() {
             break;
         }
         Require(Clock::now() < deadline, "the idle work's fault never reached Run()");
-        const SecondCore::KernelRelease release;
+        const SecondCore::KernelRelease release(process.Kernel());
         std::this_thread::yield();
     }
     Require(runs == 1U, "the idle work ran again after its fault");
@@ -1214,7 +1318,7 @@ void TestQuietWakes(bool quiet) {
     guest.Write32(kData + 8U, event);
     TwoCores cores(guest.process);
     const uint32_t id = guest.CreateThread(parked, 1, kData);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10), [&] {
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10), [&] {
                 return guest.process.ThreadStatus(id) == NativeA32ThreadStatus::Waiting;
             }),
             "the second-core thread did not park on its event");
@@ -1242,7 +1346,7 @@ void TestQuietWakes(bool quiet) {
     GuestState signal{};
     signal.r[0] = event;
     guest.Svc(kSvcSignalEvent, signal);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10),
+    Require(guest.process.Kernel().WaitFor(std::chrono::seconds(10),
                                       [&] { return Terminated(guest.process, id); }),
             "the signal did not wake the second core");
     cores.Stop();
@@ -1259,8 +1363,9 @@ void TestQuietWakes(bool quiet) {
 void TestUiLockHandOff() {
     constexpr uint32_t kReads = 600U;
     constexpr uint32_t kRounds = 50U;
-    SecondCore::SetActive(true);
-    SecondCore::LockKernel();  // the frame loop's base level
+    SecondCore::Kernel lock;
+    lock.SetActive(true);
+    lock.Lock();  // the frame loop's base level
     std::atomic<bool> stop{false};
     std::atomic<uint64_t> core1Units{0};
     const auto spin = [](std::chrono::nanoseconds duration) {
@@ -1271,9 +1376,9 @@ void TestUiLockHandOff() {
     std::thread core1([&] {
         SecondCore::tProcessor = 1U;
         while (!stop.load(std::memory_order_relaxed)) {
-            SecondCore::LockKernel();
+            lock.Lock();
             spin(std::chrono::microseconds(20));  // an SVC or a DSP frame
-            SecondCore::UnlockKernel();
+            lock.Unlock();
             core1Units.fetch_add(1U, std::memory_order_relaxed);
             spin(std::chrono::microseconds(5));  // guest code
         }
@@ -1287,18 +1392,18 @@ void TestUiLockHandOff() {
         uint64_t Sum = 0;
     };
     const auto submit = [&](bool holdKernel) {
-        const auto before = SecondCore::SampleCore0Lock();
+        const auto before = lock.SampleCore0Lock();
         const auto start = std::chrono::steady_clock::now();
         uint64_t sum = 0;
         {
             std::optional<SecondCore::HostWaitRelease> release;
             if (!holdKernel) release.emplace();
             for (uint32_t read = 0; read < kReads; ++read) {
-                const SecondCore::KernelGuard kernel;
+                const SecondCore::KernelGuard kernel(lock);
                 sum += guestWords[read % guestWords.size()];
             }
         }
-        const auto after = SecondCore::SampleCore0Lock();
+        const auto after = lock.SampleCore0Lock();
         return Result{{after.Takes - before.Takes, after.Waits - before.Waits,
                        after.WaitNanoseconds - before.WaitNanoseconds},
                       std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
@@ -1309,7 +1414,9 @@ void TestUiLockHandOff() {
     for (uint32_t round = 0; round < kRounds; ++round) {
         const Result off = submit(false);
         const Result on = submit(true);
-        Require(off.Locks.Takes == kReads, "released: one acquisition per read");
+        Require(off.Locks.Takes == kReads,
+                "released: one acquisition per read (round " + std::to_string(round) + ": " +
+                    std::to_string(off.Locks.Takes) + " of " + std::to_string(kReads) + ")");
         Require(on.Locks.Takes == 0U && on.Locks.Waits == 0U, "kept: no acquisition while held");
         Require(off.Sum == on.Sum, "the reads saw different values");
         released.Locks.Takes += off.Locks.Takes;
@@ -1319,14 +1426,14 @@ void TestUiLockHandOff() {
         held.Microseconds += on.Microseconds;
         // The second core must make progress between submissions.
         const uint64_t units = core1Units.load(std::memory_order_relaxed);
-        SecondCore::UnlockKernel();
+        lock.Unlock();
         while (core1Units.load(std::memory_order_relaxed) == units) std::this_thread::yield();
-        SecondCore::LockKernel();
+        lock.Lock();
     }
     stop.store(true, std::memory_order_relaxed);
-    SecondCore::UnlockKernel();
+    lock.Unlock();
     core1.join();
-    SecondCore::SetActive(false);
+    lock.SetActive(false);
     std::cout << "    ui_lock: " << kReads << " reads, released "
               << released.Microseconds / kRounds << " us per submission ("
               << static_cast<double>(released.Locks.Waits) / kRounds << " waited, "
@@ -1341,23 +1448,25 @@ void TestUiLockHandOff() {
 struct Core1IdleUnit {
     Core1IdleUnit(NativeA32Process& process, uint64_t wakes, bool core0Waits,
                   std::function<void()> work, NativeA32SvcFilter filter = {})
-        : Filter(std::move(filter)),
+        : Process(process),
+          Filter(std::move(filter)),
           Thread([&process, wakes, core0Waits, work = std::move(work), this] {
               SecondCore::tProcessor = 1U;
-              SecondCore::LockKernel();
+              process.Kernel().Lock();
               Released =
                   process.RunSecondCoreIdleWorkAfterEffect(wakes, core0Waits, Filter, [&] {
-                      HeldInside = SecondCore::KernelHeld();
+                      HeldInside = process.Kernel().Held();
                       work();
                   });
-              HeldAfter = SecondCore::KernelHeld();
-              SecondCore::UnlockKernel();
+              HeldAfter = process.Kernel().Held();
+              process.Kernel().Unlock();
           }) {}
     // Called by the game thread, kernel lock held.
     void Join() {
-        const SecondCore::KernelRelease release;
+        const SecondCore::KernelRelease release(Process.Kernel());
         Thread.join();
     }
+    NativeA32Process& Process;
     bool Released = false;
     bool HeldInside = false;
     bool HeldAfter = false;
@@ -1385,8 +1494,7 @@ void TestReleasedIdleWork() {
     Guest guest(program.Seal());
     guest.Boot(mainEntry, kData);
     NativeA32Process& process = guest.process;
-    process.EnableSecondCore();
-    SecondCore::LockKernel();
+    EnableSecondCoreHeld(process);
     // The decision, and why a unit kept the lock.
     for (const auto& [wakesOff, waits, released] :
          {std::tuple{0U, false, true}, std::tuple{1U, false, false},
@@ -1419,12 +1527,12 @@ void TestReleasedIdleWork() {
             inWork.store(false);
         });
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(process.Kernel());
             while (!inWork.load()) std::this_thread::yield();
         }
         stopAsked.store(true);
         {
-            const SecondCore::WorldStop stop;
+            const SecondCore::WorldStop stop(process.Kernel());
             Require(!inWork.load(), "a world stop began during the released idle work");
         }
         unit.Join();
@@ -1439,7 +1547,7 @@ void TestReleasedIdleWork() {
             inWork.store(false);
         });
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(process.Kernel());
             while (!inWork.load()) std::this_thread::yield();
         }
         const auto result = process.Run(kBudget);
@@ -1465,7 +1573,7 @@ void TestReleasedIdleWork() {
             inWork.store(false);
         });
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(process.Kernel());
             while (!inWork.load()) std::this_thread::yield();
         }
         const uint64_t gated = process.GuestThreadProfile().Core0IdleGateWaits;
@@ -1477,8 +1585,7 @@ void TestReleasedIdleWork() {
         unit.Join();
         Require(guest.Read32(kData + 4U) == 1U, "the high thread did not run after it");
     }
-    process.DisableSecondCore();
-    SecondCore::UnlockKernel();
+    DisableSecondCoreHeld(process);
 }
 
 constexpr uint32_t EorReg(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t lsl = 0U) {
@@ -1566,8 +1673,7 @@ void TestReleasedIdleWorkWaitGate() {
     Guest guest(program.Seal());
     guest.Boot(mainEntry, kData);
     NativeA32Process& process = guest.process;
-    process.EnableSecondCore();
-    SecondCore::LockKernel();
+    EnableSecondCoreHeld(process);
     const uint32_t dsp = guest.CreateEvent(1U);
     guest.Write32(kData, dsp);
     guest.Write32(kData + 4U, guest.CreateEvent(1U));
@@ -1605,7 +1711,7 @@ void TestReleasedIdleWorkWaitGate() {
         },
         DspWaitFilter(guest));
     {
-        const SecondCore::KernelRelease release;
+        const SecondCore::KernelRelease release(process.Kernel());
         while (!inWork.load()) std::this_thread::yield();
     }
     const uint64_t gated = process.GuestThreadProfile().Core0IdleSvcGateWaits;
@@ -1635,8 +1741,7 @@ void TestReleasedIdleWorkWaitGate() {
                        guest.host.DspAudioInterruptHasCore0Waiter(), [] {});
     held.Join();
     Require(!held.Released && held.HeldInside, "a frame with a game-thread waiter released");
-    process.DisableSecondCore();
-    SecondCore::UnlockKernel();
+    DisableSecondCoreHeld(process);
 }
 
 struct RetakeRun {
@@ -1742,7 +1847,7 @@ RetakeRun RunRetakeSchedule(bool retake, uint32_t frames, uint32_t calls,
     guest.Write32(kData, event);
     StartDspAudio(guest, event);
     const uint32_t sound = guest.CreateThread(soundEntry, 1, kData);
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(10), [&] {
+    Require(process.Kernel().WaitFor(std::chrono::seconds(10), [&] {
                 return process.ThreadStatus(sound) == NativeA32ThreadStatus::Waiting;
             }),
             "the sound thread did not park");
@@ -1757,7 +1862,7 @@ RetakeRun RunRetakeSchedule(bool retake, uint32_t frames, uint32_t calls,
             ++pending;
             ++added;
             next += kPeriod;
-            SecondCore::NotifyKernel();
+            process.Kernel().Notify();
         }
         const auto result = process.Run(kDspBudget, 4U);
         Require(result.Kind != NativeA32ProcessRunKind::Faulted,
@@ -1766,8 +1871,8 @@ RetakeRun RunRetakeSchedule(bool retake, uint32_t frames, uint32_t calls,
     const NativeA32GuestThreadProfile end = process.GuestThreadProfile();
     const uint32_t overlapped = delivered;
     pending += frames - added;
-    SecondCore::NotifyKernel();
-    Require(SecondCore::WaitKernelFor(std::chrono::seconds(600), [&] {
+    process.Kernel().Notify();
+    Require(process.Kernel().WaitFor(std::chrono::seconds(600), [&] {
                 return pending == 0U &&
                        process.ThreadStatus(sound) == NativeA32ThreadStatus::Waiting &&
                        guest.Read32(kData + 16U) == frames;
@@ -1826,13 +1931,15 @@ int main(int argc, char** argv) {
     }
     TestMonitorInactive();
     TestMonitorSemantics();
+    TestMonitorPerImage();
     TestMonitorTwoThreads(sizes.ExclusivePairs);
     // Every two-core test with config/kernel_wake off and on: the same guest
     // results, fewer wakes.
     for (const bool quiet : {false, true}) {
-        SecondCore::gQuietWakes = quiet;
+        gQuietWakes = quiet;
         std::cout << "  kernel_wake " << (quiet ? "on" : "off") << '\n';
         TestSchedulerExclusion();
+        TestTwoKernels(sizes.GuestIncrements);
         TestGuestCounter(sizes.GuestIncrements);
         TestEventPingPong(sizes.PingPongRounds);
         TestArbitration(sizes.ArbitrationItems);
@@ -1847,7 +1954,7 @@ int main(int argc, char** argv) {
         TestReleasedIdleWorkWaitGate();
         TestRetakeSchedule(sizes.RetakeFrames);
     }
-    SecondCore::gQuietWakes = false;
+    gQuietWakes = false;
     TestSecondCoreLine();
     TestUiLockHandOff();
     std::cout << "oot3d_native_a32_second_core_tests: ok\n";

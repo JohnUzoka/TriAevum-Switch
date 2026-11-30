@@ -454,7 +454,13 @@ public:
                    " ms (world map " + (warm->World[0] ? "plain and mirrored" : "missing") + ", dungeon paper " +
                    (warm->Dungeon ? "made" : "missing") + ")");
       return warm;
-    });
+    }).share();
+  }
+  // Split screen: another instance's maps take this one's art (read and
+  // composed once; same layout).
+  void ShareWarm(const SariaMaps &from) {
+    mWarmJob = from.mWarmJob;
+    mWarm = from.mWarm;
   }
 
   // The location widgets' entrance and exit (pause_header.h Update), the
@@ -1322,8 +1328,10 @@ private:
   // --- the art ahead of the draw -------------------------------------------
   // The files' art (Warm); `wait`: until it is composed.
   const SariaMapArt::WarmArt *ReadyWarm(bool wait) {
-    if (mWarmJob.valid() && (wait || mWarmJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready))
+    if (mWarmJob.valid() && (wait || mWarmJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
       mWarm = mWarmJob.get();
+      mWarmJob = {};
+    }
     return mWarm.get();
   }
   // world_map_assets.cpp Warmup, each routed frame: this pause's clock on
@@ -1395,7 +1403,7 @@ private:
   GuestUi::QuadGeometry<50> mContents{};
   // The art: the files' (Warm), then each artwork as composed and under the
   // clock's tint (the world's plain and mirrored apart).
-  std::future<std::shared_ptr<const SariaMapArt::WarmArt>> mWarmJob;
+  std::shared_future<std::shared_ptr<const SariaMapArt::WarmArt>> mWarmJob;
   std::shared_ptr<const SariaMapArt::WarmArt> mWarm;
   SariaMapsDetail::LightingArt mWorldLighting, mCloudLighting;
   std::optional<bool> mWorldReflected;

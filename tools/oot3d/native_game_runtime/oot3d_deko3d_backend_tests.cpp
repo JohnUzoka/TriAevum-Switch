@@ -5,6 +5,7 @@
 #include "fast/backends/gfx_deko3d_pica_pipeline.h"
 #include "fast/backends/gfx_deko3d_pica_snapshot.h"
 #include "fast/backends/gfx_deko3d_pica_plan.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/scene_presentation_policy.h"
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
@@ -1073,6 +1074,106 @@ void TestRawTextureCopy() {
           "a deferred guest read keeps its version after the pin set released it");
 }
 
+// Split screen's fill=tall and fill=zoom (a 640x720 half, scale 3, one
+// sample per line): the top target's shape, the placed-UI canvas, the shown
+// band and the scanout.
+static void TestSplitScreenFill() {
+  using namespace Fast::Deko3d;
+  const float half = (640.0F / 720.0F) / Fast::Oot3d::kNativeTopScreenAspect;
+  // tall: 640x720 (stored 720x640), the canvas 384 rows centred, full width.
+  const auto tall = PlanPicaTargetExtent(480, 400, 3.0F, half, 480, 400, 0.5F, half);
+  Require(tall.Wide && tall.Width == 720 && tall.Height == 640 && std::abs(tall.ScaleY - 1.6F) < 1e-4F &&
+              tall.CanvasFactor == half,
+          "tall: the half's 8:9 target");
+  const auto tallCanvas = PlanPicaCanvas(tall, 480, 400);
+  Require(tallCanvas.Area == PicaRect{168, 0, 384, 640}, "tall: canvas whole across, centred vertically");
+  PicaRect viewport, scissor;
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0, viewport, scissor);
+  Require(viewport == PicaRect{168, 0, 384, 640} && scissor == tallCanvas.Area, "tall: full-screen UI on the canvas");
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199, viewport, scissor);
+  Require(scissor == PicaRect{168, 0, 192, 320}, "tall: the game's scissor mapped onto the canvas");
+  Require(PicaShownBandY(tall) == std::pair<int32_t, int32_t>{0, 640}, "tall: every row shown");
+  const auto tallScanout = PlanPicaScanout(240, 400, 640, 3.0F, 640, 720);
+  Require(tallScanout.Viewport == PicaRect{0, 0, 640, 720} && tallScanout.CoversWindow, "tall: fills the half");
+  // zoom: the 3DS's 5:3 target, the middle 640 of its 1200 rows shown.
+  const auto zoom = PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F, half);
+  Require(zoom.Wide && zoom.Width == 720 && zoom.Height == 1200 && zoom.ScaleY == 3.0F, "zoom: the 5:3 target");
+  Require(PicaShownBandY(zoom) == std::pair<int32_t, int32_t>{280, 920}, "zoom: the middle 8:9 shown");
+  Require(PlanPicaCanvas(zoom, 480, 400).Area == PicaRect{168, 280, 384, 640}, "zoom: canvas inside the band");
+  const auto zoomScanout = PlanPicaScanout(240, 400, 1200, 3.0F, 640, 720, true);
+  Require(zoomScanout.Viewport == PicaRect{-280, 0, 1200, 720} && zoomScanout.CoversWindow,
+          "zoom: covers the half, cut at the sides");
+  // SariaUI's HUD view at the half's HUD scale (2 pixels a native unit:
+  // 320 units across the band, 360 down the half), centred as the canvas;
+  // its projection shows 1.5x as much down to reach the canvas's corners.
+  const float hudUnits = Fast::Oot3d::PlanSplitHudCanvas(400.0F, 240.0F / half).Width;
+  Require(std::abs(hudUnits - 320.0F) < 1e-3F &&
+              std::abs(Fast::Oot3d::PlanSplitHudCanvas(640.0F, 720.0F).Height - 360.0F) < 1e-3F,
+          "zoom: the HUD canvas 320x360 units");
+  const auto hud = PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(hud.WidenX - 1.5F) < 1e-4F && hud.WidenY == 1.0F, "HUD view: widened down only");
+  Require(hud.Viewport == PicaRect{0, 200, 720, 800} && hud.Scissor == PicaRect{0, 280, 720, 640},
+          "HUD view: 2 pixels a unit about the middle, the band shown");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 479, 399).Scissor ==
+              hud.Scissor,
+          "HUD view: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199).Scissor ==
+              PicaRect{120, 280, 240, 320},
+          "HUD view: a partial scissor mapped like the draw, inside the band");
+  // Its pause pages: the 16:9 width across the band, whole.
+  const auto pause = PlanPicaSplitHudView(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                          400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(pause.WidenY - 16.0F / 15.0F) < 1e-4F && std::abs(pause.WidenX - 2.0F) < 1e-4F &&
+              pause.Viewport == PicaRect{0, 280, 720, 640},
+          "pause view: the 16:9 page across the band");
+  // A page's textured cover (the maps' art): stretched over the page's band
+  // as over a full screen's 16:9, 640x360 at 1.5 pixels a unit, rows 180..540
+  // of the half; the projection is left alone.
+  const auto cover = PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                            400.0F, 0, 0, 0, 0, 0);
+  Require(cover.WidenX == 1.0F && cover.WidenY == 1.0F && cover.Viewport == PicaRect{180, 280, 360, 640} &&
+              cover.Scissor == cover.Viewport,
+          "page cover: the page's band, not the half");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 479, 399)
+                  .Scissor == cover.Scissor,
+          "page cover: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 239, 199)
+                  .Scissor == PicaRect{180, 280, 180, 320},
+          "page cover: a partial scissor mapped like the draw, inside the band");
+  // tall: the same band (every row of its target is shown).
+  Require(PlanPicaSplitPageCover(tall, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0,
+                                 0, 0, 0, 0)
+                  .Viewport == PicaRect{180, 0, 360, 640},
+          "page cover, tall: the page's band");
+  // Which draws: the pages' and song list's textured covers only.
+  using Fast::Oot3d::IsSplitPageCover;
+  Require(IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true, false) &&
+              IsSplitPageCover(Fast::Oot3d::kGlWideSongsViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                               false),
+          "page cover: the pages' and song list's art");
+  Require(!IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, false,
+                            false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                                true) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideHudViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideDeathViewSourcePc, 0U, true, false),
+          "page cover: not the tint, a frame copy, the HUD view, Single Screen's pages or Game Over");
+  // The projection rows: row 0 (down) and row 1 (across) divided.
+  std::array<float, 16> rows{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
+                             0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+  Require(Fast::Oot3d::WidenGlProjectionView(rows, 1.5F, 2.0F) && std::abs(rows[1] - 2.0F / 360.0F) < 1e-7F &&
+              std::abs(rows[3] + 1.0F / 1.5F) < 1e-6F && std::abs(rows[4] - 1.0F / 400.0F) < 1e-7F &&
+              rows[15] == 1.0F,
+          "the projection shows the wider view about its middle");
+  // letterbox: unchanged.
+  Require(!PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).Wide &&
+              PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).CanvasFactor == 1.0F,
+          "letterbox: the 3DS target as before");
+}
+
 int main() {
   TestRendererConfigSelection();
   TestRawTextureCopy();
@@ -1091,6 +1192,7 @@ int main() {
   TestFills();
   TestTransferAndScanout();
   TestTopScreenLineSamples();
+  TestSplitScreenFill();
   TestLogSchedule();
   TestUiPlan();
   TestSavestateDepthWords();

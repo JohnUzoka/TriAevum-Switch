@@ -304,15 +304,16 @@ void TestEarlyFrameSlotRelease() {
 // core), and does get it while the game thread waits for a full frame slot.
 void TestKernelLockKeptUnlessWaiting() {
     namespace SecondCore = Oot3dNativeGame::SecondCore;
-    SecondCore::SetActive(true);
-    SecondCore::LockKernel();
+    SecondCore::Kernel kernel;
+    kernel.SetActive(true);
+    kernel.Lock();
     std::atomic<bool> stop{false};
     std::atomic<uint64_t> probeAcquisitions{0};
     std::thread probe([&] {
         while (!stop.load(std::memory_order_relaxed)) {
-            if (SecondCore::gKernelMutex.try_lock()) {
+            if (kernel.TryLock()) {
                 probeAcquisitions.fetch_add(1U);
-                SecondCore::gKernelMutex.unlock();
+                kernel.Unlock();
             }
         }
     });
@@ -330,7 +331,7 @@ void TestKernelLockKeptUnlessWaiting() {
                 "a submission with a free frame slot waited");
         Require(probeAcquisitions.load() == 0U,
                 "a submission that did not wait released the kernel lock");
-        Require(SecondCore::tKernelDepth == 1U, "a submission changed the kernel depth");
+        Require(kernel.Depth() == 1U, "a submission changed the kernel depth");
         // Drain (a real wait: it releases the lock) and then take both slots
         // with frames still running: the next frame end waits and releases
         // the lock meanwhile.
@@ -353,13 +354,13 @@ void TestKernelLockKeptUnlessWaiting() {
         releaser.join();
         Require(stream.GetWaitStats().SubmitWaits == waitsBefore + 1U,
                 "the full frame slot did not wait");
-        Require(SecondCore::tKernelDepth == 1U, "the wait did not restore the kernel depth");
+        Require(kernel.Depth() == 1U, "the wait did not restore the kernel depth");
         stop = true;
         probe.join();
         stream.Drain();
     }
-    SecondCore::UnlockKernel();
-    SecondCore::SetActive(false);
+    kernel.Unlock();
+    kernel.SetActive(false);
 }
 
 int main() {

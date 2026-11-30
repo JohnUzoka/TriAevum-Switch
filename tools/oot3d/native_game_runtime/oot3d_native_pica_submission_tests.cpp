@@ -638,6 +638,32 @@ int main() {
                 "a dependent byte copy must observe the same coherent result");
         guarded.SetWriteObserver({});
     }
+    {
+        // Split screen: a second instance's queue numbers its completions
+        // from its own base, so the renderer's copy versions keyed by
+        // completion never meet the first instance's.
+        constexpr uint64_t base = 1ULL << 40U;
+        Oot3dNativeGame::Oot3dNativePicaSubmissionQueue second(
+            Oot3dNativeGame::Oot3dPicaPhysicalMemoryView(
+                memory, {{0x20000000U, 0x14000000U, 0x2000U}}),
+            true);
+        second.SetFirstCompletionId(base);
+        Require(second.SubmitDrawPacket(packet, &error) &&
+                    second.SubmitInterruptAfterGpuWork(
+                        Oot3dNativeGame::Oot3dPicaInterruptId::P3d, &error),
+                error);
+        bool deferredToGpu = false;
+        Require(second.SubmitDisplayTransfer(
+                    {0x14000200U, 0x14000300U, 0x00100010U, 0x00100010U, 0U},
+                    &deferredToGpu, &error) &&
+                    deferredToGpu,
+                error);
+        Require(second.PendingCompletions().size() == 1U &&
+                    second.PendingCompletions()[0].Id == base &&
+                    second.PendingDisplayTransfers().size() == 1U &&
+                    second.PendingDisplayTransfers()[0].CompletionId == base + 1U,
+                "a second instance's completions must start at its own base");
+    }
 
     std::cout << "oot3d_native_pica_submission_tests: ok\n";
     return 0;

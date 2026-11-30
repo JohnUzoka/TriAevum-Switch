@@ -44,6 +44,7 @@
 #include "oot3d_native_a32_scene_view.h"
 #include "oot3d_native_actor_interactions.h"
 #include "fast/oot3d/grass_interaction_bridge.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "oot3d_native_a32_timing_probe.h"
 #include "oot3d_native_compiled_functions.h"
 #include "oot3d_native_guest_profile.h"
@@ -59,6 +60,8 @@
 #include "oot3d_native_mass_aot.h"
 #include "oot3d_native_pcm_diagnostics.h"
 #include "oot3d_native_presentation_pacer.h"
+#include "oot3d_split_screen_join.h"
+#include "oot3d_splitscreen_probe.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_native_pica_composition.h"
 #include "oot3d_native_pica_presentation_scheduler.h"
@@ -156,6 +159,7 @@
 #endif
 
 #include "oot3d_native_a32_window_shared.h"
+#include "oot3d_native_a32_window_player_two.h"
 #include "oot3d_native_a32_window_stats.h"
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
 #include "oot3d_dev_tools_panel.h"
@@ -310,6 +314,62 @@ private:
   // config/second_core (SWITCH_PORT.md "Second guest core").
   void StartSecondCore();
   void StopSecondCore() noexcept;
+  // config/split_screen: reads it at start; with split=on places the
+  // halves and either waits for player 2's A (the join panel, input=pad in
+  // mode=view) or boots player 2 at once (headless, scripted input).
+  void StartSplitScreenProbe();
+  // A join: player 2 (SplitScreenPlayerTwo), the link and instance 2's
+  // runner, booting on its own thread.
+  void BootSplitScreenPlayerTwo();
+  // Drop-in join (oot3d_split_screen_join.h), once per host frame before
+  // the input poll: player 2's A and −, the menu's leave, the boot, reveal
+  // and closing. `hostGuiVisible`: the settings menu has the controllers.
+  void UpdateSplitScreenJoin(bool hostGuiVisible);
+  // Closing, one step per frame: instance 2's thread over, then the render
+  // thread done with player 2's frames and HUD, then player 2 and the link
+  // gone. True once done.
+  bool AdvanceSplitScreenClose();
+  // The join panel over player 2's half (ImGui, under the settings menu).
+  void DrawSplitScreenJoinPanel();
+  [[nodiscard]] double SplitScreenSeconds() const;
+  // A line in logs/splitscreen_probe.txt (t= the run's seconds) and the
+  // game log.
+  void WriteSplitScreenLine(const std::string &text);
+  // Split screen slice 1 (config/split_screen,
+  // oot3d_native_a32_window_split_view.cpp): the scanout halves at a frame's
+  // begin, and the second instance's frames replayed into the right half.
+  void ApplySplitScreenRegions(uint32_t width, uint32_t height);
+  void PresentSplitView();
+  // fill=tall: the scene presentation of a half's shape (the 3DS's
+  // horizontal view, a taller frustum), for both games' frustum hooks.
+  Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
+  // A TopScreen HUD's primitives placed on its canvas (player 1's, and
+  // player 2's in split screen): SariaUI's (`saria`: its GameplayHud with
+  // that interface on) on the 16:9 canvas, or on the half's HUD canvas
+  // (SplitHalfHudCanvas) with fill=tall/zoom once the halves are placed;
+  // the others on the native 400x240. `width`: the HUD's (a half once the
+  // halves are placed).
+  oot3d::ui::N64UiCanvasMode PlaceTopScreenHud(std::vector<oot3d::ui::UiPrimitive> &primitives,
+                                               bool saria, uint32_t width, uint32_t height) const;
+  // Split screen: SariaUI's HUD canvas in a half of the window
+  // (Fast::Oot3d::PlanSplitHudCanvas), in native units.
+  Fast::Oot3d::SplitHudCanvas SplitHalfHudCanvas() const;
+  // The player's SariaUI layout, with its corners moved to a half's HUD
+  // canvas when `onHalf` under fill=tall/zoom (SplitHalfUserLayout; only
+  // where the game's HUD view is drawn that way, GlWideHudView).
+  Oot3dNativeGame::SariaHud::Resolved SplitHudSariaLayout(bool onHalf) const;
+  // The SariaUI pages fit a half (`onHalf`, fill=tall/zoom, the wide HUD
+  // view): the preview's scale and SariaPauseRuntime::SetSplitHalf follow.
+  bool SplitPagesOnHalf(bool onHalf) const;
+  // The SariaUI item preview's scale (SariaPauseRuntime::SetPreviewViewScale)
+  // in a half when `onHalf` under fill=tall/zoom, 1 elsewhere: both players'.
+  float SplitPreviewViewScale(bool onHalf) const;
+  // Game thread, each host frame: player 1's SariaUI layout follows the
+  // halves (placed or not, as the join and leave change them).
+  void UpdateSplitHudLayout();
+  // Split screen: player 2's pad hand-off (pad=1) and player 1's controls
+  // for this host frame's poll.
+  void UpdateSplitScreenPads();
   // Between two yielded Run() calls of the game thread: one deferred DSP
   // frame, once the work the previous one woke is done (the second core on
   // without the host audio stream).
@@ -348,13 +408,33 @@ private:
   void UpdateLinkGhost();
   // LAN multiplayer over the game image (oot3d_lan_overlay.h): the other
   // players' names over their ghosts and the activity feed; ImGui's
-  // foreground list, between StartDraw and EndDraw.
+  // foreground list, between StartDraw and EndDraw. Split screen with the
+  // in-process link: each player's in their half.
   void DrawLanOverlay();
+  // One player's names and feed, clipped to `area`: the names projected onto
+  // `picture` (the rectangle the game image fills) through the rendered
+  // frustum's `presentation` and FOV (null: the game's own frustum).
+  void DrawLanOverlayIn(const Oot3dNativeGame::LanMultiplayer::Overlay &overlay,
+                        const Oot3dNativeGame::LanOverlay::Rect &area,
+                        const Oot3dNativeGame::LanOverlay::Rect &picture,
+                        const Fast::Oot3d::ScenePresentationPolicy *presentation, float fovMultiplier);
+  // Where the SariaUI prompts go: the 16:9 view, or the 16:9 band of a half
+  // (player 1's left, player 2's right).
+  struct SariaPromptRect {
+    float Left, Top, Width, Height;
+  };
+  SariaPromptRect SariaPromptArea(bool playerTwo) const;
   void DrawSariaPausePrompts();
   void DrawSariaFilesPrompts();
   void DrawSariaSongsPrompts();
   void DrawSariaDeathPrompts();
-  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity);
+  // Split screen: player 2's (SplitScreenPlayerTwo::NewestSariaPrompts) on
+  // its half while it plays.
+  void DrawPlayerTwoSariaPrompts();
+  void DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout, float opacity,
+                        const SariaPromptRect &area);
+  // The song list's corner vignette under its prompts.
+  void DrawSariaSongsVignette(const Oot3dNativeGame::SariaSongs::VignetteGrid &grid, const SariaPromptRect &area);
   // The OpenGL widescreen moves the relocated lower menu's bottom corners to
   // the window's corners (TopScreen frontend menus); touch follows.
   bool WidescreenMenuCornersActive();
@@ -478,6 +558,9 @@ private:
   Oot3dNativeGame::NativeA32CtrHostConfig hostConfig;
   std::shared_ptr<Oot3dNativeGame::GameLanguageSettings> languageSettings{};
   std::filesystem::path saveDataDirectory{};
+  // The RomFS mods overlay the host services serve (shared with the
+  // split-screen probe's instance).
+  std::shared_ptr<const Oot3dNativeGame::NativeA32RomFsOverlay> romFsOverlay{};
   std::filesystem::path quickStatePath{};
   std::shared_ptr<Oot3dNativeGame::SavestateLibrary> savestateLibrary{};
   std::string lastSavestateMessage;
@@ -507,7 +590,9 @@ private:
   std::span<const uint32_t> compiledFunctionEntries{};
   std::span<const uint32_t> typedGameplayEntries{};
   std::vector<uint32_t> nativeCandidateEntries;
-  std::vector<uint32_t> topScreenSourcePortBlocks;
+  // Player 1's TopScreen input step (UpdateTopScreenGuestInput): its picker
+  // writes the TopScreen config, its minimap toggle this session's.
+  TopScreenGuestInputPlayer topScreenGuestInput;
   std::vector<uint32_t> wholeAotObservableExitBlocks;
   std::optional<Oot3dNativeGame::NativeA32Process> processStorage;
   std::optional<Oot3dNativeGame::Oot3dNativeUiLifecycleBridge> uiLifecycleBridgeStorage;
@@ -531,6 +616,9 @@ private:
   Fast::Oot3d::TitleRenderBackend *titleRenderBackend{};
   std::shared_ptr<Ship::Gui> gui{};
   std::optional<Oot3dNativeGame::Oot3dNativeA32UiTextureProvider> nativeUiTextureProviderStorage;
+  // The HUD textures' replacements (texture pack, TopScreen HD art): player
+  // 1's provider and, in split screen, player 2's.
+  Oot3dNativeGame::Oot3dNativeUiCustomTextureSource uiCustomTextureSource;
   std::optional<Oot3dNativeGame::TopScreenOcarinaTextRuntime> ocarinaTextStorage;
   std::optional<Oot3dNativeGame::TopScreenPauseTransactionRuntime> pauseTransactionStorage;
   std::optional<Oot3dNativeGame::TopScreenSystemPageRuntime> systemPageStorage;
@@ -554,6 +642,10 @@ private:
   bool sariaInterface = false;
   Oot3dNativeGame::SariaTitleRuntime sariaTitle;
   Oot3dNativeGame::SariaHudRuntime sariaHud;
+  // config/saria_hud.ini as read at setup; whether sariaHud has it on a
+  // split-screen half's canvas now (UpdateSplitHudLayout).
+  Oot3dNativeGame::SariaHud::UserLayout sariaUserLayout;
+  bool sariaHudOnHalf = false;
   Oot3dNativeGame::SariaPauseRuntime sariaPause;
   // Its file select and name entry (oot3d_saria_file_select.h).
   Oot3dNativeGame::SariaFilesRuntime sariaFiles;
@@ -870,7 +962,7 @@ private:
     double UiBuild = 0.0;
     double UiPrepare = 0.0;
     double UiQueue = 0.0;
-    // Game-thread kernel-lock acquisitions (SecondCore::gCore0Lock*) inside
+    // Game-thread kernel-lock acquisitions (Kernel().Core0Lock*) inside
     // ui_submit and inside the frame start's released region (host frame
     // start, input, savestate requests: up to the kernel_reacquire there).
     uint64_t UiLockTakes = 0U;
@@ -1050,6 +1142,84 @@ private:
   bool parallelPresentation{};
   Fast::Fast3dGui *fast3dGui{};
   std::optional<GuiRendererRoutingReset> guiRendererRoutingReset;
+  // config/split_screen mode=view: the halves are placed from the start
+  // (set before the first frame, read by the render thread at each frame's
+  // begin), whether player 2 plays or not.
+  bool splitScreenOn = false;
+  // The second instance's GPU work (splitScreenProbe's, while player 2
+  // plays; game thread), drawn in the right half.
+  Oot3dNativeGame::NativeGuestPicaView *splitView = nullptr;
+  // The renderer placed the two pictures in their halves (render thread
+  // writes, game thread reads): only then does player 1's HUD, and its
+  // touch targets, take the left half.
+  std::atomic<bool> splitRegionsPlaced{false};
+  // Render thread only: the replay of its frames in their own namespace,
+  // the last one shown (repeated until the next), the copy versions its
+  // draws may still sample (pinned with player 1's) and the sample scratch.
+  Oot3dNativeGame::Oot3dPicaPresentationScheduler splitViewScheduler;
+  std::optional<Oot3dNativeGame::Oot3dPicaDisplayTransferSubmission> splitViewShown;
+  std::vector<Fast::Renderer3ds::PicaTextureCopyReference> splitViewCopyReferences;
+  Oot3dNativeGame::Oot3dPicaVisualFrameViewSample splitViewSample;
+  // perf.txt split_view: (written by the render thread, read per window).
+  struct SplitViewRenderStats {
+    std::atomic<uint64_t> Frames{0U};
+    std::atomic<uint64_t> Repeats{0U};
+    std::atomic<uint64_t> Failures{0U};
+    std::atomic<uint64_t> Nanoseconds{0U};
+    std::atomic<uint64_t> HudFailures{0U};
+    // Presents of 20 ms or more (the first 32 logged with their parts).
+    std::atomic<uint64_t> SlowPresents{0U};
+  } splitViewStats;
+  uint64_t splitViewPerfFrames = 0U;
+  uint64_t splitViewPerfRepeats = 0U;
+  uint64_t splitViewPerfNanoseconds = 0U;
+  // fill= of mode=view: how both pictures fill their halves (letterbox,
+  // tall, zoom); set before the instance starts, read by every thread after.
+  Oot3dNativeGame::SplitScreenProbeOptions::Fill splitFill =
+      Oot3dNativeGame::SplitScreenProbeOptions::Fill::Letterbox;
+  // config/split_screen as read at start (each join's instance and player 2
+  // are made from it).
+  Oot3dNativeGame::SplitScreenProbeOptions splitOptions;
+  // Drop-in join (oot3d_split_screen_join.h; game thread): the join panel
+  // over player 2's half (split screen with player 2's controller), its
+  // phases, the seconds it counts in, the frames player 2's view had shown
+  // at the join (more: its first frame is on screen) and when the join
+  // started.
+  bool splitJoinPanel = false;
+  Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
+  std::chrono::steady_clock::time_point splitClockStart = std::chrono::steady_clock::now();
+  uint64_t splitViewFramesAtJoin = 0U;
+  Oot3dNativeGame::SplitScreenJoin::RevealGate splitReveal;
+  double splitJoinStartedAt = 0.0;
+  // Closing: the render thread has been asked to forget player 2's frames
+  // and HUD (splitReleasing) and has done so (splitViewReleased).
+  bool splitReleasing = false;
+  std::atomic<bool> splitViewReleased{false};
+  // Shared with L3+R3 > Game > Split screen (Player 2 leaves).
+  std::shared_ptr<Oot3dNativeGame::SplitScreenJoin::Control> splitJoinControl =
+      std::make_shared<Oot3dNativeGame::SplitScreenJoin::Control>();
+  // The controllers for the whole run: player 2's join and leave buttons,
+  // pad=1's hand-off, Joy-Cons split (oot3d_native_a32_window_player_two.h).
+  std::unique_ptr<SplitScreenSeats> splitSeats;
+  // Split screen: the second instance as player 2 (its HUD and pad,
+  // oot3d_native_a32_window_player_two.h), made at each join. Before
+  // splitScreenProbe, so it outlives the instance's thread.
+  std::unique_ptr<SplitScreenPlayerTwo> splitPlayerTwo;
+  // Render thread only: player 2's newest HUD (drawn again until the next)
+  // and the renderer it was built for.
+  std::vector<oot3d::ui::UiPrimitive> splitHudGameplay;
+  std::vector<oot3d::ui::UiPrimitive> splitHudOcarina;
+  oot3d::ui::N64UiCanvasMode splitHudGameplayCanvas = oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+  // Player 1's controls read from their npad this frame (controllers=joycons,
+  // or pad=1 after the hand-off: the handheld).
+  Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
+  // logs/splitscreen_probe.txt (the session's and each join's instance's
+  // lines; readable while the game runs). Before splitScreenProbe.
+  std::unique_ptr<Oot3dNativeGame::AsyncLineWriter> splitLog;
+  // config/split_screen (oot3d_splitscreen_probe.h): a second game
+  // instance on its own host thread, while player 2 plays. Last: it goes
+  // first.
+  std::unique_ptr<Oot3dNativeGame::SplitScreenProbeRunner> splitScreenProbe;
 };
 
 } // namespace Oot3dA32Window

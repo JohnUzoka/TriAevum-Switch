@@ -40,10 +40,14 @@ void Require(bool condition, std::string_view message) {
 // Every test runs twice: with the SVC fast paths off and on
 // (config/kernel_svc); both must give the same registers, events and state.
 bool gFastSvc = false;
+// And with the save writer off and on (AsyncSaveWrites): the disk checks
+// wait for it (DrainSaveWrites), so both must give the same files.
+bool gAsyncSaves = false;
 
 NativeA32CtrHostConfig MakeConfig() {
     NativeA32CtrHostConfig config;
     config.FastSvc = gFastSvc;
+    config.AsyncSaveWrites = gAsyncSaves;
     config.ResourceLimitValues = {
         0x18, 0x04000000, 0x20, 0x20, 0x20,
         0x08, 0x08,       0x10, 0x02, 0,
@@ -967,6 +971,7 @@ void RunAllTests() {
     // save; a crash midway no longer leaves the save half new. The same
     // byte and size assertions hold at the commit point (Flush).
     const auto persisted = [&]() {
+        host.DrainSaveWrites();
         std::ifstream input(saveDataPath / "test.dat", std::ios::binary);
         return std::vector<uint8_t>((std::istreambuf_iterator<char>(input)),
                                     std::istreambuf_iterator<char>());
@@ -2354,14 +2359,18 @@ void RunAllTests() {
     std::filesystem::remove_all(saveDataPath.string() + "-backups", removeError);
 
     std::cout << "oot3d_native_a32_ctr_host_tests: ok (fast SVC "
-              << (gFastSvc ? "on" : "off") << ")\n";
+              << (gFastSvc ? "on" : "off") << ", save writer " << (gAsyncSaves ? "on" : "off") << ")\n";
 }
 
 int main() {
     for (const bool fastSvc : {false, true}) {
-        gFastSvc = fastSvc;
-        RunAllTests();
+        for (const bool asyncSaves : {false, true}) {
+            gFastSvc = fastSvc;
+            gAsyncSaves = asyncSaves;
+            RunAllTests();
+        }
     }
+    gAsyncSaves = false;
     TestFastSvcEquivalence();
     std::cout << "oot3d_native_a32_ctr_host_tests: ok\n";
     return 0;
