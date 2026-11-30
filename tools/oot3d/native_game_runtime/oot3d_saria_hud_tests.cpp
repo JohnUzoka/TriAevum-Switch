@@ -4,6 +4,7 @@
 // controls moved onto its buttons and D-pad, its 16:9 canvas, and nothing at
 // all when the EUR code words differ.
 #include "oot3d_saria_hud.h"
+#include "oot3d_hud_entry_timing.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -504,6 +505,34 @@ void TestFade() {
   Require(Near(hud.AdvanceFade(m, false, 1325000), 0.5F), "half way back after 75 ms");
 }
 
+// The game log's "hud entry" line: from the first picture frame, once both
+// HUDs are full (or never, after 8 s); again after the next cover.
+void TestHudEntryTiming() {
+  HudEntryTiming timing;
+  HudEntryTiming::Sample s{0x08900000U, 0x34U, 1000000, 0.0F, false, 0.0F, 0.0F};
+  Require(!timing.Observe(s), "covered: no line");
+  s.NowUs = 1100000, s.Picture = 0.5F;
+  Require(!timing.Observe(s), "the picture starts");
+  s.NowUs = 1300000, s.Picture = 1.0F, s.Ready = true, s.Native = 0.4F;
+  Require(!timing.Observe(s), "A fading in");
+  s.NowUs = 1400000, s.Native = 1.0F, s.Hud = 0.3F;
+  Require(!timing.Observe(s), "our HUD fading in");
+  s.NowUs = 1550000, s.Hud = 1.0F;
+  const auto line = timing.Observe(s);
+  Require(line && *line == "hud entry: scene 0x34, from the first picture frame: picture full 200 ms, ready 200 ms, "
+                           "game HUD 200 ms / full 300 ms, our HUD 300 ms / full 450 ms",
+          "the entry's line");
+  s.NowUs = 1600000;
+  Require(!timing.Observe(s), "once per entry");
+  s.NowUs = 2000000, s.Picture = 0.0F, s.Ready = false, s.Native = s.Hud = 0.0F;
+  Require(!timing.Observe(s), "the next cover");
+  s.NowUs = 2100000, s.Picture = 1.0F;
+  Require(!timing.Observe(s) && !timing.Observe({0x08900000U, 0x34U, 10099000, 1.0F}), "within 8 s");
+  const auto timeout = timing.Observe({0x08900000U, 0x34U, 10100000, 1.0F});
+  Require(timeout && timeout->ends_with("game HUD never / full never, our HUD never / full never"),
+          "8 s without a HUD");
+}
+
 // The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).
 void TestStyle() {
   using namespace SariaHudTextures;
@@ -691,6 +720,7 @@ int main() {
   TestNaviPulse();
   TestCodeDiffers();
   TestFade();
+  TestHudEntryTiming();
   TestStyle();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");

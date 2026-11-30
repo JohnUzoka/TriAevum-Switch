@@ -801,6 +801,50 @@ public:
   const SariaHudReturn &Return() const noexcept { return mReturn; }
   const SariaMinimapFade &MinimapFade() const noexcept { return mMap; }
 
+  // hud_fade.h Visibility: the fullscreen black/white covers of a pass.
+  template <typename M> static float CoverVisibility(M &m, unsigned pass) {
+    using namespace SariaHudDetail;
+    const auto count = Read(m, kQueue + 0x14U + 4U * pass), used = Read(m, kQueue + 8U);
+    if (!count || *count > 24U || !used || *used > 24U) return 1.0F;
+    float visibility = 1.0F;
+    for (U32 i = 0; i < *count; ++i) {
+      const auto entry = Read(m, kQueue + 0x214U + pass * 0x60U + i * 4U);
+      if (!entry || !Pointer(*entry, 0x174U)) continue;
+      bool pooled = false;
+      for (U32 j = 0; j < *used; ++j) pooled |= Read(m, kQueue + 0xF4U + j * 4U) == entry;
+      if (!pooled) continue;
+      std::array<float, 6> rect{};
+      std::array<float, 4> rgba{};
+      if (!ReadFloats(m, *entry + 0x3CU, rect) || !ReadFloats(m, *entry + 0xF0U, rgba)) continue;
+      const float width = pass < 6U ? 400.0F : 320.0F;
+      if (rect != std::array<float, 6>{width / 2.0F, 120.0F, 0.0F, width, 240.0F, 1.0F}) continue;
+      if ((rgba[0] != 0.0F && rgba[0] != 1.0F) || rgba[1] != rgba[0] || rgba[2] != rgba[0] || rgba[3] < 0.0F ||
+          rgba[3] > 1.0F)
+        continue;
+      visibility *= 1.0F - rgba[3];
+    }
+    return visibility;
+  }
+
+  template <typename M> static bool GameplayReady(M &m, std::uint32_t play) {
+    using namespace SariaHudDetail;
+    const auto zero = [&](U32 at, U32 mask) {
+      const auto word = Read(m, at);
+      return word && (*word & mask) == 0U;
+    };
+    if (!Pointer(play, 0x104U)) return false;
+    const auto context = Read(m, play + 0x100U);
+    if (!context || (*context & 0xFFFFU) != 0x0203U || !Pointer(play, 0x7F28U)) return false;
+    const auto running = Read(m, play + 0x7F24U), state = Read(m, kMain + 0x34U);
+    if (!running || (*running & 0xFF00U) == 0U || !state || *state == 0U || *state >= 0x17U) return false;
+    return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
+  }
+
+  // Our HUD's fade (before the covers and the overall opacity) and A's
+  // drawn opacity in the last HUD draw: the game log's "hud entry" line.
+  float FadeProgress() const noexcept { return mFade.Progress; }
+  float ActionOpacity() const noexcept { return mActionCapture.value_or(0.0F); }
+
   // The lower-screen HUD's hearts, magic, rupee and key icons, carrots and
   // counters, copied from the native quads and placed and styled as SariaUI
   // does. `keysShown`: the dungeon key gate (the native draw decides it, not
@@ -1280,45 +1324,6 @@ private:
       const float offset = i < 2U ? pose.Y : pose.X;
       m.Write32(rect + i * 4U, std::bit_cast<U32>(anchor + offset + (bounds[i] - anchor) * pose.Scale));
     }
-  }
-
-  // hud_fade.h Visibility: the fullscreen black/white covers of a pass.
-  template <typename M> static float CoverVisibility(M &m, unsigned pass) {
-    using namespace SariaHudDetail;
-    const auto count = Read(m, kQueue + 0x14U + 4U * pass), used = Read(m, kQueue + 8U);
-    if (!count || *count > 24U || !used || *used > 24U) return 1.0F;
-    float visibility = 1.0F;
-    for (U32 i = 0; i < *count; ++i) {
-      const auto entry = Read(m, kQueue + 0x214U + pass * 0x60U + i * 4U);
-      if (!entry || !Pointer(*entry, 0x174U)) continue;
-      bool pooled = false;
-      for (U32 j = 0; j < *used; ++j) pooled |= Read(m, kQueue + 0xF4U + j * 4U) == entry;
-      if (!pooled) continue;
-      std::array<float, 6> rect{};
-      std::array<float, 4> rgba{};
-      if (!ReadFloats(m, *entry + 0x3CU, rect) || !ReadFloats(m, *entry + 0xF0U, rgba)) continue;
-      const float width = pass < 6U ? 400.0F : 320.0F;
-      if (rect != std::array<float, 6>{width / 2.0F, 120.0F, 0.0F, width, 240.0F, 1.0F}) continue;
-      if ((rgba[0] != 0.0F && rgba[0] != 1.0F) || rgba[1] != rgba[0] || rgba[2] != rgba[0] || rgba[3] < 0.0F ||
-          rgba[3] > 1.0F)
-        continue;
-      visibility *= 1.0F - rgba[3];
-    }
-    return visibility;
-  }
-
-  template <typename M> static bool GameplayReady(M &m, std::uint32_t play) {
-    using namespace SariaHudDetail;
-    const auto zero = [&](U32 at, U32 mask) {
-      const auto word = Read(m, at);
-      return word && (*word & mask) == 0U;
-    };
-    if (!Pointer(play, 0x104U)) return false;
-    const auto context = Read(m, play + 0x100U);
-    if (!context || (*context & 0xFFFFU) != 0x0203U || !Pointer(play, 0x7F28U)) return false;
-    const auto running = Read(m, play + 0x7F24U), state = Read(m, kMain + 0x34U);
-    if (!running || (*running & 0xFF00U) == 0U || !state || *state == 0U || *state >= 0x17U) return false;
-    return zero(play + 0x5C2CU, 0xFF00U) && zero(play + 0x7F10U, 0xFF0000U);
   }
 
   // Copies `count` native quads from `first` of a renderer (+0x0C sources,

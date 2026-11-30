@@ -6,6 +6,7 @@
 #include "oot3d_native_a32_input.h"
 #include "oot3d_top_screen_items_hint_consumer.h"
 #include "oot3d_top_screen_mod_profile.h"
+#include "oot3d_game_log.h"
 #include "oot3d_ui/ui_gameplay_hud_inline_semantics.h"
 
 #include <algorithm>
@@ -587,6 +588,7 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   }
   if (saria)
     ApplyTopScreenGameplayCanvas(std::span<oot3d::ui::UiPrimitive>(output).subspan(hudEnd));
+  ObserveHudEntry(compositorGateKnown && compositorGate.Draw && mTopScreenConfig.RenderHud, saria);
   if (!output.empty()) {
     ++mStats.shadow_presentation_frames;
     mStats.shadow_presentation_primitives += output.size();
@@ -640,6 +642,34 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
   (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output, nowUs);
   // The game's own number draws (timer, scores) take its HD digits too.
   mSariaHud->PublishHdNumbers(mMemory, textures.NumberGlyphs.guest_surface_address);
+}
+
+void Oot3dNativeUiLifecycleBridge::ObserveHudEntry(bool drawn, bool saria) {
+  constexpr std::uint32_t kPlayRoot = 0x005043D4U + 0x0CU, kMainState = 0x0050AF34U + 0x34U;
+  std::uint32_t play = 0U, context = 0U, scene = 0U, running = 0U, mainState = 0U;
+  if (!mMemory.Read32(kPlayRoot, &play) || play == 0U || !mMemory.Read32(play + 0x100U, &context) ||
+      (context & 0xFFFFU) != 0x0203U || !mMemory.Read32(play + 0x104U, &scene) ||
+      !mMemory.Read32(play + 0x7F24U, &running) || !mMemory.Read32(kMainState, &mainState))
+    return;
+  HudEntryTiming::Sample s;
+  s.Play = play;
+  s.Scene = scene & 0xFFFFU;
+  s.NowUs = SariaHudNowUs();
+  s.Picture = (running & 0xFF00U) != 0U && mainState != 0U && mainState < 0x17U
+                  ? SariaHudRuntime::CoverVisibility(mMemory, 4U)
+                  : 0.0F;
+  s.Ready = SariaHudRuntime::GameplayReady(mMemory, play);
+  if (saria) {
+    s.Native = mSariaHud->ActionOpacity();
+    s.Hud = drawn ? mSariaHud->FadeProgress() : 0.0F;
+  } else {
+    // Single Screen: the hearts at once, the controls at their native fade.
+    TopScreenTouchDynamicState touch;
+    if (ReadTopScreenTouchDynamicState(mMemory, &touch, nullptr)) s.Native = touch.Alpha;
+    s.Hud = drawn ? 1.0F : 0.0F;
+  }
+  if (auto line = mHudEntry.Observe(s))
+    WriteGameLog(std::move(*line) + (saria ? " (SariaUI)" : " (Single Screen)"));
 }
 
 void Oot3dNativeUiLifecycleBridge::SetTopScreenPauseEdgePresentation(

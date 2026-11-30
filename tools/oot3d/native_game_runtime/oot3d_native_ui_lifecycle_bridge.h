@@ -1,5 +1,6 @@
 #pragma once
 
+#include "oot3d_hud_entry_timing.h"
 #include "oot3d_n64_integrated_ui_runtime.h"
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_omote_ura_selector.h"
@@ -184,6 +185,9 @@ private:
   // SariaUI places them, and its copies of the native HUD quads appended.
   void ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
                        const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
+  // The game log's "hud entry" line (oot3d_hud_entry_timing.h); `drawn`:
+  // the HUD compositor drew this frame.
+  void ObserveHudEntry(bool drawn, bool saria);
   void BeginObservationFrameIfNeeded() noexcept;
   void CaptureState();
 
@@ -220,6 +224,7 @@ private:
   TopScreenUiConfig mTopScreenConfig;
   SariaHudRuntime *mSariaHud = nullptr;
   SariaSongsRuntime *mSariaSongs = nullptr;
+  HudEntryTiming mHudEntry;
 };
 
 } // namespace Oot3dNativeGame
