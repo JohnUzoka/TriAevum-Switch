@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <utility>
+#include <vector>
 #include <string>
 
 namespace Oot3dNativeGame {
@@ -21,11 +23,18 @@ public:
     bool Ready = false;   // SariaUI's GameplayReady
     float Native = 0.0F;  // the game's own HUD opacity
     float Hud = 0.0F;     // our HUD's opacity (0: not drawn)
+    std::string Flags;    // states that can hold the HUD back, traced on change
   };
 
   // A finished entry's line: both HUDs at full opacity, or kTimeoutUs after
   // the picture.
   std::optional<std::string> Observe(const Sample &s) {
+    // The trace starts with the cover (or the scene) and keeps the frames
+    // before the picture: their times are negative.
+    if (s.Play != mPlay || s.Scene != mScene || (s.Picture <= 0.0F && mLastPicture > 0.0F)) mTrace.clear();
+    mLastPicture = s.Picture;
+    if (s.Flags != mLastFlags && mTrace.size() < kTraceMax) mTrace.emplace_back(s.NowUs, s.Flags);
+    mLastFlags = s.Flags;
     if (s.Play != mPlay || s.Scene != mScene || s.Picture <= 0.0F) {
       mPlay = s.Play;
       mScene = s.Scene;
@@ -50,16 +59,26 @@ public:
     };
     char scene[16];
     std::snprintf(scene, sizeof scene, "0x%02X", static_cast<unsigned>(s.Scene));
-    return std::string("hud entry: scene ") + scene + ", from the first picture frame: picture full " +
-           ms(mPictureFull) + ", ready " + ms(mReady) + ", game HUD " + ms(mNativeFirst) + " / full " +
-           ms(mNativeFull) + ", our HUD " + ms(mFirst) + " / full " + ms(mFull);
+    std::string line = std::string("hud entry: scene ") + scene + ", from the first picture frame: picture full " +
+                       ms(mPictureFull) + ", ready " + ms(mReady) + ", game HUD " + ms(mNativeFirst) + " / full " +
+                       ms(mNativeFull) + ", our HUD " + ms(mFirst) + " / full " + ms(mFull);
+    if (!mTrace.empty()) {
+      line += "; trace";
+      for (const auto &[at, flags] : mTrace) line += " " + std::to_string((at - *mPicture) / 1000) + ":" + flags;
+    }
+    mTrace.clear();
+    return line;
   }
 
 private:
   static constexpr float kFull = 0.99F;
   static constexpr std::int64_t kTimeoutUs = 8000000;
+  static constexpr std::size_t kTraceMax = 48U;
   std::uint32_t mPlay = 0U, mScene = 0U;
   bool mArmed = false;
+  float mLastPicture = 0.0F;
+  std::string mLastFlags;
+  std::vector<std::pair<std::int64_t, std::string>> mTrace;
   std::optional<std::int64_t> mPicture, mPictureFull, mReady, mNativeFirst, mNativeFull, mFirst, mFull;
 };
 

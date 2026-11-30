@@ -662,12 +662,15 @@ void Oot3dNativeUiLifecycleBridge::ObserveHudEntry(bool drawn, bool saria) {
   if (saria) {
     s.Native = mSariaHud->ActionOpacity();
     s.Hud = drawn ? mSariaHud->FadeProgress() : 0.0F;
+    s.Flags = mSariaHud->EntryFlags(mMemory);
   } else {
     // Single Screen: the hearts at once, the controls at their native fade.
     TopScreenTouchDynamicState touch;
     if (ReadTopScreenTouchDynamicState(mMemory, &touch, nullptr)) s.Native = touch.Alpha;
     s.Hud = drawn ? 1.0F : 0.0F;
   }
+  // D: the compositor gate draws the HUD.
+  s.Flags.insert(0U, 1U, drawn ? 'D' : '-');
   if (auto line = mHudEntry.Observe(s))
     WriteGameLog(std::move(*line) + (saria ? " (SariaUI)" : " (Single Screen)"));
 }

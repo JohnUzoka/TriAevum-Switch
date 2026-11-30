@@ -60,6 +60,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -844,6 +845,24 @@ public:
   // drawn opacity in the last HUD draw: the game log's "hud entry" line.
   float FadeProgress() const noexcept { return mFade.Progress; }
   float ActionOpacity() const noexcept { return mActionCapture.value_or(0.0F); }
+  // The "hud entry" line's trace: one letter per state that can hold A or
+  // our HUD back ('-' when off). H/S/R hud_return Hidden/Seen/Returning, P
+  // paused, Y GameplayReady, A A's material drawn since the last call, n/v
+  // its material/vertex alpha above 0, c the capture above 0, M save menu,
+  // O ocarina, G pause pages, g minigame.
+  template <typename M> std::string EntryFlags(M &m) {
+    const std::uint32_t play = SariaHudDetail::Read(m, SariaHudGuest::kUi + 0xCU).value_or(0U);
+    const bool drawn = mTraceDraws != mTraceSeen;
+    mTraceSeen = mTraceDraws;
+    const bool flags[] = {mReturn.Hidden,     mReturn.Seen,        mReturn.Returning,      mPaused,
+                          GameplayReady(m, play), drawn,           mTraceNative > 0.0F,    mTraceVertex > 0.0F,
+                          mActionCapture.value_or(0.0F) > 0.0F,     SaveMenuActive(m),       OcarinaState(m) != 0U,
+                          mPagesOpen,         MinigameActive(m)};
+    std::string out = "HSRPYAnvcMOGg";
+    for (std::size_t i = 0; i < out.size(); ++i)
+      if (!flags[i]) out[i] = '-';
+    return out;
+  }
 
   // The lower-screen HUD's hearts, magic, rupee and key icons, carrots and
   // counters, copied from the native quads and placed and styled as SariaUI
@@ -1063,6 +1082,9 @@ private:
       // hud_fade.h CaptureAction: A's drawn opacity, the HUD's target.
       const U32 helper = Read(m, kAction + 0x18U).value_or(0U);
       std::array<float, 16> circle{};
+      ++mTraceDraws;
+      mTraceNative = native;
+      mTraceVertex = ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle) ? circle[3] : -1.0F;
       if (Pointer(helper, 0x20U) && Is(m, helper, 8U) && ReadFloats(m, Read(m, helper + 0x18U).value_or(0U), circle) &&
           circle[3] >= 0.0F && circle[3] <= 1.0F && circle[7] == circle[3] && circle[11] == circle[3] &&
           circle[15] == circle[3])
@@ -1475,6 +1497,8 @@ private:
   bool mMaterialSaved = false;
   std::uint32_t mMaterialModel = 0U, mMaterialAlpha = 0U;
   std::optional<float> mActionCapture;
+  std::uint32_t mTraceDraws = 0U, mTraceSeen = 0U;
+  float mTraceNative = -1.0F, mTraceVertex = -1.0F;
   bool mPaused = false, mPagesOpen = false, mMinimapShown = true;
   SariaHudButtons::Runtime mButtons;
   SariaHudStyle::CarrotAnimation mCarrots;
