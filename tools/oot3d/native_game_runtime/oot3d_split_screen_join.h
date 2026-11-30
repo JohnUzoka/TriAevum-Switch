@@ -363,6 +363,26 @@ class Offer {
     return playerTwoController == 1U && handheld;
 }
 
+// Player 2's controller once they have left, until its buttons are all up:
+// kept from player 1 like player 2's. The − that left is still held then,
+// and before the offer comes back (the next frame, or only in gameplay)
+// player 1 would read controller 1's − as its own: the save screen.
+class LeftPad {
+  public:
+    void Left(std::uint32_t number) noexcept { mNumber = number; }
+    // While nobody plays, each frame: released once nothing on it is held
+    // (pads.Pressed, a gone controller none).
+    std::uint32_t Step(const Pads& pads) noexcept {
+        if (!(pads.Pressed & PadBit(mNumber))) mNumber = 0U;
+        return mNumber;
+    }
+    [[nodiscard]] std::uint32_t Number() const noexcept { return mNumber; }
+    void Clear() noexcept { mNumber = 0U; }
+
+  private:
+    std::uint32_t mNumber = 0U;
+};
+
 // The live switch between full screen and the halves: a short dip to black,
 // the layout changed at its darkest (the renderer rebuilds player 1's
 // targets and HUD canvas for the new shape there; the frame or two in

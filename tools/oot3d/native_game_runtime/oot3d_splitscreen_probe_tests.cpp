@@ -561,6 +561,31 @@ void TestOffer() {
     Require(!PlayerOneHandheldOnly(1U, false) && !PlayerOneHandheldOnly(0U, true), "handheld alone only for 1");
 }
 
+// After a leave, player 2's controller stays away from player 1 until its
+// buttons are up: the − that left is still held (dropin.0 on the console:
+// player 1's save screen opened).
+void TestLeftPad() {
+    using namespace SplitScreenJoin;
+    LeftPad left;
+    Pads lite;
+    lite.Handheld = true;
+    lite.Connected = PadBit(1U);
+    Require(left.Step(lite) == 0U, "nobody left: nothing kept");
+    left.Left(1U);
+    lite.Pressed = PadBit(1U);
+    Require(left.Step(lite) == 1U && PlayerOneHandheldOnly(left.Number(), lite.Handheld),
+            "− still held: controller 1 kept from player 1");
+    lite.Pressed = PadBit(2U);
+    Require(left.Step(lite) == 0U, "its buttons up: player 1's again");
+    left.Left(1U);
+    lite.Connected = 0U;
+    lite.Pressed = 0U;
+    Require(left.Step(lite) == 0U, "gone: released");
+    left.Left(1U);
+    left.Clear();
+    Require(left.Number() == 0U, "drop-in off: released");
+}
+
 // The live layout change: a dip to black, the layout changed at its darkest.
 void TestLayoutDip() {
     using namespace SplitScreenJoin;
@@ -626,6 +651,7 @@ int main() {
     TestJoinReveal();
     TestJoinDisconnectAndOff();
     TestOffer();
+    TestLeftPad();
     TestLayoutDip();
     TestToastLayout();
     std::puts("oot3d_splitscreen_probe_tests: ok");

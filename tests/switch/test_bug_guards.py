@@ -578,6 +578,14 @@ GUARDS = [
           r'if \(!on && waiting\) \{.*?splitHalves = splitDip\.Step\(now, false\);\s+return;\s+\}\s+'
           r'if \(splitSeats == nullptr\) \{',
           test="oot3d_splitscreen_probe_tests (TestJoinDisconnectAndOff)"),
+    # --- 11/30 (dropin.0 on the console): player 2's held − reached player 1 after the leave (the save screen) ---
+    Guard("split screen leave: player 2's controller stays away from player 1 until its buttons are up (the − that "
+          "left is still held when the layout is whole again, before the offer comes back)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitOffer\.Offered\(\) != 0U\s+\? splitOffer\.Offered\(\)\s+: splitLeftPad\.Number\(\);.*?'
+          r'splitOffer\.Watched\(inGameplay\) \| Join::PadBit\(splitLeftPad\.Number\(\)\).*?'
+          r'splitLeftPad\.Step\(pads\);.*?splitLeftPad\.Left\(splitPlayerTwoPad\);\s+splitPlayerTwoPad = 0U;',
+          test="oot3d_splitscreen_probe_tests (TestLeftPad)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

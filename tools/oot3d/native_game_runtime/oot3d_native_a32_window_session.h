@@ -1200,6 +1200,7 @@ private:
   Oot3dNativeGame::SplitScreenJoin::Offer splitOffer;
   Oot3dNativeGame::SplitScreenJoin::LayoutDip splitDip;
   uint32_t splitPlayerTwoPad = 0U;
+  Oot3dNativeGame::SplitScreenJoin::LeftPad splitLeftPad;
   bool splitHandheld = false;
   bool splitPlayerTwoGone = false;
   Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
