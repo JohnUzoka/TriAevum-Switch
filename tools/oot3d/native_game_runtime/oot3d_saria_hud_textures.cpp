@@ -6,10 +6,12 @@
 #include "oot3d_saria_number_glyphs_data.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <charconv>
 #include <cmath>
 #include <span>
+#include <thread>
 #include <vector>
 
 namespace Oot3dNativeGame::SariaHudTextures {
@@ -570,6 +572,58 @@ void BuildOval(float softness, UiTexturePixels &out) {
 
 // --- Provider ------------------------------------------------------------------
 
+// A digit atlas being made on its own thread (detached: dropping a job never
+// waits for it).
+struct SariaHudTextureProvider::DigitsJob {
+  std::atomic<bool> Done{false};
+  std::shared_ptr<const std::vector<std::uint8_t>> Pixels; // null: not buildable; set before Done
+};
+
+namespace {
+
+bool SamePixels(const UiTexturePixels &a, const UiTexturePixels &b) {
+  if (a.width != b.width || a.height != b.height || a.provisional != b.provisional ||
+      a.native_stand_in != b.native_stand_in)
+    return false;
+  if (a.shared_rgba8 && a.shared_rgba8 == b.shared_rgba8) return true;
+  const auto x = a.Data(), y = b.Data();
+  return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size()) == 0;
+}
+
+// The jobs kept besides those running: each holds a 1584x624 atlas.
+constexpr std::size_t kDigitsKept = 4U;
+
+} // namespace
+
+const SariaHudTextureProvider::MadeDigits &SariaHudTextureProvider::Digits(NumberVariant variant,
+                                                                          const UiTexturePixels &base) const {
+  for (const auto &made : mDigits)
+    if (made.Variant == variant && SamePixels(made.Base, base)) return made;
+  if (mDigits.size() >= kDigitsKept) {
+    // The oldest finished one goes (a running one stays: its thread owns it).
+    const auto done = std::find_if(mDigits.begin(), mDigits.end(),
+                                   [](const MadeDigits &m) { return m.Job->Done.load(std::memory_order_acquire); });
+    if (done != mDigits.end()) mDigits.erase(done);
+  }
+  auto &made = mDigits.emplace_back();
+  made.Variant = variant;
+  made.Base = base;
+  made.Job = std::make_shared<DigitsJob>();
+  ++mDigitBuilds;
+  const auto build = [job = made.Job, base = made.Base, look = LookOf(variant, mStyle), style = mStyle] {
+    UiTexturePixels out;
+    if (BuildNumberAtlas(base, look, style, out))
+      job->Pixels = std::make_shared<const std::vector<std::uint8_t>>(std::move(out.rgba8));
+    job->Done.store(true, std::memory_order_release);
+  };
+  try {
+    std::thread(build).detach();
+  } catch (...) {
+    build(); // no thread to be had: made here, as before
+  }
+  return made;
+}
+
 bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identity, UiTexturePixels &pixels,
                                       std::string *error) const {
   const std::string_view name = identity.semantic_name;
@@ -593,9 +647,23 @@ bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identi
     std::array<long, 1> f{};
     UiTexturePixels base;
     if (ParseFields(name.substr(kDigits.size()), f, &baseName) && f[0] >= 0 && f[0] <= 4 && resolveBase(base)) {
-      built = BuildNumberAtlas(base, LookOf(static_cast<NumberVariant>(f[0]), mStyle), mStyle, pixels);
-      pixels.provisional = base.provisional;
-      pixels.native_stand_in = base.native_stand_in;
+      const auto job = Digits(static_cast<NumberVariant>(f[0]), base).Job;
+      if (!job->Done.load(std::memory_order_acquire)) {
+        // Still being made: the game's art stands in (held), asked again.
+        ++mDigitHolds;
+        Transparent(pixels);
+        pixels.provisional = pixels.native_stand_in = true;
+        return true;
+      }
+      if (job->Pixels) {
+        pixels = {};
+        pixels.width = static_cast<std::uint16_t>(kNumberHdWidth * kNumberScale);
+        pixels.height = static_cast<std::uint16_t>(kNumberHdHeight * kNumberScale);
+        pixels.shared_rgba8 = job->Pixels;
+        pixels.provisional = base.provisional;
+        pixels.native_stand_in = base.native_stand_in;
+        built = true;
+      }
     }
   } else if (name.starts_with(kMeter)) {
     std::array<long, 8> f{};
@@ -631,6 +699,29 @@ void SariaHudTextureProvider::RequestAhead(const oot3d::ui::UiTextureIdentity &i
   oot3d::ui::UiTextureIdentity base = identity;
   base.semantic_name = std::string(name.substr(bar + 1));
   mBase.RequestAhead(base);
+  // A digit atlas: made once its base is there (PollAhead). Asked again (a
+  // new revision: the pack's index ready), it is looked at again.
+  std::array<long, 1> f{};
+  if (!name.starts_with(kDigits) || !ParseFields(name.substr(kDigits.size()), f, nullptr) || f[0] < 0 || f[0] > 4)
+    return;
+  const auto variant = static_cast<NumberVariant>(f[0]);
+  const auto same = std::find_if(mAhead.begin(), mAhead.end(), [&](const AheadDigits &a) { return a.Variant == variant; });
+  auto &ahead = same != mAhead.end() ? *same : mAhead.emplace_back();
+  ahead = {std::move(base), variant, 0U, 0U, false};
+}
+
+void SariaHudTextureProvider::PollAhead() {
+  ++mPolls;
+  for (auto &ahead : mAhead) {
+    if (ahead.Started || mPolls < ahead.NextPoll) continue;
+    ahead.NextPoll = mPolls + kAheadPollInterval;
+    UiTexturePixels base;
+    if (!mBase.Resolve(ahead.Identity, base, nullptr)) continue;
+    // A pack image still decoding: made from it when it is there.
+    if (base.native_stand_in && ++ahead.ProvisionalPolls < kAheadProvisionalPolls) continue;
+    (void)Digits(ahead.Variant, base);
+    ahead.Started = true;
+  }
 }
 
 } // namespace Oot3dNativeGame::SariaHudTextures

@@ -6,9 +6,12 @@
 #include "oot3d_saria_hud.h"
 #include "oot3d_hud_entry_timing.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
+#include <thread>
 
 namespace {
 
@@ -733,6 +736,69 @@ void TestRumble() {
   Require(rumble.Sample() == 0, "off: silent");
 }
 
+// The HD digit atlases (SariaHudTextureProvider): asked for ahead, made on
+// a worker from the first poll that reads their base; a Resolve before it
+// is done is held (provisional, the game's art standing in), never waits;
+// then the same atlas for any address with the same base pixels.
+class FixedTextures final : public oot3d::ui::UiTextureProvider {
+public:
+  oot3d::ui::UiTexturePixels Pixels;
+  bool Resolve(const oot3d::ui::UiTextureIdentity &, oot3d::ui::UiTexturePixels &out, std::string *) const override {
+    out = Pixels;
+    return true;
+  }
+};
+
+void TestDigitsMadeAhead() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  FixedTextures game;
+  game.Pixels.width = 256U, game.Pixels.height = 128U;
+  game.Pixels.rgba8.assign(256U * 128U * 4U, 0U);
+  for (unsigned d = 0; d < 10U; ++d)
+    for (unsigned y = 1; y < 11U; ++y)
+      for (unsigned x = 3; x < 9U; ++x) {
+        auto *p = game.Pixels.rgba8.data() + ((y * 256U) + d * 12U + x) * 4U;
+        p[0] = p[1] = p[2] = p[3] = 255U;
+      }
+  SariaHudTextureProvider provider(game);
+  provider.SetStyle(style);
+  const oot3d::ui::UiTextureIdentity glyphs{0x100U, 0x200U, "oot3d/native/pause_shared/number_glyphs"};
+  auto digits = glyphs;
+  digits.semantic_name = NumberSemantic(NumberVariant::Rupees, glyphs.semantic_name);
+  provider.RequestAhead(digits);
+  Require(provider.DigitBuilds() == 0U, "digits: started by the poll, not the request");
+  provider.PollAhead();
+  Require(provider.DigitBuilds() == 1U, "digits: started at the first poll that reads the base");
+  const auto made = [&](const oot3d::ui::UiTextureIdentity &identity, oot3d::ui::UiTexturePixels &pixels) {
+    for (int wait = 0; wait < 12000; ++wait) {
+      Require(provider.Resolve(identity, pixels), "digits: resolved");
+      if (!pixels.provisional) return;
+      Require(pixels.native_stand_in, "digits: held while being made");
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    Require(false, "digits: never made");
+  };
+  oot3d::ui::UiTexturePixels pixels, expected;
+  made(digits, pixels);
+  Require(BuildNumberAtlas(game.Pixels, LookOf(NumberVariant::Rupees, style), style, expected) &&
+              pixels.width == expected.width && pixels.height == expected.height &&
+              pixels.Data().size() == expected.rgba8.size() &&
+              std::memcmp(pixels.Data().data(), expected.rgba8.data(), expected.rgba8.size()) == 0,
+          "digits: the atlas BuildNumberAtlas makes");
+  // A second file load (the atlas elsewhere, the same pixels): at once.
+  auto moved = digits;
+  moved.guest_surface_address = 0x300U;
+  Require(provider.Resolve(moved, pixels) && !pixels.provisional && provider.DigitBuilds() == 1U,
+          "digits: kept for the same base pixels");
+  for (int poll = 0; poll < 40; ++poll) provider.PollAhead();
+  Require(provider.DigitBuilds() == 1U, "digits: one atlas per request");
+  // Other base pixels (a texture pack's image): another atlas.
+  game.Pixels.rgba8[(5U * 256U + 200U) * 4U + 3U] = 255U;
+  made(digits, pixels);
+  Require(provider.DigitBuilds() == 2U, "digits: made again for other base pixels");
+}
+
 } // namespace
 
 int main() {
@@ -749,6 +815,7 @@ int main() {
   TestFade();
   TestHudEntryTiming();
   TestStyle();
+  TestDigitsMadeAhead();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;

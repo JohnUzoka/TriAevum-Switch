@@ -127,6 +127,10 @@ public:
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
   // Set, and its EUR code words match.
   bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
+  // Once per frame, from the title screen on: SariaUI's HD numbers for the
+  // game's own number draws, made on a worker as soon as num_all00 is
+  // resident and published when made (SariaHudRuntime::PublishHdNumbers).
+  void PrepareSariaHudAhead();
   // Its song list (oot3d_saria_songs.h): set, and its code words match, the
   // Single Screen song lane, browser and guide stand down.
   void SetSariaSongs(SariaSongsRuntime *songs) noexcept { mSariaSongs = songs; }

@@ -642,8 +642,13 @@ void Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
       hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)
                     .value_or(oot3d::ui::UiTextureIdentity{})};
   (void)mSariaHud->AppendNativeHud(mMemory, textures, SariaHudKeysShown(mMemory), opacity, output, nowUs);
+}
+
+void Oot3dNativeUiLifecycleBridge::PrepareSariaHudAhead() {
   // The game's own number draws (timer, scores) take its HD digits too.
-  mSariaHud->PublishHdNumbers(mMemory, textures.NumberGlyphs.guest_surface_address);
+  if (mSariaHud == nullptr) return;
+  if (const auto glyphs = NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs))
+    mSariaHud->PublishHdNumbers(mMemory, glyphs->guest_surface_address);
 }
 
 void Oot3dNativeUiLifecycleBridge::ObserveHudEntry(bool drawn, bool saria) {
@@ -903,6 +908,18 @@ Oot3dNativeUiLifecycleBridge::HudTexturesAhead(bool topScreen,
   add(Slot::PauseTopPage);
   add(Slot::ItemIcons);
   add(Slot::NumberGlyphs);
+  // SariaUI's HD digits of its rupee and ammo counts: their atlases are
+  // made on a worker from here (SariaHudTextureProvider), not at the HUD's
+  // first frame.
+  if (mSariaHud != nullptr && all) {
+    using namespace SariaHudTextures;
+    const auto &style = mSariaHud->Layout().Hud.Style;
+    const auto glyphs = identities.back();
+    for (const auto [enabled, variant] : {std::pair{style.Rupees.Enabled, NumberVariant::Rupees},
+                                          std::pair{style.Ammo.Enabled, NumberVariant::Ammo}})
+      if (style.HdNumbers && enabled)
+        identities.push_back(SariaHudStyle::Derived(glyphs, NumberSemantic(variant, glyphs.semantic_name)));
+  }
   if (topScreen) {
     if (mTopScreenUiAtlasAvailable) {
       oot3d::ui::UiTextureIdentity uiAtlas;

@@ -1368,7 +1368,11 @@ bool NativeA32WindowSession::RunFrame() {
           std::string("saria hud: code ") + (sariaHud.CodeDiffers() ? "differs (Single Screen HUD)" : "matches") +
           ", bubbles drawn " + std::to_string(sariaHud.Buttons().Frames()) + " frames, mesh failures " +
           std::to_string(sariaHud.Buttons().Failures()) + ", hd numbers " +
-          std::to_string(sariaHud.HdNumberRevision()) + ", rumble requests " +
+          std::to_string(sariaHud.HdNumberRevision()) +
+          (sariaHudTextures ? ", digit atlases " + std::to_string(sariaHudTextures->DigitBuilds()) + " (held " +
+                                  std::to_string(sariaHudTextures->DigitHolds()) + " times)"
+                            : std::string()) +
+          ", rumble requests " +
           std::to_string(sariaRumble.Requests()) + (sariaRumble.CodeDiffers() ? " (rumble code differs)" : ""));
   }
 
@@ -1398,6 +1402,13 @@ bool NativeA32WindowSession::RunFrame() {
     if (n64UiRenderer.RequestAhead(ahead) && complete) {
       hudTexturesAheadRevision = revision;
     }
+  }
+  // SariaUI's HD digit atlases and its HD numbers image: made on workers
+  // ahead of the HUD's first frame (a file load's first HUD frame made them
+  // on this thread: the picture froze ~1.9 s).
+  if (sariaHudTextures) {
+    sariaHudTextures->PollAhead();
+    uiLifecycleBridge.PrepareSariaHudAhead();
   }
   auto uiMark = std::chrono::steady_clock::now();
   untimed.UiAhead += std::chrono::duration<double>(uiMark - uiSubmitStart).count();
