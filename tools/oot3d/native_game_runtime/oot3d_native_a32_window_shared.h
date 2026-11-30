@@ -83,6 +83,7 @@
 #include "oot3d_saria_pause.h"
 #include "oot3d_saria_pause_buttons.h"
 #include "oot3d_saria_rumble.h"
+#include "oot3d_saria_text.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
@@ -438,6 +439,9 @@ struct NativeWidescreenProjectionState {
   // Its Game Over menu (oot3d_saria_death.h): its hooks, model views and
   // material alphas.
   Oot3dNativeGame::SariaDeathRuntime *SariaDeath = nullptr;
+  // Its dialogue (oot3d_saria_text.h): the textbox's parts at the model
+  // view, its opening step and the controller messages' lookup.
+  Oot3dNativeGame::SariaTextRuntime *SariaText = nullptr;
   std::span<const uint32_t> WholeAotObservableExitPcs;
   // Set to the pc of each observable exit this policy raises (see
   // NativeCandidateDispatchState::ObservedExitPc).

@@ -21,6 +21,7 @@
 #include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause.h"
 #include "oot3d_saria_rumble.h"
+#include "oot3d_saria_text.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_item_dispatch.h"
@@ -158,8 +159,9 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   // SariaUI interface (oot3d_saria_interface.h): its title prompt, HUD,
   // rumble, pause pages (whose route and lower draw are the top_screen
   // group's 0x0030055C and 0x0041EC50), save menu, file select (whose
-  // upper-pass call is that group's 0x00300520) and Game Over menu (whose
-  // route is that group's 0x00427A3C).
+  // upper-pass call is that group's 0x00300520), Game Over menu (whose
+  // route is that group's 0x00427A3C) and dialogue (its textbox at the HUD's
+  // model view).
   if (options.SariaInterface) {
     add("saria_title", kSariaTitleHookPcs);
     add("saria_hud", kSariaHudHookPcs);
@@ -168,6 +170,7 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
     add("saria_files", kSariaFilesHookPcs);
     add("saria_save", SariaSave::kHookPcs);
     add("saria_death", SariaDeath::kHookPcs);
+    add("saria_text", SariaText::kHookPcs);
   }
   return hooks;
 }

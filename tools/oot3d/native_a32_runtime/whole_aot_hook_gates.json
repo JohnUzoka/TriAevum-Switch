@@ -114,6 +114,7 @@
     "0x002D9490",
     "0x002D9664",
     "0x002DBCBC",
+    "0x002DF4C4",
     "0x002E25F0",
     "0x002E278C",
     "0x002E27C0",
@@ -154,6 +155,7 @@
     "0x002F182C",
     "0x002F19AC",
     "0x002F2280",
+    "0x002F2D7C",
     "0x002F8B80",
     "0x002F9934",
     "0x002FAD44",
@@ -793,6 +795,9 @@
     "0x002DBCBC": [
       "extended_diagnostics"
     ],
+    "0x002DF4C4": [
+      "saria_text"
+    ],
     "0x002E25F0": [
       "pica_composition"
     ],
@@ -914,6 +919,9 @@
     ],
     "0x002F2280": [
       "master_quest_mirror"
+    ],
+    "0x002F2D7C": [
+      "saria_text"
     ],
     "0x002F8B80": [
       "saria_pause"

@@ -554,6 +554,8 @@ private:
   Oot3dNativeGame::SariaFilesRuntime sariaFiles;
   // Its Game Over menu (oot3d_saria_death.h).
   Oot3dNativeGame::SariaDeathRuntime sariaDeath;
+  // Its dialogue: textbox layout and controller messages (oot3d_saria_text.h).
+  Oot3dNativeGame::SariaTextRuntime sariaText;
   Oot3dNativeGame::SariaPauseMenuInput sariaPauseMenuInput;
   // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
   Oot3dNativeGame::SariaPauseControls sariaPauseControls;

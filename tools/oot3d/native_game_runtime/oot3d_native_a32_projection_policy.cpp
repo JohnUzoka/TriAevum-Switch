@@ -748,6 +748,18 @@ void ApplyNativeWidescreenProjectionPolicy(
 #endif
     }
   }
+  // Its dialogue (oot3d_saria_text.h): the textbox's parts at the model
+  // draw's view (outside the pause, whose description has its own pose), the
+  // plate's opening step and the controller messages' lookup; register and
+  // memory edits only.
+  if (runtime.SariaText != nullptr && pc == Oot3dNativeGame::kSariaHudModelViewPc && !sariaPauseView) {
+    uint32_t model = 0U;
+    sariaPauseView = memory.Read32(state.r[4] + 0x354U, &model) &&
+                     runtime.SariaText->TransformModelView(memory, state.r[13] + 0x20U, model);
+  }
+  if (runtime.SariaText != nullptr &&
+      (pc == Oot3dNativeGame::SariaText::kMessageLookupPc || pc == Oot3dNativeGame::SariaText::kPaneStepPc))
+    runtime.SariaText->Execute(pc, state, memory);
   // Its HUD (oot3d_saria_hud.h): the minimap, timer and minigame models'
   // fresh view, the loading icon's rectangle, model material alphas, and at
   // the HUD draw's entry (after the composition tracker opened its UI view)

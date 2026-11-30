@@ -1,0 +1,503 @@
+{
+  "language": "Spanish",
+  "language_slot": 6,
+  "notes": [
+    "SariaUI's controller messages (tgacquin/oot3d-sariaui src/oot3d/messages/spanish.json, GPL-2.0-or-later), regenerated for message/eu/eu.qm (EUR Spanish, slot 6) and rewritten for this port's controls (labels: english.json's notes)."
+  ],
+  "common": [
+    {
+      "find": "{24:1c}",
+      "replace": "{$item1}"
+    },
+    {
+      "find": "{24:1d}",
+      "replace": "{$item2}"
+    }
+  ],
+  "messages": {
+    "0002": {
+      "edits": [
+        {
+          "find": "la pantalla del mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "0003": {
+      "edits": [
+        {
+          "find": "la\npantalla del mapa",
+          "replace": "el\nmapa"
+        }
+      ]
+    },
+    "0004": {
+      "edits": [
+        {
+          "find": "la pantalla del mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "0005": {
+      "edits": [
+        {
+          "find": "la pantalla del mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "0008": {
+      "edits": [
+        {
+          "find": "la pantalla\ndel mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "0009": {
+      "edits": [
+        {
+          "find": "la pantalla\ndel mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "000D": {
+      "edits": [
+        {
+          "find": "la pantalla del mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "000E": {
+      "edits": [
+        {
+          "find": "la pantalla del mapa",
+          "replace": "el mapa"
+        }
+      ]
+    },
+    "0010": {
+      "edits": []
+    },
+    "0011": {
+      "edits": []
+    },
+    "0012": {
+      "edits": []
+    },
+    "0013": {
+      "edits": []
+    },
+    "0014": {
+      "edits": []
+    },
+    "0015": {
+      "edits": []
+    },
+    "0016": {
+      "edits": []
+    },
+    "0017": {
+      "edits": []
+    },
+    "001C": {
+      "edits": []
+    },
+    "001D": {
+      "edits": []
+    },
+    "0026": {
+      "edits": [
+        {
+          "find": "pantalla de equipo",
+          "replace": "página de equipo"
+        },
+        {
+          "find": "la {1d:41}pantalla del mapa",
+          "replace": "el {1d:41}mapa"
+        }
+      ]
+    },
+    "0030": {
+      "edits": [
+        {
+          "find": "Toca {24:1a} en la pantalla táctil\npara abrir la {1d:43}pantalla de objetos\n{1d:00}y asígnala a {24:1c}, {24:1e}, {24:1f} o {24:1d}.",
+          "replace": "Oprime {$pause} para abrir {1d:43}Objetos{1d:00}.\nElige el objeto y asígnalo a\n{24:1e}, {24:1f}, {$equip1} o {$equip2}."
+        }
+      ]
+    },
+    "0031": {
+      "edits": []
+    },
+    "0032": {
+      "edits": []
+    },
+    "0033": {
+      "edits": []
+    },
+    "0034": {
+      "edits": [
+        {
+          "find": "En la {1d:43}pantalla de objetos{1d:00} puedes\nasignarlas a {24:1c}, {24:1e}, {24:1f} o {24:1d}.",
+          "replace": "Oprime {$pause} para abrir {1d:43}Objetos{1d:00}.\nElige el objeto y asígnalo a\n{24:1e}, {24:1f}, {$equip1} o {$equip2}."
+        }
+      ]
+    },
+    "0035": {
+      "edits": []
+    },
+    "0036": {
+      "edits": []
+    },
+    "0037": {
+      "edits": [
+        {
+          "find": "Toca {24:1a} en la pantalla táctil\npara abrir la {1d:43}pantalla de objetos{1d:00}\ny asignarlo a {24:1c}, {24:1e}, {24:1f} o {24:1d}.",
+          "replace": "Oprime {$pause} para abrir {1d:43}Objetos{1d:00}.\nElige el objeto y asígnalo a\n{24:1e}, {24:1f}, {$equip1} o {$equip2}."
+        }
+      ]
+    },
+    "0038": {
+      "edits": []
+    },
+    "0039": {
+      "edits": []
+    },
+    "0042": {
+      "edits": []
+    },
+    "0043": {
+      "edits": []
+    },
+    "0044": {
+      "edits": []
+    },
+    "0045": {
+      "edits": []
+    },
+    "0046": {
+      "edits": []
+    },
+    "0047": {
+      "edits": []
+    },
+    "0048": {
+      "edits": []
+    },
+    "004A": {
+      "edits": [
+        {
+          "find": " Toca {24:16}\nen la pantalla táctil para usarla.",
+          "replace": "\nOprime {$ocarina} para tocarla."
+        }
+      ]
+    },
+    "004C": {
+      "edits": [
+        {
+          "find": "Dirígete a la {1d:42}pantalla de equipo\n{1d:00}y tócalo para equiparlo o elígelo\ncon {24:00} y oprime {24:06}.",
+          "replace": "Oprime {$pause} y luego {$prev} para\nabrir {1d:42}Equipo{1d:00}. Elige el escudo\ncon {24:00} y oprime {24:06} para equiparte."
+        }
+      ]
+    },
+    "004D": {
+      "edits": [
+        {
+          "find": "Ve a la {1d:42}pantalla de equipo{1d:00} y toca\neste escudo para equiparlo.",
+          "replace": "Oprime {$pause} y luego {$prev} para\nabrir {1d:42}Equipo{1d:00}. Elige el escudo\ncon {24:00} y oprime {24:06} para equiparte."
+        }
+      ]
+    },
+    "0058": {
+      "edits": []
+    },
+    "005D": {
+      "edits": []
+    },
+    "0066": {
+      "edits": [
+        {
+          "find": "¡Toca {24:1b} en la pantalla táctil para\nver la pantalla del mapa!",
+          "replace": "Oprime {$pause} y luego {$next} para\nabrir el {1d:41}mapa{1d:00}."
+        },
+        {
+          "find": "Para ver los planos de otras plantas\nde la mazmorra, toca su número\ncorrespondiente.",
+          "replace": "Elige la planta con {24:00}."
+        }
+      ]
+    },
+    "0069": {
+      "edits": []
+    },
+    "007A": {
+      "edits": []
+    },
+    "0098": {
+      "edits": []
+    },
+    "0099": {
+      "edits": []
+    },
+    "009A": {
+      "edits": []
+    },
+    "00A3": {
+      "edits": [
+        {
+          "find": "Asígnalas a {24:1c}, {24:1e}, {24:1f} o {24:1d} para sacarlas y\nencenderlas. Necesitas un saco de bombas.",
+          "replace": "Asígnalas a {24:1c}, {24:1e}, {24:1f} o {24:1d} para\nsacarlas y encenderlas. Necesitas\nun saco de bombas."
+        }
+      ]
+    },
+    "00A4": {
+      "edits": [
+        {
+          "find": "Toca {24:19} en la pantalla táctil\npara abrir la {1d:43}{1d:42}pantalla de equipo{1d:43}\n{1d:00}y equiparla.",
+          "replace": "Oprime {$pause} y luego {$prev} para\nabrir {1d:42}Equipo{1d:00}. Elige la espada\ncon {24:00} y oprime {24:06} para equiparte."
+        }
+      ]
+    },
+    "00AD": {
+      "edits": []
+    },
+    "00AE": {
+      "edits": []
+    },
+    "00AF": {
+      "edits": []
+    },
+    "00B1": {
+      "edits": []
+    },
+    "00CB": {
+      "edits": []
+    },
+    "0101": {
+      "edits": [
+        {
+          "find": "{19}{1d:44}¡Mira, mira, {0b}!\n¡Puedes ver qué hay bajo esa {1d:00}telaraña\n{1d:44}con {1d:00}{1d:44}{1d:44}{24:18}{1d:44}!{1d:00}{00}",
+          "replace": "{19}{1d:44}¡Mira, mira, {0b}!\n¡Puedes ver qué hay bajo esa {1d:00}telaraña\n{1d:44}con {$view}!{1d:00}{00}"
+        }
+      ]
+    },
+    "0103": {
+      "edits": [
+        {
+          "find": "\nque está en la pantalla superior!",
+          "replace": "!"
+        }
+      ]
+    },
+    "1017": {
+      "edits": [
+        {
+          "find": "Cuando {1d:44}Navi {1d:00}hable, usa {24:17} y presta mucha\natención a lo que dice, {0b}.",
+          "replace": "Cuando {1d:44}Navi {1d:00}hable, pulsa {$view}\ny escucha bien, {0b}."
+        }
+      ]
+    },
+    "1025": {
+      "edits": [
+        {
+          "find": "y para disparar solo hay que soltar.",
+          "replace": "y suelta el botón para disparar."
+        }
+      ]
+    },
+    "1035": {
+      "edits": [
+        {
+          "find": " de las pantallas?",
+          "replace": "?"
+        },
+        {
+          "find": "Los de la derecha de la pantalla táctil\nEl de la pantalla superior",
+          "replace": "Los botones de objetos\nEl botón de acción"
+        }
+      ]
+    },
+    "1036": {
+      "edits": [
+        {
+          "find": "Los iconos {24:1c}, {24:1e}, {24:1f} y {24:1d} se llaman {1d:43}iconos\nde objetos{1d:00}.",
+          "replace": "Los {1d:43}botones de objetos{1d:00} son\n{24:1e}, {24:1f}, {$item1} y {$item2}.\n{$item1} corresponde a I y {$item2} a II."
+        },
+        {
+          "find": "Su funcionamiento es muy sencillo: toca {24:1a}\npara abrir la {1d:43}pantalla de objetos{1d:00}, y luego\ntoca el objeto y el icono al que lo quieres\nasignar.",
+          "replace": "Oprime {$pause} para abrir {1d:43}Objetos{1d:00}.\nElige un objeto con {24:00} y asígnalo\na {24:1e}, {24:1f}, {$equip1} o {$equip2}."
+        },
+        {
+          "find": "Usa el objeto con {24:1c}, {24:1e}, {24:1f} o {24:1d}.",
+          "replace": "Oprime el botón que elegiste\npara usar el objeto."
+        },
+        {
+          "find": "Te recomiendo que asignes los objetos\nque usas más frecuentemente a {24:1e} o {24:1f}.\nDe este modo tan solo tendrás que oprimir\nun botón. ¡Ya verás qué práctico!",
+          "replace": "¡Así podrás tener tus objetos favoritos\na mano con esos cuatro botones!"
+        }
+      ]
+    },
+    "1037": {
+      "edits": [
+        {
+          "find": "El icono redondo de la pantalla superior",
+          "replace": "El icono del botón A"
+        }
+      ]
+    },
+    "1039": {
+      "edits": [
+        {
+          "find": "En la parte inferior izquierda de la pantalla\nsuperior verás un {1d:41}mapa{1d:00}.",
+          "replace": "El {1d:41}minimapa{1d:00} muestra tus alrededores."
+        },
+        {
+          "find": "Oprime {24:04} un instante para ocultar el mapa.\nPara que vuelva a mostrarse, oprime {24:01} en\ncualquier dirección.",
+          "replace": "{?minimap}Oprime {$minimap} para ocultar\no mostrar el minimapa.{|}Puedes ocultar el minimapa en la\npestaña HUD del menú L3+R3.{/}"
+        },
+        {
+          "find": "En la parte central de la pantalla inferior\npuedes ver el mapa general de la zona\ndonde te encuentras.",
+          "replace": "El mapa muestra toda la zona."
+        },
+        {
+          "find": "Toca {24:1b} en la pantalla inferior para ver el\nmapa con nombres de lugares.",
+          "replace": "Oprime {$pause} y luego {$next} para ver los\nnombres de los lugares en el {1d:41}mapa{1d:00}.\nCon {$prev} puedes volver a Objetos."
+        }
+      ]
+    },
+    "103A": {
+      "edits": [
+        {
+          "find": "Los objetos de inventario se asignan a\n{24:1c}, {24:1e}, {24:1f} o {24:1d}. Si quieres utilizarlos, debes\nusar el icono o botón correspondiente.",
+          "replace": "Puedes asignar los objetos a {24:1e}, {24:1f},\n{$item1} o {$item2}. Usa el botón que elegiste\npara utilizar el objeto."
+        },
+        {
+          "find": "Si quieres cambiar tu equipo, toca {24:19} en la\npantalla inferior para abrir la {1d:42}pantalla de\nequipo{1d:00}.",
+          "replace": "Oprime {$pause} y luego {$prev} para abrir\n{1d:42}Equipo{1d:00}. Oprime {$next} para volver a Objetos."
+        },
+        {
+          "find": "A continuación, toca el objeto o prenda\ncon la que quieras equiparte.",
+          "replace": "Elige lo que quieras usar con {24:00}\ny oprime {24:06} para equiparte."
+        },
+        {
+          "find": "Para asignar objetos de tu inventario,\ntoca {24:1a} para abrir la {1d:43}pantalla de objetos,{1d:00}\nluego toca el objeto que quieras asignar\ny finalmente toca {24:1c}, {24:1e}, {24:1f} o {24:1d}.",
+          "replace": "En {1d:43}Objetos{1d:00}, elige un objeto y asígnalo\na {24:1e}, {24:1f}, {$equip1} o {$equip2}.\n{$equip1} corresponde a I y {$equip2} a II."
+        }
+      ]
+    },
+    "103D": {
+      "edits": [
+        {
+          "find": "Cuando lo tengas, toca {24:19} para abrir la\n{1d:42}pantalla de equipo{1d:00}.",
+          "replace": "Cuando lo tengas, oprime {$pause} y\nluego {$prev} para abrir {1d:42}Equipo{1d:00}."
+        },
+        {
+          "find": "Una vez allí, toca el escudo para equiparte\ncon él. También puedes elegirlo usando {24:00}\ny oprimir {24:06} para equiparte con él.",
+          "replace": "Elige el escudo con {24:00} y oprime {24:06}\npara equiparte con él."
+        }
+      ]
+    },
+    "103E": {
+      "edits": [
+        {
+          "find": "¿Quieres aprender a usar {24:18}?\n\n{1a:ffffffff}{1d:42}Sí\nNo{1d:00}{00}",
+          "replace": "¿Quieres aprender a mirar\na tu alrededor?\n{1a:ffffffff}{1d:42}Sí\nNo{1d:00}{00}"
+        }
+      ]
+    },
+    "103F": {
+      "edits": [
+        {
+          "find": "Si tocas {24:18}, podrás controlar hacia\ndónde miras.",
+          "replace": "Pulsa {$view} para cambiar\nel punto de vista."
+        },
+        {
+          "find": "Cuando se muestra {24:17} en lugar de {24:18},\nsignifica que Navi tiene algo que decirte.\n¡Usa {24:17} para escucharla!",
+          "replace": "Si Navi te llama, pulsa {$view} para oírla."
+        }
+      ]
+    },
+    "10C5": {
+      "edits": [
+        {
+          "find": "Si sacas la ocarina con {24:16} en un lugar\ndonde es necesario tocar una melodía,\naparecerá un {1d:41}pentagrama{1d:00}.",
+          "replace": "Oprime {$ocarina} para sacar la ocarina.\nSi debes tocar, verás un {1d:41}pentagrama{1d:00}."
+        }
+      ]
+    },
+    "10C7": {
+      "edits": [
+        {
+          "find": "Para ver las melodías que has aprendido,\nve a la {1d:44}pantalla de la ocarina{1d:00} y toca el\nicono de la esquina inferior derecha.",
+          "replace": "Para ver las melodías que has aprendido,\noprime {$ocarina} para sacar la ocarina."
+        },
+        {
+          "find": "Toca los iconos para ver el nombre y la\npartitura de las melodías correspondientes.",
+          "replace": "Elige una melodía para ver su nombre\ny su partitura."
+        }
+      ]
+    },
+    "10D8": {
+      "edits": [
+        {
+          "find": "¡Mira! ¿No es un paisaje hermoso?\nPuedes cambiar el punto de vista con {24:18}\npara admirar el bosque con {24:00}.{00}",
+          "replace": "¡Mira! ¿No es un paisaje hermoso?\nCambia el punto de vista con {$view}\npara admirar el bosque con {24:00}.{00}"
+        }
+      ]
+    },
+    "2044": {
+      "edits": []
+    },
+    "2065": {
+      "edits": [
+        {
+          "find": "Toca {24:1b} en la pantalla inferior\npara abrir la {1d:41}pantalla del mapa{1d:00}.",
+          "replace": "Oprime {$pause} y luego {$next}\npara abrir el {1d:41}mapa{1d:00}."
+        }
+      ]
+    },
+    "2071": {
+      "edits": [
+        {
+          "find": "Si quieres confirmar su ubicación en el\nmapa, toca {24:1b} para abrir la {1d:41}pantalla del\nmapa{1d:00}.",
+          "replace": "Para ver dónde está, oprime {$pause} y\nluego {$next} para abrir el {1d:41}mapa{1d:00}."
+        }
+      ]
+    },
+    "4003": {
+      "edits": [
+        {
+          "find": "Deberías consultar la {1d:41}pantalla del mapa\n{1d:00}de vez en cuando.",
+          "replace": "Consulta el {1d:41}mapa{1d:00} de vez en cuando.\nOprime {$pause} y luego {$next} para abrirlo."
+        }
+      ]
+    },
+    "406A": {
+      "edits": [
+        {
+          "find": "y plántala en\nla tierra",
+          "replace": "y plántala\nen la tierra"
+        }
+      ]
+    },
+    "5056": {
+      "edits": [
+        {
+          "find": "Para echar un buen vistazo, toca {24:18} y\nmira los alrededores con {24:00}.{00}",
+          "replace": "Para echar un buen vistazo, pulsa {$view}\ny mira los alrededores con {24:00}.{00}"
+        }
+      ]
+    },
+    "700C": {
+      "edits": []
+    },
+    "70A3": {
+      "edits": []
+    },
+    "70ED": {
+      "edits": []
+    }
+  }
+}

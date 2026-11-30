@@ -2909,6 +2909,20 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
       inputFrame.Hid.TouchY = Oot3dNativeGame::SariaPauseMenuInput::kTouchY;
       inputFrame.Hid.TouchPressed = true;
     }
+    // Its controller messages name the buttons in use (oot3d_saria_text.h):
+    // the item slots, the pages', START, and SELECT or the D-pad of each age.
+    Oot3dNativeGame::SariaText::LabelInputs labelInputs;
+    labelInputs.Item1 = gamepad(NativeControlAction::Zr);
+    labelInputs.Item2 = gamepad(NativeControlAction::Zl);
+    labelInputs.Pause = gamepad(NativeControlAction::Start);
+    labelInputs.Select = gamepad(NativeControlAction::Select);
+    labelInputs.PauseControls = sariaPauseControls;
+    labelInputs.ShouldersAreZlZr = Oot3dNativeGame::kGamepadShouldersAreZlZr;
+    labelInputs.SelectAction = activeTopScreenConfig.SelectAction;
+    labelInputs.Dpad = activeTopScreenConfig.ChildDpad;
+    const auto child = Oot3dNativeGame::SariaText::ResolveLabels(labelInputs);
+    labelInputs.Dpad = activeTopScreenConfig.AdultDpad;
+    sariaText.SetLabels(child, Oot3dNativeGame::SariaText::ResolveLabels(labelInputs));
   }
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateInputBench(inputFrame);
