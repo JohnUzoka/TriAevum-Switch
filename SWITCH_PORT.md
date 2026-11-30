@@ -1693,6 +1693,23 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
     atlas, texture substitution match, bubble geometry, rumble cues), hook lists, census, guards.
+- **HUD entry timing** (branch `hud-delay`, 11/30): the game log has one `hud entry:` line per scene
+  entry (`oot3d_hud_entry_timing.h`): from the first picture frame, when the picture is full, when
+  SariaUI's GameplayReady (`+0x5C2D`, `+0x7F12`) holds, when the game's A and our HUD first draw and
+  are full, then a trace of every change of the states that can hold them back (hud_return
+  Hidden/Seen/Returning, paused, ready, A's draw and alpha, save menu, ocarina, pause pages,
+  minigame, and the parts of the compositor gate `ReadTopScreenHudCompositorGate`).
+  - **Measured (hud.1-3, file 3 in Link's house):** `+0x7F12` clears 33 ms after the picture is
+    full; it is not what holds the HUD. On both interfaces the game draws A, and the compositor gate
+    opens, in the same frame, when Gameplay_InCsMode ends (the spawn's cutscene state, gate part `c`);
+    our HUD follows within 2-4 ms and fades in 150 ms. Leaving the house: the game's A at 433-589 ms,
+    ours full at 600-758 ms, the same on both interfaces.
+  - **The ~2.5 s on a file load is a freeze**, not the HUD: `hitches.txt` shows a 690 ms render
+    frame then a 1.23 s logic frame (game_ms ~720, guest_ms ~15: host work on the game thread) at
+    the same game frame in every SariaUI load (4/4, also with `config/texture_pack` off) and in 1 of 3
+    Single Screen loads (another had a 1 s render hold). Under SariaUI it lands after the picture is
+    up (the spawn sparkles stand still on screen), just as the cutscene state ends, so the HUD shows
+    after it; the HUD code itself adds nothing. Not yet found: which host work takes those frames.
 - **Pause pages, first slice** (branch `saria-pause`; `oot3d_saria_pause.h`,
   `oot3d_saria_pause_layout.h`, from SariaUI's `pause_menu.h`, `gear_panel.h`, `atlas_seams.h`).
   - **Design:** SariaUI's route, not Single Screen's swap: the pages (PauseUi_Draw) are drawn in the

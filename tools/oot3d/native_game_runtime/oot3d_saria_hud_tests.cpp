@@ -531,6 +531,16 @@ void TestHudEntryTiming() {
   const auto timeout = timing.Observe({0x08900000U, 0x34U, 10100000, 1.0F});
   Require(timeout && timeout->ends_with("game HUD never / full never, our HUD never / full never"),
           "8 s without a HUD");
+  // The flag trace: each change from the cover on, times from the picture.
+  HudEntryTiming traced;
+  HudEntryTiming::Sample t{0x08900000U, 0x34U, 1000000, 0.0F, false, 0.0F, 0.0F, "-H"};
+  (void)traced.Observe(t);
+  t.NowUs = 1100000, t.Picture = 1.0F;
+  (void)traced.Observe(t);
+  t.NowUs = 1300000, t.Ready = true, t.Native = t.Hud = 1.0F, t.Flags = "D-";
+  const auto tracedLine = traced.Observe(t);
+  Require(tracedLine && tracedLine->ends_with("our HUD 200 ms / full 200 ms; trace -100:-H 200:D-"),
+          "the flag changes, before and after the picture");
 }
 
 // The renderer styling (oot3d_saria_hud_style.h, oot3d_saria_hud_textures.h).
