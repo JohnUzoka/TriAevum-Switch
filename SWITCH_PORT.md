@@ -1785,7 +1785,15 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     then its other quads; the cloud model its composed copy; the dungeon atlas, key and cursor models
     are split (parchment with SariaUI's three extra pieces, stones and map now; items, floors and
     banner later). The paper is menu_map_parts00's (builtin texture 6), the map and clouds the live
-    textures; a worker thread composes from host copies and the native art shows until it is done.
+    textures. The art is ready before the page shows (SariaUI's world_map_assets.cpp Load/Warmup):
+    at start a worker thread reads the boot language's `menu/<EU folder>/menu_map_parts00/01.ctxb`
+    and composes the world map (plain and mirrored) and the dungeon paper for the native placements;
+    a draw uses them when its key is the same and the guest's textures hold the files' tiles. Each
+    routed pause frame starts worker threads for the world map under the pause's clock tint and,
+    once the world controller holds them, the clouds. Art that is not ready is made in the draw
+    (rows over three threads; a worker's is waited for), the page holding for it: it never shows
+    the native art first (with a worker the draw did not wait for, the native map showed for ~0.5 s
+    on a session's first open, smaps.6, user report). Each hold is logged (`saria_maps:`).
     Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
