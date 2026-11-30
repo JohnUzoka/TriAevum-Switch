@@ -563,9 +563,16 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
           r'mSession\.reset\(\);\s+mTransport\.reset\(\);.*?EndSession\(\);\s+mTransport = std::move\(transport\);'),
     Guard("split screen drop-in: the frame begin places the halves or takes them away as the game thread's layout "
-          "says (captured with the frame, not read across threads)",
+          "says (captured with the frame, not read across threads), each half with its player's fill",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'halves = splitHalves\] \{.*?if \(splitDropIn \|\| halves\) ApplySplitScreenRegions\(width, height, halves\);'),
+          r'halves = splitHalves,.*?fills = std::array\{.*?\}\] \{.*?'
+          r'if \(splitDropIn \|\| halves\) ApplySplitScreenRegions\(width, height, halves, fills\);'),
+    Guard("split screen fill=tall (default, 11/30): a half zooms in the ten rooms modelled only inside the 3DS's "
+          "view, switching only when its player's game reports a new scene id (a scene load), never mid-scene",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'bool SplitScreenFillFollower::Observe\(int scene\) noexcept \{\s+'
+          r'if \(scene < 0 \|\| scene == mScene\) return false;',
+          "oot3d_splitscreen_probe_tests (TestTallFill)"),
     Guard("split screen drop-in: a namespace whose top-screen shape changes (full screen <-> half) has its top-screen "
           "targets made again in the new shape, their memory retired until the frames in flight are done",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_targets.cpp",
@@ -3480,7 +3487,7 @@ GUARDS = [
           "scene model at the scene's scale in the half; PreviewMatrix scales it to the page's",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
-          r'sariaPause\.SetPreviewViewScale\(previewScale\);',
+          r'sariaPause\.SetPreviewViewScale\(SplitPreviewViewScale\(onHalf, fill\)\);',
           "oot3d_saria_pause_tests (TestPreviewViewScale)"),
     Guard("split screen's player 2 got Single Screen pause pages and song lane with SariaUI on (split.15, 11/30): "
           "it runs player 1's saria_pause/maps/save/songs hooks with its own SariaPauseRuntime and "
