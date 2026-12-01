@@ -1738,6 +1738,16 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     Joy-Con pair; 160/320 Hz), changes only; `rumble:` lines in the game log (devices, first 64
     events). As in SariaUI, the Shard of Agony's sound and HUD icon stay off while it is on. A Switch
     Lite has no motor: verified by host tests and the log.
+    *Player 1's controller (11/30, `smallfixes`, english.11):* the motors were the handheld's and
+    controller 1's whatever player 1 played with: player 2 on controller 1 felt player 1's hits and
+    player 1's Pro Controller on 2 nothing. Now the handheld and the controllers of
+    `SplitScreenJoin::PlayerOneRumbleControllers` (controller 1 on SDL's pad 0, else player 1's own
+    controller chosen by use on the title, none when controller 1 is kept from player 1), each as a
+    Pro Controller, a pair (or one side of it) and a lone Joy-Con (`NpadJoyLeft/Right`, one motor)
+    (`SariaRumble::VibrationDevices`); a change stops the old motors and sets up the new
+    (`rumble: player 1's controllers (bits) N: D vibration device(s) ready, R refused`). Player 2 has
+    no rumble (its instance runs no rumble hooks). Test: `oot3d_splitscreen_probe_tests`
+    (TestPlayerOneRumble); guards.
   - **Hooks:** 27 more gates, all existing block starts (census 410): no observed site, the program
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
@@ -4443,7 +4453,11 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
     listed images then decode on the world workers, now two (`kWorldDecodeWorkers`), so the first frames
     find them. Images a draw asks for go before those decoded ahead. The scene before's queued decodes are
     dropped at the change (a draw that still needs one asks again). `config/texture_pack_preload` = `0`:
-    no lists, no preload.
+    no lists, no preload. Split screen (11/30, `smallfixes`, english.11): player 2's draws are not
+    listed (its scene is not player 1's, which `NoteScene` follows): its replay runs with
+    `SetNativePicaSceneListing(false)` (`AzaharTextureRequest::Unlisted`, `PollOrQueue`'s `listed`,
+    no `NoteSceneImage`; a pack image it uploaded is noted at player 1's next draw). Test:
+    `oot3d_graphics_foundation_tests` (UnlistedDrawsAreNotListedForTheScene); guards.
   - *Hold* (`config/texture_pack_hold`, ms per scene, default 1000, `0`/`off` = never, at most 2500): in a
     scene's first 60 frames the renderer waits at frame start for the pack images of the world textures
     drawn native the frame before (`WaitForImages`, which moves them to the front), within the budget;

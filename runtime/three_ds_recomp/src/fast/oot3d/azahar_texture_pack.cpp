@@ -784,7 +784,7 @@ class AzaharTexturePackRuntime::Impl {
         std::scoped_lock lock(mMutex);
         if (generation != mGeneration || !mConfiguration.LoadCustomTextures) return {};
         return QueueOrPollLocked(hash, {request.Width, request.Height}, request.UserInterface, false,
-                                 request.UserInterface && request.Menu);
+                                 request.UserInterface && request.Menu, !request.Unlisted);
     }
 
     AzaharTextureResolveResult PollQueued(uint64_t hash) const {
@@ -792,11 +792,12 @@ class AzaharTexturePackRuntime::Impl {
         return PollLocked(hash);
     }
 
-    AzaharTextureResolveResult PollOrQueue(uint64_t hash, TextureSize native, bool userInterface, bool menu) {
+    AzaharTextureResolveResult PollOrQueue(uint64_t hash, TextureSize native, bool userInterface, bool menu,
+                                           bool listed) {
         std::scoped_lock lock(mMutex);
         if (!mConfigured || !mConfiguration.LoadCustomTextures) return {};
         if (!mIndexReady) return {AzaharTextureResolveState::Pending, hash, nullptr, false, mPack.UseNewHash};
-        return QueueOrPollLocked(hash, native, userInterface, false, userInterface && menu);
+        return QueueOrPollLocked(hash, native, userInterface, false, userInterface && menu, listed);
     }
 
     void ReleaseDecoded(uint64_t hash, uint64_t generation) {
@@ -1078,9 +1079,9 @@ class AzaharTexturePackRuntime::Impl {
     // before the HUD images asked for ahead: queued at the front, or moved
     // there when it was queued ahead and has not started. Likewise a world
     // texture on screen goes before the scene's images decoded ahead, and is
-    // listed for the scene (RecordSceneImageLocked).
+    // listed for the scene (RecordSceneImageLocked) unless `listed` is false.
     AzaharTextureResolveResult QueueOrPollLocked(uint64_t hash, TextureSize native, bool userInterface = false,
-                                                 bool preload = false, bool menu = false) {
+                                                 bool preload = false, bool menu = false, bool listed = true) {
         const auto indexed = mIndex.find(hash);
         if (indexed == mIndex.end()) return {AzaharTextureResolveState::Missing, hash, nullptr, true, mPack.UseNewHash};
         auto& cache = userInterface ? mUiReplacementCache : mReplacementCache;
@@ -1144,7 +1145,7 @@ class AzaharTexturePackRuntime::Impl {
         if (onSight && result.State == AzaharTextureResolveState::Pending)
             (menu ? mMenuWaiting : mHudWaiting).try_emplace(hash, std::chrono::steady_clock::now());
         if (worldOnSight) {
-            RecordSceneImageLocked(hash, native);
+            if (listed) RecordSceneImageLocked(hash, native);
             if (result.State == AzaharTextureResolveState::Pending && mSceneOnSight.insert(hash).second)
                 ++mScene.OnSight;
             if (const auto preloaded = mScenePreloaded.find(hash);
@@ -2014,8 +2015,8 @@ AzaharTexturePackRuntime::PollQueued(
 
 AzaharTextureResolveResult AzaharTexturePackRuntime::PollOrQueue(uint64_t nativeHash, uint16_t nativeWidth,
                                                                   uint16_t nativeHeight, bool userInterface,
-                                                                  bool menu) {
-    return mImpl->PollOrQueue(nativeHash, {nativeWidth, nativeHeight}, userInterface, menu);
+                                                                  bool menu, bool listed) {
+    return mImpl->PollOrQueue(nativeHash, {nativeWidth, nativeHeight}, userInterface, menu, listed);
 }
 
 void AzaharTexturePackRuntime::ReleaseDecoded(uint64_t nativeHash, uint64_t generation) {

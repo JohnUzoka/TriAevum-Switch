@@ -204,6 +204,9 @@ class PicaResources {
         mNewTextureCap.MaxTextures = maxTextures;
         mNewTextureCap.MaxNanoseconds = maxNanoseconds;
     }
+    // Split screen, false while player 2's draws run: none of its pack
+    // images is listed for the current scene (player 1's; AzaharTextureRequest::Unlisted).
+    void SetSceneListing(bool listing) noexcept { mSceneListing = listing; }
 
     [[nodiscard]] const PicaResourceStats& Stats() const noexcept { return mStats; }
     // Raw copy versions a texture over a copy destination takes its bytes from.
@@ -248,7 +251,10 @@ class PicaResources {
         bool PackMenu = false;          // resolved as a HUD image (PicaTextureIsMenuArt)
         bool Replacement = false;       // a texture pack image (under the replacement key)
         uint32_t PackEpoch = 0;         // mPackEpoch when made
-        uint64_t SceneSerial = 0;       // a pack image: the scene visit that last drew it
+        uint64_t SceneSerial = 0;       // a pack image: the scene visit that last drew it (listed), else 0
+        // While PackPending: a listed draw (SetSceneListing) used it, so its
+        // pack image is listed for the scene when polled ready.
+        bool PackListed = false;
         // While PackPending: the view it was made from (spans empty), so
         // BeginFrame can upload the finished pack image for it.
         Renderer3ds::PicaTextureView PackView{};
@@ -284,9 +290,10 @@ class PicaResources {
     // `menu`: a HUD image (kept by the pack runtime), not released after the upload.
     // `messageGlyphs`: the message atlas's L/R icons to relabel in it (message_button_glyphs.h).
     // `content`: the native content it replaces (PicaPredecodeCache::Hold), none for a substitution.
+    // `listed`: listed for the current scene (its SceneSerial; else noted at its next listed draw).
     DkResHandle UploadReplacement(const Renderer3ds::PicaTextureView& view, const PicaTextureKey& key,
                                   const ::Oot3d::Renderer::AzaharTextureReplacement& replacement, bool menu,
-                                  uint8_t messageGlyphs, const Oot3d::PicaPredecodeKey& content);
+                                  uint8_t messageGlyphs, const Oot3d::PicaPredecodeKey& content, bool listed);
     // Under SetNewTextureCap: whether one more texture may be made now (else counted as deferred).
     bool MayMakeTexture();
     // Applies a texture pack change published by the Video tab (BeginFrame).
@@ -328,6 +335,7 @@ class PicaResources {
     uint64_t mPackSizesSerial = 0;
     std::vector<uint64_t> mHoldHashes;
     uint64_t mSceneSerial = 0;
+    bool mSceneListing = true; // SetSceneListing
     uint64_t mHoldLeftMicros = 0;
     PicaSceneTextureStats mScene{};
     // Resolves left this frame after a pack change (TextureHandle).

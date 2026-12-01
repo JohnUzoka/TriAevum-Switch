@@ -1041,6 +1041,53 @@ TEST_F(Oot3dAzaharTexturePackTest, SceneImagesSeenOnceAreDecodedWhenTheSceneStar
     }
 }
 
+// Split screen: player 2's draws (Unlisted, PollOrQueue's `listed` false)
+// are not listed for player 1's scene; a listed draw of the same image is.
+TEST_F(Oot3dAzaharTexturePackTest, UnlistedDrawsAreNotListedForTheScene) {
+    using namespace Oot3d::Renderer;
+    const auto pack = Root / "unlisted";
+    std::filesystem::create_directories(pack);
+    {
+        std::ofstream output(pack / "pack.json");
+        output << nlohmann::json{{"options", {{"skip_mipmap", true}, {"flip_png_files", true}, {"use_new_hash", true}}}};
+    }
+    std::array<std::array<uint8_t, 256>, 3> natives{};
+    for (size_t image = 0; image < natives.size(); ++image) {
+        for (size_t index = 0; index < 256U; ++index) natives[image][index] = static_cast<uint8_t>(index * 5U + image * 29U);
+        WriteAzaharTexturePng(pack / MakeAzaharTextureFilename(8U, 8U, AzaharCityHash64(natives[image]), 0U, 0U), 16U,
+                              16U, std::vector<uint8_t>(16U * 16U * 4U, static_cast<uint8_t>(60U + image)));
+    }
+    const auto hash = [&](size_t image) { return AzaharCityHash64(natives[image]); };
+    const auto request = [&](size_t image, bool unlisted) {
+        AzaharTextureRequest value{8U, 8U, 0U, 0U, natives[image], {}};
+        value.Unlisted = unlisted;
+        return value;
+    };
+    const auto list = Root / "texture_pack_scenes";
+    const AzaharTexturePackConfiguration configuration{.LoadCustomTextures = true, .UserDirectory = Root,
+                                                       .LoadDirectory = pack, .MaxReplacementScale = 2U,
+                                                       .GenerateMipmaps = true, .SceneImageList = list};
+    AzaharTexturePackRuntime runtime;
+    runtime.Configure(configuration);
+    runtime.WaitForPendingLoads();
+    runtime.NoteScene(0x51);
+    // Player 2 draws images 0 and 1 (asked, then polled); player 1 image 2.
+    EXPECT_EQ(runtime.ResolveOrQueue(request(0, true)).State, AzaharTextureResolveState::Pending);
+    EXPECT_EQ(runtime.PollOrQueue(hash(1), 8U, 8U, false, false, false).State, AzaharTextureResolveState::Pending);
+    EXPECT_EQ(runtime.ResolveOrQueue(request(2, false)).State, AzaharTextureResolveState::Pending);
+    runtime.WaitForPendingLoads();
+    EXPECT_EQ(runtime.ResolveOrQueue(request(0, true)).State, AzaharTextureResolveState::Ready);
+    EXPECT_EQ(runtime.SceneStatus().Added, 1U);
+    // Player 1 then draws image 0 too: listed.
+    (void)runtime.ResolveOrQueue(request(0, false));
+    EXPECT_EQ(runtime.SceneStatus().Added, 2U);
+    runtime.NoteScene(0x55);
+    runtime.WaitForPendingLoads();
+    std::ifstream file(list, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text, FormatSceneImageEntry({0x51U, {hash(2), 8U, 8U}}) + FormatSceneImageEntry({0x51U, {hash(0), 8U, 8U}}));
+}
+
 // Leaving a scene drops its world decodes still queued (logs18: the pop-ins
 // of a new scene waited behind the old one's backlog); an image a draw of the
 // new scene still needs is queued again. The renderer's hold moves the

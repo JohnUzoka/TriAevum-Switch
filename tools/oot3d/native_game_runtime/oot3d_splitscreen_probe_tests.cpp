@@ -7,6 +7,7 @@
 #include "oot3d_native_headless_instance.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_split_screen_join.h"
+#include "oot3d_saria_rumble.h"
 #include "oot3d_splitscreen_probe.h"
 
 #include <cstdio>
@@ -770,6 +771,91 @@ void TestPlayerOneController() {
     }
 }
 
+// SariaUI's rumble shakes player 1's controller (chosen by use on the title)
+// and the console's own Joy-Cons, never player 2's: a Pro Controller, a pair
+// and a lone Joy-Con each get their vibration devices.
+void TestPlayerOneRumble() {
+    using namespace SplitScreenJoin;
+    using SariaRumble::VibrationDevice;
+    using SariaRumble::VibrationDevices;
+    constexpr std::uint32_t handheld = SariaRumble::kVibrationNpadHandheld;
+    const auto targets = [](std::uint8_t controllers) {
+        std::vector<std::uint32_t> npads;
+        for (const auto& device : VibrationDevices(controllers)) npads.push_back(device.Npad);
+        return npads;
+    };
+    // The devices: the handheld (two motors), then each controller as a
+    // Pro Controller, a pair, a left and a right lone Joy-Con.
+    const auto two = VibrationDevices(PadBit(2U));
+    Require(two == std::vector<VibrationDevice>{{handheld, SariaRumble::kVibrationStyleHandheld, 2},
+                                                {1U, SariaRumble::kVibrationStyleFullKey, 2},
+                                                {1U, SariaRumble::kVibrationStyleJoyDual, 2},
+                                                {1U, SariaRumble::kVibrationStyleJoyLeft, 1},
+                                                {1U, SariaRumble::kVibrationStyleJoyRight, 1}},
+            "controller 2: handheld + its Pro / pair / lone Joy-Con devices");
+    Require(targets(0U) == std::vector<std::uint32_t>{handheld}, "no controller: the handheld alone");
+    {
+        // No drop-in choice (SDL's pad 0): controller 1 and the handheld.
+        const PlayerOneControls sdl;
+        Require(PlayerOneRumbleControllers(sdl) == PadBit(1U), "SDL: controller 1");
+    }
+    {
+        // A Lite: a Pro Controller on 2 used on the title, a Joy-Con on 1
+        // joins as player 2: rumble on the Pro (and the handheld), not 1.
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U) | PadBit(2U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(2U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        pads.Pressed = 0U;
+        offer.Step(0.1, pads, true);
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "the Joy-Con on 1 joins");
+        offer.Joined(1U);
+        const auto rumble = PlayerOneRumbleControllers(
+            ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway() | PadBit(1U), true));
+        Require(rumble == PadBit(2U), "Pro 2 used on the title: player 1's rumble on controller 2");
+        Require(targets(rumble) == std::vector<std::uint32_t>{handheld, 1U, 1U, 1U, 1U},
+                "player 2's controller 1 never shakes");
+    }
+    {
+        // A Lite, a pair on 1 joins as player 2 (player 1 on the handheld):
+        // the handheld alone.
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        offer.Step(0.1, pads, true);
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "the pair on 1 joins");
+        offer.Joined(1U);
+        const auto rumble = PlayerOneRumbleControllers(
+            ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway() | PadBit(1U), true));
+        Require(rumble == 0U && targets(rumble) == std::vector<std::uint32_t>{handheld},
+                "player 2 on controller 1: player 1's rumble on the handheld alone");
+    }
+    {
+        // Docked, a lone Joy-Con on 1 used on the title (player 1's): its
+        // single-motor devices are among controller 1's.
+        Pads pads;
+        pads.Connected = PadBit(1U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        const auto rumble =
+            PlayerOneRumbleControllers(ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), false));
+        Require(rumble == PadBit(1U), "docked lone Joy-Con: player 1's rumble on controller 1");
+        const auto devices = VibrationDevices(rumble);
+        Require(devices[3] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyLeft, 1} &&
+                    devices[4] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyRight, 1},
+                "a lone Joy-Con: one motor, its own style");
+    }
+}
+
 // Several controllers may join at once (the user: a Pro Controller and a
 // lone Joy-Con, a pair and a lone Joy-Con): the first fresh join press
 // wins, the toast pictures the last one pressed, the others are ignored
@@ -1047,6 +1133,7 @@ int main() {
     TestJoinDisconnectAndOff();
     TestOffer();
     TestPlayerOneController();
+    TestPlayerOneRumble();
     TestOfferMixes();
     TestLoneJoyCons();
     TestLeftPad();

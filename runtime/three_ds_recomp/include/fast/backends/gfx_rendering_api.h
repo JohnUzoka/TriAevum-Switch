@@ -274,6 +274,11 @@ class GfxRenderingAPI : public ::Fast::Renderer3ds::PicaRenderBackend {
     // (UINT32_MAX, UINT64_MAX) lifts it. The rest draw with the fallback.
     virtual void SetNativePicaNewTextureCap(uint32_t, uint64_t) noexcept {
     }
+    // Split screen (deko3d): false while player 2's draws run, so the
+    // texture pack lists none of its images for player 1's scene
+    // (AzaharTextureRequest::Unlisted); true again after.
+    virtual void SetNativePicaSceneListing(bool) noexcept {
+    }
     virtual GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept {
         return {};
     }

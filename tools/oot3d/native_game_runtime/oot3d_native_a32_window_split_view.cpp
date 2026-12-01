@@ -196,8 +196,10 @@ oot3d::ui::N64UiCanvasMode NativeA32WindowSession::PlaceTopScreenHud(
 }
 
 void NativeA32WindowSession::UpdateSplitScreenPads() {
+  namespace Join = Oot3dNativeGame::SplitScreenJoin;
   nativeControlPollingState.PadOverride = nullptr;
   splitPlayerOnePad = {};
+  splitPlayerOneRumble = Join::PadBit(1U);
   if (splitSeats == nullptr) return;
 #if defined(__SWITCH__)
   // Player 1's controller when it is not controller 1 (the full controller
@@ -208,10 +210,11 @@ void NativeA32WindowSession::UpdateSplitScreenPads() {
   // lone Joy-Con: player 1 reads the console's own controls alone, not SDL's
   // pad 0 (controller 1 and the handheld together). Joy-Cons: player 1's own
   // npad from the start.
-  namespace Join = Oot3dNativeGame::SplitScreenJoin;
   std::uint8_t away = splitOffer.ControllerAway() | Join::PadBit(splitLeftPad.Number()) | splitLoneJoyCons;
   if (splitJoin.Current() != Join::Phase::Waiting) away |= Join::PadBit(splitPlayerTwoPad);
   const auto controls = Join::ResolvePlayerOneControls(splitOffer.PlayerOne(), away, splitHandheld);
+  // Rumble follows the same choice (player 1's controller, never player 2's).
+  splitPlayerOneRumble = Join::PlayerOneRumbleControllers(controls);
   if (!splitSeats->PlayerOneReadsNpad(controls)) return;
   splitPlayerOnePad = splitSeats->PlayerOnePad(controls.Controllers);
   nativeControlPollingState.PadOverride = &splitPlayerOnePad;
@@ -813,6 +816,9 @@ void NativeA32WindowSession::PresentSplitView() {
     const auto schedulerBefore = splitViewScheduler.Timings();
     (void)api.TakeNativePicaDrawTimes();
     api.SetNativePicaDrawTiming(true);
+    // Its pack images are not listed for player 1's scene (the texture
+    // pack's scene lists follow player 1; its scene may be another).
+    api.SetNativePicaSceneListing(false);
     // Its half still covered at a join: its new textures spread over a few
     // presents (each made with the fallback until its turn, behind the
     // panel), not all in one of player 1's frames.
@@ -853,6 +859,7 @@ void NativeA32WindowSession::PresentSplitView() {
     }
     if (covered) api.SetNativePicaNewTextureCap(UINT32_MAX, UINT64_MAX);
     api.SetNativePicaDrawTiming(false);
+    api.SetNativePicaSceneListing(true);
     const auto backend = api.TakeNativePicaDrawTimes();
     if (executed && !closed.empty()) {
       splitViewStats.TexturesSettled.store(backend.TexturesDeferred == 0U, std::memory_order_relaxed);

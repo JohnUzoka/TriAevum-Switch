@@ -467,6 +467,13 @@ struct PlayerOneControls {
     return {};
 }
 
+// The controllers player 1's rumble shakes besides the console's own
+// Joy-Cons (SariaRumble::VibrationDevices): controller 1 on SDL's pad 0, else
+// player 1's own controller (none: the console's own alone), never player 2's.
+[[nodiscard]] inline std::uint8_t PlayerOneRumbleControllers(const PlayerOneControls& controls) noexcept {
+    return controls.Sdl ? PadBit(1U) : controls.Controllers;
+}
+
 // A lone Joy-Con as a sideways player (SplitScreenSeats, game thread). HOS
 // puts a Joy-Con connected without its partner on a controller number in
 // dual assignment (the pair's style with its other side absent): read

@@ -1396,9 +1396,9 @@ bool NativeA32WindowSession::RunFrame() {
   }
 
   // SariaUI's rumble (oot3d_saria_rumble.h): this frame's amplitude to the
-  // motors, and its first events in the game log.
+  // motors of player 1's controllers, and its first events in the game log.
   if (sariaInterface) {
-    const auto line = sariaRumbleOutput.Present(sariaRumble.Sample());
+    const auto line = sariaRumbleOutput.Present(sariaRumble.Sample(), splitPlayerOneRumble);
     if (!line.empty()) Oot3dNativeGame::WriteGameLog(line);
     if (const auto last = sariaRumble.TakeLast(); last && sariaRumble.Requests() <= 64U)
       Oot3dNativeGame::WriteGameLog(std::string("rumble: ") + Oot3dNativeGame::SariaRumble::EventName(last->Kind) +
