@@ -1405,6 +1405,26 @@ bool NativeA32WindowSession::RunFrame() {
                                     " amplitude " + std::to_string(last->Value.Amplitude) + " hold " +
                                     std::to_string(last->Value.Hold) + " decay " +
                                     std::to_string(last->Value.Decay) + (last->Override ? " (override)" : ""));
+    // Player 2's (its instance's hooks on its own guest memory) to its
+    // controller alone while it plays; once it leaves its motors stop.
+    auto *playerTwoRumble = splitPlayerTwo != nullptr ? &splitPlayerTwo->Rumble() : nullptr;
+    if (playerTwoRumble != nullptr || sariaRumbleTwoOutput.Controllers() != 0U) {
+      const auto twoLine = sariaRumbleTwoOutput.Present(
+          playerTwoRumble != nullptr ? playerTwoRumble->Sample() : 0,
+          playerTwoRumble != nullptr
+              ? Oot3dNativeGame::SplitScreenJoin::PlayerTwoRumbleControllers(splitJoin.Current(), splitPlayerTwoPad)
+              : 0U);
+      if (!twoLine.empty()) Oot3dNativeGame::WriteGameLog(twoLine);
+    }
+    if (playerTwoRumble != nullptr) {
+      if (const auto last = playerTwoRumble->TakeLast(); last && playerTwoRumble->Requests() <= 64U)
+        Oot3dNativeGame::WriteGameLog(std::string("rumble: player 2: ") +
+                                      Oot3dNativeGame::SariaRumble::EventName(last->Kind) + " amplitude " +
+                                      std::to_string(last->Value.Amplitude) + " hold " +
+                                      std::to_string(last->Value.Hold) + " decay " +
+                                      std::to_string(last->Value.Decay) + (last->Override ? " (override)" : "") +
+                                      " to controller " + std::to_string(splitPlayerTwoPad));
+    }
     // Once a minute: whether its HUD runs and what it drew.
     if (frameCount % 3600U == 600U)
       Oot3dNativeGame::WriteGameLog(

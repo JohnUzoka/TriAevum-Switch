@@ -474,6 +474,15 @@ struct PlayerOneControls {
     return controls.Sdl ? PadBit(1U) : controls.Controllers;
 }
 
+// The controller player 2's rumble shakes (SariaRumble::VibrationDevices
+// without the handheld): its own (`pad`, the one that joined) from its join
+// until it leaves (the panel covers its game: none, its motors stop), never
+// player 1's.
+[[nodiscard]] inline std::uint8_t PlayerTwoRumbleControllers(Phase phase, std::uint32_t pad) noexcept {
+    const bool plays = phase == Phase::Booting || phase == Phase::Revealing || phase == Phase::Playing;
+    return plays ? PadBit(pad) : 0U;
+}
+
 // A lone Joy-Con as a sideways player (SplitScreenSeats, game thread). HOS
 // puts a Joy-Con connected without its partner on a controller number in
 // dual assignment (the pair's style with its other side absent): read

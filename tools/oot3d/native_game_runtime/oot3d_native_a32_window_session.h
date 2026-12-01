@@ -685,7 +685,10 @@ private:
   // Its buttons at the last input poll (oot3d_saria_pause_buttons.h), for the prompts.
   Oot3dNativeGame::SariaPauseControls sariaPauseControls;
   Oot3dNativeGame::SariaRumble::Runtime sariaRumble;
-  Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput;
+  Oot3dNativeGame::SariaRumble::Output sariaRumbleOutput{1U};
+  // Player 2's motors (its instance's rumble, SplitScreenPlayerTwo::SariaRumble):
+  // its controller alone, while it plays.
+  Oot3dNativeGame::SariaRumble::Output sariaRumbleTwoOutput{2U};
   std::optional<Oot3dNativeGame::SariaHudTextures::SariaHudTextureProvider> sariaHudTextures;
   std::optional<oot3d::ui::Fast3dUiRenderBackend> uiRenderBackendStorage;
   std::optional<oot3d::ui::N64UiFast3dRenderer> n64UiRendererStorage;

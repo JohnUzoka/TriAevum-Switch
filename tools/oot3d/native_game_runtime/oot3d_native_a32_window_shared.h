@@ -439,6 +439,9 @@ struct NativeWidescreenProjectionState {
   Oot3dNativeGame::SariaHudRuntime *SariaHud = nullptr;
   // Its rumble (oot3d_saria_rumble.h).
   Oot3dNativeGame::SariaRumble::Runtime *SariaRumble = nullptr;
+  // Gameplay options' damage multiplier at Health_ChangeBy (player 1's
+  // game): player 2's instance hooks that entry for its rumble alone.
+  bool ScaleDamage = true;
   // Its pause pages (oot3d_saria_pause.h).
   Oot3dNativeGame::SariaPauseRuntime *SariaPause = nullptr;
   // Its file select and name entry (oot3d_saria_file_select.h): uploads,

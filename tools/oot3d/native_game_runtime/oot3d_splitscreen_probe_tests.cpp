@@ -781,12 +781,12 @@ void TestPlayerOneRumble() {
     constexpr std::uint32_t handheld = SariaRumble::kVibrationNpadHandheld;
     const auto targets = [](std::uint8_t controllers) {
         std::vector<std::uint32_t> npads;
-        for (const auto& device : VibrationDevices(controllers)) npads.push_back(device.Npad);
+        for (const auto& device : VibrationDevices(controllers, true)) npads.push_back(device.Npad);
         return npads;
     };
     // The devices: the handheld (two motors), then each controller as a
     // Pro Controller, a pair, a left and a right lone Joy-Con.
-    const auto two = VibrationDevices(PadBit(2U));
+    const auto two = VibrationDevices(PadBit(2U), true);
     Require(two == std::vector<VibrationDevice>{{handheld, SariaRumble::kVibrationStyleHandheld, 2},
                                                 {1U, SariaRumble::kVibrationStyleFullKey, 2},
                                                 {1U, SariaRumble::kVibrationStyleJoyDual, 2},
@@ -849,11 +849,98 @@ void TestPlayerOneRumble() {
         const auto rumble =
             PlayerOneRumbleControllers(ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), false));
         Require(rumble == PadBit(1U), "docked lone Joy-Con: player 1's rumble on controller 1");
-        const auto devices = VibrationDevices(rumble);
+        const auto devices = VibrationDevices(rumble, true);
         Require(devices[3] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyLeft, 1} &&
                     devices[4] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyRight, 1},
                 "a lone Joy-Con: one motor, its own style");
     }
+}
+
+// Player 2's rumble (p2rumble, 11/30): its instance's own mixer (its hooks on
+// its guest memory) to its own controller alone, never the handheld or
+// player 1's; player 1's never reaches it; leaving stops its motors and a
+// new join sets them up again (another controller too); the setting off
+// silences both.
+void TestPlayerTwoRumble() {
+    using namespace SplitScreenJoin;
+    using SariaRumble::VibrationDevice;
+    const auto npads = [](const std::vector<VibrationDevice>& devices) {
+        std::vector<std::uint32_t> list;
+        for (const auto& device : devices) list.push_back(device.Npad);
+        return list;
+    };
+    auto& enabled = SariaRumbleEnabled();
+    const bool wasOn = enabled.load();
+    enabled.store(true);
+    Require(SariaRumble::VibrationDevices(0U, false).empty(), "player 2 without a controller: no device");
+    Require(npads(SariaRumble::VibrationDevices(PadBit(3U), false)) == std::vector<std::uint32_t>{2U, 2U, 2U, 2U},
+            "player 2's devices: its controller's alone, no handheld");
+    // Only while it plays.
+    for (const auto phase : {Phase::Booting, Phase::Revealing, Phase::Playing})
+        Require(PlayerTwoRumbleControllers(phase, 3U) == PadBit(3U), "player 2's controller while it plays");
+    for (const auto phase : {Phase::Waiting, Phase::Covering, Phase::Closing})
+        Require(PlayerTwoRumbleControllers(phase, 3U) == 0U, "none once it leaves");
+    Require(PlayerTwoRumbleControllers(Phase::Playing, 0U) == 0U, "no controller number: none");
+
+    // A Lite: player 1 on the handheld with a Pro Controller on 2 used on
+    // the title, player 2 joined with controller 3.
+    const auto oneBits = PlayerOneRumbleControllers(ResolvePlayerOneControls(2U, PadBit(3U), true));
+    Require(oneBits == PadBit(2U), "player 1's rumble on its Pro Controller");
+    SariaRumble::Runtime one, two;
+    SariaRumble::Output oneOut{1U}, twoOut{2U};
+    // Player 2 bonks: its source only.
+    two.Add({{255, 20, 150}, false, SariaRumble::Bonk});
+    Require(one.Sample() == 0 && two.Sample() == 255, "two sources: player 2's event in its mixer alone");
+    const auto oneLine = oneOut.Present(one.Sample(), oneBits);
+    const auto twoLine = twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 3U));
+    Require(oneLine.rfind("rumble: player 1's controllers (bits) 2: 5 vibration device(s) ready", 0) == 0,
+            "player 1's line");
+    Require(twoLine.rfind("rumble: player 2's controllers (bits) 4: 4 vibration device(s) ready", 0) == 0,
+            "player 2's line");
+    Require(npads(oneOut.Targets()) == std::vector<std::uint32_t>{SariaRumble::kVibrationNpadHandheld, 1U, 1U, 1U, 1U},
+            "player 1's motors: the handheld and controller 2");
+    Require(npads(twoOut.Targets()) == std::vector<std::uint32_t>{2U, 2U, 2U, 2U},
+            "player 2's motors: controller 3 alone");
+    Require(oneOut.Amplitude() == 0 && twoOut.Amplitude() == 255, "player 2's bonk shakes player 2's controller only");
+    // Player 1 is hit: its controller, not player 2's (still shaking).
+    two.Reset();
+    one.Add({{180, 20, 100}, false, SariaRumble::EventCount});
+    oneOut.Present(one.Sample(), oneBits);
+    twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 3U));
+    Require(oneOut.Amplitude() == 180 && twoOut.Amplitude() == 0, "player 1's hit shakes player 1's controller only");
+
+    // Player 2 leaves (the panel covers its game): its motors stop (one
+    // send of 0 each) and nothing more goes out, whatever its mixer holds.
+    const auto sendsPlaying = twoOut.Sends();
+    two.Add({{255, 20, 150}, false, SariaRumble::Bonk});
+    const auto leftLine = twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Covering, 3U));
+    Require(leftLine.rfind("rumble: player 2's controllers (bits) 0: 0 vibration device(s) ready", 0) == 0,
+            "leaving: player 2's devices released");
+    Require(twoOut.Sends() == sendsPlaying + 4U && twoOut.Targets().empty(), "leaving: its 4 devices stopped");
+    twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Closing, 3U));
+    Require(twoOut.Sends() == sendsPlaying + 4U, "left: nothing sent");
+    // The session drops the instance (Rumble gone) and presents 0 to none.
+    Require(twoOut.Present(0, 0U).empty() && twoOut.Sends() == sendsPlaying + 4U, "gone: nothing sent");
+
+    // A new join with a lone Joy-Con on controller 1: its own new mixer,
+    // its one-motor device among controller 1's.
+    SariaRumble::Runtime again;
+    again.Add({{150, 10, 150}, false, SariaRumble::Projectile});
+    const auto rejoinLine = twoOut.Present(again.Sample(), PlayerTwoRumbleControllers(Phase::Booting, 1U));
+    Require(rejoinLine.rfind("rumble: player 2's controllers (bits) 1: 4 vibration device(s) ready", 0) == 0,
+            "rejoin: player 2's devices set up again");
+    const auto targets = twoOut.Targets();
+    Require(npads(targets) == std::vector<std::uint32_t>{0U, 0U, 0U, 0U} &&
+                targets[2] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyLeft, 1},
+            "rejoin: controller 1, a lone Joy-Con one motor");
+    Require(twoOut.Amplitude() > 0, "rejoin: its events shake it");
+
+    // L3+R3 > HUD > Interface > Rumble off: both silent.
+    enabled.store(false);
+    oneOut.Present(one.Sample(), oneBits);
+    twoOut.Present(again.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 1U));
+    Require(oneOut.Amplitude() == 0 && twoOut.Amplitude() == 0, "rumble off: no motor on either");
+    enabled.store(wasOn);
 }
 
 // Several controllers may join at once (the user: a Pro Controller and a
@@ -1134,6 +1221,7 @@ int main() {
     TestOffer();
     TestPlayerOneController();
     TestPlayerOneRumble();
+    TestPlayerTwoRumble();
     TestOfferMixes();
     TestLoneJoyCons();
     TestLeftPad();
