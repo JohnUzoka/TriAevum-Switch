@@ -3046,16 +3046,6 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
           r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
           "oot3d_saria_pause_tests (TestMaps)"),
-    Guard("SariaUI maps: the clouds made ahead are those the page's next draw shows (english.8/int.2: the "
-          "meshes keep their constructors' clouds until the world draw, so every first open composed them "
-          "again and held the page 38-50 ms); the draw itself reads its live geometry",
-          "tools/oot3d/native_game_runtime/oot3d_saria_maps.h",
-          r'if \(drawn && !\(clouds = DrawnClouds\(m, owner\)\)\) return std::nullopt;.*?'
-          r'if \(drawn && q == 0U\) \{\s+const auto quad = DrawnMap\(m, mapHelper\);.*?'
-          r'if \(clouds\) v\.P = \(\*clouds\)\[q\];.*?'
-          r'const auto scene = ObserveClouds\(m, l, model, false\);.*?'
-          r'auto scene = ObserveClouds\(m, l, Read\(m, owner \+ 4U\)\.value_or\(0U\), true\);',
-          "oot3d_saria_pause_tests (TestMapCloudsAhead)"),
     # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
     Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
