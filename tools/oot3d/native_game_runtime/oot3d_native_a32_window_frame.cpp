@@ -3301,6 +3301,20 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
     if (devLab) UpdateDevLab(frameCount);
   }
 #endif
+  // Remember save location: after a file load, the same native transition
+  // request to the entrance the file was saved at.
+  if (!rememberSaveLocation.has_value()) {
+#if defined(__SWITCH__)
+    rememberSaveLocation.emplace("sdmc:/switch/oot3dre/savedata");
+#else
+    rememberSaveLocation.emplace(std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "savedata");
+#endif
+    saveLocationWarp = std::make_unique<Oot3dNativeGame::DevWarpRuntime>(std::filesystem::path{});
+    saveLocationGuest = Oot3dNativeGame::MakeDevWarpProcessGuest(process);
+  }
+  saveLocationWarp->Advance(*saveLocationGuest, sceneViewProbe.Stats().LastPlayStateAddress, frameCount);
+  if (auto line = rememberSaveLocation->Advance(*saveLocationGuest, *saveLocationWarp))
+    Oot3dNativeGame::WriteGameLog(std::move(*line));
   refreshTickRemainder += kCtrArm11TicksPerSecond;
   nextVblankTick += refreshTickRemainder / kGuestDisplayRefreshRate;
   refreshTickRemainder %= kGuestDisplayRefreshRate;
