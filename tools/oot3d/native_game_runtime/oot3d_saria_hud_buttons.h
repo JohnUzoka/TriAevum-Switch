@@ -110,13 +110,22 @@ struct ShoulderLabel {
 // letter cells of menu_cursor00 (128x128; its texture pack's copy where one
 // replaces it), and items I and II's `shoulders` labels (R, L), as high as a
 // letter cell and centred where SariaUI centres it; without one, its I or II
-// cell. The HUD's fade in their alpha.
+// cell. The HUD's fade in their alpha. Each letter is outlined: its own
+// glyph in black, kLetterOutlineDirections copies kLetterOutlineWidth
+// screen units (1.5 px at 720p) out, all appended before the letters (the
+// yellow letters read poorly over light icons, english.9: the bottle's
+// orange cork under L; SariaUI's art has no outline). Returns the letters'
+// count; they are the last that many primitives of `output`.
+inline constexpr float kLetterOutlineWidth = 0.5F, kLetterOutlineOpacity = 0.85F;
+inline constexpr unsigned kLetterOutlineDirections = 8U;
 inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
                                  const oot3d::ui::UiTextureIdentity &cursor,
                                  const std::array<ShoulderLabel, 2> &shoulders,
                                  std::vector<oot3d::ui::UiPrimitive> &output) {
   if (!std::isfinite(alpha) || alpha <= 0.0F || !ValidPose(l.ItemLabels)) return 0U;
-  const std::size_t start = output.size();
+  const float a = std::clamp(alpha, 0.0F, 1.0F);
+  std::array<oot3d::ui::UiPrimitive, SariaHud::ButtonCount> letters{};
+  std::size_t count = 0;
   const auto &label = l.ItemLabels;
   for (unsigned i = 0; i < SariaHud::ButtonCount; ++i) {
     if (i == SariaHud::B) continue;
@@ -130,7 +139,7 @@ inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
     letter.role = oot3d::ui::UiPrimitiveRole::TouchControl;
     letter.source_quad = i;
     letter.layer = kLetterLayer;
-    letter.color = {1.0F, 1.0F, 1.0F, std::clamp(alpha, 0.0F, 1.0F)};
+    letter.color = {1.0F, 1.0F, 1.0F, a};
     const ShoulderLabel *shoulder =
         (i == SariaHud::I || i == SariaHud::II) ? &shoulders[i == SariaHud::I ? 0U : 1U] : nullptr;
     if (shoulder != nullptr && !shoulder->Texture.semantic_name.empty()) {
@@ -147,9 +156,22 @@ inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
       letter.uv = {(tx + 0.5F) / 128.0F, (ty + 0.5F) / 128.0F, 15.0F / 128.0F, 15.0F / 128.0F};
       letter.destination = {cx - size / 2.0F, cy - size / 2.0F, size, size};
     }
-    output.push_back(std::move(letter));
+    letters[count++] = std::move(letter);
   }
-  return output.size() - start;
+  output.reserve(output.size() + count * (kLetterOutlineDirections + 1U));
+  for (std::size_t n = 0; n < count; ++n) {
+    constexpr float r = kLetterOutlineWidth;
+    for (unsigned d = 0; d < kLetterOutlineDirections; ++d) {
+      const float angle = static_cast<float>(d) * (6.2831853F / static_cast<float>(kLetterOutlineDirections));
+      oot3d::ui::UiPrimitive outline = letters[n];
+      outline.destination.x += r * std::cos(angle);
+      outline.destination.y += r * std::sin(angle);
+      outline.color = {0.0F, 0.0F, 0.0F, a * kLetterOutlineOpacity};
+      output.push_back(std::move(outline));
+    }
+  }
+  for (std::size_t n = 0; n < count; ++n) output.push_back(std::move(letters[n]));
+  return count;
 }
 
 template <typename M> bool ReadFloats(M &m, U32 address, float *values, unsigned count) {

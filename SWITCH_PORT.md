@@ -1691,6 +1691,14 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
     draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
     or letter and inside the canvas, full screen and 320x360 / 853x240 halves).
+  - **Letter outline (11/30, letter-outline)**: over a light icon the yellow letters were hard to
+    read (english.9 screenshot #10: the bottle's orange cork under L). SariaUI's art has no outline,
+    so `AppendLetters` draws one from each letter's own glyph: 8 black copies (85% of the HUD's
+    fade) half a screen unit around it (1.5 px at 720p full screen), all appended before
+    the letters on the letters' layer, so above the item icons and ammo counts and under every
+    letter. The letters keep their size, place and colour; on a plain circle only a thin dark rim
+    is added. Tests: `oot3d_saria_hud_tests` (TestLetters: the outline copies are the letter's
+    glyph, black, all around within half a unit, drawn after the icon and before the letters).
   - **Shift-layer items as native (11/30, hud-match)**: on a sideways Joy-Con's half (int.3
     h-02-L3) the bomb flipped into Y and the jar into X kept item I's and II's native frames, which
     fill their 32-unit circles (X's and Y's icons are 22 units: payload table 0x005D33C8 moves each

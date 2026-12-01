@@ -3801,6 +3801,16 @@ GUARDS = [
           r't\.Box\.Y = window\.Y \+ window\.Height \* kToastBottom - t\.Box\.Height;',
           "oot3d_saria_hud_tests (TestJoinToastClearOfHud)",
           forbid=r't\.Box\.Y = window\.Y \+ window\.Height \* 0\.04F;'),
+    Guard("SariaUI's yellow R/L and X/Y letters read poorly over light item icons (english.9: the bottle's "
+          "orange cork under L): each letter is drawn over a dark outline of its own glyph, 8 black copies "
+          "half a screen unit (1.5 px at 720p) around it, appended before the letters and after the icons",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_buttons.h",
+          r'kLetterOutlineWidth = 0\.5F, kLetterOutlineOpacity = 0\.85F;\s*'
+          r'inline constexpr unsigned kLetterOutlineDirections = 8U;.*?'
+          r'outline\.color = \{0\.0F, 0\.0F, 0\.0F, a \* kLetterOutlineOpacity\};\s*'
+          r'output\.push_back\(std::move\(outline\)\);\s*\}\s*\}\s*'
+          r'for \(std::size_t n = 0; n < count; \+\+n\) output\.push_back\(std::move\(letters\[n\]\)\);',
+          "oot3d_saria_hud_tests (TestLetters)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
