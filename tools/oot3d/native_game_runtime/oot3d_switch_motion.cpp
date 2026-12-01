@@ -288,10 +288,11 @@ void Start(SwitchMotionProvider& provider, MotionSource source, std::uint64_t no
 
 } // namespace
 
-SwitchMotionSource SwitchMotionAvailableSource(NativeGyroJoyCon joyCon) noexcept {
+SwitchMotionSource SwitchMotionAvailableSource(NativeGyroJoyCon joyCon, bool handheldOnly) noexcept {
   auto& provider = Provider();
   RequestHandles(provider);
-  provider.Available = provider.Selector.Select(ReadDevices(provider), joyCon, NowMicroseconds());
+  provider.Available = provider.Selector.Select(PlayerOneMotionDevices(ReadDevices(provider), handheldOnly), joyCon,
+                                                NowMicroseconds());
   return provider.Available;
 }
 

@@ -5,6 +5,7 @@
 // all when the EUR code words differ.
 #include "oot3d_saria_hud.h"
 #include "oot3d_hud_entry_timing.h"
+#include "oot3d_top_screen_dpad_presentation.h"
 
 #include <chrono>
 #include <cstdio>
@@ -449,6 +450,50 @@ void TestWideCanvas() {
           "past the 16:9 edge: clipped with its UVs");
 }
 
+// Split screen (fill=tall/zoom): a 640x720 half's HUD canvas, 320x360
+// native units centred on (200,120). Every element moves from its own edge
+// to the canvas's, the same way for the game's parts and ours; the host HUD
+// is scaled whole onto the half's 16:9-wide canvas.
+void TestSplitHalf() {
+  const auto r = SariaHud::Resolve();
+  const auto split = SariaHud::Resolve(SplitHalfUserLayout({}, 320.0F, 360.0F));
+  const float side = (kSariaHudWideCanvasWidth - 320.0F) * 0.5F;
+  const auto moved = [&](SariaHud::Element e, float dx, float dy, const char *message) {
+    const auto &a = r.Hud[e], &b = split.Hud[e];
+    Require(Near(b.X, a.X + dx) && Near(b.Y, a.Y + dy) && Near(b.Scale, a.Scale), message);
+  };
+  moved(SariaHud::Hearts, side, -60.0F, "hearts: the canvas's top-left corner");
+  moved(SariaHud::Magic, side, -60.0F, "magic: with the hearts");
+  moved(SariaHud::Rupees, side, 60.0F, "rupees: bottom-left");
+  moved(SariaHud::Keys, side, 60.0F, "keys: with the rupees");
+  moved(SariaHud::Minimap, -side, 60.0F, "minimap: bottom-right");
+  moved(SariaHud::AButton, -side, -60.0F, "A: top-right");
+  moved(SariaHud::Timer, 0.0F, 60.0F, "timer: bottom, centred");
+  const auto &b0 = r.Buttons.Buttons[SariaHud::B].Placement, &b1 = split.Buttons.Buttons[SariaHud::B].Placement;
+  Require(Near(b1.X, b0.X - side) && Near(b1.Y, b0.Y - 60.0F) && Near(b1.Scale, b0.Scale), "B: top-right");
+  const auto ii0 = SariaHud::ItemPose(r.Buttons, SariaHud::II, SariaHud::ItemPivot(r.Buttons));
+  const auto ii1 = SariaHud::ItemPose(split.Buttons, SariaHud::II, SariaHud::ItemPivot(split.Buttons));
+  Require(Near(ii1.X, ii0.X - side) && Near(ii1.Y, ii0.Y - 60.0F) && Near(ii1.Scale, ii0.Scale),
+          "item buttons: top-right");
+  Require(Near(split.Dpad.Group.X, r.Dpad.Group.X + side) && Near(split.Dpad.Group.Y, r.Dpad.Group.Y - 60.0F) &&
+              Near(split.Dpad.Group.ScaleX, r.Dpad.Group.ScaleX),
+          "D-pad: with the hearts");
+  // Their right edge (II) and left edge (the hearts) stay inside the canvas.
+  Require(ii1.X + 20.0F * ii1.Scale <= 360.0F && split.Hud[SariaHud::Hearts].X + 12.0F >= 40.0F,
+          "the corners inside the 320 units");
+
+  std::vector<UiPrimitive> output{Control(45, -55, 10), Control(360, 300, 10), Control(30, 100, 10)};
+  PlaceSariaHudOnSplitHalf(output, 320.0F, 360.0F);
+  const float scale = kSariaHudWideCanvasWidth / 320.0F;
+  Require(Near(output[0].destination.x, 0.0F) && Near(output[0].destination.y, 0.0F) &&
+              Near(output[0].destination.width, 10.0F * scale) && output[0].visible,
+          "the canvas's top-left corner: the half's");
+  Require(Near(output[1].destination.x + output[1].destination.width, kSariaHudWideCanvasWidth) &&
+              Near(output[1].destination.y + output[1].destination.height, 360.0F * scale) && output[1].visible,
+          "past the bottom-right corner: clipped");
+  Require(!output[2].visible, "left of the canvas: hidden");
+}
+
 void TestNaviPulse() {
   Require(Near(SariaNaviOpacity(0, 1.0F), 1.0F) && Near(SariaNaviOpacity(600000, 1.0F), 0.3F),
           "Navi's call pulse: full, then 30% half a cycle later");
@@ -604,6 +649,32 @@ void TestStyle() {
               native.rgba8[((6U * 4U) * 1024U + 18U * 4U) * 4U + 3U] > 200U &&
               native.rgba8[((60U * 4U) * 1024U + 18U * 4U) * 4U + 3U] == 0U,
           "native-layout HD numbers: '1' in its own cell, an empty row stays empty");
+  // Split screen: the second game takes the first's atlas (the same shared
+  // pixels, never built again); another style or base is its own; off,
+  // each call builds as before.
+  {
+    oot3d::ui::UiTexturePixels first, second, other, plain;
+    ShareNumberAtlases(true);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, first) &&
+                SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, second) &&
+                first.shared_rgba8 != nullptr && first.shared_rgba8 == second.shared_rgba8 &&
+                first.rgba8.empty() && second.width == hd.width && second.height == hd.height &&
+                *second.shared_rgba8 == hd.rgba8,
+            "shared HD numbers: the first build's pixels, handed on");
+    auto outlined = style;
+    outlined.Outline.Enabled = !outlined.Outline.Enabled;
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, outlined), outlined, other) &&
+                other.shared_rgba8 != first.shared_rgba8,
+            "shared HD numbers: another style builds its own");
+    oot3d::ui::UiTexturePixels sharedNative;
+    Require(SharedNativeLayoutNumberAtlas(base, LookOf(NumberVariant::Timer, style), style, sharedNative) &&
+                sharedNative.shared_rgba8 != nullptr && *sharedNative.shared_rgba8 == native.rgba8,
+            "shared native-layout numbers: the same pixels");
+    ShareNumberAtlases(false);
+    Require(SharedNumberAtlas(base, LookOf(NumberVariant::Rupees, style), style, plain) &&
+                plain.shared_rgba8 == nullptr && plain.rgba8 == hd.rgba8,
+            "unshared HD numbers: built as before");
+  }
   std::vector<std::uint8_t> encoded(256U * 128U * 2U, 0U);
   encoded[2] = 0x0F; // texel (1,0) of the first tile: alpha only
   oot3d::ui::UiTexturePixels decoded;
@@ -673,13 +744,258 @@ void TestStyle() {
     if (sprite.rgba8[i + 3U] > 128U && sprite.rgba8[i] < 100U) ++outline;
   }
   Require(face > 0U && outline > 0U, "heart sprite: the tinted face and its dark outline");
-  // The bubbles: B, two halves for each of X/Y/I/II, and their letters.
+  // The bubbles: B and two halves for each of X/Y/I/II (their letters are
+  // the host's, TestLetters).
   const auto buttons = SariaHud::Resolve().Buttons;
   const auto bubbles = SariaHudButtons::MakeGeometry(buttons, 0.5F, false);
   const auto horseback = SariaHudButtons::MakeGeometry(buttons, 0.5F, true);
-  Require(bubbles.Circles.Count == 9U && bubbles.Letters.Count == 4U && horseback.Circles.Count == 8U &&
-              Near(bubbles.Circles.Colors[3], 0.5F),
-          "bubbles: nine quads (none for a native B), four letters, the fade in their alpha");
+  Require(bubbles.Circles.Count == 9U && horseback.Circles.Count == 8U && Near(bubbles.Circles.Colors[3], 0.5F),
+          "bubbles: nine quads (none for a native B), the fade in their alpha");
+}
+
+bool Overlap(const oot3d::ui::UiRect &a, const oot3d::ui::UiRect &b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+oot3d::ui::UiTextureIdentity Texture(const char *name) {
+  oot3d::ui::UiTextureIdentity t;
+  t.semantic_name = name;
+  return t;
+}
+
+// custom_ui01's R of ZR and L of ZL, as the bridge passes them.
+std::array<SariaHudButtons::ShoulderLabel, 2> Shoulders() {
+  const auto atlas = Texture("oot3d/topscreen/3.0/ui_atlas");
+  return {{{atlas, {54.625F / 512.0F, 231.0F / 256.0F, 7.75F / 512.0F, 16.0F / 256.0F}, 7.75F / 16.0F},
+           {atlas, {253.0F / 512.0F, 227.0F / 256.0F, 6.375F / 512.0F, 16.0F / 256.0F}, 6.375F / 16.0F}}};
+}
+
+// SariaUI's letters: host primitives above the item icons and ammo counts
+// (the console showed the bomb's fuse over I, the bottle's cork over II);
+// items I and II read R and L, the Switch shoulders they are on.
+void TestLetters() {
+  const auto buttons = SariaHud::Resolve().Buttons;
+  const auto cursor = Texture("oot3d/native/pause_shared/cursor");
+  const auto shoulders = Shoulders();
+  // An item icon and its ammo digit in I, appended before the letters.
+  const auto pivot = SariaHud::ItemPivot(buttons);
+  const auto itemI = SariaHud::ItemPose(buttons, SariaHud::I, pivot);
+  std::vector<UiPrimitive> output(2U);
+  output[0].layer = 13U, output[1].layer = 14U;
+  const float half = SariaHud::BubbleWidth(SariaHud::I) * itemI.Scale * 0.5F;
+  output[0].destination = {itemI.X - half, itemI.Y - half, 2.0F * half, 2.0F * half};
+  output[1].destination = {itemI.X, itemI.Y, 6.0F, 8.0F};
+  Require(SariaHudButtons::AppendLetters(buttons, 0.5F, cursor, shoulders, output) == 4U,
+          "four letters: X, Y, R and L");
+  // The renderer's order: stable by layer.
+  std::vector<std::size_t> order(output.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return output[a].layer < output[b].layer; });
+  Require(order[0] == 0U && order[1] == 1U, "the letters must draw after the item icons and ammo digits");
+  const auto &labels = buttons.ItemLabels;
+  for (std::size_t i = 2; i < output.size(); ++i) {
+    const auto &l = output[i];
+    const auto button = l.source_quad;
+    const auto p = SariaHud::ItemPose(buttons, button, pivot);
+    const float size = 16.0F * p.Scale * labels.Scale;
+    const float cx = p.X + labels.X * p.Scale, cy = p.Y + (-11.0F + labels.Y) * p.Scale;
+    Require(Near(l.color.alpha, 0.5F) && Near(l.destination.height, size) &&
+                Near(l.destination.x + l.destination.width * 0.5F, cx) &&
+                Near(l.destination.y + size * 0.5F, cy),
+            "a letter: SariaUI's place and size");
+    if (button == SariaHud::X || button == SariaHud::Y) {
+      const float ty = 48.0F, tx = button == SariaHud::X ? 64.0F : 80.0F;
+      Require(l.texture.semantic_name == cursor.semantic_name && Near(l.destination.width, size) &&
+                  Near(l.uv.x, (tx + 0.5F) / 128.0F) && Near(l.uv.y, (ty + 0.5F) / 128.0F) &&
+                  Near(l.uv.width, 15.0F / 128.0F),
+              "X and Y: menu_cursor00's cells (host atlases top-down)");
+    } else {
+      const auto &s = shoulders[button == SariaHud::I ? 0U : 1U];
+      Require(l.texture.semantic_name == s.Texture.semantic_name && Near(l.uv.x, s.Uv.x) &&
+                  Near(l.uv.width, s.Uv.width) && Near(l.destination.width, size * s.Aspect),
+              "item I reads R and item II L (custom_ui01's R of ZR, L of ZL), as high as a letter");
+    }
+  }
+  Require(Overlap(output[0].destination, output[2U + 2U].destination),
+          "fixture: I's icon reaches its label (it is what the label draws over)");
+  // Without the TopScreen atlas: SariaUI's I and II cells.
+  std::vector<UiPrimitive> plain;
+  Require(SariaHudButtons::AppendLetters(buttons, 1.0F, cursor, {}, plain) == 4U &&
+              plain[2].texture.semantic_name == cursor.semantic_name && Near(plain[2].uv.x, 64.5F / 128.0F) &&
+              Near(plain[2].uv.y, 32.5F / 128.0F),
+          "no R/L art: SariaUI's own I and II letters");
+  std::vector<UiPrimitive> none;
+  Require(SariaHudButtons::AppendLetters(buttons, 0.0F, cursor, shoulders, none) == 0U,
+          "no letters while faded out");
+
+  // A sideways Joy-Con has no R or L: its half draws no I/II bubbles,
+  // letters, icons or counts; a full controller's keeps them.
+  SariaHudRuntime hud;
+  auto m = CodeMemory();
+  m.Words[kAction + 0x48U] = 0U;
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 9U &&
+              !hud.ControlAnchorsNow(m)[SariaLaneI].Hidden && !hud.ControlAnchorsNow(m)[SariaLaneII].Hidden,
+          "a full controller's half lost its R/L bubbles");
+  hud.SetShoulderItemsShown(false);
+  const auto anchors = hud.ControlAnchorsNow(m);
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 5U &&
+              anchors[SariaLaneI].Hidden && anchors[SariaLaneII].Hidden && !anchors[SariaLaneX].Hidden &&
+              !anchors[SariaLaneY].Hidden && !anchors[SariaLaneB].Hidden,
+          "a sideways Joy-Con's half: B, X and Y bubbles only");
+  std::vector<UiPrimitive> sideways;
+  Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, shoulders, sideways) == 2U &&
+              sideways[0].source_quad == SariaHud::X && sideways[1].source_quad == SariaHud::Y,
+          "a sideways Joy-Con's half: X and Y letters only");
+  // Single Screen's item I and II icons and counts go with their lanes.
+  std::vector<UiPrimitive> lanes{Control(382, 44, 20), Control(390, 52, 6), Control(358, 68, 20),
+                                 Control(358, 20, 20), Control(334, 44, 20)};
+  for (auto &p : lanes) p.texture = Texture("oot3d/native/pause_shared/item_icons");
+  RelocateSariaHudControls(lanes, anchors, true);
+  Require(!lanes[0].visible && !lanes[1].visible && !lanes[2].visible && lanes[3].visible && lanes[4].visible,
+          "a sideways Joy-Con's half kept item I/II's icons or counts");
+  hud.SetShoulderItemsShown(true);
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 9U,
+          "the R/L bubbles come back with a full controller");
+}
+
+// A sideways Joy-Con's SL and SR (L3 held) on SariaUI's buttons: in the R/L
+// bubbles' places as the rail runs (SL R's, left; SR L's, right), icon and
+// ammo clear of every bubble and letter its half draws, inside the canvas,
+// full screen and in a split half (fill=tall and zoom; 1280x360 halves
+// too); gone when L3 is let go. As an item in X's circle (int3 h-02-L3: they
+// were smaller, faint, their ammo in the small native digits): its icon's
+// size, its count's HD digits at its count's size, full opacity when usable.
+void TestShiftSides() {
+  TopScreenUiConfig config;
+  config.AdultDpad[2] = config.AdultDpad[3] = TopScreenDpadAction::Item;
+  config.AdultDpadItemSlots[2] = 1U; // nuts
+  config.AdultDpadItemSlots[3] = 0U; // sticks
+  TopScreenDpadPresentationState state;
+  state.GroupAlpha = 0.3F; // the D-pad cross's: not the sides'
+  state.Inventory.fill(0xFFU);
+  state.Inventory[0] = 0x00U, state.Inventory[1] = 0x01U;
+  state.Ammo[0] = 10U, state.Ammo[1] = 20U;
+  const auto items = Texture("oot3d/native/pause_shared/item_icons");
+  const auto atlas = Texture("ui-atlas");
+  const auto glyphs = Texture("oot3d/native/pause_shared/number_glyphs");
+  const auto cursor = Texture("oot3d/native/pause_shared/cursor");
+  const std::array<std::array<float, 2>, 2> sources{
+      {{kTopScreenShiftDpadSides[0].X, kTopScreenShiftDpadSides[0].Y},
+       {kTopScreenShiftDpadSides[1].X, kTopScreenShiftDpadSides[1].Y}}};
+  const float middle = (sources[0][0] + sources[1][0]) * 0.5F;
+  const auto sidesAt = [&](float progress) {
+    std::vector<UiPrimitive> sides;
+    (void)AppendTopScreenShiftDpadSides(TopScreenShiftFlip{progress}, config, state, {}, 1.0F, items, atlas,
+                                        glyphs, sides, TopScreenShiftSideSize::FaceItem);
+    return sides;
+  };
+  Require(sidesAt(0.0F).empty() && sidesAt(0.25F).empty(), "SL/SR shown without the shift layer");
+  struct Canvas {
+    float Width, Height;
+    bool Split;
+  };
+  // Full screen: SariaUI's 16:9 canvas (its L bubble itself reaches past
+  // the 400-unit one, PlaceSariaHudOnWideCanvas).
+  for (const auto canvas : {Canvas{kSariaHudWideCanvasWidth, 240.0F, false}, Canvas{320.0F, 360.0F, true},
+                            Canvas{1280.0F / 1.5F, 240.0F, true}}) {
+    const auto layout = SariaHud::Resolve(canvas.Split ? SplitHalfUserLayout({}, canvas.Width, canvas.Height)
+                                                       : SariaHud::UserLayout{});
+    SariaHudRuntime hud(layout);
+    hud.SetShoulderItemsShown(false);
+    auto m = CodeMemory();
+    m.Words[kAction + 0x48U] = 0U;
+    auto sides = sidesAt(1.0F);
+    Require(sides.size() == 2U + 4U, "fixture: SL's nuts and SR's sticks, two ammo digits each");
+    PlaceSariaShiftSides(sides, sources, middle, hud.ControlAnchorsNow(m));
+    (void)SariaHudStyle::StyleAmmoCounts(sides, 0U, layout.Hud.Style);
+    // The half's circles (A, B, X and Y) and letters (X and Y).
+    const auto &b = layout.Buttons;
+    const auto pivot = SariaHud::ItemPivot(b);
+    const auto &bPose = b.Buttons[SariaHud::B].Placement;
+    const auto &a = layout.Hud[SariaHud::AButton];
+    std::vector<std::array<float, 3>> circles{
+        {bPose.X, bPose.Y, SariaHud::BubbleWidth(SariaHud::B) * 0.5F * bPose.Scale},
+        {SariaHud::kActionAnchorX + a.X, SariaHud::kActionAnchorY + a.Y, 19.0F * a.Scale}};
+    for (const auto button : {SariaHud::X, SariaHud::Y}) {
+      const auto p = SariaHud::ItemPose(b, button, pivot);
+      circles.push_back({p.X, p.Y, SariaHud::BubbleWidth(button) * 0.5F * p.Scale});
+    }
+    std::vector<UiPrimitive> letters;
+    Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, Shoulders(), letters) == 2U,
+            "fixture: the X and Y letters");
+    // Each side within the bubble it replaces, in the rail's order held
+    // sideways: SL (left shoulder) in R's (item I), SR in L's (item II), SL
+    // left of SR.
+    const auto ii = SariaHud::ItemPose(b, SariaHud::II, pivot), itemI = SariaHud::ItemPose(b, SariaHud::I, pivot);
+    const float f = SariaHud::BubbleWidth(SariaHud::I) * itemI.Scale / 32.0F;
+    Require(Near(sides[0].destination.x + sides[0].destination.width * 0.5F, itemI.X) &&
+                Near(sides[0].destination.y + sides[0].destination.height * 0.5F, itemI.Y) &&
+                Near(sides[1].destination.x + sides[1].destination.width * 0.5F, ii.X) &&
+                Near(sides[1].destination.y + sides[1].destination.height * 0.5F, ii.Y) &&
+                Near(sides[0].destination.width, TopScreenNativeItemSlotFrame(1U).Size * f),
+            "SL/SR must sit where the R and L bubbles were, an item in X's circle's size");
+    Require(sides[0].destination.x < sides[1].destination.x, "SL must be left of SR, as on the Joy-Con's rail");
+    // Their ammo as a native count in X's circle (moved and styled as
+    // ComposeSariaHud does): SariaUI's HD digits, the same size and place
+    // in the bubble; all at full opacity while usable.
+    std::vector<UiPrimitive> xCount;
+    (void)AppendTopScreenAmmoDigits(0x005C9940U, 0x1234U, 20U, 358.0F, 23.0F, 0.7F, glyphs, xCount);
+    for (auto &p : xCount) p.role = UiPrimitiveRole::AmmoCounter;
+    RelocateSariaHudControls(xCount, hud.ControlAnchorsNow(m), true);
+    (void)SariaHudStyle::StyleAmmoCounts(xCount, 0U, layout.Hud.Style);
+    const auto xPose = SariaHud::ItemPose(b, SariaHud::X, pivot);
+    Require(xCount.size() >= 2U && xCount[0].texture.semantic_name != glyphs.semantic_name,
+            "fixture: X's count in SariaUI's HD digits");
+    for (std::size_t digit = 0U; digit < 2U; ++digit) {
+      const auto &s = sides[2U + digit].destination, &n = xCount[digit].destination;
+      Require(sides[2U + digit].role == UiPrimitiveRole::AmmoCounter &&
+                  sides[2U + digit].texture.semantic_name == xCount[digit].texture.semantic_name &&
+                  Near(s.width, n.width) && Near(s.height, n.height) && Near(s.x - itemI.X, n.x - xPose.X) &&
+                  Near(s.y - itemI.Y, n.y - xPose.Y),
+              "SL's ammo must be a circle count: SariaUI's HD digits, its size and place");
+    }
+    for (std::size_t i = 0U; i < 6U; ++i)
+      Require(Near(sides[i].color.alpha, 1.0F), "a usable SL/SR item or its ammo dimmed");
+    unsigned icons = 0U;
+    for (const auto &s : sides) {
+      Require(s.visible, "SL/SR (or their ammo) hidden");
+      const auto &d = s.destination;
+      if (s.texture.semantic_name == items.semantic_name) ++icons;
+      for (const auto &c : circles) {
+        const float nx = std::clamp(c[0], d.x, d.x + d.width), ny = std::clamp(c[1], d.y, d.y + d.height);
+        Require(std::hypot(nx - c[0], ny - c[1]) > c[2], "SL/SR or their ammo overlap a button's circle");
+      }
+      for (const auto &l : letters)
+        Require(!Overlap(d, l.destination), "SL/SR or their ammo overlap a button's letter");
+      Require(d.x >= 200.0F - canvas.Width * 0.5F && d.x + d.width <= 200.0F + canvas.Width * 0.5F &&
+                  d.y >= 120.0F - canvas.Height * 0.5F && d.y + d.height <= 120.0F + canvas.Height * 0.5F,
+              "SL/SR or their ammo past the canvas's edge");
+    }
+    Require(icons == 2U, "both SL and SR icons");
+    // Within the replaced bubbles: no side reaches another lane's place;
+    // the icons inside it, the counts (and their backdrops) no further out
+    // than X's own count reaches from its bubble's centre.
+    float left = INFINITY, top = INFINITY, right = -INFINITY, bottom = -INFINITY;
+    for (const auto &n : xCount) {
+      const auto &d = n.destination;
+      left = std::min(left, d.x - xPose.X), top = std::min(top, d.y - xPose.Y);
+      right = std::max(right, d.x + d.width - xPose.X), bottom = std::max(bottom, d.y + d.height - xPose.Y);
+    }
+    for (const auto &s : sides) {
+      const auto &d = s.destination;
+      const float cx = d.x + d.width * 0.5F;
+      const auto &home = cx > (ii.X + itemI.X) * 0.5F ? ii : itemI;
+      const float r = SariaHud::BubbleWidth(SariaHud::I) * 0.5F * home.Scale;
+      if (s.texture.semantic_name == items.semantic_name)
+        Require(d.x >= home.X - r && d.x + d.width <= home.X + r && d.y >= home.Y - r && d.y + d.height <= home.Y + r,
+                "SL/SR spill out of the bubble's place");
+      else
+        Require(d.x - home.X >= left - 1e-3F && d.x + d.width - home.X <= right + 1e-3F &&
+                    d.y - home.Y >= top - 1e-3F && d.y + d.height - home.Y <= bottom + 1e-3F,
+                "SL/SR's ammo reaches further than a circle's count");
+    }
+  }
 }
 
 // Rumble (oot3d_saria_rumble.h): cues computed at each event's block start.
@@ -799,6 +1115,68 @@ void TestDigitsMadeAhead() {
   Require(provider.DigitBuilds() == 2U, "digits: made again for other base pixels");
 }
 
+// english.8: the HUD's first frame after a file load built its styled
+// sprites and meter shapes on the game thread. While the HUD fades in they
+// are made on workers and held (provisional, the game's art standing in),
+// the same pixels as made at once; once it shows they are made at once, and
+// one still being made is waited for (never held then).
+void TestStyledOnWorkers() {
+  using namespace SariaHudTextures;
+  const auto style = SariaHud::Resolve().Hud.Style;
+  FixedTextures game;
+  game.Pixels.width = 512U, game.Pixels.height = 256U;
+  game.Pixels.rgba8.assign(512U * 256U * 4U, 0U);
+  for (unsigned y = 104; y < 112U; ++y)
+    for (unsigned x = 244; x < 252U; ++x) {
+      auto *p = game.Pixels.rgba8.data() + (y * 512U + x) * 4U;
+      p[0] = 255U, p[3] = 255U;
+    }
+  const oot3d::ui::UiRect cell{240.0F / 512.0F, 100.0F / 256.0F, 16.0F / 512.0F, 16.0F / 256.0F};
+  const float ux = QuantizeUvPerUnit(1.6F / 512.0F), uy = QuantizeUvPerUnit(1.6F / 256.0F);
+  const oot3d::ui::UiTextureIdentity heart{0x100U, 0x200U,
+                                           SpriteSemantic(SpriteKind::Heart, cell, ux, uy, "oot3d/native/top")};
+  const MeterShapeParameters ring{MeterShape::Ring, 40.0F, 3.0F, 2.0F, 1.0F, 0.5F, 41.0F, 4.0F};
+  const oot3d::ui::UiTextureIdentity meter{0U, 0U, MeterSemantic(ring)};
+  oot3d::ui::UiTexturePixels expectedHeart, expectedMeter, pixels;
+  Require(BuildSprite(game.Pixels, SpriteKind::Heart, cell, ux, uy, style, expectedHeart), "styled: heart built");
+  BuildMeterShape(ring, expectedMeter);
+  const auto same = [](const oot3d::ui::UiTexturePixels &a, const oot3d::ui::UiTexturePixels &b) {
+    return !a.provisional && a.width == b.width && a.height == b.height && a.Data().size() == b.Data().size() &&
+           std::memcmp(a.Data().data(), b.Data().data(), b.Data().size()) == 0;
+  };
+  {
+    SariaHudTextureProvider provider(game);
+    provider.SetStyle(style);
+    provider.SetBuildStyledOnWorkers(true);
+    for (const auto *identity : {&heart, &meter}) {
+      Require(provider.Resolve(*identity, pixels) && pixels.provisional && pixels.native_stand_in,
+              "styled: held at its first sight while the HUD fades in");
+    }
+    Require(provider.StyledBuilds() == 2U, "styled: each started on a worker");
+    const auto made = [&](const oot3d::ui::UiTextureIdentity &identity) {
+      for (int wait = 0; wait < 12000; ++wait) {
+        Require(provider.Resolve(identity, pixels), "styled: resolved");
+        if (!pixels.provisional) return;
+        Require(pixels.native_stand_in, "styled: held while being made");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      Require(false, "styled: never made");
+    };
+    made(heart);
+    Require(same(pixels, expectedHeart), "styled: the heart BuildSprite makes");
+    made(meter);
+    Require(same(pixels, expectedMeter), "styled: the ring BuildMeterShape makes");
+    Require(provider.StyledBuilds() == 2U, "styled: started once each");
+    // Shown: a new one is made at once; one being made is waited for.
+    Require(provider.Resolve(heart, pixels) && provider.StyledBuilds() == 3U && pixels.provisional,
+            "styled: asked again while fading in, started again");
+    provider.SetBuildStyledOnWorkers(false);
+    Require(provider.Resolve(heart, pixels) && same(pixels, expectedHeart), "styled: waited for once the HUD shows");
+    Require(provider.Resolve(meter, pixels) && same(pixels, expectedMeter) && provider.StyledBuilds() == 3U,
+            "styled: made at once once the HUD shows");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -808,6 +1186,7 @@ int main() {
   TestActionGroup();
   TestModelView();
   TestLoadingIcon();
+  TestSplitHalf();
   TestControls();
   TestWideCanvas();
   TestNaviPulse();
@@ -815,7 +1194,10 @@ int main() {
   TestFade();
   TestHudEntryTiming();
   TestStyle();
+  TestLetters();
+  TestShiftSides();
   TestDigitsMadeAhead();
+  TestStyledOnWorkers();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;

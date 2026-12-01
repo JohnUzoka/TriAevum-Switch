@@ -3,11 +3,17 @@
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_native_a32_window_summary.h"
 #include "oot3d_hang_watchdog.h"
+#include "oot3d_game_log.h"
+#include "oot3d_native_kernel_options.h"
 #include "oot3d_switch_guard_alloc.h"
 #include "oot3d_switch_threads.h"
 #include "fast/backends/gfx_deko3d.h"
 #include "oot3d_romfs_mods.h"
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
 #include <sstream>
+#include <system_error>
 
 namespace Oot3dA32Window {
 
@@ -166,7 +172,7 @@ void RequireRunnableGuest(
 void NativeA32WindowSession::StartSecondCore() {
   auto &process = *processStorage;
   process.EnableSecondCore();
-  Oot3dNativeGame::SecondCore::LockKernel();
+  process.Kernel().Lock();
   // With the host audio stream the DSP frames run on the second core's host
   // thread (DeliverDspAudioFrameOnSecondCore); without it (SDL player and
   // its resampler on the game thread) the game thread's pump delivers them.
@@ -191,13 +197,198 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
   process.RequestSecondCoreStop();
   {
     // It may be waiting for the lock to see the request.
-    const Oot3dNativeGame::SecondCore::KernelRelease release;
+    const Oot3dNativeGame::SecondCore::KernelRelease release(process.Kernel());
     secondCoreThread.join();
   }
   process.SetSecondCoreIdleWork({});
   dspOnSecondCore = false;
   process.DisableSecondCore();
-  Oot3dNativeGame::SecondCore::UnlockKernel();
+  process.Kernel().Unlock();
+}
+
+// Split screen (L3+R3 > Game > Split screen, config/split_screen,
+// oot3d_splitscreen_probe.h): a second game instance beside this one, on
+// its own host thread, with the same image, RomFS mods and language and its
+// own save folder beside savedata. With player 2's own controller
+// (input=pad, mode=view: the default) it is drop-in: nothing runs while
+// player 1 plays alone; a second controller is offered the join and its A
+// splits the screen and boots player 2 (oot3d_split_screen_join.h,
+// oot3d_native_a32_window_split_view.cpp). Headless and scripted input
+// (test words) boot at once with split=on.
+void NativeA32WindowSession::StartSplitScreenProbe() {
+#if defined(__SWITCH__)
+  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
+#else
+  const std::filesystem::path gameConfig =
+      std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
+#endif
+  // No file: the defaults (drop-in on).
+  const auto text = Oot3dNativeGame::ReadSplitScreenConfig(gameConfig);
+  std::vector<std::string> rejected;
+  auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(text.value_or(std::string()), &rejected);
+  std::string line = std::string("splitscreen_probe: split=") + (options.On ? "on" : "off") +
+                     " minutes=" + std::to_string(options.Minutes) +
+                     " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
+                     (options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View
+                          ? " mode=view"
+                          : " mode=headless") +
+                     (options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall   ? " fill=tall"
+                      : options.Layout == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom ? " fill=zoom"
+                                                                                               : " fill=letterbox") +
+                     (options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad
+                          ? " input=pad pad=" + (options.Pad == 0U ? std::string("any") : std::to_string(options.Pad))
+                          : std::string()) +
+                     (options.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons
+                          ? " controllers=joycons"
+                          : " controllers=separate") +
+                     (options.Link ? " link=on" : " link=off") +
+                     (!options.JoyConTest.has_value() ? std::string()
+                      : *options.JoyConTest == Oot3dNativeGame::NativeJoyConSide::Left
+                          ? std::string(" joycon_test=left")
+                          : std::string(" joycon_test=right")) +
+                     (options.PlayerTwoFile == 0U ? " p2file=own"
+                                                  : " p2file=" + std::to_string(options.PlayerTwoFile));
+  for (const auto &word : rejected) line += " rejected=" + word;
+  Oot3dNativeGame::WriteGameLog(line);
+  splitStartLine = line;
+  splitClockStart = std::chrono::steady_clock::now();
+  splitOptions = std::move(options);
+  const bool view = splitOptions.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
+  const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  if (view) {
+    splitFill = splitOptions.Layout;
+    splitPlayerOneFill = Oot3dNativeGame::SplitScreenFillFollower(splitFill);
+    // Both games' SariaUI HUDs build the same HD number atlases: the second
+    // takes the first's (player 2's first HUD stalled its game 2 s).
+    if (sariaInterface) Oot3dNativeGame::SariaHudTextures::ShareNumberAtlases(true);
+  }
+  if (view && pad) {
+    // Drop-in: the setting and player 2's file live from the menu; the
+    // controllers are read only while the setting is on
+    // (UpdateSplitScreenJoin).
+    splitDropIn = true;
+    splitOffer = Oot3dNativeGame::SplitScreenJoin::Offer(splitOptions.Pad);
+    splitJoinControl->DropIn.store(splitOptions.On, std::memory_order_release);
+    splitJoinControl->PlayerTwoFile.store(splitOptions.PlayerTwoFile, std::memory_order_release);
+    splitJoinControl->Active.store(true, std::memory_order_release);
+    return;
+  }
+  if (!splitOptions.On) return;
+  OpenSplitLog();
+  if (view) {
+    splitHalves = true;
+    splitDip = Oot3dNativeGame::SplitScreenJoin::LayoutDip(true);
+  }
+  BootSplitScreenPlayerTwo();
+}
+
+void NativeA32WindowSession::OpenSplitLog() {
+  if (splitLog != nullptr) return;
+#if defined(__SWITCH__)
+  const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
+#else
+  const std::filesystem::path logPath = "splitscreen_probe.txt";
+#endif
+  // Each line appended and the file closed again on a service thread
+  // (perf.txt's writer): a file the game keeps open reads as empty on the
+  // Switch while it runs, and session scripts wait for lines of this one.
+  std::error_code ignored;
+  std::filesystem::create_directories(logPath.parent_path(), ignored);
+  std::ofstream(logPath, std::ios::trunc).close();
+  splitLog = std::make_unique<Oot3dNativeGame::AsyncLineWriter>(logPath.string(), 256U);
+  splitLog->Push(splitStartLine + '\n');
+}
+
+void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
+  const auto started = std::chrono::steady_clock::now();
+  OpenSplitLog();
+  const auto &options = splitOptions;
+  Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
+  instance.Manifest = *manifest;
+  // p2file=N: the instance's thread copies player 1's file N first (the
+  // runner's playerOneSaves) and boots on the copy.
+  instance.SaveDataDirectory = saveDataDirectory.parent_path() / options.SaveFolder;
+  instance.RomFsOverlay = romFsOverlay;
+  instance.SystemLanguage = languageSettings->SystemId();
+  instance.WholeAotBlockBudget = launch.WholeAotBlockBudget;
+  // Player 1's config/kernel_svc as read at start (no SD reads here).
+  instance.FastSvc = hostConfig.FastSvc;
+  const bool view = options.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
+  // Player 2: the TopScreen profile on its half (HUD, pages, item buttons,
+  // free camera, ocarina lane; mode=view) and its pad (input=pad); fill=tall
+  // makes its frustum the half's shape. Player 1's settings as they are now.
+  SplitScreenPlayerTwo::Config playerTwo;
+  playerTwo.TopScreen = view && launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
+                        uiRenderBackendStorage.has_value();
+  playerTwo.TopScreenSettings = activeTopScreenConfig;
+  playerTwo.UiAtlasAvailable =
+      topScreenTextureOverridePackPointer != nullptr &&
+      topScreenTextureOverridePack.FindProfileTexture(Oot3dNativeGame::kTopScreen30UiAtlasSemantic) != nullptr;
+  // Its SariaUI HUD is always on a half: its HUD canvas's layout
+  // (SplitHudSariaLayout; player 1's follows the halves, UpdateSplitHudLayout).
+  // Its SariaUI pages and song list: player 1's art (the save throbber, the
+  // maps' composed images, taken at its construction here), the item preview
+  // at the half's scale, the page title only over the header on a tall/zoom
+  // half (SetSplitHalf).
+  if (sariaInterface) {
+    playerTwo.Saria = SplitHudSariaLayout(view);
+    playerTwo.SariaPauseArt = &sariaPause;
+    playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view, splitFill);
+    playerTwo.SariaZoomPreviewViewScale =
+        SplitPreviewViewScale(view, Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom);
+    playerTwo.SariaSplitHalf = SplitPagesOnHalf(view);
+  }
+  playerTwo.TexturePack = topScreenTextureOverridePackPointer;
+  playerTwo.CustomTextures = uiCustomTextureSource;
+  playerTwo.UiBackend = uiRenderBackendStorage.has_value() ? &*uiRenderBackendStorage : nullptr;
+  if (splitFill == Oot3dNativeGame::SplitScreenProbeOptions::Fill::Tall)
+    playerTwo.TallPresentation = SplitHalfPresentation();
+  playerTwo.FovMultiplier = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot().FovMultiplier;
+  playerTwo.Pad = options.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  playerTwo.PadNumber = options.Pad;
+  playerTwo.JoyConTest = options.JoyConTest;
+  playerTwo.Controls = controlConfigRuntime;
+  // The in-process LAN link (link=on): player 1's session hosts it, player
+  // 2's joins; a new wire at each join. Player 2's reads no settings (no SD
+  // card access on this thread: LanMultiplayer::CreateLinked).
+  const auto linkStart = std::chrono::steady_clock::now();
+  if (view && options.Link && lanMultiplayer) {
+    auto link = Oot3dNativeGame::Lan::CreateInProcessLink();
+    lanMultiplayer->Link(std::move(link[0]), std::nullopt, "P1");
+    playerTwo.Lan = Oot3dNativeGame::LanMultiplayer::CreateLinked(
+        std::move(link[1]),
+        Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0), Oot3dNativeGame::Lan::kDefaultGamePort},
+        "P2");
+  }
+  const auto playerTwoStart = std::chrono::steady_clock::now();
+  // Its hooks go on the instance's config on the instance's thread
+  // (SplitScreenProbeClient::Install), as the p2file= copy is made there.
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr)
+    splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
+  splitPlayerTwoFillsLogged = 0U;
+  const auto threadStart = std::chrono::steady_clock::now();
+  const uint32_t join = std::max<uint32_t>(1U, splitJoin.Joins());
+  splitViewFramesAtJoin = splitViewStats.Frames.load(std::memory_order_relaxed);
+  splitViewDeferredAtJoin = splitViewStats.DeferredDraws.load(std::memory_order_relaxed);
+  splitViewStats.TexturesSettled.store(false, std::memory_order_relaxed);
+  splitReveal.Reset();
+  splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
+      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory);
+  splitView = splitScreenProbe->View();
+  // Player 2's new textures decoded on its thread, as player 1's plan
+  // worker decodes player 1's (its first draws come after its boot).
+  if (splitView != nullptr) splitView->SetPredecodeTextures(picaPlanBuilder.PredecodeTexturesEnabled());
+  const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
+    return std::chrono::duration<double, std::milli>(to - from).count();
+  };
+  const auto now = std::chrono::steady_clock::now();
+  char text[192];
+  std::snprintf(text, sizeof(text),
+                "splitscreen_probe: join %u: player 2 joins (game thread %.1f ms: setup %.1f, link %.1f, "
+                "player 2 %.1f, thread %.1f)",
+                join, ms(started, now), ms(started, linkStart), ms(linkStart, playerTwoStart),
+                ms(playerTwoStart, threadStart), ms(threadStart, now));
+  WriteSplitScreenLine(text);
 }
 
 // Second core: the deferred DSP frames of the host frame go out while the
@@ -217,6 +408,7 @@ void NativeA32WindowSession::PumpDspAudioFrame() {
 
 void NativeA32WindowSession::Run() {
   Setup();
+  if (launch.ConvertStatePath.empty()) StartSplitScreenProbe();
   if (!launch.ConvertStatePath.empty()) {
     // The loaded moment, re-saved before any guest frame runs.
     const std::string *settings =
@@ -294,6 +486,7 @@ NativeA32WindowSession::~NativeA32WindowSession() {
   // A run that left by an exception never reached Finish.
   Oot3dNativeGame::HangWatch::Stop();
 #endif
+  splitScreenProbe.reset();
   StopSecondCore();
   StopRendering();
 }
@@ -328,6 +521,8 @@ void NativeA32WindowSession::Finish() {
   // Before anything the watchdog's extra section reads goes away.
   Oot3dNativeGame::HangWatch::Stop();
 #endif
+  // The split-screen probe's instance writes its last line and goes.
+  splitScreenProbe.reset();
   // The second core's host thread joins first: everything below reads guest
   // state single-threaded.
   StopSecondCore();

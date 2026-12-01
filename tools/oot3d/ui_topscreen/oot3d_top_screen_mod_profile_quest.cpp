@@ -683,6 +683,12 @@ bool ApplyTopScreenQuestDrawModelTransform(
   return true;
 }
 
+TopScreenVec2 TopScreenQuestBButtonCentre(const TopScreenUiConfig &config) noexcept {
+  const float scale = config.HudScale;
+  return {400.0F + (248.0F - 400.0F) * scale - static_cast<float>(config.HudMarginX),
+          24.0F * scale + static_cast<float>(config.HudMarginY)};
+}
+
 bool CaptureTopScreenQuestBButtonCopies(NativeA32Memory &memory,
                                         const TopScreenUiConfig &config,
                                         std::vector<TopScreenQuestCopiedQuad> *copies,
@@ -705,10 +711,9 @@ bool CaptureTopScreenQuestBButtonCopies(NativeA32Memory &memory,
     if (error != nullptr) *error = "cannot read TopScreen Quest B renderers";
     return false;
   }
-  // The B button after the HUD transform: (248, 24) about the top-right corner.
   const float scale = config.HudScale;
-  const float centerX = 400.0F + (248.0F - 400.0F) * scale - static_cast<float>(config.HudMarginX);
-  const float centerY = 24.0F * scale + static_cast<float>(config.HudMarginY);
+  const TopScreenVec2 centre = TopScreenQuestBButtonCentre(config);
+  const float centerX = centre.X, centerY = centre.Y;
   const float reach = 24.0F * scale;
   // Render buffer: count +0, texture extent +4/+8 (floats), positions +0x0C,
   // UVs +0x14, colors +0x18, translations +0x1C.

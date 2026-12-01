@@ -319,6 +319,16 @@ void TestSourceSelector() {
   Require(selector.Select(handheld, kRight, now) == SwitchMotionSource::Handheld, "handheld was not read");
   Require(selector.Select({.FullKey = true, .Handheld = true}, kRight, now) == SwitchMotionSource::FullKey,
           "a Pro Controller did not win over handheld");
+  // Split screen (int.2: player 2's Pro Controller on No1 fed player 1's
+  // aim): while player 1 reads the console's own controls, only its sensor.
+  Require(selector.Select(PlayerOneMotionDevices({.FullKey = true, .Handheld = true}, true), kRight, now) ==
+              SwitchMotionSource::Handheld,
+          "player 2's Pro Controller aimed player 1");
+  Require(selector.Select(PlayerOneMotionDevices(pair, true), kRight, now) == SwitchMotionSource::None,
+          "player 2's Joy-Con pair aimed player 1");
+  Require(selector.Select(PlayerOneMotionDevices({.FullKey = true, .Handheld = true}, false), kRight, now) ==
+              SwitchMotionSource::FullKey,
+          "without split screen the Pro Controller no longer wins");
 
   // 22:08: the pair detached, the left one connects 1.6 s before the right.
   Require(selector.Select(none, kRight, now += kSecond) == SwitchMotionSource::None, "nothing connected");

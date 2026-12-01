@@ -189,6 +189,7 @@ void N64UiFast3dRenderer::Release() noexcept {
     drawable_keys_.clear();
     hold_polls_.clear();
     ahead_keys_.clear();
+    ahead_polls_.clear();
     held_keys_.clear();
     staged_textures_.clear();
 }
@@ -226,8 +227,7 @@ N64UiFast3dRenderer::ResolveTexture(const UiTextureIdentity& identity,
         return nullptr;
     }
 
-    const auto staged = staged_textures_.find(semanticKey);
-    if (staged == staged_textures_.end()) {
+    if (!staged_textures_.contains(semanticKey)) {
         if (held_keys_.contains(semanticKey)) {
             *held = true;
             return nullptr;
@@ -239,6 +239,13 @@ N64UiFast3dRenderer::ResolveTexture(const UiTextureIdentity& identity,
         failed_textures_.insert(semanticKey);
         return nullptr;
     }
+    return UploadStaged(semanticKey, error);
+}
+
+const N64UiFast3dRenderer::ResidentTexture*
+N64UiFast3dRenderer::UploadStaged(const std::string& semanticKey,
+                                  std::string* error) {
+    const auto staged = staged_textures_.find(semanticKey);
     PreparedUiTexture prepared = std::move(staged->second);
     staged_textures_.erase(staged);
     if (prepared.status == PreparedUiTexture::Status::MissingProvider) {
@@ -354,18 +361,94 @@ bool N64UiFast3dRenderer::RequestAhead(
     return true;
 }
 
+void N64UiFast3dRenderer::Upload(PreparedUiTextures prepared) {
+    std::vector<std::string> keys;
+    keys.reserve(prepared.size());
+    for (const auto& texture : prepared) {
+        if (!texture.held) keys.push_back(texture.key);
+    }
+    Stage(std::move(prepared));
+    for (const auto& key : keys) {
+        if (staged_textures_.contains(key)) (void)UploadStaged(key, nullptr);
+    }
+}
+
+void N64UiFast3dRenderer::SyncPreparedRevision() {
+    if (texture_provider_ == nullptr ||
+        texture_provider_->Revision() == prepared_revision_) {
+        return;
+    }
+    // Every key is resolved again; a key that has drawn keeps its texture
+    // until then (drawable_keys_ stays).
+    prepared_revision_ = texture_provider_->Revision();
+    prepared_keys_.clear();
+    provisional_polled_.clear();
+    hold_polls_.clear();
+    ahead_polls_.clear();
+}
+
+PreparedUiTextures N64UiFast3dRenderer::PrepareAhead(
+    std::span<const UiTextureIdentity> identities, bool* complete) {
+    PreparedUiTextures prepared;
+    *complete = true;
+    if (texture_provider_ == nullptr) {
+        return prepared;
+    }
+    SyncPreparedRevision();
+    ++ahead_calls_;
+    bool resolvedOne = false;
+    for (const UiTextureIdentity& identity : identities) {
+        if (identity.semantic_name.empty()) {
+            continue;
+        }
+        std::string key = BuildUiTextureCacheKey(identity);
+        if (prepared_keys_.contains(key)) {
+            continue;
+        }
+        auto poll = ahead_polls_.find(key);
+        if (poll != ahead_polls_.end() && poll->second.polls >= kUiHoldPolls) {
+            // Given up: left to its first draw.
+            continue;
+        }
+        *complete = false;
+        if (resolvedOne || (poll != ahead_polls_.end() &&
+                            ahead_calls_ - poll->second.call < kUiProvisionalPollInterval)) {
+            continue;
+        }
+        resolvedOne = true;
+        PreparedUiTexture texture;
+        auto& pixels = texture.pixels;
+        const bool resolved =
+            texture_provider_->Resolve(identity, pixels, nullptr) &&
+            pixels.width != 0U && pixels.height != 0U &&
+            pixels.Data().size() ==
+                static_cast<std::size_t>(pixels.width) * pixels.height * 4U;
+        if (!resolved || pixels.provisional) {
+            if (poll == ahead_polls_.end()) {
+                poll = ahead_polls_.emplace(std::move(key), AheadPoll{}).first;
+            }
+            poll->second.call = ahead_calls_;
+            poll->second.polls = resolved ? poll->second.polls + 1U : kUiHoldPolls;
+            continue;
+        }
+        if (poll != ahead_polls_.end()) {
+            ahead_polls_.erase(poll);
+        }
+        prepared_keys_.insert(key);
+        drawable_keys_.insert(key);
+        texture.key = std::move(key);
+        texture.native = identity.semantic_name.starts_with("oot3d/");
+        texture.status = PreparedUiTexture::Status::Resolved;
+        ++stats_.ahead_prepared;
+        prepared.push_back(std::move(texture));
+    }
+    return prepared;
+}
+
 PreparedUiTextures N64UiFast3dRenderer::PrepareTextures(
     std::span<const UiPrimitive> primitives) {
     PreparedUiTextures prepared;
-    if (texture_provider_ != nullptr &&
-        texture_provider_->Revision() != prepared_revision_) {
-        // Every key is resolved again; a key that has drawn keeps its texture
-        // until then (drawable_keys_ stays).
-        prepared_revision_ = texture_provider_->Revision();
-        prepared_keys_.clear();
-        provisional_polled_.clear();
-        hold_polls_.clear();
-    }
+    SyncPreparedRevision();
     ++prepare_calls_;
     // Resolves of this call beyond first sights: each reads the game's
     // texture and identifies it in the pack (test.13: a pack change resolved
@@ -515,10 +598,16 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
         canvasMode == N64UiCanvasMode::NativeTopScreen400x240
             ? kNativeTopScreenCanvasWidth
             : kWidescreenCanvasWidth;
+    // Widescreen16x9FullHeight: the 16:9 canvas's width over the whole
+    // framebuffer, as many rows as its shape gives.
+    const float canvasHeight =
+        canvasMode == N64UiCanvasMode::Widescreen16x9FullHeight
+            ? canvasWidth * static_cast<float>(height) / static_cast<float>(width)
+            : kCanvasHeight;
     const auto viewport = Oot3d::Renderer::FitUiPresentationViewport(
-        width, height, canvasWidth, kCanvasHeight);
+        width, height, canvasWidth, canvasHeight);
     if (!rendering_api_.PrepareUiOverlay(
-            {viewport.X, viewport.Y, viewport.Width, viewport.Height},
+            {viewport.X + viewport_origin_x_, viewport.Y, viewport.Width, viewport.Height},
             error)) {
         return false;
     }
@@ -546,7 +635,7 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
             textureId = texture->renderer_id;
         }
         const auto vertices =
-            BuildQuad(*primitive, canvasWidth, kCanvasHeight, invertY);
+            BuildQuad(*primitive, canvasWidth, canvasHeight, invertY);
         if (!rendering_api_.DrawUiTriangles(vertices, textureId, error)) {
             return false;
         }

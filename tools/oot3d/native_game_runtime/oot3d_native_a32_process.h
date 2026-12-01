@@ -188,7 +188,7 @@ struct NativeA32GuestThreadProfile {
     // game thread's waits for a released unit (before dispatching a thread
     // above the main thread's priority; before a wait SVC that lists the
     // effect's object), and all its waits for the kernel lock
-    // (SecondCore::gCore0Lock*: retakes after guest code, guest memory paths,
+    // (Kernel().Core0Lock*: retakes after guest code, guest memory paths,
     // the frame loop's released regions).
     uint64_t SecondCoreIdleReleasedTicks = 0;
     uint64_t SecondCoreIdleReleasedUnits = 0;
@@ -270,10 +270,19 @@ struct NativeA32SecondCoreIdleWork {
 using NativeA32SvcFilter =
     std::function<bool(uint32_t immediate, const oot3d::recomp::a32::GuestState& state)>;
 
+// The fastmem windows (oot3d_switch_guest_window.h) each hold the regions of
+// one image. The game's process claims window 0 (the newest such process
+// owns it); a second game instance in the same host process (split screen,
+// oot3d_native_headless_instance.h) claims window 1, so both take the inline
+// window paths. Leave: the image gets window 0 only if it is vacant when its
+// first region maps, else every access takes the checked path.
+enum class NativeA32GuestWindowClaim : uint8_t { Game, SecondInstance, Leave };
+
 class NativeA32Process {
   public:
     NativeA32Process(const oot3d::recomp::a32::Registry& registry,
-                     NativeA32HostServices& hostServices);
+                     NativeA32HostServices& hostServices,
+                     NativeA32GuestWindowClaim windowClaim = NativeA32GuestWindowClaim::Game);
 
     bool MapRegion(const NativeA32MemoryRegionConfig& config,
                    std::string* error = nullptr);
@@ -345,6 +354,9 @@ class NativeA32Process {
     [[nodiscard]] bool SecondCoreEnabled() const noexcept {
         return mSecondCoreEnabled;
     }
+    // This process's kernel lock (its image's: one per game instance). The
+    // thread that enabled the second core holds it for its host work.
+    [[nodiscard]] SecondCore::Kernel& Kernel() const noexcept { return mMemory.Kernel(); }
     // The second core's host thread: runs the ready second-core guest
     // threads (highest priority first, each dispatch at most
     // blockLimitPerDispatch blocks); while none is ready it does its idle

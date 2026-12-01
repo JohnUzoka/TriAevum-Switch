@@ -18,6 +18,9 @@ namespace oot3d::ui {
 enum class N64UiCanvasMode : std::uint8_t {
     Widescreen16x9,
     NativeTopScreen400x240,
+    // Split screen's fill=tall/zoom: the 16:9 canvas's width over a half,
+    // with the rows its shape gives (PlaceSariaHudOnSplitHalf).
+    Widescreen16x9FullHeight,
 };
 
 struct N64UiRendererStats {
@@ -40,8 +43,10 @@ struct N64UiRendererStats {
     // with the game's own pixels until the replacement came).
     std::uint64_t held_draws = 0;
     std::uint64_t holds_expired = 0;
-    // Textures asked for ahead of their first draw (RequestAhead).
+    // Textures asked for ahead of their first draw (RequestAhead), and those
+    // resolved and handed for upload ahead of it (PrepareAhead).
     std::uint64_t ahead_requests = 0;
+    std::uint64_t ahead_prepared = 0;
     // Resolves of textures that draw already (a new provider revision) left
     // for a later call: over kUiResolvesPerPrepare.
     std::uint64_t deferred_resolves = 0;
@@ -173,12 +178,30 @@ class N64UiFast3dRenderer {
     // texture pack that finished indexing queues their decodes then. Returns
     // whether every one of them has been asked for at this Revision.
     bool RequestAhead(std::span<const UiTextureIdentity> identities);
+    // Resolves, at most one per call, the first of `identities` (in order)
+    // not prepared at the provider's current Revision, as PrepareTextures
+    // would at its first sight, for Upload before its first draw (english.8:
+    // the SariaUI HUD's first frame after a file load resolved and uploaded
+    // every HUD texture at once, ui prepare 58 ms + ui render 40 ms). Only
+    // final pixels are handed: a provisional one (a pack image or a digit
+    // atlas still being made) is polled again every
+    // kUiProvisionalPollInterval calls, kUiHoldPolls times at most, and a
+    // failed one is left to its first draw. `complete`: none of them is left
+    // to prepare or poll.
+    [[nodiscard]] PreparedUiTextures
+    PrepareAhead(std::span<const UiTextureIdentity> identities, bool* complete);
+    // Stages `prepared` and creates their textures now rather than at their
+    // first draw (rendering side, inside a frame).
+    void Upload(PreparedUiTextures prepared);
     // Render without reading the provider: first uses consume `prepared`.
     bool Render(std::span<const UiPrimitive> primitives,
                 std::uint32_t framebufferWidth,
                 std::uint32_t framebufferHeight, N64UiCanvasMode canvasMode,
                 PreparedUiTextures prepared, std::string* error = nullptr);
     void SetTextureProvider(const UiTextureProvider* textureProvider) noexcept;
+    // The framebuffer column its Render's `framebufferWidth` starts at
+    // (split screen: the second player's half); 0 by default.
+    void SetViewportOriginX(std::uint32_t x) noexcept { viewport_origin_x_ = x; }
     void Release() noexcept;
 
     const N64UiRendererStats& Stats() const noexcept;
@@ -192,8 +215,13 @@ class N64UiFast3dRenderer {
 
     const ResidentTexture* ResolveTexture(const UiTextureIdentity& identity,
                                           std::string* error, bool* held);
+    // The staged payload of `key` made resident (or failed).
+    const ResidentTexture* UploadStaged(const std::string& key, std::string* error);
+    // A new provider Revision: every key is resolved again.
+    void SyncPreparedRevision();
     Oot3d::Renderer::UiRenderBackend& rendering_api_;
     const UiTextureProvider* texture_provider_ = nullptr;
+    std::uint32_t viewport_origin_x_ = 0;
     std::unordered_map<std::string, ResidentTexture> textures_;
     std::unordered_set<std::string> failed_textures_;
     // Preparing side: keys already handed to the renderer at this revision,
@@ -210,6 +238,14 @@ class N64UiFast3dRenderer {
     // Keys asked for ahead and the provider revision they were asked at.
     std::unordered_set<std::string> ahead_keys_;
     std::uint64_t ahead_revision_ = 0;
+    // Keys PrepareAhead found provisional (or failed) at this revision: the
+    // call they were polled at and how often.
+    struct AheadPoll {
+        std::uint64_t call = 0;
+        std::uint32_t polls = 0;
+    };
+    std::unordered_map<std::string, AheadPoll> ahead_polls_;
+    std::uint64_t ahead_calls_ = 0;
     // Rendering side: held keys without a resident texture (not drawn).
     std::unordered_set<std::string> held_keys_;
     // Rendering side: prepared payloads not consumed yet.

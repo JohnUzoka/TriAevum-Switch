@@ -6,10 +6,12 @@
 // table of each image equal to its page entries and the inline paths on the
 // window bytes; two-bit cards; the fallbacks (switch absent, refused
 // mapping, a range held by another image: every access on the slow path),
-// and guest code on two host threads while slabs are mapped and savestates
-// re-home the image.
+// guest code on two host threads while slabs are mapped and savestates
+// re-home the image, and a second game instance in window 1 (split screen):
+// its own base, flags and re-homing, both instances counting on two host
+// threads at once.
 //
-// --stress: longer two-core runs.
+// --stress: longer two-core and two-instance runs.
 #include "oot3d_native_a32_ctr_host.h"
 #include "oot3d_native_a32_second_core.h"
 #include "oot3d_switch_guest_window.h"
@@ -57,8 +59,13 @@ const uint8_t* Bytes(const NativeA32Memory& memory, uint32_t address) {
     return memory.SynchronousReadView(address, 1U).data();
 }
 
+bool AtHomeIn(const NativeA32Memory& memory, uint32_t address, size_t window) {
+    return Window::Base(window) != nullptr &&
+           Bytes(memory, address) == Window::Base(window) + address;
+}
+
 bool AtHome(const NativeA32Memory& memory, uint32_t address) {
-    return Window::Base() != nullptr && Bytes(memory, address) == Window::Base() + address;
+    return AtHomeIn(memory, address, 0U);
 }
 
 void RequireNoMismatch(std::string_view where) {
@@ -475,8 +482,9 @@ NativeA32CtrHostConfig MakeConfig() {
 }
 
 struct Guest {
-    explicit Guest(oot3d::recomp::a32::Registry programRegistry)
-        : registry(programRegistry), process(registry, host) {}
+    explicit Guest(oot3d::recomp::a32::Registry programRegistry,
+                   NativeA32GuestWindowClaim claim = NativeA32GuestWindowClaim::Game)
+        : registry(programRegistry), process(registry, host, claim) {}
 
     void Boot(uint32_t primaryEntry) {
         static const std::array<uint8_t, 0x1000> text{};
@@ -573,7 +581,7 @@ class TwoCores {
   public:
     explicit TwoCores(NativeA32Process& process) : mProcess(process) {
         mProcess.EnableSecondCore();
-        SecondCore::LockKernel();
+        mProcess.Kernel().Lock();
         mRunner = std::thread([this] { mProcess.RunSecondCore(kBudget); });
     }
     ~TwoCores() { Stop(); }
@@ -581,11 +589,11 @@ class TwoCores {
         if (!mRunner.joinable()) return;
         mProcess.RequestSecondCoreStop();
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(mProcess.Kernel());
             mRunner.join();
         }
         mProcess.DisableSecondCore();
-        SecondCore::UnlockKernel();
+        mProcess.Kernel().Unlock();
     }
 
   private:
@@ -619,7 +627,7 @@ void TestTwoCores(uint32_t increments) {
             const auto result = guest.process.Run(kBudget);
             Require(result.Kind != NativeA32ProcessRunKind::Faulted, result.Error);
             if (result.Kind != NativeA32ProcessRunKind::Yielded) {
-                SecondCore::WaitKernelFor(std::chrono::milliseconds(1), [] { return false; });
+                guest.process.Kernel().WaitFor(std::chrono::milliseconds(1), [] { return false; });
             }
             // A new slab every 8th run (16 of them), a savestate round trip
             // every 16th: the second core keeps counting in between.
@@ -631,7 +639,7 @@ void TestTwoCores(uint32_t increments) {
                 nextSlab += Window::kSlabSize;
             }
             if (runs % 16U == 0U) {
-                const SecondCore::WorldStop stop;
+                const SecondCore::WorldStop stop(guest.process.Kernel());
                 const auto state = guest.process.CaptureState();
                 std::string error;
                 Require(guest.process.RestoreState(state, &error), error);
@@ -646,6 +654,118 @@ void TestTwoCores(uint32_t increments) {
                 "every buffer at home after the run");
         std::cout << "  two cores: " << 2U * increments << " increments, " << restores
                   << " restores, " << Window::CurrentStatus().Slabs << " slabs\n";
+    }
+    Require(Window::LivePlacements() == 0U, "released");
+}
+
+// --- a second game instance: window 1 ------------------------------------------
+
+// Split screen: the game's image in window 0 and a second instance's in
+// window 1, each at its own base + guest address with its own flag table,
+// the same guest addresses apart; copies re-homed into the owner's window.
+void TestSecondWindow() {
+    Reset(Window::Mode::Verify);
+    Require(Window::Base(1U) == nullptr &&
+                Window::FormatStatus(Window::CurrentStatus(1U)) ==
+                    "fastmem_window_2: off (not claimed)",
+            "window 1 is reserved only at its first claim");
+    const auto text = TextPattern();
+    NativeA32Memory first;
+    MapLayout(first, text);
+    NativeA32Memory second;
+    Require(Window::Claim(&second, 1U), "the second instance claims window 1");
+    std::vector<uint8_t> otherText(text.rbegin(), text.rend());
+    MapLayout(second, otherText);
+    uint8_t* const base0 = Window::Base(0U);
+    uint8_t* const base1 = Window::Base(1U);
+    Require(base1 != nullptr && base1 != base0 &&
+                (reinterpret_cast<uintptr_t>(base1) & (Window::kSlabSize - 1U)) == 0U &&
+                Window::BaseOf(&first) == base0 && Window::BaseOf(&second) == base1,
+            "two reservations, each 2 MiB aligned");
+    for (const auto& region : kLayout) {
+        Require(AtHome(first, region.Base) && AtHomeIn(second, region.Base, 1U),
+                std::string(region.Name) + " of each instance in its own window");
+    }
+    Require(first.InGuestWindow() && second.InGuestWindow() &&
+                second.PageFlagsAt(0x08000000U) == kLoadStore &&
+                second.PageFlagsAt(0x00100000U) == kGuestPageLoadFast,
+            "the second image takes the inline paths");
+    uint32_t value = 0;
+    Require(first.WriteFast<uint32_t>(0x08000010U, 0x1111U) &&
+                second.WriteFast<uint32_t>(0x08000010U, 0x2222U) &&
+                first.ReadFast<uint32_t>(0x08000010U, &value) && value == 0x1111U &&
+                second.ReadFast<uint32_t>(0x08000010U, &value) && value == 0x2222U,
+            "the same guest address stays apart");
+    std::memcpy(&value, base1 + 0x08000010U, 4);
+    Require(value == 0x2222U && std::memcmp(base1 + 0x00100000U, otherText.data(), 16) == 0,
+            "the second instance's bytes are in window 1");
+    const auto status0 = Window::CurrentStatus(0U);
+    const auto status1 = Window::CurrentStatus(1U);
+    Require(status0.Regions == kLayout.size() && status1.Regions == kLayout.size() &&
+                status1.Slabs == kLayoutSlabs && status1.Conflicts == 0U,
+            "status per window: " + Window::FormatStatus(status1));
+    Require(Window::FormatStatus(status1).rfind("fastmem_window_2: on base=", 0) == 0,
+            "window 1's line: " + Window::FormatStatus(status1));
+    // A savestate load of the second instance (copy assignment) and a move
+    // from a staged image: back in window 1.
+    NativeA32Memory snapshot = second;
+    Require(!snapshot.InGuestWindow(), "a copy is on the heap");
+    Require(second.Write32(0x08000010U, 0x3333U), "write");
+    second = snapshot;
+    NativeA32Memory staged = second;
+    second = std::move(staged);
+    for (const auto& region : kLayout) {
+        Require(AtHomeIn(second, region.Base, 1U),
+                std::string(region.Name) + " re-homed into window 1");
+    }
+    Require(second.Read32(0x08000010U, &value) && value == 0x2222U &&
+                first.Read32(0x08000010U, &value) && value == 0x1111U &&
+                Window::LivePlacements() == 2U * kLayout.size(),
+            "the restore kept each image's bytes and released the old buffers");
+    RequireNoMismatch("second window");
+    second = NativeA32Memory();
+    first = NativeA32Memory();
+    Require(Window::LivePlacements() == 0U, "released with their images");
+    std::cout << "  second window: " << Window::FormatStatus(status1) << '\n';
+}
+
+// Two game instances on two host threads, as the split-screen probe runs
+// them: each process in its own window counts its own word with LDREX/STREX
+// (each image's own exclusive monitor, both threads on core slot 0).
+void TestTwoInstances(uint32_t increments) {
+    Reset(Window::Mode::On);
+    Program& program = Programs().emplace_back(kText);
+    const uint32_t counter = EmitCounter(program);
+    {
+        Guest game(program.Seal());
+        Guest second(program.Seal(), NativeA32GuestWindowClaim::SecondInstance);
+        Require(Window::BaseOf(&game.process.Memory()) == Window::Base(0U) &&
+                    Window::BaseOf(&second.process.Memory()) == Window::Base(1U),
+                "the game claims window 0, the second instance window 1");
+        for (Guest* guest : {&game, &second}) {
+            guest->Boot(counter);
+            Require(guest->process.Memory().Write32(kData + 4U, increments), "iterations");
+        }
+        const auto run = [](Guest& guest) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+            while (!Terminated(guest.process, 0)) {
+                const auto result = guest.process.Run(kBudget);
+                Require(result.Kind != NativeA32ProcessRunKind::Faulted, result.Error);
+                Require(std::chrono::steady_clock::now() < deadline, "instance did not finish");
+            }
+        };
+        std::thread other([&] { run(second); });
+        run(game);
+        other.join();
+        Require(game.Read32(kData) == increments && second.Read32(kData) == increments,
+                "each instance counted its own word");
+        Require(AtHomeIn(game.process.Memory(), kData, 0U) &&
+                    AtHomeIn(second.process.Memory(), kData, 1U) &&
+                    AtHomeIn(second.process.Memory(), kTls, 1U),
+                "each process in its window after staging");
+        std::cout << "  two instances: " << increments << " increments each, windows "
+                  << Window::CurrentStatus(0U).Slabs << "+" << Window::CurrentStatus(1U).Slabs
+                  << " slabs\n";
     }
     Require(Window::LivePlacements() == 0U, "released");
 }
@@ -691,6 +811,8 @@ int main(int argc, char** argv) {
     TestPageFlags();
     TestProcess();
     TestTwoCores(stress ? 200'000U : 5'000U);
+    TestSecondWindow();
+    TestTwoInstances(stress ? 200'000U : 20'000U);
     Reset(Window::Mode::Off);
     std::cout << "oot3d_switch_guest_window_tests: ok\n";
     return 0;

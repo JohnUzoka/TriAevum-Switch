@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -111,6 +112,19 @@ bool DecodeNumberAtlas(std::span<const std::uint8_t> encoded, oot3d::ui::UiTextu
 // inside each digit's cell; cells without digits keep the native art.
 bool BuildNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look,
                                   const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
+// Split screen: both games build the same HD number atlases (the same game
+// art and style) at their first HUD frames, ~0.6 s of CPU each on the Switch
+// (split.15: player 2's refreshes stalled 0.73 + 1.23 s after its first file
+// load, as player 1's game thread does at its own). While sharing is on (the
+// session turns it on with split screen) the Shared* builds keep each atlas
+// (the 8 newest, shared pixels in `out.shared_rgba8`) and hand it to the
+// other game, which never builds it again; a build the other game has
+// started is waited for. Off: they build, as the functions above.
+void ShareNumberAtlases(bool on);
+bool SharedNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                       oot3d::ui::UiTexturePixels &out);
+bool SharedNativeLayoutNumberAtlas(const oot3d::ui::UiTexturePixels &base, const NumberLook &look,
+                                   const SariaHud::Style &style, oot3d::ui::UiTexturePixels &out);
 // In front of the regular provider: "saria/..." textures are built here (their
 // base resolved through `base`); everything else passes through.
 //
@@ -134,12 +148,25 @@ public:
   // whose base can be read (a texture pack's image decoded), every
   // kAheadPollInterval calls until each has started.
   void PollAhead();
+  // english.8: the HUD's first frame after a file load built its styled
+  // sprites and meter shapes on the game thread (~20 ms of a desktop core,
+  // with the HUD textures' resolves and uploads ui prepare 58 ms + ui render
+  // 40 ms). Their names come from the HUD's placed geometry, so they cannot
+  // be asked for ahead; while `on` (the HUD fading in, SariaHudFadingIn) a
+  // styled texture's first Resolve starts its build on a worker and holds
+  // it (provisional, the renderer polls it at every call, as the digits), a
+  // frame or two at the fade's first steps. Off (the HUD shown), made at
+  // once as before (a new heart size or cell never blinks out).
+  void SetBuildStyledOnWorkers(bool on) noexcept { mStyledOnWorkers = on; }
   // Styled textures that could not be built (drawn as nothing).
   std::uint64_t Failures() const noexcept { return mFailures; }
   // Digit atlases started on a worker, and Resolves that found theirs still
   // being made (held).
   std::uint64_t DigitBuilds() const noexcept { return mDigitBuilds; }
   std::uint64_t DigitHolds() const noexcept { return mDigitHolds; }
+  // Styled textures started on a worker, and Resolves that held them.
+  std::uint64_t StyledBuilds() const noexcept { return mStyledBuilds; }
+  std::uint64_t StyledHolds() const noexcept { return mStyledHolds; }
 
   static constexpr std::uint64_t kAheadPollInterval = 15U;
   // Polls a base still standing in for a pack image is waited for before
@@ -166,13 +193,23 @@ private:
   MadeDigits &Digits(NumberVariant variant, const oot3d::ui::UiTexturePixels &base) const;
   // Whether it is made (a finished job collected), never waiting.
   static bool Collect(MadeDigits &made);
+  using StyledJob = std::function<bool(oot3d::ui::UiTexturePixels &)>;
+  struct MadeStyled {
+    std::string Name;
+    std::uint64_t Revision = 0U; // the base's, when started
+    std::future<std::optional<oot3d::ui::UiTexturePixels>> Job; // nullopt: not buildable
+  };
+  // A styled texture: on a worker while mStyledOnWorkers (held), else now.
+  bool BuildStyled(std::string_view name, const StyledJob &job, oot3d::ui::UiTexturePixels &pixels) const;
 
   const oot3d::ui::UiTextureProvider &mBase;
   SariaHud::Style mStyle{};
-  mutable std::uint64_t mFailures = 0U, mDigitBuilds = 0U, mDigitHolds = 0U;
+  mutable std::uint64_t mFailures = 0U, mDigitBuilds = 0U, mDigitHolds = 0U, mStyledBuilds = 0U, mStyledHolds = 0U;
   mutable std::vector<MadeDigits> mDigits;
   mutable std::vector<AheadDigits> mAhead;
+  mutable std::vector<MadeStyled> mStyled;
   std::uint64_t mPolls = 0U;
+  bool mStyledOnWorkers = false;
 };
 
 } // namespace Oot3dNativeGame::SariaHudTextures

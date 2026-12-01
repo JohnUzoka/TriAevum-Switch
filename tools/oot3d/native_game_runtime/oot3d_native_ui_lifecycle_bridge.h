@@ -14,6 +14,8 @@
 #include "oot3d_ui/ui_state_adapter.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -122,11 +124,25 @@ public:
   void SetTopScreenUiAtlasAvailable(bool available) noexcept {
     mTopScreenUiAtlasAvailable = available;
   }
+  // A sideways Joy-Con's shift layer (L3 held, NativeA32InputFrame::
+  // ShiftHeld): the HUD's face buttons turn to its actions
+  // (TopScreenShiftFlip). ShiftFacesShown: the TopScreenShiftFace bits the
+  // last HUD frame could turn (any thread); the shift hint shows the others.
+  void SetShiftLayerHeld(bool held) noexcept { mShiftHeld = held; }
+  std::uint8_t ShiftFacesShown() const noexcept { return mShiftFaces.load(std::memory_order_relaxed); }
+  // The player's controller has a D-pad (NativeA32InputFrame::NoDpad: not a
+  // sideways Joy-Con): the HUD's D-pad cross, icons and their ammo are left
+  // out without one (the shift layer's SL/SR show its left and right).
+  void SetDpadShown(bool shown) noexcept { mDpadShown = shown; }
   // SariaUI interface (oot3d_saria_hud.h): its HUD placement over the Single
   // Screen compositor and the A atlas hook; null while the interface is off.
   void SetSariaHud(SariaHudRuntime *hud) noexcept { mSariaHud = hud; }
   // Set, and its EUR code words match.
   bool SariaHudActive() { return mSariaHud != nullptr && mSariaHud->CodeMatches(mMemory); }
+  // SariaUI's HUD not fully faded in at its last presentation (hidden, or
+  // its first frames after a load): its styled textures are made on workers
+  // then (SariaHudTextureProvider::SetBuildStyledOnWorkers).
+  bool SariaHudFadingIn() const noexcept { return mSariaHud != nullptr && mSariaHud->FadeProgress() < 0.99F; }
   // Once per frame, from the title screen on: SariaUI's HD numbers for the
   // game's own number draws, made on a worker as soon as num_all00 is
   // resident and published when made (SariaHudRuntime::PublishHdNumbers).
@@ -186,9 +202,10 @@ public:
 
 private:
   // The Single Screen HUD primitives in `output`, moved and faded as
-  // SariaUI places them, and its copies of the native HUD quads appended.
-  void ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
-                       const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
+  // SariaUI places them, and its copies of the native HUD quads appended;
+  // returns the HUD's opacity.
+  float ComposeSariaHud(std::vector<oot3d::ui::UiPrimitive> &output,
+                        const oot3d::ui::UiTextureIdentity &hudAtlas, bool naviCalling);
   // The game log's "hud entry" line (oot3d_hud_entry_timing.h); `drawn`:
   // the HUD compositor drew this frame.
   void ObserveHudEntry(bool drawn, bool saria);
@@ -227,6 +244,13 @@ private:
   std::array<bool, 2> mTopScreenSwappedItemLabels{};
   TopScreenUiConfig mTopScreenConfig;
   SariaHudRuntime *mSariaHud = nullptr;
+  TopScreenShiftFlip mShiftFlip;
+  bool mShiftHeld = false;
+  bool mDpadShown = true;
+  std::optional<std::chrono::steady_clock::time_point> mShiftLast;
+  // A's action word's width at the A atlas hook (1: untouched).
+  float mShiftActionLabelWidth = 1.0F;
+  std::atomic<std::uint8_t> mShiftFaces{0U};
   SariaSongsRuntime *mSariaSongs = nullptr;
   HudEntryTiming mHudEntry;
 };

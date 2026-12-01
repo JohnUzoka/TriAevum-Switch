@@ -35,9 +35,20 @@ public:
   const char *Group() const noexcept override { return Fast::Oot3d::kGameSettingsGroup; }
 
   void Draw() override {
+    auto status = mMultiplayer->Snapshot();
+    // Split screen links the two halves' games through this session: no
+    // network search, no commands (oot3d_lan_multiplayer.h, Link).
+    if (status.Linked) {
+      ImGui::Text("Split screen: %s", StateLabel(status.State));
+      for (const auto &player : status.Players) ImGui::BulletText("%s", player.Name.c_str());
+      ImGui::TextWrapped("The two halves' games share progress and see each other through this session. "
+                         "Multiplayer over Wi-Fi is off until split screen is turned off (Game > Split "
+                         "screen, at the next start).");
+      return;
+    }
     // Drawn only while the tab shows: the search runs as long as it does.
     mMultiplayer->KeepSearching();
-    const auto status = mMultiplayer->Snapshot();
+    status = mMultiplayer->Snapshot();
     ImGui::Text("%s", StateLabel(status.State));
     if (!status.Message.empty()) ImGui::TextWrapped("%s", status.Message.c_str());
     ImGui::Separator();

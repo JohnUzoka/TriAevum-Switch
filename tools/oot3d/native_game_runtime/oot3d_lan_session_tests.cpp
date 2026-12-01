@@ -5,11 +5,14 @@
 // every broadcast dropped, remembered hosts on another network, and the
 // Multiplayer panel's flow (oot3d_lan_lobby.h: search while shown, one-press
 // join, Play together) over an in-process fake network; then a manual join
-// over real UDP sockets on 127.0.0.1.
+// over real UDP sockets on 127.0.0.1, and split screen's in-process link
+// with each side on its own thread.
 #include "oot3d_lan_lobby.h"
 #include "oot3d_lan_session.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -615,6 +618,140 @@ void TestRealLoopback() {
                         : discovered ? "ok" : "skipped (the sandbox blocks broadcast)");
 }
 
+// Split screen's settings menu pauses both games for as long as it is open
+// (joycon.4: 47 s): on the link's clock (LinkPauseClock) neither side times
+// the other out; a client that did time out joins again from the same
+// in-process address and the host takes it at once (no "the session is
+// full" while its old link waits out the timeout).
+void TestLinkPause() {
+  LinkPauseClock clock;
+  Require(clock.Now(1000U) == 1000U && clock.Now(1016U) == 1016U, "frames count");
+  Require(clock.Now(48016U) == 1516U, "a 47 s gap counts as kCountedGapMs");
+  Require(clock.Now(48032U) == 1532U && clock.Now(48000U) == 1532U, "then on, never back");
+
+  auto link = CreateInProcessLink();
+  {
+    auto first = link[1]->Open(0, false);
+    const std::uint16_t port = first->LocalPort();
+    first.reset();
+    auto again = link[1]->Open(0, false);
+    Require(again && again->LocalPort() == port, "a client's socket opened again takes the same port");
+  }
+  Session host(*link[0]);
+  Session client(*link[1]);
+  LinkPauseClock hostClock, clientClock;
+  Require(host.Host("P1", 2) && client.Join({InProcessLinkIp(0), kDefaultGamePort}, "P2"), "link up");
+  std::uint64_t wall = 10000U;
+  const auto pollBoth = [&](bool paused) {
+    std::vector<Event> events;
+    for (Session *side : {&host, &client}) {
+      LinkPauseClock &clock = side == &host ? hostClock : clientClock;
+      for (const Event &e : side->Poll(paused ? wall : clock.Now(wall))) events.push_back(e);
+    }
+    return events;
+  };
+  for (int i = 0; i < 20; ++i, wall += 16U) (void)pollBoth(false);
+  Require(host.Players().size() == 2U && client.State() == SessionState::Client, "joined");
+  wall += 47000U; // the menu open: neither game polls
+  for (int i = 0; i < 20; ++i, wall += 16U)
+    for (const Event &e : pollBoth(false))
+      Require(e.Type != EventType::Disconnected && e.Type != EventType::PlayerLeft, "no time-out over the pause");
+  Require(host.Players().size() == 2U && client.State() == SessionState::Client, "still linked after it");
+  // On the wall clock (before LinkPauseClock) the client timed out first,
+  // the host still holding its link; it joins again at once and is taken
+  // back.
+  wall += 6000U;
+  bool full = false;
+  (void)client.Poll(wall);
+  Require(client.State() == SessionState::Idle && host.Players().size() == 2U, "the client timed out first");
+  Require(client.Join({InProcessLinkIp(0), kDefaultGamePort}, "P2"), "joins again");
+  // The host on its own clock (its old link not timed out): the Hello comes
+  // from the old address and replaces it.
+  for (int i = 0; i < 20; ++i, wall += 16U) {
+    for (const Event &e : host.Poll(hostClock.Now(wall))) Require(e.Type != EventType::PlayerLeft || i < 2, "one leave");
+    for (const Event &e : client.Poll(wall)) full = full || (e.Type == EventType::Disconnected && e.Disconnect == DisconnectReason::Full);
+  }
+  Require(!full && client.State() == SessionState::Client && host.Players().size() == 2U, "taken back, never full");
+}
+
+// Split screen's in-process link (CreateInProcessLink): the wire's sockets,
+// then a session per side, each polled on its own thread as the game and the
+// second instance do: join, a 16 KiB reliable snapshot each way and poses.
+void TestInProcessLink() {
+  auto link = CreateInProcessLink();
+  {
+    auto a = link[0]->Open(kDefaultGamePort, false);
+    auto b = link[1]->Open(0, false);
+    Require(a && b && a->LocalPort() == kDefaultGamePort && b->LocalPort() != 0, "both sides bind");
+    Require(!link[0]->Open(kDefaultGamePort, false), "a bound port is taken on its side");
+    auto other = link[1]->Open(kDefaultGamePort, false);
+    Require(other != nullptr, "the other side is another machine");
+    std::vector<Subnet> subnets{Subnet{1, 1}};
+    link[0]->Subnets(&subnets);
+    Require(subnets.empty(), "no subnets: no beacons, no searches");
+    const std::vector<std::uint8_t> bytes{1, 2, 3};
+    Require(b->Send({InProcessLinkIp(0), kDefaultGamePort}, bytes), "send across");
+    std::array<std::uint8_t, 16> buffer{};
+    Address from;
+    const auto size = a->Receive(buffer, &from);
+    Require(size == 3U && buffer[2] == 3U && from == Address{InProcessLinkIp(1), b->LocalPort()}, "received with its source");
+    Require(!a->Receive(buffer, &from), "nothing more");
+    Require(b->Send({InProcessLinkIp(0), 1234}, bytes), "to no socket: handed over, dropped");
+    for (std::size_t i = 0; i < kInProcessQueueLimit + 10U; ++i) b->Send({InProcessLinkIp(0), kDefaultGamePort}, bytes);
+    std::size_t queued = 0;
+    while (a->Receive(buffer, &from)) ++queued;
+    Require(queued == kInProcessQueueLimit, "a full queue drops what comes after");
+    a.reset();
+    Require(link[0]->Open(kDefaultGamePort, false) != nullptr, "a closed socket frees its port");
+  }
+  Session host(*link[0]);
+  Session client(*link[1]);
+  Require(host.Host("P1", 2), "host on the link");
+  Require(client.Join({InProcessLinkIp(0), kDefaultGamePort}, "P2"), "join on the link");
+  const auto snapshot = Payload(9, 16 * 1024);
+  struct Side {
+    Session &Lan;
+    std::uint8_t Peer;
+    std::vector<Event> Events;
+    bool SentSnapshot = false;
+  };
+  Side sides[2] = {{host, 1U, {}}, {client, 0U, {}}};
+  const auto received = [](const std::vector<Event> &events, Channel channel) {
+    return std::count_if(events.begin(), events.end(), [&](const Event &e) {
+      return e.Type == EventType::Message && e.MessageChannel == channel;
+    });
+  };
+  // Each side polls until both have everything (acknowledgements included).
+  std::atomic<int> done{0};
+  const auto run = [&](Side &side) {
+    const auto start = std::chrono::steady_clock::now();
+    bool complete = false;
+    while (done.load() < 2 && std::chrono::steady_clock::now() - start < std::chrono::seconds(5)) {
+      for (const Event &e : side.Lan.Poll()) side.Events.push_back(e);
+      const bool connected = side.Lan.Players().size() == 2U;
+      if (connected && !side.SentSnapshot) side.SentSnapshot = side.Lan.Send(side.Peer, Channel::Reliable, snapshot);
+      if (connected) side.Lan.Send(side.Peer, Channel::Unreliable, Payload(side.Peer, 900));
+      if (!complete && received(side.Events, Channel::Reliable) == 1 && received(side.Events, Channel::Unreliable) >= 10) {
+        complete = true;
+        ++done;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  };
+  std::thread second([&] { run(sides[1]); });
+  run(sides[0]);
+  second.join();
+  Require(client.State() == SessionState::Client && client.LocalPlayer() == 1, "joined across threads");
+  for (const Side &side : sides) {
+    const auto message = std::find_if(side.Events.begin(), side.Events.end(), [](const Event &e) {
+      return e.Type == EventType::Message && e.MessageChannel == Channel::Reliable;
+    });
+    Require(message != side.Events.end() && message->Bytes == snapshot, "the 16 KiB snapshot each way intact");
+    Require(received(side.Events, Channel::Unreliable) >= 10, "poses each way");
+  }
+  Require(host.Players().size() == 2U && host.Players()[1].Name == "P2", "the host's roster names P2");
+}
+
 void TestSweepTargets() {
   const auto own24 = SweepTargets(std::vector<Subnet>{{0xC0A80114U, 0xFFFFFF00U}}); // 192.168.1.20/24
   Require(own24.size() == 253U && own24.front() == 0xC0A80101U && own24.back() == 0xC0A801FEU,
@@ -859,6 +996,8 @@ int main() {
   TestPlayTogetherAtOnce(true);
   TestLocalAddresses();
   TestRealLoopback();
+  TestInProcessLink();
+  TestLinkPause();
   std::printf("oot3d_lan_session_tests: ok\n");
   return 0;
 }

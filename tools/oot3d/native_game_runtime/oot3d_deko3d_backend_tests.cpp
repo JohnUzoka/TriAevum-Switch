@@ -5,6 +5,7 @@
 #include "fast/backends/gfx_deko3d_pica_pipeline.h"
 #include "fast/backends/gfx_deko3d_pica_snapshot.h"
 #include "fast/backends/gfx_deko3d_pica_plan.h"
+#include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/scene_presentation_policy.h"
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
@@ -366,6 +367,59 @@ void TestMipPlanAndSlots() {
   Require(slots.Live() == 3 && slots.Allocate() == 2, "free slot reused");
   slots.Free(9);
   Require(slots.Live() == 4, "out-of-range slot ignored");
+}
+
+// Texture memory from shared chunks (split-int.1's join: 54 memory blocks in
+// one frame, 46 ms): first fit, aligned, neighbours merged, an emptied chunk
+// given back only while another empty one stays.
+void TestTextureArena() {
+  using namespace Fast::Deko3d;
+  PicaTextureArena arena(64U << 10);
+  Require(arena.Allocate(4096, 512).Chunk == PicaTextureArena::kNoChunk, "no chunk yet: the caller adds one");
+  Require(arena.AddChunk() == 0U && arena.Chunks() == 1U, "first chunk");
+  const auto a = arena.Allocate(1000, 512);
+  Require(a.Chunk == 0U && a.Offset == 0U && a.Bytes == 1000U, "first at 0");
+  const auto b = arena.Allocate(4096, 4096);
+  Require(b.Chunk == 0U && b.Offset == 4096U, "aligned past the first (the pad stays free)");
+  const auto c = arena.Allocate(512, 512);
+  Require(c.Chunk == 0U && c.Offset == 1024U, "first fit: in the pad before b");
+  Require(arena.UsedBytes() == 1000U + 4096U + 512U, "bytes in use");
+  Require(arena.Allocate((64U << 10) + 1U, 512).Chunk == PicaTextureArena::kNoChunk, "larger than a chunk");
+  Require(arena.Allocate(60U << 10, 512).Chunk == PicaTextureArena::kNoChunk, "no room left for 60 KiB");
+  Require(arena.AddChunk() == 1U, "second chunk");
+  const auto d = arena.Allocate(60U << 10, 512);
+  Require(d.Chunk == 1U && d.Offset == 0U, "in the new chunk");
+  Require(!arena.Free(c) && !arena.Free(a), "chunk 0 still holds b");
+  Require(arena.FreeRanges(0) == 2U, "the freed ranges merged before b, the tail after it");
+  Require(!arena.Free(b), "chunk 0 empty, but it is the only empty one: kept");
+  Require(arena.FreeRanges(0) == 1U && arena.Allocate(64U << 10, 4096).Chunk == 0U,
+          "merged back whole: a full-chunk image fits");
+  const auto whole = PicaTextureArena::Allocation{0U, 0U, 64U << 10};
+  Require(!arena.Free(whole), "empty again, still the only empty one");
+  Require(arena.Free(d), "chunk 1 empty while chunk 0 is too: give one back");
+  arena.ReleaseChunk(1U);
+  Require(arena.Chunks() == 1U && arena.UsedBytes() == 0U, "one spare chunk left");
+  Require(arena.AddChunk() == 1U, "a released index is reused");
+  Require(!arena.Free({}) && !arena.Free({7U, 0U, 16U}), "nothing or another chunk's range: ignored");
+  Require(arena.Allocate(16, 3).Chunk == PicaTextureArena::kNoChunk, "alignment must be a power of two");
+}
+
+// Split screen's covered join: at most N new textures per present and none
+// after the time cap (the first is always made); the default lets all in.
+void TestNewTextureCap() {
+  using namespace Fast::Deko3d;
+  PicaNewTextureCap none;
+  Require(!none.Limited(), "default: no cap");
+  for (uint32_t i = 0; i < 1000; ++i) Require(none.Take(i), "default: every texture");
+  PicaNewTextureCap count;
+  count.MaxTextures = 3U;
+  Require(count.Limited() && count.Take(100) && count.Take(100) && count.Take(100) && !count.Take(100),
+          "three, then the rest wait");
+  PicaNewTextureCap time;
+  time.MaxTextures = 100U;
+  time.MaxNanoseconds = 4'000'000U;
+  Require(time.Take(10'000'000U), "the first is made whatever it costs");
+  Require(time.Take(13'999'999U) && !time.Take(14'000'000U), "none once the time is up");
 }
 
 void TestVertexPlan() {
@@ -1073,6 +1127,125 @@ void TestRawTextureCopy() {
           "a deferred guest read keeps its version after the pin set released it");
 }
 
+// Split screen's fill=tall and fill=zoom (a 640x720 half, scale 3, one
+// sample per line): the top target's shape, the placed-UI canvas, the shown
+// band and the scanout.
+static void TestSplitScreenFill() {
+  using namespace Fast::Deko3d;
+  const float half = (640.0F / 720.0F) / Fast::Oot3d::kNativeTopScreenAspect;
+  // tall: 640x720 (stored 720x640), the canvas 384 rows centred, full width.
+  const auto tall = PlanPicaTargetExtent(480, 400, 3.0F, half, 480, 400, 0.5F, half);
+  Require(tall.Wide && tall.Width == 720 && tall.Height == 640 && std::abs(tall.ScaleY - 1.6F) < 1e-4F &&
+              tall.CanvasFactor == half,
+          "tall: the half's 8:9 target");
+  const auto tallCanvas = PlanPicaCanvas(tall, 480, 400);
+  Require(tallCanvas.Area == PicaRect{168, 0, 384, 640}, "tall: canvas whole across, centred vertically");
+  PicaRect viewport, scissor;
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0, viewport, scissor);
+  Require(viewport == PicaRect{168, 0, 384, 640} && scissor == tallCanvas.Area, "tall: full-screen UI on the canvas");
+  PlanPicaCanvasDraw(tallCanvas, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199, viewport, scissor);
+  Require(scissor == PicaRect{168, 0, 192, 320}, "tall: the game's scissor mapped onto the canvas");
+  Require(PicaShownBandY(tall) == std::pair<int32_t, int32_t>{0, 640}, "tall: every row shown");
+  const auto tallScanout = PlanPicaScanout(240, 400, 640, 3.0F, 640, 720);
+  Require(tallScanout.Viewport == PicaRect{0, 0, 640, 720} && tallScanout.CoversWindow, "tall: fills the half");
+  // zoom: the 3DS's 5:3 target, the middle 640 of its 1200 rows shown.
+  const auto zoom = PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F, half);
+  Require(zoom.Wide && zoom.Width == 720 && zoom.Height == 1200 && zoom.ScaleY == 3.0F, "zoom: the 5:3 target");
+  Require(PicaShownBandY(zoom) == std::pair<int32_t, int32_t>{280, 920}, "zoom: the middle 8:9 shown");
+  Require(PlanPicaCanvas(zoom, 480, 400).Area == PicaRect{168, 280, 384, 640}, "zoom: canvas inside the band");
+  const auto zoomScanout = PlanPicaScanout(240, 400, 1200, 3.0F, 640, 720, true);
+  Require(zoomScanout.Viewport == PicaRect{-280, 0, 1200, 720} && zoomScanout.CoversWindow,
+          "zoom: covers the half, cut at the sides");
+  // SariaUI's HUD view at the half's HUD scale (2 pixels a native unit:
+  // 320 units across the band, 360 down the half), centred as the canvas;
+  // its projection shows 1.5x as much down to reach the canvas's corners.
+  const float hudUnits = Fast::Oot3d::PlanSplitHudCanvas(400.0F, 240.0F / half).Width;
+  Require(std::abs(hudUnits - 320.0F) < 1e-3F &&
+              std::abs(Fast::Oot3d::PlanSplitHudCanvas(640.0F, 720.0F).Height - 360.0F) < 1e-3F,
+          "zoom: the HUD canvas 320x360 units");
+  const auto hud = PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(hud.WidenX - 1.5F) < 1e-4F && hud.WidenY == 1.0F, "HUD view: widened down only");
+  Require(hud.Viewport == PicaRect{0, 200, 720, 800} && hud.Scissor == PicaRect{0, 280, 720, 640},
+          "HUD view: 2 pixels a unit about the middle, the band shown");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 479, 399).Scissor ==
+              hud.Scissor,
+          "HUD view: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitHudView(zoom, 480, 400, hudUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 239, 199).Scissor ==
+              PicaRect{120, 280, 240, 320},
+          "HUD view: a partial scissor mapped like the draw, inside the band");
+  // Its pause pages: the 16:9 width across the band, whole.
+  const auto pause = PlanPicaSplitHudView(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                          400.0F, 0, 0, 0, 0, 0);
+  Require(std::abs(pause.WidenY - 16.0F / 15.0F) < 1e-4F && std::abs(pause.WidenX - 2.0F) < 1e-4F &&
+              pause.Viewport == PicaRect{0, 280, 720, 640},
+          "pause view: the 16:9 page across the band");
+  // A page's textured cover (the maps' art): stretched over the page's band
+  // as over a full screen's 16:9, 640x360 at 1.5 pixels a unit, rows 180..540
+  // of the half; the projection is left alone.
+  const auto cover = PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F,
+                                            400.0F, 0, 0, 0, 0, 0);
+  Require(cover.WidenX == 1.0F && cover.WidenY == 1.0F && cover.Viewport == PicaRect{180, 280, 360, 640} &&
+              cover.Scissor == cover.Viewport,
+          "page cover: the page's band, not the half");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 479, 399)
+                  .Scissor == cover.Scissor,
+          "page cover: the game's whole-framebuffer scissor is the band");
+  Require(PlanPicaSplitPageCover(zoom, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 3,
+                                 0, 0, 239, 199)
+                  .Scissor == PicaRect{180, 280, 180, 320},
+          "page cover: a partial scissor mapped like the draw, inside the band");
+  // tall: the same band (every row of its target is shown).
+  Require(PlanPicaSplitPageCover(tall, 480, 400, Fast::Oot3d::kSplitPauseCanvasUnits, 0.0F, 0.0F, 480.0F, 400.0F, 0,
+                                 0, 0, 0, 0)
+                  .Viewport == PicaRect{180, 0, 360, 640},
+          "page cover, tall: the page's band");
+  // Which draws: the pages' and song list's textured covers only.
+  using Fast::Oot3d::IsSplitPageCover;
+  Require(IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true, false) &&
+              IsSplitPageCover(Fast::Oot3d::kGlWideSongsViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                               false),
+          "page cover: the pages' and song list's art");
+  Require(!IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, false,
+                            false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, Fast::Oot3d::kGlWidePauseViewReturnPc, true,
+                                true) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideHudViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, 0U, true, false) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideDeathViewSourcePc, 0U, true, false),
+          "page cover: not the tint, a frame copy, the HUD view, Single Screen's pages or Game Over");
+  // The projection rows: row 0 (down) and row 1 (across) divided.
+  std::array<float, 16> rows{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
+                             0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+  Require(Fast::Oot3d::WidenGlProjectionView(rows, 1.5F, 2.0F) && std::abs(rows[1] - 2.0F / 360.0F) < 1e-7F &&
+              std::abs(rows[3] + 1.0F / 1.5F) < 1e-6F && std::abs(rows[4] - 1.0F / 400.0F) < 1e-7F &&
+              rows[15] == 1.0F,
+          "the projection shows the wider view about its middle");
+  // letterbox: unchanged.
+  Require(!PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).Wide &&
+              PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F).CanvasFactor == 1.0F,
+          "letterbox: the 3DS target as before");
+  // Drop-in's live switch: the shape a namespace's targets take with each
+  // region; a different shape makes them again (PicaTargets::SetTopShape).
+  using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
+  Require(!PlanPicaTopShape(std::nullopt).has_value() &&
+              !PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Fit}).has_value(),
+          "full screen and a widened letterbox: the backend's widescreen");
+  const auto cropShape = PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Crop});
+  Require(cropShape.has_value() && cropShape->WidthFactor == 1.0F && std::abs(cropShape->CanvasFactor - half) < 1e-6F,
+          "zoom half: the 3DS's 5:3, the canvas the half's width");
+  const auto tallShape = PlanPicaTopShape(Region{0U, 0U, 640U, 720U, true, Region::Fill::Tall});
+  Require(tallShape.has_value() && std::abs(tallShape->WidthFactor - half) < 1e-6F &&
+              std::abs(tallShape->CanvasFactor - half) < 1e-6F,
+          "tall half: the half's 8:9");
+  Require(PlanPicaTopShape(Region{640U, 0U, 640U, 720U, false, Region::Fill::Fit}) == PicaTopShape{} &&
+              !PlanPicaTopShape(Region{0U, 0U, 0U, 720U, true, Region::Fill::Crop}).has_value(),
+          "unwidened letterbox: the 3DS aspect; an empty region: none");
+  Require(cropShape != PlanPicaTopShape(std::nullopt) && cropShape == PlanPicaTopShape(Region{
+                                                                         0U, 0U, 640U, 720U, true, Region::Fill::Crop}),
+          "full screen to the half changes the shape; the same region each frame does not");
+}
+
 int main() {
   TestRendererConfigSelection();
   TestRawTextureCopy();
@@ -1084,6 +1257,8 @@ int main() {
   TestSamplerAndTextureKeys();
   TestMenuArt();
   TestMipPlanAndSlots();
+  TestTextureArena();
+  TestNewTextureCap();
   TestVertexPlan();
   TestPipelineEnums();
   TestCullPlan();
@@ -1091,6 +1266,7 @@ int main() {
   TestFills();
   TestTransferAndScanout();
   TestTopScreenLineSamples();
+  TestSplitScreenFill();
   TestLogSchedule();
   TestUiPlan();
   TestSavestateDepthWords();

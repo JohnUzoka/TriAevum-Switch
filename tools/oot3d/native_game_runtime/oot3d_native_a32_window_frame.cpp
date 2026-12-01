@@ -781,6 +781,8 @@ bool NativeA32WindowSession::RunFrame() {
   // Hang watchdog: one host frame of progress, then the stage markers below.
   Oot3dNativeGame::HangWatch::Advance();
   Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::FrameBegin);
+  // perf.txt's game_cpu=…@c0:c1:c2: the core of each host frame's start.
+  Oot3dNativeGame::NoteSwitchThreadCore();
   const auto frameHeadStart = std::chrono::steady_clock::now();
   const auto phaseBeforeFrame = phaseTiming.Values();
   const double nestedGuestBeforeFrame = phaseTiming.GuestInsidePicaSubmitSeconds;
@@ -1029,7 +1031,7 @@ bool NativeA32WindowSession::RunFrame() {
   // by StartDraw above stay under the lock.
   std::optional<Oot3dNativeGame::SecondCore::HostWaitRelease> hostWorkRelease;
   hostWorkRelease.emplace();
-  const auto startLockBefore = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+  const auto startLockBefore = processStorage->Kernel().SampleCore0Lock();
   // Performance overlay (L3+R3 > Video, config/fps_counter): new images
   // per second (steps and fps60 in-betweens, each once however many
   // refreshes it stays; a dropped in-between is not one), the longest time
@@ -1131,6 +1133,15 @@ bool NativeA32WindowSession::RunFrame() {
   }
   const bool hostGuiVisible =
       gui->GetMenuOrMenubarVisible() || gui->GetAnyGuiWindowVisible();
+  nativeControlPollingState.HudOnLeftHalf =
+      splitRegionsPlaced.load(std::memory_order_relaxed);
+  // The join first: an A that joins this frame (controller 1's included)
+  // never reaches player 1, whose pad follows it; then either player's menu
+  // chord (both pads read).
+  UpdateSplitScreenJoin(hostGuiVisible);
+  UpdateSplitScreenPads();
+  UpdateSplitScreenMenu();
+  UpdateSplitHudLayout();
   const auto inputPollStart = std::chrono::steady_clock::now();
   auto physicalInputFrame =
       PollNativeA32Input(window, nativeFrontendTouchEnabled,
@@ -1192,7 +1203,15 @@ bool NativeA32WindowSession::RunFrame() {
   CpuProbe::Scope cpuRendererStart(CpuProbe::Phase::RendererStart);
   const auto beginRendererFrame = [&, width, height,
                                    presentationSerial =
-                                       presentationFrameCount] {
+                                       presentationFrameCount,
+                                   halves = splitHalves,
+                                   // Each half's fill as its player's scene
+                                   // picked it (fill=tall's zoom rooms).
+                                   fills = std::array{
+                                       splitPlayerOneFill.Shown(),
+                                       splitPlayerTwo != nullptr && splitPlayerTwo->Zoomed()
+                                           ? Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom
+                                           : splitFill}] {
     api.UpdateFramebufferParameters(0, width, height, 1, false, true, true,
                                     true);
     if (titleRenderBackend != nullptr) {
@@ -1213,6 +1232,8 @@ bool NativeA32WindowSession::RunFrame() {
     api.ClearFramebuffer(true, true);
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
+    // Split screen: the halves placed, or taken away (drop-in's layout).
+    if (splitDropIn || halves) ApplySplitScreenRegions(width, height, halves, fills);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
   // guest memory) after a resize or a graphics settings change, may apply
@@ -1284,11 +1305,30 @@ bool NativeA32WindowSession::RunFrame() {
     lastCompletedFrameTime = lastPresentationTime;
     return true;
   }
+  if (SplitScreenMenuPauses()) {
+    // Split screen's settings menu is shared: both games pause (instance
+    // 2's thread too, UpdateSplitScreenMenu) and the menu shows over the
+    // whole window, on black. The guest clock does not run meanwhile.
+    if (!presentationScheduler.Restore(presentationStateBeforeFrame, &error)) {
+      throw std::runtime_error("cannot restore the presentation clock under the menu: " + error);
+    }
+    const ImGuiViewport *viewport = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList(const_cast<ImGuiViewport *>(viewport))
+        ->AddRectFilled(viewport->Pos, ImVec2(viewport->Pos.x + viewport->Size.x, viewport->Pos.y + viewport->Size.y),
+                        IM_COL32(0, 0, 0, 255));
+    gui->EndDraw();
+    renderStream.Submit([&] { window.EndFrame(); }, true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    renderStream.Submit([&] { realtimePacer.ResetDeadline(); });
+    lastPresentationTime = std::chrono::steady_clock::now();
+    lastCompletedFrameTime = lastPresentationTime;
+    return true;
+  }
   phaseTiming.RendererFrameStartSeconds += SecondsSince(rendererFrameStart);
   cpuRendererStart.Stop();
   phaseTiming.FrameStartSeconds += SecondsSince(phaseStart);
   {
-    const auto startLockAfter = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+    const auto startLockAfter = processStorage->Kernel().SampleCore0Lock();
     untimed.StartLockTakes += startLockAfter.Takes - startLockBefore.Takes;
     untimed.StartLockWaits += startLockAfter.Waits - startLockBefore.Waits;
     untimed.StartLockWait +=
@@ -1341,6 +1381,9 @@ bool NativeA32WindowSession::RunFrame() {
     Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::GuestRefresh);
     DeliverDspAudioFrames(std::exchange(deferredDspAudioFrames, 0U));
   }
+  // Split screen: the second instance's picture after player 1's, before
+  // the HUD.
+  if (splitView != nullptr) PresentSplitView();
   if (perfOverlayEnabled) {
     // Game speed: refreshes run out of those owed this frame (the planned
     // ones plus the ones the scheduler dropped because the game fell behind).
@@ -1387,7 +1430,7 @@ bool NativeA32WindowSession::RunFrame() {
   const auto uiSubmitStart = std::chrono::steady_clock::now();
   const double uiPrepareBefore = untimed.UiPrepare + untimed.UiAhead;
   const auto uiProviderBefore = nativeUiTextureProviderStorage->Stats();
-  const auto uiLockBefore = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+  const auto uiLockBefore = processStorage->Kernel().SampleCore0Lock();
   Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::UiSubmit);
   // The HUD's texture pack images decode before its first frame: its
   // textures are asked for ahead, one per frame, as soon as the game has
@@ -1399,15 +1442,33 @@ bool NativeA32WindowSession::RunFrame() {
     const auto ahead = uiLifecycleBridge.HudTexturesAhead(
         launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen,
         &complete);
-    if (n64UiRenderer.RequestAhead(ahead) && complete) {
+    // Once all are asked for: resolved one per frame and uploaded ahead of
+    // the HUD's first frame (english.8: that frame resolved and uploaded
+    // them all, ui prepare 58 ms + ui render 40 ms after a file load).
+    bool prepared = false;
+    if (n64UiRenderer.RequestAhead(ahead)) {
+      if (auto textures = n64UiRenderer.PrepareAhead(ahead, &prepared); !textures.empty()) {
+        renderStream.Submit([&, textures = std::move(textures)]() mutable {
+          if (rendererFrameSkipped)
+            n64UiRenderer.Stage(std::move(textures));
+          else
+            n64UiRenderer.Upload(std::move(textures));
+        });
+      }
+    }
+    if (prepared && complete) {
       hudTexturesAheadRevision = revision;
+      Oot3dNativeGame::WriteGameLog("ui ahead: HUD textures uploaded before its first frame, " +
+                                    std::to_string(n64UiRenderer.Stats().ahead_prepared) + " so far (player 1)");
     }
   }
   // SariaUI's HD digit atlases and its HD numbers image: made on workers
   // ahead of the HUD's first frame (a file load's first HUD frame made them
-  // on this thread: the picture froze ~1.9 s).
+  // on this thread: the picture froze ~1.9 s). Its styled sprites and meter
+  // shapes: on workers while the HUD fades in (english.8: its first frame).
   if (sariaHudTextures) {
     sariaHudTextures->PollAhead();
+    sariaHudTextures->SetBuildStyledOnWorkers(uiLifecycleBridge.SariaHudFadingIn());
     uiLifecycleBridge.PrepareSariaHudAhead();
   }
   auto uiMark = std::chrono::steady_clock::now();
@@ -1456,22 +1517,24 @@ bool NativeA32WindowSession::RunFrame() {
     }
     // SariaUI's HUD (oot3d_saria_hud.h) on the 16:9 canvas, as its game HUD
     // view is presented (GlWideHudView, deko3d); the HUD touch targets above
-    // keep the 400-unit canvas they map from.
+    // keep the 400-unit canvas they map from. Split screen: player 1's HUD
+    // on the left half's canvas; with fill=tall/zoom over the whole half
+    // (the corners of its 8:9).
     const bool sariaWideHud = topScreenPresentation &&
                               subsystem == oot3d::ui::UiSubsystem::GameplayHud &&
                               uiLifecycleBridge.SariaHudActive() &&
                               Fast::Oot3d::GlWideHudView().load(std::memory_order_relaxed);
-    if (sariaWideHud) Oot3dNativeGame::PlaceSariaHudOnWideCanvas(primitives);
-    Oot3dNativeGame::NoteHostStall("ui build", uiSplit(untimed.UiBuild), oot3d::ui::UiSubsystemName(subsystem));
+    const uint32_t hudWidth =
+        splitRegionsPlaced.load(std::memory_order_relaxed) ? width / 2U : width;
     const auto canvasMode =
-        topScreenPresentation && !sariaWideHud
-            ? oot3d::ui::N64UiCanvasMode::NativeTopScreen400x240
-            : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+        topScreenPresentation ? PlaceTopScreenHud(primitives, sariaWideHud, hudWidth, height)
+                              : oot3d::ui::N64UiCanvasMode::Widescreen16x9;
+    Oot3dNativeGame::NoteHostStall("ui build", uiSplit(untimed.UiBuild), oot3d::ui::UiSubsystemName(subsystem));
     // Texture payloads are read from guest memory here; the renderer
     // only uploads them.
     auto preparedTextures = n64UiRenderer.PrepareTextures(primitives);
     Oot3dNativeGame::NoteHostStall("ui prepare", uiSplit(untimed.UiPrepare), oot3d::ui::UiSubsystemName(subsystem));
-    renderStream.Submit([&, subsystem, primitives = std::move(primitives), width,
+    renderStream.Submit([&, subsystem, primitives = std::move(primitives), width = hudWidth,
                          height, canvasMode,
                          prepared = std::move(preparedTextures)]() mutable {
       if (rendererFrameSkipped) {
@@ -1495,7 +1558,7 @@ bool NativeA32WindowSession::RunFrame() {
   }
 
   {
-    const auto uiLockAfter = Oot3dNativeGame::SecondCore::SampleCore0Lock();
+    const auto uiLockAfter = processStorage->Kernel().SampleCore0Lock();
     untimed.UiLockTakes += uiLockAfter.Takes - uiLockBefore.Takes;
     untimed.UiLockWaits += uiLockAfter.Waits - uiLockBefore.Waits;
     untimed.UiLockWait +=
@@ -1533,14 +1596,18 @@ bool NativeA32WindowSession::RunFrame() {
   phaseStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuPresent(CpuProbe::Phase::Present);
   Fast::Renderer3ds::SlowStepTrace presentSteps("present");
-  // LAN multiplayer names and feed and SariaUI's pause prompts, under the
-  // preparation screen's cover.
+  // Split screen's join panel, LAN multiplayer names and feed and SariaUI's
+  // pause prompts (player 2's on its half), under the preparation screen's
+  // cover.
   if (!preparationScreen.CoversFrame()) {
+    DrawSplitScreenJoinPanel();
+    DrawSplitScreenShiftHints();
     DrawLanOverlay();
     DrawSariaPausePrompts();
     DrawSariaFilesPrompts();
     DrawSariaSongsPrompts();
     DrawSariaDeathPrompts();
+    DrawPlayerTwoSariaPrompts();
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -1707,6 +1774,21 @@ bool NativeA32WindowSession::RunFrame() {
       }
       if (hostAudioStream != nullptr) {
         perf << ' ' << hostAudioStream->PerfSummary();
+      }
+      // Split screen: the second instance's frames replayed and repeated
+      // in this window, and the render thread's ms for them per host frame.
+      if (splitView != nullptr) {
+        const uint64_t frames = splitViewStats.Frames.load(std::memory_order_relaxed);
+        const uint64_t repeats = splitViewStats.Repeats.load(std::memory_order_relaxed);
+        const uint64_t nanoseconds = splitViewStats.Nanoseconds.load(std::memory_order_relaxed);
+        perf << " split_view: frames=" << (frames - splitViewPerfFrames)
+             << " repeats=" << (repeats - splitViewPerfRepeats) << " rt_ms="
+             << (static_cast<double>(nanoseconds - splitViewPerfNanoseconds) / 1.0e6 / hostFrames)
+             << " failures=" << splitViewStats.Failures.load(std::memory_order_relaxed)
+             << " hud_failures=" << splitViewStats.HudFailures.load(std::memory_order_relaxed);
+        splitViewPerfFrames = frames;
+        splitViewPerfRepeats = repeats;
+        splitViewPerfNanoseconds = nanoseconds;
       }
       // Plan builds off the guest thread (deferred planning): ms per host
       // frame on the plan worker and on the render thread / dependency
@@ -2926,6 +3008,9 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
          gamepad(NativeControlAction::Zr)},
         Oot3dNativeGame::LiveSariaPauseButtons().load(std::memory_order_relaxed),
         Oot3dNativeGame::kGamepadShouldersAreZlZr);
+    // A sideways Joy-Con's prompts name its own buttons, as its HUD leaves
+    // out the D-pad and R/L.
+    sariaPauseControls.Sideways = inputFrame.NoDpad;
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
                                                        !sariaPause.CodeDiffers(), sariaPauseControls.Remap)) {
       inputFrame.Hid.TouchX = *touchX;
@@ -2978,402 +3063,10 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
   UpdateDevFreeCamera(inputFrame);
 #endif
-  const uint32_t topScreenButtons = inputFrame.Hid.Buttons;
-  const uint32_t topScreenPressed =
-      topScreenButtons &
-      ~nativeCandidateDispatch.PreviousTopScreenButtons;
-  const auto topScreenButton =
-      [](Oot3dNativeGame::NativeA32HidButton value) {
-        return Oot3dNativeGame::NativeA32HidButtonMask(value);
-      };
-  Oot3dNativeGame::TopScreenDpadActionState topScreenDpadActions;
-  std::array<bool, Oot3dNativeGame::kTopScreenDpadDirectionCount>
-      topScreenDpadItemHeld{};
-  Oot3dNativeGame::TopScreenOcarinaState ocarinaOwner;
-  const bool ocarinaOwnsDpad = nativeCandidateDispatch.TopScreenUiProfile &&
-      Oot3dNativeGame::ReadTopScreenOcarinaState(process.Memory(), &ocarinaOwner) &&
-      ocarinaOwner.Active;
-  if (nativeCandidateDispatch.TopScreenUiProfile &&
-      topScreenStartRoutingEligible && !ocarinaOwnsDpad) {
-    bool childLink = false;
-    std::string childLinkError;
-    if (!Oot3dNativeGame::ReadTopScreenChildLink(
-            process.Memory(), &childLink, &childLinkError)) {
-      throw std::runtime_error("TopScreen Link age decode failed: " +
-                               childLinkError);
-    }
-    Oot3dNativeGame::TopScreenDpadPhysicalState dpadPhysical;
-    dpadPhysical.ChildLink = childLink;
-    constexpr std::array<Oot3dNativeGame::NativeA32HidButton, 4>
-        kDpadButtons{Oot3dNativeGame::NativeA32HidButton::DpadUp,
-                     Oot3dNativeGame::NativeA32HidButton::DpadDown,
-                     Oot3dNativeGame::NativeA32HidButton::DpadLeft,
-                     Oot3dNativeGame::NativeA32HidButton::DpadRight};
-    for (std::size_t direction = 0U;
-         direction < kDpadButtons.size(); ++direction) {
-      const auto mask = topScreenButton(kDpadButtons[direction]);
-      dpadPhysical.Pressed[direction] =
-          (topScreenPressed & mask) != 0U;
-      dpadPhysical.Held[direction] =
-          (topScreenButtons & mask) != 0U;
-    }
-    topScreenDpadActions = Oot3dNativeGame::ResolveTopScreenDpadActions(
-        activeTopScreenConfig, dpadPhysical);
-    topScreenDpadItemHeld = Oot3dNativeGame::ResolveTopScreenDpadItemLanes(
-        activeTopScreenConfig, dpadPhysical).Held;
-  }
-  const bool zrHeld = ThreeDsRecomp::Input::IsButtonHeld(
-      inputFrame, ThreeDsRecomp::Input::Button::Zr);
-  const bool zlHeld = ThreeDsRecomp::Input::IsButtonHeld(
-      inputFrame, ThreeDsRecomp::Input::Button::Zl);
-  Oot3dNativeGame::TopScreenExtendedInputFrame sampledTopScreenInput = {
-      .ZrHeld =
-          zrHeld ||
-          topScreenDpadActions.IsHeld(
-              Oot3dNativeGame::TopScreenDpadAction::ItemZr),
-      .ZlHeld =
-          zlHeld ||
-          topScreenDpadActions.IsHeld(
-              Oot3dNativeGame::TopScreenDpadAction::ItemZl),
-      .DpadLeftHeld =
-          (inputFrame.Hid.Buttons &
-           Oot3dNativeGame::NativeA32HidButtonMask(
-               Oot3dNativeGame::NativeA32HidButton::DpadLeft)) != 0U,
-      .DpadRightHeld =
-          (inputFrame.Hid.Buttons &
-           Oot3dNativeGame::NativeA32HidButtonMask(
-               Oot3dNativeGame::NativeA32HidButton::DpadRight)) != 0U};
-  sampledTopScreenInput.DpadUpHeld =
-      (inputFrame.Hid.Buttons & topScreenButton(
-          Oot3dNativeGame::NativeA32HidButton::DpadUp)) != 0U;
-  sampledTopScreenInput.DpadItemHeld = topScreenDpadItemHeld;
-  // SariaUI's song list (oot3d_saria_songs.h) moves through the stones with
-  // the D-pad: the game keeps it.
-  if (ocarinaOwnsDpad && !uiLifecycleBridge.SariaSongsActive()) {
-    inputFrame.Hid.Buttons &= ~(topScreenButton(Oot3dNativeGame::NativeA32HidButton::DpadLeft) |
-                               (ocarinaOwner.Page == 12 ? topScreenButton(
-                                   Oot3dNativeGame::NativeA32HidButton::DpadUp) : 0U) |
-                               topScreenButton(Oot3dNativeGame::NativeA32HidButton::DpadRight));
-  }
-  sampledTopScreenInput.GameplayDpadActionsOwned = true;
-  nativeCandidateDispatch.TopScreenInputClock.ObserveGuest(sampledTopScreenInput);
-  if (nativeCandidateDispatch.TopScreenUiProfile &&
-      activeTopScreenConfig.FreeCameraEnabled &&
-      nativeControlPollingState.GameplayMouseOwned) {
-    nativeCandidateDispatch.TopScreenCameraInput.Observe(
-        inputFrame.CStick);
-  } else if (inputFrame.CStick.Kind ==
-             Oot3dNativeGame::NativeFreeCameraInputKind::Absolute) {
-    nativeCandidateDispatch.TopScreenCameraInput.Observe(
-        inputFrame.CStick);
-  } else {
-    nativeCandidateDispatch.TopScreenCameraInput.Reset();
-  }
-  if (nativeCandidateDispatch.TopScreenUiProfile) {
-    const uint32_t buttons = inputFrame.Hid.Buttons;
-    const uint32_t pressed =
-        buttons & ~nativeCandidateDispatch.PreviousTopScreenButtons;
-    const auto button = [](Oot3dNativeGame::NativeA32HidButton value) {
-      return Oot3dNativeGame::NativeA32HidButtonMask(value);
-    };
-    const bool gameplayViewPressed = topScreenDpadActions.WasPressed(
-        Oot3dNativeGame::TopScreenDpadAction::View);
-    const bool gameplayOcarinaPressed =
-        topScreenDpadActions.WasPressed(
-            Oot3dNativeGame::TopScreenDpadAction::Ocarina);
-    const bool leftShoulderHeld =
-        (buttons &
-         button(Oot3dNativeGame::NativeA32HidButton::L)) != 0U;
-    const bool rightShoulderHeld =
-        (buttons &
-         button(Oot3dNativeGame::NativeA32HidButton::R)) != 0U;
-    bool selectPressed =
-        (pressed &
-         button(Oot3dNativeGame::NativeA32HidButton::Select)) != 0U;
-    // R6 (2.1.1 0x005D5730..5BC0): on an open Items/Gear page SELECT toggles
-    // the item description; it reaches the gameplay routes (minimap, Save)
-    // only while the pause controller is in its gameplay state.
-    if (Oot3dNativeGame::TopScreenItemDescriptionInputs description;
-        Oot3dNativeGame::ReadTopScreenItemDescriptionInputs(process.Memory(), &description)) {
-      auto &descriptionRuntime = *nativeCandidateDispatch.ItemDescription;
-      if (Oot3dNativeGame::UpdateTopScreenItemDescription(
-              description, selectPressed, descriptionRuntime.VisibleState())) {
-        descriptionRuntime.CountToggle();
-        std::string soundError;
-        if (!Oot3dNativeGame::PlayTopScreenUiSound(process, 0x01000498U,
-                                                   kTopScreenDirectCallReturn, &soundError))
-          throw std::runtime_error("TopScreen description sound failed: " + soundError);
-      }
-      if (selectPressed && Oot3dNativeGame::TopScreenItemDescriptionOwnsSelect(description)) {
-        selectPressed = false;
-        inputFrame.Hid.Buttons &= ~button(Oot3dNativeGame::NativeA32HidButton::Select);
-      }
-    }
-    // SingleScreen 3.0, Items page, "Hold A" (oot3d_top_screen_dpad_items.h):
-    // the A press picks the item up (the game's state 8); while A is held a
-    // direction takes that item and is kept from the game, whose cursor so
-    // stays on it. After the release one A press of the port's own drops the
-    // item where it was, and the page browses again. A direction held while
-    // A took the item stays kept from the game until it is released, and the
-    // drop is sent only with the cursor still on the item (issue #13
-    // follow-up: a direction released after A moved the cursor, and the drop
-    // put the item into another cell or onto X/Y/I/II).
-    const auto aMask = button(Oot3dNativeGame::NativeA32HidButton::A);
-    constexpr std::array<Oot3dNativeGame::NativeA32HidButton, 4> kPickerDirections{
-        Oot3dNativeGame::NativeA32HidButton::DpadUp,
-        Oot3dNativeGame::NativeA32HidButton::DpadDown,
-        Oot3dNativeGame::NativeA32HidButton::DpadLeft,
-        Oot3dNativeGame::NativeA32HidButton::DpadRight};
-    static Oot3dNativeGame::TopScreenDpadItemPickerHold pickerHold;
-    static int pickerLogLines = 0;
-    const bool aHeld = (buttons & aMask) != 0U;
-    std::array<bool, 4> directionsHeld{}, directionsPressed{};
-    for (std::size_t direction = 0U; direction < kPickerDirections.size(); ++direction) {
-      directionsHeld[direction] = (buttons & button(kPickerDirections[direction])) != 0U;
-      directionsPressed[direction] = (pressed & button(kPickerDirections[direction])) != 0U;
-    }
-    Oot3dNativeGame::TopScreenDpadItemPickerState picker;
-    const bool pickerRead = topScreenConfigRuntime != nullptr &&
-        (aHeld || pickerHold.PutBack.has_value()) &&
-        Oot3dNativeGame::ReadTopScreenDpadItemPickerState(process.Memory(), &picker);
-    const auto slot = pickerRead ? Oot3dNativeGame::ResolveTopScreenDpadItemPickerSlot(picker)
-                                 : Oot3dNativeGame::kTopScreenDpadItemSlotNone;
-    if (pickerRead && aHeld) {
-      // Issue #13 (hold A did nothing): what the picker read, on the A press
-      // and on each direction while A is held, on any pause page state but
-      // the closed one; a few lines a session.
-      if (picker.PageState != 0U && pickerLogLines < 30) {
-        if ((pressed & aMask) != 0U) {
-          Oot3dNativeGame::WriteGameLog(
-              Oot3dNativeGame::DescribeTopScreenDpadItemPicker(picker, slot, -1));
-          ++pickerLogLines;
-        }
-        for (std::size_t direction = 0U; direction < kPickerDirections.size(); ++direction) {
-          if (!directionsPressed[direction]) continue;
-          Oot3dNativeGame::WriteGameLog(Oot3dNativeGame::DescribeTopScreenDpadItemPicker(
-              picker, slot, static_cast<int>(direction)));
-          ++pickerLogLines;
-        }
-      }
-    }
-    const auto pickerStep = Oot3dNativeGame::StepTopScreenDpadItemPicker(
-        pickerHold, pickerRead ? &picker : nullptr, slot, aHeld, directionsHeld,
-        directionsPressed);
-    for (std::size_t direction = 0U; direction < kPickerDirections.size(); ++direction) {
-      if (pickerStep.KeepFromGame[direction])
-        inputFrame.Hid.Buttons &= ~button(kPickerDirections[direction]);
-      if (!pickerStep.Take[direction]) continue;
-      auto config = topScreenConfigRuntime->Snapshot().Config;
-      Oot3dNativeGame::AssignTopScreenDpadItem(config, picker.Age != 0U, direction, slot);
-      std::string pickerError;
-      if (!topScreenConfigRuntime->Apply(config, &pickerError))
-        topScreenConfigRuntime->Preview(config);
-      if (!Oot3dNativeGame::PlayTopScreenUiSound(process, 0x01000498U,
-                                                 kTopScreenDirectCallReturn, &pickerError))
-        throw std::runtime_error("TopScreen D-pad picker sound failed: " + pickerError);
-    }
-    if (pickerStep.Drop) inputFrame.Hid.Buttons |= aMask;
-    if ((pickerStep.Drop || pickerStep.DropRefused) && pickerLogLines < 30) {
-      Oot3dNativeGame::WriteGameLog(
-          Oot3dNativeGame::DescribeTopScreenDpadItemPicker(picker, slot, -1) +
-          (pickerStep.Drop ? " (A released: drops it back)"
-                           : " (A released: the cursor left the item, no drop)"));
-      ++pickerLogLines;
-    }
-    // Issue #13 follow-up ("the game freezes when using those items", no log
-    // of the path): each D-pad item press in gameplay, what the rules read,
-    // and each item the slot resolver then gives a press scan. The last line
-    // before a freeze tells whether the game reached the item.
-    static int dpadItemLogLines = 0;
-    static std::uint64_t loggedDpadItemResolves = 0U;
-    if (!aHeld && dpadItemLogLines < 40) {
-      for (std::size_t direction = 0U; direction < kPickerDirections.size(); ++direction) {
-        if (!topScreenDpadItemHeld[direction] || !directionsPressed[direction]) continue;
-        Oot3dNativeGame::TopScreenDpadItemGuestState dpadState;
-        if (!Oot3dNativeGame::ReadTopScreenDpadItemRootState(
-                process.Memory(),
-                Oot3dNativeGame::TopScreenDpadItemSlots(activeTopScreenConfig, true),
-                Oot3dNativeGame::TopScreenDpadItemSlots(activeTopScreenConfig, false),
-                &dpadState) ||
-            dpadState.PauseState != 2U)
-          continue;
-        Oot3dNativeGame::WriteGameLog(
-            Oot3dNativeGame::DescribeTopScreenDpadItemPress(dpadState, direction));
-        ++dpadItemLogLines;
-      }
-    }
-    const auto &dpadItemDispatch = nativeCandidateDispatch.TopScreenItems;
-    if (dpadItemDispatch.DpadItemPressResolves != loggedDpadItemResolves) {
-      loggedDpadItemResolves = dpadItemDispatch.DpadItemPressResolves;
-      if (dpadItemLogLines < 40) {
-        Oot3dNativeGame::WriteGameLog(Oot3dNativeGame::DescribeTopScreenDpadItemResolve(
-            dpadItemDispatch.LastDpadItemButton, dpadItemDispatch.LastDpadItem, false));
-        ++dpadItemLogLines;
-      }
-    }
-    if (topScreenDpadActions.WasPressed(
-            Oot3dNativeGame::TopScreenDpadAction::MinimapToggle) ||
-        (selectPressed &&
-         activeTopScreenConfig.SelectAction ==
-             Oot3dNativeGame::TopScreenSelectAction::MinimapToggle)) {
-      SetTopScreenSessionMinimapVisible(
-          !activeTopScreenConfig.MinimapVisible);
-    }
-    if (selectPressed &&
-        activeTopScreenConfig.SelectAction ==
-            Oot3dNativeGame::TopScreenSelectAction::MinimapToggle) {
-      inputFrame.Hid.Buttons &=
-          ~button(Oot3dNativeGame::NativeA32HidButton::Select);
-    }
-    // 2.1.1 0x005D5BC0..0x005D5C70 (issue 80): the source port disables the
-    // native Save route at 0x0042EC2C, so SELECT opens Save/Quit through the
-    // pause transaction, delivered at the native UI input boundary.
-    if (selectPressed &&
-        activeTopScreenConfig.SelectAction ==
-            Oot3dNativeGame::TopScreenSelectAction::SaveScreen) {
-      nativeCandidateDispatch.PauseTransaction->RequestSelectSave();
-      nativeCandidateDispatch.ItemDescription->Hide();
-      inputFrame.Hid.Buttons &=
-          ~button(Oot3dNativeGame::NativeA32HidButton::Select);
-    }
-
-    if (gameplayViewPressed || gameplayOcarinaPressed) {
-      ++nativeCandidateDispatch.TopScreenGameplayDpadAttempts;
-      Oot3dNativeGame::TopScreenGameplayDpadResult dpadResult;
-      std::string dpadError;
-      if (!Oot3dNativeGame::PrepareTopScreenGameplayDpadGuest(
-              process.Memory(),
-              {.ViewPressed = gameplayViewPressed,
-               .OcarinaPressed = gameplayOcarinaPressed,
-               .LeftShoulderHeld = leftShoulderHeld,
-               .RightShoulderHeld = rightShoulderHeld},
-              &dpadResult, &dpadError)) {
-        throw std::runtime_error(
-            "TopScreen gameplay D-pad prepare failed: " + dpadError);
-      }
-      nativeCandidateDispatch.TopScreenNaviViewActivations +=
-          dpadResult.NaviViewActivated ? 1U : 0U;
-      if (dpadResult.OcarinaQueryRequired) {
-        ++nativeCandidateDispatch.TopScreenOcarinaQueries;
-        uint32_t nativeEligibility = 0U;
-        constexpr std::array<std::uint32_t, 0> kNoArguments{};
-        if (!process.InvokeFunctionWithResult(
-                kTopScreenOcarinaEligibility, kNoArguments,
-                kTopScreenDirectCallReturn, &nativeEligibility,
-                &dpadError) ||
-            !Oot3dNativeGame::CommitTopScreenGameplayOcarinaGuest(
-                process.Memory(), nativeEligibility, &dpadResult,
-                &dpadError)) {
-          throw std::runtime_error(
-              "TopScreen ocarina D-pad route failed: " + dpadError);
-        }
-        nativeCandidateDispatch.TopScreenOcarinaActivations +=
-            dpadResult.OcarinaActivated ? 1U : 0U;
-      }
-    }
-    std::string gameplayActionError;
-    if (const auto sound = uiLifecycleBridge.TakeOcarinaGuideSound(); sound != 0U) {
-      if (!Oot3dNativeGame::PlayTopScreenUiSound(
-              process, sound, kTopScreenDirectCallReturn, &gameplayActionError)) {
-        throw std::runtime_error("TopScreen ocarina guide sound failed: " + gameplayActionError);
-      }
-    }
-    // Boomerang and Slingshot are D-pad item buttons now
-    // (TopScreenDpadItemSlots), not 2.1.1's direct item on button I.
-    auto consumedDpadActions = topScreenDpadActions;
-    for (const auto action : {Oot3dNativeGame::TopScreenDpadAction::Boomerang,
-                              Oot3dNativeGame::TopScreenDpadAction::Slingshot}) {
-      consumedDpadActions.Pressed[static_cast<std::size_t>(action)] = false;
-      consumedDpadActions.Held[static_cast<std::size_t>(action)] = false;
-    }
-    static unsigned bootsAttemptLogLines = 0U;
-    if (bootsAttemptLogLines < 40U &&
-        Oot3dNativeGame::HasTopScreenEquipmentActionInput(consumedDpadActions)) {
-      const auto diagnostic = Oot3dNativeGame::DescribeTopScreenBootsActionAttempt(
-          process.Memory(), consumedDpadActions);
-      if (!diagnostic.empty()) {
-        Oot3dNativeGame::WriteGameLog(diagnostic);
-        ++bootsAttemptLogLines;
-      }
-    }
-    if (!Oot3dNativeGame::ConsumeTopScreenGameplayActions(
-            process, consumedDpadActions,
-            nativeCandidateDispatch.TopScreenInput.ZrPressed ||
-                nativeCandidateDispatch.TopScreenInput.ZlPressed,
-            kTopScreenDirectCallReturn,
-            &nativeCandidateDispatch.TopScreenGameplayActionRuntime,
-            &nativeCandidateDispatch.TopScreenGameplayActions,
-            &gameplayActionError)) {
-      throw std::runtime_error(
-          "TopScreen gameplay action failed: " +
-          gameplayActionError);
-    }
-    nativeCandidateDispatch.PreviousTopScreenButtons = buttons;
-    nativeCandidateDispatch.TopScreenItems.DirectItemId =
-        nativeCandidateDispatch.TopScreenGameplayActionRuntime.DirectItem.ActiveItemId;
-    nativeCandidateDispatch.TopScreenItems.ChildDpadItemSlots =
-        Oot3dNativeGame::TopScreenDpadItemSlots(activeTopScreenConfig, true);
-    nativeCandidateDispatch.TopScreenItems.AdultDpadItemSlots =
-        Oot3dNativeGame::TopScreenDpadItemSlots(activeTopScreenConfig, false);
-    nativeCandidateDispatch.PauseTransaction->AgeUndelivered();
-    Oot3dNativeGame::TopScreenPauseDrawInputs pauseInputs;
-    if (!Oot3dNativeGame::ReadTopScreenPauseDrawInputs(process.Memory(),
-                                                       &pauseInputs)) {
-      nativeCandidateDispatch.TopScreenPauseAotBarrier = true;
-    } else {
-      // ChildStates: [0] Gear 0x00504484, [1] Items 0x0050672C,
-      // [2] Dungeon/World Map 0x00506CE8.
-      Oot3dNativeGame::ObserveTopScreenStartRoutingPage(
-          pauseInputs.ChildStates[1] != 0U, pauseInputs.ChildStates[0] != 0U,
-          pauseInputs.ChildStates[2] != 0U,
-          nativeCandidateDispatch.TopScreenStartRouting);
-      const auto closePlan =
-          Oot3dNativeGame::ResolveTopScreenPauseStartClose(
-              pauseInputs,
-              (pressed &
-               button(Oot3dNativeGame::NativeA32HidButton::Start)) != 0U);
-      // The transactions run inside this refresh's native UI update
-      // (oot3d_top_screen_pause_transaction.h), not here: the guest may be
-      // suspended inside a routine whose tail would undo them.
-      if (closePlan.Page !=
-          Oot3dNativeGame::TopScreenPauseClosePage::None) {
-        nativeCandidateDispatch.PauseTransaction->RequestStartClose();
-        Oot3dNativeGame::MarkTopScreenStartCloseGestureConsumed(
-            nativeCandidateDispatch.TopScreenStartRouting);
-        inputFrame.Hid.Buttons &=
-            ~button(Oot3dNativeGame::NativeA32HidButton::Start);
-        // START wins: a pending Save/Quit of the same page is dropped.
-        nativeCandidateDispatch.TopScreenPauseSystemOpen = {};
-      } else if (nativeCandidateDispatch.TopScreenStartRouting.OpenRequested) {
-        nativeCandidateDispatch.PauseTransaction->RequestOpenLastPage(
-            nativeCandidateDispatch.TopScreenStartRouting.LastPage);
-      } else if (activeTopScreenConfig.ExitItemsToSaveScreen) {
-        const auto systemOpenPlan =
-            Oot3dNativeGame::ResolveTopScreenPauseBSystemOpen(
-                pauseInputs,
-                (pressed &
-                 button(Oot3dNativeGame::NativeA32HidButton::B)) != 0U,
-                nativeCandidateDispatch.TopScreenPauseSystemOpen);
-        if (systemOpenPlan.Page !=
-            Oot3dNativeGame::TopScreenPauseClosePage::None) {
-          nativeCandidateDispatch.PauseTransaction->RequestSystemOpen(
-              systemOpenPlan);
-          // 0x005D5478..5558: B-to-Save clears the description.
-          nativeCandidateDispatch.ItemDescription->Hide();
-        }
-      }
-      const bool sceneRuntimeRoute = pauseInputs.HasScene &&
-                                     pauseInputs.SceneMode == 3U &&
-                                     (pauseInputs.RuntimeMode == 1U ||
-                                      pauseInputs.RuntimeMode == 2U);
-      nativeCandidateDispatch.TopScreenPauseAotBarrier =
-          sceneRuntimeRoute ||
-          Oot3dNativeGame::ResolveTopScreenPauseRouteActive(
-              pauseInputs,
-              &nativeCandidateDispatch.TopScreenAotPauseRoute);
-    }
-  }
-  nativeCandidateDispatch.TopScreenStartRouting.OpenRequested = false;
+  UpdateTopScreenGuestInput(process, nativeCandidateDispatch, uiLifecycleBridge,
+                            activeTopScreenConfig, topScreenStartRoutingEligible,
+                            nativeControlPollingState.GameplayMouseOwned,
+                            topScreenGuestInput, inputFrame);
   // LAN multiplayer: this frame's session traffic, shared progress and ghost
   // poses, between guest refreshes (oot3d_lan_multiplayer.h).
   if (lanMultiplayer) lanMultiplayer->Tick(process);
@@ -3451,7 +3144,7 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
   if (deferDspAudio || SecondCorePump() != nullptr || dspOnSecondCore) {
     deferredDspAudioFrames += dspAudioFrames;
     if (dspOnSecondCore && dspAudioFrames != 0U)
-      Oot3dNativeGame::SecondCore::NotifyKernel();
+      processStorage->Kernel().Notify();
   } else {
     DeliverDspAudioFrames(dspAudioFrames);
   }
@@ -5355,6 +5048,15 @@ void NativeA32WindowSession::PublishNativeSceneView() {
   // Guest memory is read here; the scene environment, the duplicate check
   // and the publish belong to the renderer and run in its order.
   auto snapshot = sceneViewProbe.Capture(process.Memory());
+  // fill=tall: a new scene (its first frames black) picks player 1's half's
+  // fill; the next frame begin and presentation apply it (timed there:
+  // splitLayoutTiming).
+  if (snapshot && snapshot->SceneId.has_value()) {
+    const auto before = splitPlayerOneFill.Shown();
+    if (splitPlayerOneFill.Observe(*snapshot->SceneId))
+      WriteSplitScreenLine(Oot3dNativeGame::SplitScreenFillSwitchLine(1U, *snapshot->SceneId, before,
+                                                                       splitPlayerOneFill.Shown(), splitHalves));
+  }
   auto environmentTime = snapshot
       ? Oot3dNativeGame::CaptureSceneEnvironmentTime(snapshot->PlayStateAddress, process.Memory())
       : std::nullopt;
@@ -5464,6 +5166,9 @@ void NativeA32WindowSession::PinGpuCopyResources(const Oot3dNativeGame::Oot3dPic
   Fast::GlPerf::SectionScope perfPin(Fast::GlPerf::Section::PinCopy);
   auto &api = *apiPointer;
   pinnedCopyReferences = guestCopyReferences;
+  // Split screen: the second instance's copy versions share the store.
+  pinnedCopyReferences.insert(pinnedCopyReferences.end(), splitViewCopyReferences.begin(),
+                              splitViewCopyReferences.end());
   if (previousVisualFrame) {
     Oot3dNativeGame::CollectOot3dPicaFrameCopyReferences(
         *previousVisualFrame, pinnedCopyReferences);
@@ -5572,38 +5277,87 @@ void NativeA32WindowSession::ExecuteVisualSample(const Oot3dNativeGame::Oot3dPic
 void NativeA32WindowSession::DrawLanOverlay() {
   // Not over the settings menu (L3+R3 / F1) or its dialogs: ImGui's
   // foreground list would draw on top of them.
-  if (!lanMultiplayer || Fast::Oot3d::DebugMenuOpen()) return;
-  const auto overlay = lanMultiplayer->OverlaySnapshot();
+  if (Fast::Oot3d::DebugMenuOpen()) return;
+  namespace Overlay = Oot3dNativeGame::LanOverlay;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  const auto &visibility = widescreenProjection.ActorVisibility;
+  if (!lanMultiplayer) return;
+  if (!splitRegionsPlaced.load(std::memory_order_relaxed)) {
+    // The game image: centred, as wide as sceneAspect allows.
+    const float sceneWidth = std::min(size.x, size.y * sceneAspect);
+    DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), {origin.x, origin.y, size.x, size.y},
+                     {origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth, size.y},
+                     &visibility.Presentation, visibility.FovMultiplier);
+    return;
+  }
+  // Split screen: each player's names and feed in their half (player 2's
+  // while player 2 plays), over their picture as the half shows it (fill=:
+  // letterbox and tall fitted, zoom cropped at the sides; each half's own,
+  // fill=tall zooming in its zoom rooms). Player 1's picture: the window's
+  // 16:9 with letterbox, the 3DS's 5:3 with zoom, the half's shape with
+  // tall; player 2's the 3DS's 5:3 drawn by its game's own frustum, or the
+  // half's shape with tall (its frustum hook).
+  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+  const float left = std::floor(size.x * 0.5F);
+  const Overlay::Rect halves[2] = {{origin.x, origin.y, left, size.y},
+                                   {origin.x + left, origin.y, size.x - left, size.y}};
+  const auto aspect = [&](SplitFill fill, const Overlay::Rect &half, float picture) {
+    return fill == SplitFill::Tall ? half.Width / half.Height : picture;
+  };
+  const SplitFill playerOneFill = splitPlayerOneFill.Shown();
+  const float playerOneAspect = aspect(playerOneFill, halves[0],
+                                       playerOneFill == SplitFill::Zoom ? Fast::Oot3d::kNativeTopScreenAspect
+                                                                        : sceneAspect);
+  DrawLanOverlayIn(lanMultiplayer->OverlaySnapshot(), halves[0],
+                   Overlay::PlacePicture(halves[0], playerOneAspect, playerOneFill == SplitFill::Zoom),
+                   &visibility.Presentation, visibility.FovMultiplier);
+  auto *playerTwoLan = splitPlayerTwo != nullptr ? splitPlayerTwo->Lan() : nullptr;
+  if (playerTwoLan == nullptr) return;
+  const SplitFill playerTwoFill = splitPlayerTwo->Zoomed() ? SplitFill::Zoom : splitFill;
+  DrawLanOverlayIn(playerTwoLan->OverlaySnapshot(), halves[1],
+                   Overlay::PlacePicture(halves[1],
+                                         aspect(playerTwoFill, halves[1], Fast::Oot3d::kNativeTopScreenAspect),
+                                         playerTwoFill == SplitFill::Zoom),
+                   splitPlayerTwo->ShownTallPresentation(), splitPlayerTwo->FovMultiplier());
+}
+
+void NativeA32WindowSession::DrawLanOverlayIn(const Oot3dNativeGame::LanMultiplayer::Overlay &overlay,
+                                              const Oot3dNativeGame::LanOverlay::Rect &area,
+                                              const Oot3dNativeGame::LanOverlay::Rect &picture,
+                                              const Fast::Oot3d::ScenePresentationPolicy *presentation,
+                                              float fovMultiplier) {
   if (overlay.Tags.empty() && overlay.Feed.empty()) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  const ImVec2 origin = viewport->Pos, size = viewport->Size;
+  draw->PushClipRect(ImVec2(area.X, area.Y), ImVec2(area.X + area.Width, area.Y + area.Height), true);
   const auto text = [&](float fontSize, ImVec2 at, float alpha, const std::string &line) {
     const auto a = static_cast<int>(std::clamp(alpha, 0.0F, 1.0F) * 255.0F);
     draw->AddText(font, fontSize, ImVec2(at.x + 2.0F, at.y + 2.0F), IM_COL32(0, 0, 0, a * 200 / 255), line.c_str());
     draw->AddText(font, fontSize, at, IM_COL32(255, 255, 255, a), line.c_str());
   };
   // Names: the ghost's head projected with the game's camera, through the
-  // FOV and widescreen scales the rendered frustum got, onto the game image
-  // (centred, as wide as sceneAspect allows).
+  // FOV and widescreen scales the rendered frustum got (none: the game's own
+  // frustum), onto the picture.
   if (overlay.Camera && !overlay.Tags.empty()) {
     const auto [scaleX, scaleY] = Oot3dNativeGame::LanOverlay::FrustumScales(overlay.ViewProjection);
-    const auto &visibility = widescreenProjection.ActorVisibility;
     if (std::isfinite(scaleX) && std::isfinite(scaleY) && scaleX > 1.0e-6F && scaleY > 1.0e-6F) {
-      const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
-          {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
-          visibility.FovMultiplier,
-          visibility.Presentation,
-          true,
-      });
-      const float sceneWidth = std::min(size.x, size.y * sceneAspect);
-      const Oot3dNativeGame::LanOverlay::Rect scene{origin.x + (size.x - sceneWidth) * 0.5F, origin.y, sceneWidth,
-                                                    size.y};
-      const float fontSize = std::max(16.0F, size.y / 28.0F);
+      float horizontal = 1.0F, vertical = 1.0F;
+      if (presentation != nullptr) {
+        const auto resolved = Fast::Oot3d::ResolvePerspectiveFov({
+            {-1.0F / scaleX, 1.0F / scaleX, -1.0F / scaleY, 1.0F / scaleY, 1.0F, 2.0F},
+            fovMultiplier,
+            *presentation,
+            true,
+        });
+        horizontal = resolved.HorizontalScale;
+        vertical = resolved.VerticalScale;
+      }
+      const float fontSize = std::max(16.0F, area.Height / 28.0F);
       for (const auto &tag : overlay.Tags) {
-        const auto at = Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position,
-                                                             resolved.HorizontalScale, resolved.VerticalScale, scene);
+        const auto at =
+            Oot3dNativeGame::LanOverlay::Project(overlay.ViewProjection, tag.Position, horizontal, vertical, picture);
         if (!at) continue;
         const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, tag.Name.c_str());
         text(fontSize, ImVec2(at->X - extent.x * 0.5F, at->Y - extent.y), 1.0F, tag.Name);
@@ -5611,18 +5365,19 @@ void NativeA32WindowSession::DrawLanOverlay() {
     }
   }
   // Feed: at the left, from a little above the middle down, oldest first.
-  const float fontSize = std::max(16.0F, size.y / 32.0F);
+  const float fontSize = std::max(16.0F, area.Height / 32.0F);
   const float margin = fontSize * 0.6F;
-  float y = origin.y + size.y * 0.42F;
+  float y = area.Y + area.Height * 0.42F;
   for (const auto &line : overlay.Feed) {
     const ImVec2 extent = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0F, line.Text.c_str());
     const auto a = static_cast<int>(std::clamp(line.Alpha, 0.0F, 1.0F) * 110.0F);
-    draw->AddRectFilled(ImVec2(origin.x + margin * 0.5F, y - fontSize * 0.15F),
-                        ImVec2(origin.x + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
+    draw->AddRectFilled(ImVec2(area.X + margin * 0.5F, y - fontSize * 0.15F),
+                        ImVec2(area.X + margin * 1.5F + extent.x, y + extent.y + fontSize * 0.15F),
                         IM_COL32(0, 0, 0, a), fontSize * 0.3F);
-    text(fontSize, ImVec2(origin.x + margin, y), line.Alpha, line.Text);
+    text(fontSize, ImVec2(area.X + margin, y), line.Alpha, line.Text);
     y += extent.y + fontSize * 0.45F;
   }
+  draw->PopClipRect();
 }
 
 // SariaUI's pause prompts (oot3d_saria_pause_prompts.h): host UI over the
@@ -5633,7 +5388,8 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
   auto &memory = processStorage->Memory();
   const auto page = Prompts::CurrentPage(memory);
   // The save menu's fade with its prompt box (the pages' are opaque).
-  DrawSariaPrompts(Prompts::LayoutFor(page, sariaPauseControls), Prompts::Opacity(memory, page));
+  DrawSariaPrompts(Prompts::LayoutFor(page, sariaPauseControls), Prompts::Opacity(memory, page),
+                   SariaPromptArea(false));
 }
 
 // SariaUI's file select and name entry prompts (oot3d_saria_file_select.h),
@@ -5641,7 +5397,7 @@ void NativeA32WindowSession::DrawSariaPausePrompts() {
 void NativeA32WindowSession::DrawSariaFilesPrompts() {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
-  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F);
+  DrawSariaPrompts(Prompts::LayoutFor(sariaFiles.Prompts(processStorage->Memory())), 1.0F, SariaPromptArea(false));
 }
 
 // SariaUI's song list prompts (oot3d_saria_songs.h): its corner vignette,
@@ -5653,43 +5409,78 @@ void NativeA32WindowSession::DrawSariaSongsPrompts() {
   const auto prompts = sariaSongs.Prompts();
   // The fade advances in the upper pass; none once the ocarina is away.
   if (prompts.Alpha <= 0.0F || !sariaSongs.OcarinaOut(processStorage->Memory())) return;
-  const auto grid = Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha);
-  if (grid.Visible) {
-    const ImGuiViewport *viewport = ImGui::GetMainViewport();
-    ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
-    // The 16:9 view, as the prompts place it; the grid is in its units of 240.
-    const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
-    const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
-    const float unit = height / 240.0F;
-    const auto black = [](float a) { return IM_COL32(0, 0, 0, static_cast<int>(std::clamp(a, 0.0F, 1.0F) * 255.0F + 0.5F)); };
-    for (unsigned y = 0; y < 12U; ++y)
-      for (unsigned x = 0; x < 12U; ++x) {
-        const ImVec2 a(left + (grid.Left + float(x) * grid.CellWidth) * unit, top + (grid.Top + float(y) * grid.CellHeight) * unit);
-        const ImVec2 b(a.x + grid.CellWidth * unit, a.y + grid.CellHeight * unit);
-        draw->AddRectFilledMultiColor(a, b, black(grid.Alpha[y * 13U + x]), black(grid.Alpha[y * 13U + x + 1U]),
-                                      black(grid.Alpha[(y + 1U) * 13U + x + 1U]), black(grid.Alpha[(y + 1U) * 13U + x]));
-      }
-  }
-  DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha);
+  const auto area = SariaPromptArea(false);
+  DrawSariaSongsVignette(
+      Oot3dNativeGame::SariaSongs::PromptVignette(sariaSongs.Layout().PromptVignette, prompts.Alpha), area);
+  DrawSariaPrompts(Prompts::LayoutFor(prompts), prompts.Alpha, area);
+}
+
+void NativeA32WindowSession::DrawSariaSongsVignette(const Oot3dNativeGame::SariaSongs::VignetteGrid &grid,
+                                                    const SariaPromptRect &area) {
+  if (!grid.Visible) return;
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
+  // The grid is in the prompts' area's units of 240.
+  const float left = area.Left, top = area.Top, height = area.Height;
+  const float unit = height / 240.0F;
+  const auto black = [](float a) { return IM_COL32(0, 0, 0, static_cast<int>(std::clamp(a, 0.0F, 1.0F) * 255.0F + 0.5F)); };
+  for (unsigned y = 0; y < 12U; ++y)
+    for (unsigned x = 0; x < 12U; ++x) {
+      const ImVec2 a(left + (grid.Left + float(x) * grid.CellWidth) * unit, top + (grid.Top + float(y) * grid.CellHeight) * unit);
+      const ImVec2 b(a.x + grid.CellWidth * unit, a.y + grid.CellHeight * unit);
+      draw->AddRectFilledMultiColor(a, b, black(grid.Alpha[y * 13U + x]), black(grid.Alpha[y * 13U + x + 1U]),
+                                    black(grid.Alpha[(y + 1U) * 13U + x + 1U]), black(grid.Alpha[(y + 1U) * 13U + x]));
+    }
 }
 
 // SariaUI's Game Over prompt (oot3d_saria_death.h): "A Select" with the
 // stones' fade, while its route draws the menu.
 void NativeA32WindowSession::DrawSariaDeathPrompts() {
   if (!sariaInterface || Fast::Oot3d::DebugMenuOpen()) return;
-  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity());
+  DrawSariaPrompts(Oot3dNativeGame::SariaPausePrompts::DeathLayout(), sariaDeath.PromptOpacity(),
+                   SariaPromptArea(false));
+}
+
+// Split screen: player 2's SariaUI prompts, made on its thread from its game
+// (its pages' or save menu's, its song list's over the corner vignette),
+// drawn as player 1's on its half while it plays (not while it joins or
+// leaves: the join's cover and the dip are over the half then).
+void NativeA32WindowSession::DrawPlayerTwoSariaPrompts() {
+  if (splitPlayerTwo == nullptr || !sariaInterface || Fast::Oot3d::DebugMenuOpen() ||
+      !splitRegionsPlaced.load(std::memory_order_relaxed) ||
+      (splitDropIn && splitJoin.Current() != Oot3dNativeGame::SplitScreenJoin::Phase::Playing))
+    return;
+  const auto prompts = splitPlayerTwo->NewestSariaPrompts();
+  const auto area = SariaPromptArea(true);
+  DrawSariaPrompts(prompts.Pause, prompts.PauseOpacity, area);
+  DrawSariaSongsVignette(prompts.Vignette, area);
+  DrawSariaPrompts(prompts.Songs, prompts.SongsOpacity, area);
+}
+
+NativeA32WindowSession::SariaPromptRect NativeA32WindowSession::SariaPromptArea(bool playerTwo) const {
+  // The routed pages (and the file select's backdrop) are presented over the
+  // 16:9 view; in split screen over the 16:9 width of the player's half,
+  // centred (letterbox shows its 16:9 picture there, tall and zoom fit its
+  // pages there: PlanPicaSplitHudView). Player 2's half is the right one.
+  const ImGuiViewport *viewport = ImGui::GetMainViewport();
+  const bool split = splitRegionsPlaced.load(std::memory_order_relaxed);
+  const float leftHalf = std::floor(viewport->Size.x * 0.5F);
+  const float areaX = split && playerTwo ? leftHalf : 0.0F;
+  const float areaWidth = !split ? viewport->Size.x : playerTwo ? viewport->Size.x - leftHalf : leftHalf;
+  const float width = std::min(areaWidth, viewport->Size.y * 16.0F / 9.0F);
+  const float height = split ? width * 9.0F / 16.0F : viewport->Size.y;
+  return {viewport->Pos.x + areaX + (areaWidth - width) * 0.5F, viewport->Pos.y + (viewport->Size.y - height) * 0.5F,
+          width, height};
 }
 
 void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPausePrompts::Layout &layout,
-                                              float opacity) {
+                                              float opacity, const SariaPromptRect &area) {
   namespace Prompts = Oot3dNativeGame::SariaPausePrompts;
   if ((layout.RowCount == 0U && layout.ColumnCount == 0U) || opacity <= 0.0F) return;
   const ImGuiViewport *viewport = ImGui::GetMainViewport();
   ImDrawList *draw = ImGui::GetForegroundDrawList(const_cast<ImGuiViewport *>(viewport));
   ImFont *font = ImGui::GetFont();
-  // The routed pages (and the file select's backdrop) span the 16:9 view.
-  const float width = std::min(viewport->Size.x, viewport->Size.y * 16.0F / 9.0F), height = viewport->Size.y;
-  const float left = viewport->Pos.x + (viewport->Size.x - width) * 0.5F, top = viewport->Pos.y;
+  const float left = area.Left, top = area.Top, width = area.Width, height = area.Height;
   const float size = height * Prompts::kFontHeight, gap = height * Prompts::kGlyphGap;
   const auto faded = [opacity](int r, int g, int b, int a) {
     return IM_COL32(r, g, b, static_cast<int>(static_cast<float>(a) * opacity + 0.5F));
@@ -5703,7 +5494,7 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     draw->AddText(font, size, ImVec2(x + 1.5F, y + 1.5F), shadow, s.data(), s.data() + s.size());
     draw->AddText(font, size, ImVec2(x, y), white, s.data(), s.data() + s.size());
   };
-  const auto glyphWidth = [&](const Prompts::Button &b) {
+  const auto shapeWidth = [&](const Prompts::Button &b) {
     switch (b.Shape) {
     case Prompts::Glyph::Round:
     case Prompts::Glyph::Stick: return size;
@@ -5712,9 +5503,12 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     }
     return 0.0F;
   };
-  // `y` the line's top; a glyph is centred on the line.
-  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
-    const float w = glyphWidth(b), cy = y + size * 0.55F;
+  // A held button: the stick, "+", then the button.
+  const float heldWidth = size + textWidth("+", size) + gap * 2.0F;
+  const auto glyphWidth = [&](const Prompts::Button &b) { return (b.Held ? heldWidth : 0.0F) + shapeWidth(b); };
+  // `y` the line's top; a shape is centred on the line.
+  const auto shape = [&](float x, float y, const Prompts::Button &b) {
+    const float w = shapeWidth(b), cy = y + size * 0.55F;
     const float labelSize = size * 0.72F;
     const auto label = [&](float cx) {
       const float lw = textWidth(b.Label, labelSize);
@@ -5742,7 +5536,14 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
       text(x, y, b.Label);
       break;
     }
-    return w;
+  };
+  const auto glyph = [&](float x, float y, const Prompts::Button &b) {
+    if (b.Held) {
+      shape(x, y, {Prompts::Glyph::Stick, ""});
+      text(x + size + gap, y, "+");
+    }
+    shape(x + (b.Held ? heldWidth : 0.0F), y, b);
+    return glyphWidth(b);
   };
   const auto promptWidth = [&](const Prompts::Prompt &p) {
     float w = textWidth(p.Text, size) + gap * 1.5F;

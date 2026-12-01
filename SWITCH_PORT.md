@@ -1669,9 +1669,46 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     model 0x0034897C, uploads 0x0036759C/0x00317D1C/0x002F9934, draw 0x003F9680) each returning to
     the hook pc, the render queue's pass draw 0x002FEA30 (pass 5; SariaUI's HUD site 4 is 0x002FEA38),
     handled before every other observer so they see the entry once. B/X/Y/I/II bubbles from the A
-    model's hud_all00 tiles, the letters from the game's resident menu_cursor00, B's sword from the
-    lower HUD's quad 35. When they drew, the Single Screen circles and labels of the button lanes are
-    hidden; its item icons and ammo counts stay, above them.
+    model's hud_all00 tiles and B's sword from the lower HUD's quad 35. When they drew, the Single
+    Screen circles and labels of the button lanes are hidden; its item icons and ammo counts stay,
+    above them, and the letters are drawn by the host after those (see *Letters, R/L* below).
+  - **Letters, R/L (11/30, hud-overlap)**: the letters were a guest mesh of menu_cursor00 and every
+    host primitive draws over the game's, so the item icons covered them (english.8: the bomb's
+    fuse over I, the bottle's cork over II, the boomerang touching X). They are host primitives now
+    (`SariaHudButtons::AppendLetters`, layer 14, menu_cursor00 asked for ahead), appended after the
+    item icons, ammo counts, the shift layer's faces and SL/SR, as SariaUI draws its text after its
+    items and counters; the icons keep their size and place. Items I and II read R and L, the
+    Switch shoulders they are on (as Single Screen's lanes, *Labels R/L*): custom_ui01's R of ZR
+    and L of ZL (the whole ZR/ZL after Swap shoulders / triggers) as high as a letter cell, centred
+    where SariaUI centres its I and II (its own I/II cells without the TopScreen atlas). A half
+    whose controller is a sideways Joy-Con (no D-pad, no R/L: `SetShoulderItemsShown(mDpadShown)`)
+    draws no R/L bubbles, labels, icons or counts: B, A, X and Y only. Its shift layer (L3 held)
+    turns Y to item I, X to item II, A to the Ocarina and B to View as before, and puts SL and SR
+    (the D-pad's left and right) in R's and L's places in the rail's order held sideways
+    (`PlaceSariaShiftSides`; SL, the left shoulder, where item I was, SR where item II was, SL left of
+    SR) at the lanes' size, turning in with the faces; before, they were
+    moved with Y and item I and sat behind X's and II's bubbles (int.2 e-11). Not changed: the
+    Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
+    draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
+    or letter and inside the canvas, full screen and 320x360 / 853x240 halves).
+  - **Shift-layer items as native (11/30, hud-match)**: on a sideways Joy-Con's half (int.3
+    h-02-L3) the bomb flipped into Y and the jar into X kept item I's and II's native frames, which
+    fill their 32-unit circles (X's and Y's icons are 22 units: payload table 0x005D33C8 moves each
+    slot's corner, so `TopScreenNativeItemSlotFrame` is twice the lane centre's distance from it);
+    they sat 5 units down-right and larger than an item equipped there. The flip now draws the source
+    icon in the target button's own native quad (its frame from the region when the game parks it),
+    with its own colour (the item's usability); the counts already moved lane to lane, where a
+    native count draws (`TopScreenNativeAmmoDigitRect`). SL/SR under SariaUI
+    (`TopScreenShiftSideSize::FaceItem`) are an item in X's circle: its icon size and its count's
+    digits (AmmoCounter, so SariaUI's HD numbers at the circle count's size; they were the D-pad's
+    small native digits), lit with the face buttons' alpha and dimmed only when refused (they took
+    the D-pad cross's group alpha and the moving-camera View alpha, so drew faint). Single Screen
+    keeps its 18-unit sides clear of its circles. Tests: `oot3d_top_screen_hud_touch_tests`
+    (TestShiftLayerFaces: real per-slot sizes, the flipped icon's rect equals a native Y/X item's,
+    a parked Y, item I's count digit for digit on a native Y count),
+    `oot3d_top_screen_mod_profile_tests` (D-pad sides: lit, FaceItem size and ammo),
+    `oot3d_saria_hud_tests` (TestShiftSides: X-circle icon size, HD digits equal to X's count, full
+    opacity, still no circle/letter overlap at full screen and both halves).
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
@@ -1732,6 +1769,35 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     queue/render, each UI texture resolve, `oot3d_host_stall_scope.h`), and the hang watchdog samples a
     game or busy render thread stalled 150 ms+ every 100 ms into `logs/stalls.txt` (PC, LR, return
     chain; `aarch64-none-elf-addr2line -f -C -e oot3d_native_game.elf <+offsets>`).
+  - **The HUD's first frame after a file load** (english.8, 11/30): `host stall: ui prepare 58.0 ms`
+    and `ui render 39.9 ms (gameplay_hud)`, ~0.1 s, at every first HUD of a boot (int2: 56.8-58.6 +
+    39.5-53.8 ms; Single Screen 37.5 + 21.1 ms). That frame resolved (read, decoded, identified in the
+    pack) and uploaded (deko3d image + staging block, uncached copy) every HUD texture at once: the
+    asked-for-ahead ones (`HudTexturesAhead`: the HUD atlas, item icons, number glyphs, SariaUI's two
+    1584x624 digit atlases, menu_cursor00, custom_ui01, the item and ocarina pages) and SariaUI's styled
+    ones (`saria/sprite|meter|oval`).
+  - **Fix:** once all are asked for, `N64UiFast3dRenderer::PrepareAhead` resolves one per frame (title
+    screen on) as its first sight would and a render task uploads it (`Upload`: staged, then made
+    resident in that frame), so the HUD's first frame finds them prepared and resident. Only final
+    pixels are handed: a pack image or digit atlas still being made is polled every
+    `kUiProvisionalPollInterval` calls, up to `kUiHoldPolls` polls, and a failed one is left to its first
+    draw (which reports it). Player 2 does the same on its game's thread (`SplitScreenPlayerTwo::
+    AfterRefresh`, its own revision; uploaded in the split view's render task), which also asks its pack
+    ahead now. The game log says `ui ahead: HUD textures uploaded before its first frame, N so far
+    (player 1|2)` when a revision's are all done.
+  - **SariaUI's styled textures** (hearts, rupee gem, magic meter: ~21 ms of a desktop core for five
+    heart cells, the gem and three meter shapes) cannot be asked for ahead: their names come from the
+    HUD's placed geometry (cells and canvas scale, the meter's size), known once the compositor gate
+    opens. While the HUD fades in (`SariaHudFadingIn`, its fade below 0.99 at the last presentation)
+    `SariaHudTextureProvider` makes a styled texture's first sight on a worker (`std::async`, one each)
+    and holds it (provisional, as the digits; the renderer polls a held one at every call), so they show
+    a frame or two into the 150 ms fade; the native parts draw from its first frame. Once the HUD shows,
+    a new one (a heart's pulse size, a new heart cell) is made at once as before, never held, and one
+    still being made is waited for. Both players (`SetBuildStyledOnWorkers` from each one's bridge).
+  - **Expected log (console):** at the HUD's first frame after a load no `host stall: ui prepare` /
+    `ui render (gameplay_hud)` lines (both under 20 ms) [INFERENCE: not measured on the console].
+  - **Tests:** `oot3d_n64_ui_renderer_tests` (`TestPrepareAhead`), `oot3d_saria_hud_tests`
+    (`TestStyledOnWorkers`), guards.
 - **Pause pages, first slice** (branch `saria-pause`; `oot3d_saria_pause.h`,
   `oot3d_saria_pause_layout.h`, from SariaUI's `pause_menu.h`, `gear_panel.h`, `atlas_seams.h`).
   - **Design:** SariaUI's route, not Single Screen's swap: the pages (PauseUi_Draw) are drawn in the
@@ -1770,6 +1836,17 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     Choose, B Return, R - Equip to I, L - Equip to II" by default (Bumpers: "L / R Change tab, ...,
     ZL - Equip to I, ZR - Equip to II"), Map "Move cursor, Return", the page arrows (Items "ZR > Map",
     Map "< ZL Items"; Bumpers R / L).
+  - **A sideways Joy-Con's prompts (11/30, pause-labels)**: a player whose controller is a sideways
+    Joy-Con (the HUD's signal, `NativeA32InputFrame::NoDpad`; player 2's own pad in split screen) has
+    no R, L, ZL or ZR: its prompts name its own buttons (`SidewaysGlyphOf`, as `MapSidewaysJoyCon`
+    maps them): "SL / SR Change tab", "<stick> + Y Equip to I", "<stick> + X Equip to II", the arrows
+    "SR > Map" and "< SL Items" (Bumpers: stick + X / Y change tabs, SL and SR equip). A held button
+    is drawn as the stick glyph, "+", then the button. The slots keep the slot bar's names I and II
+    (`EquipText`) while that bar is the game's I, X, Y, II art. **Deferred:** relabelling the slot
+    bar's I and II to R and L as the HUD's (*Letters, R/L*) needs a console capture of the Items
+    page's quads (which of them are the I and II letters) and a host draw of custom_ui01's R/L placed
+    in the pages' view (full screen and the split halves' `kSplitPauseCanvasUnits`); the help line
+    would then say "Equip to R / L". Tests: `oot3d_saria_pause_tests` (TestPrompts).
   - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
     heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
     dungeon floor stones are hidden behind the floor line since the maps' step (below).
@@ -1828,6 +1905,21 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     the native art first (with a worker the draw did not wait for, the native map showed for ~0.5 s
     on a session's first open, smaps.6, user report). Each hold is logged (`saria_maps:`).
     Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
+  - **Clouds made ahead (english.9):** every session's first world map open logged `clouds composed
+    ahead in 52-70 ms` and `clouds held the page 38-50 ms (waited for its worker)`, then `clouds tint
+    held the page 8-9 ms` (english.8, int.2, split-int): the clouds made ahead at the pause's opening
+    (170-460 ms, all 16 clouds) were not the ones drawn. The cloud geometry is written only by the
+    world draw (cloud draw 0x002F0E08, only once the page is entered): X from its tables at
+    0x004D2448/0x004D24C8 (or 0x004D2488/0x004D2508 when the controller's +0xC is set; mirrored about
+    160 when the save's +0xE is 1) and the clouds of visited areas (save +0xF50, bits through
+    0x004FAEC4, 0x004FAEA4, 0x0053CB24) parked 320 to the right through the helper's offsets
+    (0x002F9A1C); it writes the map quad's X the same way (0x0042CEEC). Before that draw the meshes
+    hold the constructors' geometry, every cloud out, so the key read from them never matched. The
+    prefetch now reads the geometry the next draw gives (`SariaMapsDetail::DrawnClouds`, `DrawnMap`,
+    their code words checked; another code makes nothing ahead and the draw composes as before).
+    Console check: per session one `saria_maps: clouds composed ahead in N ms (K of 16 out)`, K the
+    unvisited clouds, and on the first map open no `clouds held the page` nor `clouds tint held the
+    page` line. Test: `oot3d_saria_pause_tests` (TestMapCloudsAhead).
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
     stones' and paper's edge shadows; after the title the held-back models and the map prompts'
@@ -3096,6 +3188,17 @@ scheduler. Absent = the previous single-thread code paths exactly (nothing below
   `InfoType_ThreadTickCount`, sampled each time it goes to sleep; `CLOCK_THREAD_CPUTIME_ID` on the
   host; `na` where unknown or in the first window): time other threads of core 1 took from it;
   `core0_saved_ms` its CPU time minus `dsp_wait_ms`, the work taken off core 0.
+- **One kernel per process** (split screen B1, 11/29): the lock, its condition, the world-stop
+  state, the in-guest/in-kernel counts, `QuietWakes` and the lock counters are a
+  `SecondCore::Kernel` owned by each guest image (`NativeA32Memory::Kernel()`,
+  `NativeA32Process::Kernel()`), not process-wide globals. Each kernel keeps its owner and depth,
+  so a thread may hold two instances' locks; `HostWaitRelease` releases the one the thread took
+  first (`tHeldKernel`); `tProcessor` (host core index) stays per thread. A split-screen second
+  instance then never waits for the game's lock or world stops, and the probe runs with
+  `config/second_core` on (it was refused). The kernel sits in `oot3d_native_a32_memory.h`: one
+  full shard rebuild, no generator or cache change. Test: `TestTwoKernels` (two processes, each
+  with its second core, on their own game threads; instance 2 runs to the end while instance 1
+  holds a world stop).
 - **Not made safe** (inline header paths, no shard rebuild): a page-pointer flip on core 0
   (`ObserveWrites`, `DeferWrites`) can meet a second-core store through the old pointer; store
   marks from both cores share the `mWritten` byte (plain stores, cache-line traffic); the guest
@@ -7421,7 +7524,7 @@ counts per host frame):
 - `ui_lock_takes` / `ui_lock_waits` / `ui_lock_wait`: game-thread kernel-lock acquisitions inside
   `ui_submit`, those that found the lock taken, and their wait; `start_lock_*` the same for the
   frame start's released region (host frame start, input). The game thread's acquisitions now
-  `try_lock` first and time only a failed one (`SecondCore::gCore0Lock*`);
+  `try_lock` first and time only a failed one (`Kernel::Core0Lock*`);
 - `sync:` `render_wakes`: submissions that woke the idle render thread.
 
 **`config/kernel_ui_lock`** (absent = on, `0` = the previous path; desktop
@@ -8203,6 +8306,528 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   "11/09 (issue #5)". The analysis files are not in the repository (`~/oot3d-work/forwarder/npdm`).
 - **Next report:** right after a forwarder closes the game, `switch/oot3dre/boot-status.txt`,
   `switch/oot3dre/logs/oot3d_native_game.log` and any new file in `atmosphere/crash_reports/`.
+
+### Split-screen probe: `config/splitscreen_probe` (11/28)
+- **Goal:** step 1 of split-screen co-op (two full game instances in one NRO, each with its own
+  Link, world and camera, linked through the LAN multiplayer in process). Does a second instance run
+  in the same process, and what does it cost? Audit of every single-instance assumption:
+  `~/workshop-OOT/splitscreen/audit.md` (not in the repository).
+- **The second instance** (`oot3d_native_headless_instance.h`): its own guest memory, kernel, CTR
+  host services, save folder and DSP HLE. `NativeA32Process` takes `NativeA32GuestWindowClaim`:
+  the game's process claims fastmem window 0 as before (before the probe, the newest process stole
+  the one window), and the second instance claims window 1, a second 4 GiB reservation made at its
+  first claim, so its guest code takes the same inline window paths as the game's
+  (`oot3d_switch_guest_window.h`: one slot per window, placements, slabs and owner per window; each
+  image derives its flags and base from the window its buffers live in). Each image also has its
+  own exclusive monitor (`NativeA32Memory::ClearExclusive`/`ResetExclusiveMonitor`, granules and
+  lock as members instead of process-wide globals), so the two instances never share a reservation
+  or a lock. The member changes `oot3d_native_a32_memory.h`, so every shard is rebuilt once; the
+  generator, the generated code and the AOT cache are unchanged.
+  `HeadlessPicaBridge` is its GPU: command lists complete at once, with the frontend's P3D rule
+  (IRQ request 0x010 against compare 0x020, auto-stop 0x034); fills run on the CPU; transfers raise
+  PPF without a copy. One `RunRefresh` is one 3DS vblank: guest clock, HID sample, DSP frames (mixed
+  and dropped), VBlank.
+- **The probe:** the file's text holds `minutes=N` (default 5; 0 = until exit), `core=1|2|any`
+  (default 1), `priority=N` (0x2C-0x3B, hex with `0x` or decimal; default the role's),
+  `input=idle|menu` (menu taps START and A in turn every 1.5 s), `log_s=N` and
+  `save=NAME` (default `savedata-p2`, beside `savedata`). Desktop: `TRIAEVUM_SPLITSCREEN_PROBE`.
+  The instance runs on its own thread (role `guest_instance`: priority 0x2D, pinned to core 1
+  above the plan worker and below the audio threads, so the render thread keeps core 2 and the
+  game core 0) at 60 Hz, catching up at most 4 refreshes. From its boot to its close the plan
+  worker's mask is cores 1|2 (ideal 1, its priority 0x2E kept: below the render thread, which
+  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlanPlacement`): the
+  instance's title's first frame (a 44-56 ms refresh on core 1) kept the worker off core 1 while
+  player 1's render thread waited for a plan slot the worker had started (`plan_slot_wait_ms`
+  0.18-0.38 per frame in the join's perf window, 27-56 ms in all), one 50-67 ms frame of player
+  1's ~1.8 s after A at every join (int2, split-int); with core 2 in its mask the kernel can run
+  the worker there while the render thread waits (perf.txt `plan_cpu=…@c0:c1:c2` shows where it
+  ran; not yet seen on a console). It writes `logs/splitscreen_probe.txt`
+  (the boot line with `fastmem=window|slow`, the `fastmem_window_2:` status and `thread=` its
+  priority, ideal core and mask as placed; per window: refreshes, Hz, guest
+  ms avg/p95/max, late and skipped refreshes, `cores=` refreshes run on cores 0:1:2, DSP frames,
+  command lists, heap arena, game mode/state/scene/room) and game-log lines `splitscreen_probe:`
+  (boot time and heap, every change of its game state, the end). perf.txt's `threads:` line shows
+  `game_cpu=…@c0:c1:c2` (the core of each host frame's start) and `guest_instance_cpu=…@c0:c1:c2`.
+  With `config/second_core` on it runs too (until 11/29 it was refused): the game and the
+  instance each have their own kernel lock and world stops ("One kernel per process" under
+  Second guest core); the instance's own second core stays off.
+- **Code:** `oot3d_native_headless_instance.*`, `oot3d_splitscreen_probe.*`,
+  `oot3d_splitscreen_probe_runner.cpp` (thread, Switch heap), `StartSplitScreenProbe`
+  (`oot3d_native_a32_window.cpp`), `oot3d_switch_guest_window.*` (window 1).
+- **Tests:** `oot3d_splitscreen_probe_tests` (P3D rule, masks, grouped writes, auto-stop,
+  transfers, options, scripted input, window line); `oot3d_switch_thread_layout_tests`
+  (`guest_instance` on core 1); `oot3d_switch_guest_window_tests` (TestSecondWindow:
+  window 1's base, flags, re-homing and status line; TestTwoInstances: two processes counting
+  with LDREX/STREX on two host threads, one per window); `oot3d_native_a32_second_core_tests`
+  (TestMonitorPerImage).
+- **Console (11/28, 0.2.8-split.2):** instance 2 at 60.0 Hz in steady state (59.33 Hz over 300 s),
+  4.6 ms per refresh on core 1 (p95 7.2 ms), against 41.7 Hz and 19.8 ms on the checked path.
+  Player 1 unchanged: 13 hitches in the session against 11 without the probe (1458 before), guest
+  6.46 ms against 6.50, game on core 0, render on core 2. Heap arena +143 MB. Open: one 73-84 ms
+  refresh of instance 2 about every 5 s, and one 2.36 s stall while player 1 loaded a file.
+- **Split screen, slice 1: `mode=view` (11/29).** Instance 2's picture in the right half of the
+  screen, player 1's in the left, both letterboxed in their 640x720 half (player 1's widened 16:9
+  image at 640x360; instance 2's game has no widening projection hook, so its targets keep the 3DS
+  aspect, `PicaScanoutRegion::Widened = false`, and its 5:3 image shows at 640x384): an 8:9 crop
+  would cut off the hearts, rupees and buttons at the image's sides, so each keeps its whole frame.
+  Player 1's HUD and its touch targets take the left half's canvas once the renderer placed the
+  halves (a backend without scanout regions keeps both full-window).
+  - Instance 2 draws through `NativeGuestPicaView` (`oot3d_native_guest_pica_view.h`) instead of
+    `HeadlessPicaBridge`: its own PICA frontend and submission queue, plans built on its thread
+    (own shader-source cache) and one visual frame closed per new top-screen transfer, as player
+    1's `RunGuestRefresh`/`PresentVisualFrame`. Its completions are numbered from 2^40: the
+    renderer keys raw-copy versions by completion.
+  - No dependency flush: the render thread replays each closed frame as a `CurrentFrame` in its
+    own namespace (`kSplitViewRenderTargetNamespace` = 0x100: both games draw at the same PICA
+    addresses), or shows the last one again. A raw TextureCopy makes its GPU version for the view's
+    later draws but never writes the guest's memory, and its PPF goes out when it is drained, so
+    the per-view guest-memory hook (`SetPicaPhysicalMemoryAccess`) is not needed in this slice.
+    The view's copy versions are pinned together with player 1's.
+  - deko3d: `SetPicaScanoutRegion(namespace, region)` fits, centres and clears a scanout inside
+    its region (player 1's namespaces 2 and 3 left, 0x100 right), set at every frame begin.
+  - Renderer singletons stay player 1's (grass colliders, player shadow, texture-pack scene, scene
+    environment, emission follow set, DRS request, vsync clock): the view publishes none. The
+    view shares the DRS scale of player 1's 400x240 targets.
+  - perf.txt `split_view: frames= repeats= rt_ms= failures=`; the probe's window line adds
+    `view: frames= frame_hz= draws= plan_ms= copies= dropped= drains=`.
+  - **Console (11/29, 0.2.8-split.5, Link's house, both games idle):** both halves drawn
+    (`runs/splitscreen/render/v60-04-both.jpg`). At 60 Hz: 60.00 fps, GPU busy 11.9 ms per frame
+    (player 1 alone 7.6; instance 2's ~30 frames/s add ~8.4 ms each, in `tail_ms`), busy_max
+    22.7 ms in a window, render thread 19.5% (16.8% alone), `split_view rt_ms` 0.56, player 1
+    guest 6.45 ms, instance 2's thread 37% of core 1 (23% headless). At 30 Hz: 30.00 fps, busy
+    15.3 ms per presented frame. The probe's 73-100 ms refreshes every 6.0 s (360 refreshes) are
+    in the clock phase with 8 ms of CPU and no RomFS: blocked, not working. `input=menu` walks
+    instance 2 into the pause menu's Save page (screenshot) and its save safety wrote backups in
+    `savedata-p2-backups`: the synchronous save write (fsync) on its thread [INFERENCE].
+- **Fill modes: `fill=letterbox|tall|zoom` (11/29, dev setting, with `mode=view`).** How each
+  picture fills its 640x720 half (`oot3d_native_a32_window_split_view.cpp`):
+  - `letterbox` (the first default): as above, the whole frame fitted with bars.
+  - `tall`: both games' top-screen targets take the half's 8:9 shape
+    (`PicaScanoutRegion::Fill::Tall`: `PicaTargets::TopShape` width factor 0.533, a 640x720
+    target at scale 3, half the pixels of player 1's 1280x720) and both frustums get taller
+    (Vert+: the 3DS's horizontal view, 1.875x the vertical one). Player 1's presentation policy
+    is the half's (`SplitHalfPresentation`, its actor-culling extension too); instance 2's
+    process gets `ApplyNativeWidescreenProjectionPolicy` at the frustum PC only
+    (`NativeHeadlessInstanceConfig::BlockEntry`, own `NativeWidescreenProjectionState`), so its
+    own actor culling stays native.
+  - `zoom`: both draw the 3DS's 5:3 (the middle of the 16:9 picture is the same view) and the
+    half shows its middle 8:9 (`Fill::Crop`: the scanout covers the region, `PlanPicaScanout`
+    `cover`); scene draws are scissored to that band (`PicaShownBandY`), so the GPU draws
+    640x720 per view too.
+  - Under both, placed UI (UI-domain draws, orthographic panels: the games' own HUD, text boxes,
+    menus) goes on the native canvas scaled whole into the half's width and centred
+    (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384); SariaUI's HUD and pause pages have their
+    own canvas per half ("Split screen's HUD at the half's scale" below). The HUD touch targets
+    still map the centred 400x240 canvas.
+- **Save writes off the guest's thread (11/29).** `CtrSaveWriter`
+  (`oot3d_native_a32_ctr_save_writer.h`, `NativeA32CtrHostConfig::AsyncSaveWrites`, on for the
+  game and instance 2): a save file's Write/SetSize/Flush/Close, svcCloseHandle and
+  ControlArchive's commit reply at once and run in order on one writer thread through the same
+  journal (atomic swap, backups, a failed write never installed); every other fs:USER request,
+  save read or size and savestate waits for it first. A write the SD refuses after the reply is
+  logged (`save writer: … failed`) instead of returned to the game; the previous save stays.
+  The probe's `input=menu` now stops once its game is in gameplay (it never reaches the Save
+  page); `input=save` keeps the old taps as a save-path test on its own folder. Its window line
+  adds `save_jobs= save_ms= save_ms_max= save_failures= save_waits= save_wait_ms=`.
+- **Player 2: its HUD and its pad (11/29, `oot3d_native_a32_window_player_two.h`).**
+  - *Why instance 2 showed only A:* on the 3DS the hearts, magic, rupees, keys and item buttons are
+    the lower screen's (PauseTouchButtons); the upper screen has only the A/B atlas. Player 1's
+    TopScreen compositor draws them on the upper screen from game memory; instance 2 had none.
+  - *Its HUD:* its own `Oot3dNativeUiLifecycleBridge` on its memory (own SariaUI HUD state), fed
+    by player 1's projection policy with its own state at the PCs it needs: the input boundary
+    (`0x0041E988`, touch-copy latch and View icon), the A atlas and Quest model sites
+    (`0x0042B884`, `0x0042B86C`, `0x0042B9F4`: SariaUI moves its A into the diamond), SariaUI's
+    model-view and loading-icon sites, plus the frustum with `fill=tall` (all existing hook gates;
+    no observable exits). After a refresh that closed a frame, its GameplayHud and ocarina lane
+    are built and their textures prepared on its thread (own UI texture provider over the view's
+    physical memory, the same texture pack/HD art source, own N64 UI renderer); the render
+    thread stages every prepared texture and draws the newest HUD over its half after its
+    scanout, placed as player 1's (`PlaceTopScreenHud`: SariaUI's on the 16:9 canvas, with
+    tall/zoom over the whole half). perf.txt `split_view:` adds `hud_failures=`.
+  - *The rest of TopScreen (split.8):* instance 2 now runs player 1's whole TopScreen profile
+    with its own state (`SplitScreenPlayerTwo::Install`): the block-entry policy at player 1's
+    `ui_lifecycle`, `top_screen*`, item dispatch, input boundary and SariaUI HUD hook groups
+    (taken from `Oot3dNativeBlockEntryHookSources`, so always a subset of the hook gates; no new
+    observed sites), the product hook (`ExecuteProductTopScreenHook`) with its own dispatcher
+    and pause transaction, System page, item description, page projection and song text runtimes over
+    the same block lists (`BuildTopScreenHookBlocks`), the layout patch after its image is mounted
+    (`NativeHeadlessInstanceConfig::Mounted`), its own TopScreen texture pack transform on its
+    view, and player 1's step before each refresh (`UpdateTopScreenGuestInput`, START's latch and
+    routing first): its pause pages are drawn by its own game into its picture, item I/II and
+    D-pad items, the View/Ocarina D-pad actions, the free camera on its right stick (player 1's
+    aim settings) and the ocarina lane with its song text. It keeps a copy of player 1's
+    TopScreen settings from the start; its Items page picker and minimap toggle change only its
+    copy. The probe client's `Input(instance, scripted)` runs before every refresh (guest calls
+    allowed).
+  - *Its pad (`input=pad pad=N`):* player 2 is controller N (default 2) read straight from its
+    npad through libnx (SDL's pad 0 is controller 1 and the handheld together), mapped as
+    devkitPro's SDL with button labels reports it (`MapNativeSwitchPadHostInput`), with player 1's
+    bindings; the left stick is the circle pad, the right stick its free camera. `pad=1` is the
+    sys-autopilot test mode (its virtual Pro Controller is controller 1): controller 1 plays
+    player 1 until player 1 is in gameplay, then player 2 only, and player 1 reads the handheld
+    controls (`NativeControlPollingState::PadOverride`); the game log says
+    `pad=1: player 1 is in gameplay`, and `logs/splitscreen_probe.txt` gets
+    `pad live: player 2's controller` (readable while the game runs: session scripts wait for it).
+  - *Joy-Con layouts (`controllers=separate|joycons`, 11/29):* `separate` (default) is the above:
+    player 1 the handheld and controller 1 through SDL, player 2 controller `pad=`. `joycons` is
+    one Joy-Con each, held sideways: from the start the Joy-Con pairs of controllers 1 and 2 are
+    split into lone Joy-Cons (`hidSetNpadJoyAssignmentModeSingleByDefault`, hold type horizontal;
+    joined again with `hidMergeSingleJoyAsDualJoy` and the old hold type when the session ends),
+    player 1 reads controller 1 (the left Joy-Con) from its npad instead of SDL's pad 0
+    (`PlayerOnePad`, the `PadOverride` of pad=1), player 2 `pad=` (the right Joy-Con, which Horizon
+    puts on the next free number: 2 with one pair). `pad=1` is refused with it. Any npad that
+    reports a lone Joy-Con (style JoyLeft or JoyRight), in either setting, is read sideways
+    (`MapSidewaysJoyCon`, `oot3d_native_a32_input.h`; RetroArch's rotation): the stick turned a
+    quarter is the circle pad (no right stick, so no free camera); the four buttons by where they
+    sit sideways are A (right), B (bottom), X (top), Y (left); SL/SR are the game's L/R (Z-target,
+    shield; labelled ZL/ZR, as player 1's SDL crosses the shoulders; under the shift layer the
+    D-pad's left/right, below);
+    its Minus or Plus is START. Then the player's bindings apply as to any pad. Any other
+    controller is read as it is, so a Pro Controller per player works under either setting.
+  - *Sideways Joy-Con shift layer and menu chord (11/30, branch split-joycon):* the stick click
+    held is a shift layer (`NativeSwitchPadSample::Shift`): the four buttons become the 3DS
+    touchscreen's buttons, Y (left) R (item I), X (top) L (item II), A (right) Ocarina, B
+    (bottom) View. Ocarina and View are not D-pad directions but the D-pad *actions*
+    (`NativeA32InputFrame::OcarinaHeld/ViewHeld`, run by `UpdateTopScreenGuestInput` as
+    `TopScreenDpadAction::Ocarina/View`), so they work whatever the player put on the D-pad.
+    Each press keeps the layer it began in until it is released (`NativeSidewaysJoyConState`:
+    letting go of the stick first does not turn the Ocarina into an A press). The old mappings
+    to the Joy-Con's own top trigger (item II), bumper (D-pad while held) and stick click (item
+    I) are gone: awkward sideways. While a player holds the stick click their HUD's face buttons
+    turn to the shifted actions (`TopScreenShiftFlip`, a 0.18 s card turn each way, per player:
+    `NativeA32InputFrame::ShiftHeld` → `Oot3dNativeUiLifecycleBridge::SetShiftLayerHeld`): Y
+    shows item I's icon and count, X item II's (`AppendTopScreenNativeItemIconCopies`,
+    `ApplyTopScreenShiftFlipToAmmo`), A the Ocarina owned (its action word narrowed at the A
+    atlas hook, `SqueezeTopScreenActionLabel`; the icon over A's ring) and B the touchscreen's
+    View button (eye, Navi or camera; SariaUI's guest sword narrowed in
+    `SariaHudButtons::Runtime`, Single Screen's B copies squeezed), both from
+    `AppendTopScreenShiftFaces`, in SariaUI's HUD and Single Screen's. A small pill under that
+    half's item buttons (`DrawSplitScreenShiftHints`, ImGui) shows only the buttons the HUD
+    could not turn (no Ocarina owned, no HD UI atlas, the HUD hidden): a diamond with the
+    button's position lit and its icon (I, II, an ocarina, an eye). The stick click + the
+    Joy-Con's own + or − is the menu chord (`Menu`, no START); a full controller read from its
+    npad (player 2's, or player 1's in pad=1/Joy-Con mode) has L3 + R3. Player 2's leave hold
+    (`ResolveSplitScreenSeatButtons`) is that Joy-Con's + or − only as START, so the chord never
+    starts it.
+  - *A sideways Joy-Con's D-pad sides and HUD (11/30, split-int):* a lone Joy-Con has no D-pad, so
+    an adult could not reach the boots on its left/right. Under the shift layer SL and SR are the
+    D-pad's left and right (`MapSidewaysJoyCon` sets the pad's D-pad bits, so the player's
+    bindings and then `UpdateTopScreenGuestInput`'s D-pad resolution run whatever their D-pad
+    assignment holds there for Link's age: by default the child's ZR/ZL items, the adult's iron
+    and hover boots); without it they stay the game's L/R, and each press keeps its layer as the
+    face buttons' do. While the stick click is held the HUD shows those two actions' icons
+    (`AppendTopScreenShiftDpadSides`: the D-pad's own left/right icons, dimming and ammo,
+    `TopScreenDpadDraw::Sides`) beside the face buttons where the shoulders sit sideways: SL
+    above-left (between Y and X), SR above-right (between X and item I), 18 units in Single
+    Screen's 400-unit canvas before its HUD scale, turning in with the face buttons; on
+    SariaUI's HUD, whose sideways half has no R/L bubbles, in R's and L's places (SL left of SR)
+    (`PlaceSariaShiftSides`, *Letters, R/L*). The shift hint pill
+    lists SL/SR (the rail with that end lit, a D-pad cross with that arm lit) when the HUD did not
+    show them (HUD or D-pad icons off). The half of a player whose controller is a sideways
+    Joy-Con draws no D-pad (cross, icons, ammo; `NativeA32InputFrame::NoDpad` →
+    `Oot3dNativeUiLifecycleBridge::SetDpadShown`, `TopScreenDpadDraw::NaviOnly`: Navi's call
+    still shows where View sits, as with the D-pad icons off), in SariaUI's HUD and Single
+    Screen's; player 1 in Joy-Con mode alone (full screen) too. It follows the controller each
+    frame: a full controller brings it back; Pro Controller and handheld halves keep it. Tests:
+    `oot3d_native_a32_input_tests` (TestSidewaysJoyConDpadSides: both sides, with and without the
+    shift, the latch, child/adult defaults and a custom assignment through the bindings and
+    `ResolveTopScreenDpadActions`, a full controller unchanged), `oot3d_top_screen_mod_profile_tests`
+    (D-pad presentation: Whole/NaviOnly/Sides, SL/SR placement, turn, dimming and ammo).
+  - *The shared settings menu (11/30):* in split screen the menu is shared. A player's chord
+    opens it for that player (`SplitScreenJoin::MenuOwner`); their controller then drives it
+    (`Fast::Oot3d::DebugMenuPad`: the game thread publishes the seat's npad, mapped as SDL would
+    report it, and `FeedDeko3dGamepad` reads it instead of SDL's first pad; a sideways Joy-Con
+    has no D-pad and ImGui's stick only scrolls, so `SplitScreenMenuPad` gives the menu its stick
+    as the D-pad, past a dead zone, to move the selection), and only their chord
+    (or the window's X) closes it. SDL's own L3+R3 still opens it while player 1 is on SDL (no
+    seat then); it is ignored while player 1 reads its npad or player 2 has the menu. While it is
+    open both games pause: player 1's frame shows the menu on black with the guest clock held
+    (`SplitScreenMenuPauses`, as the preparation screen), instance 2's thread runs no refresh
+    (`SplitScreenProbeRunner::SetPaused`; `paused (settings menu)` / `goes on` in
+    logs/splitscreen_probe.txt, `settings menu opened by player N's chord` in both logs). With
+    player 2's game running, Exit game warns "Both players' progress since their last save will
+    be lost." The test word `joycon_test=left|right` reads player 2's controller as a lone
+    Joy-Con of that side whatever it is, so sys-autopilot's Pro Controller (pad=1) reaches the
+    sideways path (left: its D-pad is the four buttons, L3 the shift, − START; no SL/SR). Tests:
+    `oot3d_native_a32_input_tests` (TestSidewaysJoyCon: both sides, both layers, the latch;
+    TestSplitScreenSeatButtons: join, leave hold vs the chord), `oot3d_splitscreen_probe_tests`
+    (TestMenuOwner, TestOptions).
+  - *fill=tall indoors:* left as it is. Rooms are modelled only inside the 3DS's vertical view, so
+    any Vert+ shows the void (the scene's clear colour) above the walls; clamping the vertical
+    view means cropping the sides instead, which is `zoom`, and a fill (mirror, blur, colour) is
+    a per-scene guess. `zoom` is the mode to keep. (Superseded on 11/30: tall is the default and
+    zooms in the surveyed rooms, "Tall as the default fill" below.)
+  - *Console, split.9 (zoom):* the pad=1 hand-off runs from the log alone (`pad live` 50 s after
+    launch, then START/A taps until `in gameplay`). Player 2's Items page is the centred native
+    page, as Map (`TopScreenWideItemsRuntime(memory, false)`): its picture is the 3DS's 5:3, and
+    the widened page (made for player 1's 16:9) filled it edge to edge, its item column at the
+    picture's right edge. Item I/II work for player 2 outdoors (Kokiri Forest:
+    ZR takes out a bomb, ZL the bottle): in Link's house the game greys out every item button
+    (scene restriction), which is why X, R and L did nothing there. Its free camera turns around
+    it outdoors on the right stick (indoors the house's camera stays put and the stick only turns
+    Link's head). Instance 2's slow refreshes are RomFS reads and its own loads' CPU work, plus
+    45-60 ms waits on core 1 while player 1 loads (~16 ms of its CPU time): below the plan worker
+    (0x2F) it waited there. At 0x2D (now the role's priority) those waits are gone and player
+    1's fps, hitches and GPU time are unchanged; `core=any` only shortened them (45 and 34 ms).
+  - *In-process LAN link (`link=on|off`, default on with mode=view, 11/29):* the two games share
+    progress and see each other's Link through the LAN multiplayer unchanged, over a wire inside
+    the process instead of Wi-Fi. `Lan::CreateInProcessLink` (`oot3d_lan_socket.h`) makes two
+    transports, machines 127.80.0.1 and 127.80.0.2: a socket's datagrams go into the queue of
+    the socket bound to their address, under the wire's mutex (256 per queue, more are dropped
+    like a full socket buffer); no subnets, so no beacons or searches. `LanMultiplayer::Link`
+    runs a session over one side under a fixed name, hosting or joining, and again a second
+    after it ends; panel commands, searches and remembered hosts are off meanwhile (player 1's
+    Multiplayer panel shows the session). Player 1's session hosts as `P1`; player 2's
+    (owned by `SplitScreenPlayerTwo`, ticked in `Input` before each instance-2 refresh, as
+    player 1's in its frame loop) joins as `P2`. Instance 2 has its own `LinkGhostRuntime`
+    (ghost hook PCs added to its block-entry list: base/pica_composition gates already, no new
+    observed site; tunic colours; `player 2: link_ghost:` log lines). Names and feed are drawn
+    per half (`DrawLanOverlayIn`, clipped): each name projected onto the picture as the half
+    shows it (`LanOverlay::PlacePicture`: fitted for letterbox/tall, cropped for zoom) through
+    that game's rendered frustum (player 1's presentation and FOV; player 2's own frustum, or
+    the half's with tall). Test: `oot3d_lan_session_tests` (TestInProcessLink, a session per
+    side on two threads), `oot3d_lan_overlay_tests` (TestPlacePicture).
+  - *Console, split.12 (11/29):* both games in Link's house see each other's Link with its name
+    tag in their own half (`runs/splitscreen/lan/c-ghost-07-both.jpg`, `kf1-09.jpg`). With player
+    2 on a copy of file 2 (adult, elsewhere) the join set 10 flags in its room; player 1 60.00 fps
+    over the last 60 s. Item give: player 1 on a copy of file 3 without Deku Nuts, player 2 on
+    file 3: when player 2 loaded its file, player 1's game logged `feed: P2 got Deku Nuts!`
+    (Item_Give into player 1's item menu, `give-04-*.jpg`). A chest opened by one player in the
+    other's room was not tried: every chest near Link's house is already open in the user's files.
+    In pad=1 the stick merge (No1 + handheld) moved player 1 with player 2's stick; fixed: no
+    merge under PadOverride.
+  - *Instance 2's thread, Kokiri Forest (player 1 walked out, 60 s windows):* second core off,
+    0x2D: player 1 60.00 fps, +0 hitches, GPU 9.6 ms, instance 2 60.0 Hz, 3 wait refreshes;
+    off, 0x2F: 60.00, +0, 10.1 ms, 8 waits; second core on, 0x2F: 60.00, +0/+4, 10.7 ms, 20 waits
+    (max 105 ms); on, 0x2D (indoors only): 59.97, 3 waits; on, `core=2` (indoors): 53.9 fps,
+    +246 logic/+992 render hitches, 185 waits. The default stays 0x2D on core 1.
+- **The setting: L3+R3 > Game > Split screen (11/29, `oot3d_split_screen_panel.cpp`).**
+  `config/split_screen` replaces `config/splitscreen_probe`: `split=on|off` (default off),
+  `p2file=own|1|2|3` (player 2's own files in savedata-p2, or a copy of player 1's file N made
+  again at each start in savedata-p2-copy, so player 2 never writes player 1's saves),
+  `fill=` (default zoom; tall since 11/30), `link=` (default on), `controllers=`. The defaults are now the real
+  ones (`mode=view input=pad pad=2 minutes=0`); the other words stay as test words and the panel
+  keeps them when it rewrites the file. Read at start: a change applies at the next start. While
+  linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
+  no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
+  TestSettingText, TestFileCopy).
+- **Drop-in join (11/29, `oot3d_split_screen_join.h`, `oot3d_native_a32_window_split_view.cpp`).**
+  With split screen on and player 2's controller (`input=pad`, the default), the halves are placed
+  from the start and player 2's half shows a dark tinted panel (deep teal over blue-black, a soft
+  glow breathing behind the prompt, the line between the halves): "Player 2", "Press (A) to
+  join" (a round Switch A glyph, our font, pulsing every 1.6 s) and the controller to use
+  ("Controller 2", "The second Joy-Con, held sideways", or pad=1's test mode). Player 1 plays in
+  the left half meanwhile; its names and feed stay in its half.
+  - *Join:* A on player 2's controller (pad=N; with `controllers=joycons` the second Joy-Con,
+    read sideways; with `pad=1` controller 1 after the hand-off) boots instance 2 then: a fresh
+    press only (an A held through the hand-off, a leave or player 1's last file-select A does not
+    join), not while the settings menu is open. "Joining..." shows until its game is worth
+    revealing (`RevealGate`: its first scene, the title, loaded 1 s ago; or 8 s after its first
+    frame without one), then the panel fades out over 0.6 s onto player 2's title. Booting at the
+    join, not at launch: a leave must close the instance anyway (its memory, save writer, link),
+    so a rejoin boots again either way, an instance booted at launch would cost ~130 MB and core 1
+    while nobody plays, and the boot is short (below). The boot runs on the instance's own thread
+    (the game thread only builds player 2's hooks and the link: `join N: player 2 joins (game
+    thread X ms)`).
+  - *Console, split.14 (11/30, pad=1, Link's house):* join panel `runs/splitjoin/j-01-panel.jpg`;
+    A: game thread 6.8 ms (9.7 at the rejoin), instance 2 booted in 461 ms (469), heap arena
+    1205.7 -> 1335.0 MB at the first boot and 1412.5 -> 1412.5 at the rejoin (no growth per
+    join), first frame 0.62 s after A. split.14 faded out at that first frame, which is the
+    boot's black, then the loading triangle; the title came ~2 s after A (`j-02-join-01..06`,
+    `m-01-rejoin-02.jpg` mid-fade with "Joining..."), hence the RevealGate above (after
+    split.14, host-tested only). Player 2's title and file select `j-03-p2-title.jpg`,
+    `j-07-p2.jpg`. Player 1: 60.00 fps (GPU 14.7 ms, busy 5.7) before the join, 59.99 (min
+    59.94; 15.6, 7.9) with player 2 at the title, 60.00 (14.7, 4.9) after the leave. − held:
+    "Leaving" bar `n-01-leave-progress.jpg`; covered and closed 0.3-0.4 s after the 2 s hold
+    (instance closed in 4.8 and 8.8 ms on its thread), panel back `k-03-panel-back.jpg`; leave,
+    rejoin and leave again each worked; the link's "P1/P2 joined" came back at the rejoin.
+  - *Leave:* − held 2 s on player 2's controller (a lone right Joy-Con has only +: + held 2 s),
+    with a "Leaving" bar after 0.25 s, or L3+R3 > Game > Split screen > Player 2 leaves (the tab
+    shows player 2's state). For 6 s after each join a pill "Hold (−) to leave" (split.14: "(−) Hold to leave")
+    shows at the bottom of player 2's half. The panel fades in over 0.35 s, then instance 2's thread stops
+    after its refresh and closes the instance itself (save writer drained; `join N: instance 2
+    closed in X ms heap_arena_mb=`), the render thread forgets its frames (scheduler, snapshot,
+    pinned copies) and releases its HUD's textures, and only then do player 2 (its LAN session
+    leaves the link) and player 1's link end (`LanMultiplayer::Unlink`: Wi-Fi play back). Player
+    2's copy save (`p2file=N`) is made again at each join; player 1's files are never written.
+  - Each join's view numbers its completions from its own base (2^40 + (join − 1)·2^36), so copy
+    versions an earlier join left in the renderer are never hit. `LanMultiplayer::Link` now
+    leaves and closes any session before replacing its transport (the old session sent through
+    the transport it replaced).
+  - *Before player 2 joins: full screen*: done by drop-in (below, 11/30).
+  - Headless and scripted input (`input=idle|menu|save`) boot with the game as before (no panel).
+  - logs/splitscreen_probe.txt (now the session's writer, each join's runner appending): `join
+    panel:`, `pad=1: player 1 is in gameplay`, `join N: player 2 joins`, `first frame X s after
+    A`, `player 2 plays`, `player 2 leaves (held - 2 s|menu)`, `instance 2 closing`, the runner's
+    `end` and `closed` lines, `closed; the join panel waits again`.
+  - Tests: `oot3d_splitscreen_probe_tests` (TestJoinPhases: fresh press, hand-off, reveal, leave
+    hold and its reset, rejoin; TestJoinMenuLeaveAndFailure: failed boot, menu leave, cancelled
+    boot; TestJoinLayout: centred prompt, glyph between the words, label above, hint below,
+    shrunk to fit a narrow half); guards in `test_bug_guards.py`.
+- **Split screen's HUD at the half's scale (11/30, SariaUI, fill=tall/zoom).** The user (split.13):
+  the pause pages cut off on the left, the item icons outside their bubbles, the HUD and D-pad
+  small. Seen on the console (`runs/splithud/a-01-idle.jpg`, `b-05-pause-b.jpg`): the game's HUD
+  and pause views went on the 400-unit placed-UI canvas (1.6 px a unit, 168 px down, SariaUI's
+  16:9 parts past the 400 units clipped) while the host HUD took the 16:9 width at 1.5 px a unit
+  from the top; player 2 had no hearts, magic, rupees or counts (its renderer lacked SariaUI's
+  styled textures: "UI semantic is not a native localized texture"); player 1's pause prompts
+  were placed on the whole window and ran into player 2's half.
+  - One HUD canvas per half (`Fast::Oot3d::PlanSplitHudCanvas`): a full-height screen's scale
+    where the half's width allows, else 320 units across (the longest heart row and the button
+    diamond still apart): 2 px a unit, 320x360 units in a 640x720 half, centred on the native
+    (200,120). The player's layout moves its corners there through SariaUI's own padding
+    (`SplitHalfUserLayout`, `Padding` now float), so the game's parts (bubbles, A, minimap,
+    timer) and ours move alike. Player 1's layout follows the halves (`UpdateSplitHudLayout`,
+    placed or not); player 2's is always the half's.
+  - deko3d (`PlanPicaSplitHudView`): the HUD view (0x0042B9F4) at that scale about the middle,
+    its projection widened to reach the corners (`WidenGlProjectionView`); SariaUI's pause view
+    (return 0x00300560) fits the 16:9 width whole. The host HUD lands on the same canvas
+    (`PlaceSariaHudOnSplitHalf`); the pause prompts take player 1's half.
+  - Single Screen (SariaUI off) is unchanged: its HUD and pages stay whole and aligned on the
+    640x384 canvas (`runs/splithud/grid-c.jpg`), at 1.6 px a unit.
+  - Tests: `oot3d_saria_hud_tests` (TestSplitHalf), `oot3d_deko3d_backend_tests` (HUD and pause
+    views, projection rows).
+- **Split screen with english merged (11/30, split.15).** `splitscreen` merged `split-hud` and
+  `english` (SariaUI screens, D-pad at Single Screen's size, pause buttons, LAN, virtual stick).
+  Player 2's TopScreen input step (`UpdateTopScreenGuestInput`, shared with player 1) leaves the
+  D-pad to SariaUI's song list as english's inline copy did; the SariaUI prompts' area
+  (`SariaPromptArea`: player 1's half in split screen) also places the song list's vignette.
+  - *Player 2's PICA composition:* its game-drawn SariaUI bubbles, A "Check" and B were missing
+    (shud.1): its HUD draws carried no composition (no tracker, domain Unknown), so the renderer
+    could not tell SariaUI's HUD view (source pc 0x0042B9F4) and drew them on the old 400-unit
+    canvas, above the half. Player 2 now runs player 1's `pica_composition` hooks (existing gates,
+    no new sites) with its own `Oot3dNativePicaCompositionTracker`;
+    `NativeHeadlessInstanceConfig::PicaCompositionDomain/Provider` reach its host as player 1's
+    setup does. The domain is Unknown at each refresh and Ui from its HUD phase.
+    `SplitScreenUiComposition` hands the renderer its UI spans only: the world effects
+    (per-pixel lighting, shadows, grass) follow player 1's scene, so player 2's world stays
+    unattributed as before.
+  - *The item preview* (the red X on the Items page) drew larger and further right: it is a scene
+    model, at the scene's scale in the half (zoom: 240 rows over 720 px, 3 px a unit; tall: 400
+    units across, 1.6) while the page fits the half's 16:9 width (1.5). `PreviewMatrix` scales
+    its view-space offset and size by page over scene (`SetPreviewViewScale`: 0.5 in zoom, 0.9375
+    in tall at 640x720, 1 in letterbox and full screen).
+  - *"GPU 14.7 ms before the join":* dkperf's `gpu_ms` is `busy_ms` plus `acquire_wait_ms` (the
+    GPU waiting for the next swapchain image at 60 Hz). Every build reads 14-16 there, Single
+    Screen too (`runs/splitscreen/baseline-perf-tail.txt`: 14.95 = busy 7.85 + wait 7.10;
+    english hud-delay2: 13.99 = 7.25 + 6.74). The work is `busy_ms`: split.14 before the join
+    6.7 (the zoom half draws fewer pixels than full screen's 7.3-7.9), so nothing regressed.
+  - Tests: `oot3d_saria_pause_tests` (TestPreviewViewScale).
+  - *Console, split.15 (11/30, `split=on p2file=3 input=pad pad=1`, then `input=menu` for player
+    1's pages; SariaUI on; `runs/splitmerge/`):* join panel beside player 1 (`j-01-panel.jpg`);
+    A: the fade lands on player 2's title, 2.05 s after A (2.15 at the rejoin; `grid-join.jpg`);
+    p2file=3's copy reaches all three of player 2's slots (`j-04-p2-after-plus.jpg`). Both HUDs
+    alike with SariaUI: bubbles, A "Check", B sword, X/Y/I icons in them, hearts, magic, rupees,
+    D-pad (`j-06-p2-game.jpg`, `q-02-game.jpg`). Player 1's Items page whole with its prompts
+    and the preview at the reference's place and size (`r-01-p1pause.jpg`, `r-02-...`), Map
+    `grid-p1-tabs.jpg`; player 2's Single Screen page whole (`p-01-p2pause.jpg`). − held 2.6 s
+    left at the first hold, rejoin and second leave worked (`grid-leave-rejoin.jpg`). Player 1:
+    60.00 fps before (busy 5.68 ms, gpu_ms 14.73), 60.00 (min 59.98) with player 2 in Link's
+    house (busy 9.07, gpu_ms 15.63), 60.00 after the leave (busy 5.99). Open: each join holds
+    the game thread 84-92 ms (split.14: 6.8; now the p2file copy, written and read back there)
+    and the rejoin had 86 + 109 ms render hitches; player 2's Single Screen page shows clipped
+    bits of its left-side parts at the half's left edge; the SariaUI header title ("…S") is cut
+    at player 1's half's left edge; the Map page's art spans the half's whole height.
+- **Drop-in split screen (11/30, `split-dropin`).** The user: full screen while player 1 plays
+  alone, nothing of split screen visible or running; a second controller is offered the join
+  with a small note; its A splits the screen live, its leave makes it whole again; the setting
+  becomes Drop-in on/off (default on) and player 2's file, both live.
+  - *Which controller* (`SplitScreenJoin::Offer`, `oot3d_split_screen_join.h`): never player 1's.
+    Player 1 is SDL's pad 0 (the console's own controls and controller 1 together), so the
+    console's controls are always player 1's, and controller 1 is when there are none (docked,
+    tabletop) or when it gave any input before player 1 reached gameplay (whoever started the
+    game with it; forgotten when it disconnects). The first other connected controller, from 1
+    up, is offered once player 1 is in gameplay (the title and file select are player 1's). While
+    controller 1 is offered to or played by player 2, player 1 reads the console's own controls
+    alone (`PlayerOneHandheldOnly`, the npad PadOverride pad=1 used), and the join is decided
+    before player 1's pad each frame, so its A never reaches player 1. Consequence: on a Lite,
+    a controller paired mid-game to play player 1 alone is offered, not player 1's (turn drop-in
+    off, or start the game with it). `SplitScreenSeats::Poll` (game thread) looks at the
+    connections four times a second (`hidGetNpadStyleSet`, shared memory) and reads only the
+    watched controllers' buttons each frame (the offered one; controller 1 before gameplay).
+    `pad=N` (test word) pins the offer; `pad=1` is the sys-autopilot test mode: its virtual
+    controller (controller 1 on the Lite) plays player 1 through the title and file select and
+    is offered once player 1 is in gameplay.
+  - *The toast:* "Player 2: press (A) to join" in a dark pill at the top centre (SariaUI's HUD
+    holds all four corners), our font, the round A glyph (`LayoutToast`); in 0.25 s, 5 s, out
+    0.6 s; shown again by any press of that controller and at each new offer (connect, after a
+    leave); not over the settings menu. A on it joins whether shown or not (a fresh press).
+  - *Live layout change* (`LayoutDip`): a 0.12 s dip to black, the layout changed at the
+    darkest, held 0.07 s, back over 0.2 s. The game thread's layout (`splitHalves`) is captured
+    by each frame's begin, which sets the three scanout regions or takes them away
+    (`ApplySplitScreenRegions`). deko3d: `SetPicaScanoutRegion` plans the namespace's top-screen
+    shape (`PlanPicaTopShape`: none for full screen, the 3DS's 5:3 with the half's canvas for
+    zoom) and `PicaTargets::SetTopShape` drops its top-screen targets made in another shape
+    (memory retired until the frames in flight are done, as display images are); the next draw
+    makes each again, cleared, in the new shape. Everything else already followed
+    `splitRegionsPlaced` (player 1's frustum, SariaUI HUD canvas and preview scale, touch
+    targets, LAN names, pause prompts). Player 2's frames are replayed only once the halves are
+    set. logs/splitscreen_probe.txt: `layout full screen -> halves: targets dropped in X ms at
+    the frame begin; next frame Y ms, longest of the next 6 Z ms`.
+  - *Leaving:* − held 2 s, the menu's Player 2 leaves, drop-in turned off, or player 2's
+    controller gone for 10 s. Decision for a disconnect: player 2's game goes on with nothing
+    held under a "Controller disconnected / Reconnect it, or player 2 leaves in N s" notice;
+    back within 10 s they play on, else they leave and player 1 is in full screen again. Chosen
+    over an open-ended pause: a Bluetooth drop or a battery swap shouldn't throw player 2's
+    unsaved progress away, and a friend who took the controller home shouldn't leave player 1
+    in half a screen until they find the menu; a real pause would need instance 2's clock and
+    its in-process LAN session stopped (the link would time out anyway).
+  - *Zero cost alone:* no instance, link, split log file or view until a join; the halves and
+    their draw paths only between a join and the leave's end; drop-in off reads no controller.
+    With drop-in on and nobody joined: four style-set reads a second and one npad read a frame
+    for the offered controller, one clock read per frame begin.
+  - *The setting:* L3+R3 > Game > Split screen: "Drop-in split screen" (split=, default on; no
+    file = on) and "Player 2's file" (p2file=), both stored in `SplitScreenJoin::Control` at
+    once (off: nothing is offered, a player 2 leaves; the file at the next join) and written to
+    config/split_screen. fill=, link=, controllers= are hidden words the panel keeps; the
+    "Applies at the next start" path is gone. Headless and scripted input (test words) still
+    boot with the game in the halves. Its description also says how the halves are filled (tall,
+    zooming in Link's house and the other small houses and shops as the room loads).
+  - Tests: `oot3d_splitscreen_probe_tests` (TestJoinDisconnectAndOff, TestOffer, TestLayoutDip,
+    TestToastLayout, TestSettingText, TestOptions), `oot3d_deko3d_backend_tests`
+    (TestSplitScreenFill: PlanPicaTopShape); guards in `test_bug_guards.py`.
+  - *The join's link step (split-int.1, 11/30):* `join N: player 2 joins (game thread ...)` was
+    44.5/41.7 ms (link 41.4/38.9) against split.16's 8.9/7.8 (link 6.0/5.0); the split-dropin build
+    had 42.5/40.3. The link step's code is the same in both: player 1's `Link` (its Wi-Fi session
+    left: none in these runs, `Tick` drops an idle one) and player 2's `LanMultiplayer`, whose
+    constructor read `config/lan_name`, `lan_last_host`, `lan_known_hosts` (none on the console)
+    and the console's nickname (setsys). What changed is the SD card traffic around it: drop-in
+    writes `join N: controller N pressed A; the screen splits` just before, so the split log's
+    writer (open, append, close) and the game log's thread write to the SD card as those reads
+    run, and (inferred, not timed on the console) the reads wait behind them. split.16 wrote
+    nothing at that moment (link 5-6 ms); its one join made at start-up, among the boot's SD
+    reads, also took 29.9 ms. Fix: player 2's session is
+    `LanMultiplayer::CreateLinked` (linked for its whole life, Unlink does nothing): it never
+    plays over Wi-Fi, so it reads no settings at all: no SD access and no system call on the game
+    thread at the join. Player 1's link (Wi-Fi session left first), the link's pause-free clock
+    and the rejoin's reused port are unchanged. Test: `oot3d_lan_multiplayer_tests` (player 2
+    linked as P2 reading none of a config folder player 1 reads, both connected through `Tick`,
+    a second join after the leave, no settings file written).
+- **Tall as the default fill (11/30, `oot3d_splitscreen_probe.h` `kSplitScreenZoomScenes`,
+  `SplitScreenFillFollower`).** The user's decision after the tall survey
+  (`~/workshop-OOT/runs/tall-survey/README-table.md`, 93 spots): `fill=tall` is the default, and
+  in the ten rooms modelled only inside the 3DS's vertical view a half shows `zoom` instead:
+  scenes 52 Link's house, 39 Twins' house, 40 Mido's house, 41 Saria's house, 50 Bombchu shop,
+  47 Zora shop, 45 Kokiri shop, 51 Happy Mask shop, 38 Know-It-All brothers' house, 46 Goron shop
+  (the survey's other minor-gap rooms stay tall). No separate Auto word: `fill=zoom` and
+  `fill=letterbox` are unchanged and apply everywhere.
+  - *Per player, at scene load only:* each half follows its own player's scene id, already read
+    each frame (player 1: `PublishNativeSceneView`'s snapshot on the game thread; player 2: the
+    runner's `ReadGuestView` after each refresh, now passed to `AfterRefresh`). The fill changes
+    only when a new scene id appears (a scene load, the picture black from the transition); the
+    same id again or no scene (between game states) never changes it, so nothing switches
+    mid-scene and there is no per-frame cost beyond one compare. A change sets that player's
+    frustum (player 1: `UpdateScenePresentation`; player 2: its hook's presentation, its game's
+    own frustum and FOV in a zoom room as with `fill=zoom`), its SariaUI item preview scale, its
+    LAN tags' placement, and the next frame begin's scanout region for that half only
+    (`ApplySplitScreenRegions` takes each half's fill; `SetPicaScanoutRegion` remakes that
+    namespace's top-screen targets at their next draw).
+  - *Existing settings:* a config/split_screen without `fill=` (every file the panel wrote: it
+    writes only split= and p2file=) now reads as tall; a hand-written `fill=zoom` or
+    `fill=letterbox` stays as chosen and the panel's rewrite keeps it.
+  - Tests: `oot3d_splitscreen_probe_tests` (TestTallFill: the list, the decision per fill, an
+    existing file with and without `fill=`, two players' followers switching only at a new scene;
+    TestOptions' default). Console: not yet (int.2).
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

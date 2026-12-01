@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -388,14 +390,108 @@ float ResolveTopScreenDpadGroupAlpha(const TopScreenNativeItemOpacity &lanes,
                                      bool nestedOwner) noexcept;
 bool ReadTopScreenPlayerNestedOwner(NativeA32Memory &memory, bool *nestedOwner);
 
+// A sideways Joy-Con's shift layer (L3 held) on the HUD's face buttons: Y
+// shows item I, X item II, A the Ocarina and B View; SL and SR the D-pad's
+// left and right beside them (AppendTopScreenShiftDpadSides). Each button's
+// contents turn like a card, the shifted ones from the middle of the turn on.
+struct TopScreenShiftFlip {
+  // One turn, either way.
+  static constexpr float kTurnSeconds = 0.18F;
+  float Progress = 0.0F; // 0 unshifted .. 1 shifted
+  void Advance(bool held, float seconds) noexcept {
+    const float step = std::max(seconds, 0.0F) / kTurnSeconds;
+    Progress = std::clamp(Progress + (held ? step : -step), 0.0F, 1.0F);
+  }
+  bool Swapped() const noexcept { return Progress >= 0.5F; }
+  // The shown contents' width: 1 at either end, 0 at the middle.
+  float Width() const noexcept { return std::abs(2.0F * Progress - 1.0F); }
+  // The unshifted contents' width (0 once swapped).
+  float NativeWidth() const noexcept { return Swapped() ? 0.0F : Width(); }
+};
+// The buttons the HUD shows the shift layer's actions on (the shift hint
+// shows the others).
+enum TopScreenShiftFace : std::uint8_t {
+  kTopScreenShiftFaceY = 1U,
+  kTopScreenShiftFaceX = 2U,
+  kTopScreenShiftFaceA = 4U,
+  kTopScreenShiftFaceB = 8U,
+  kTopScreenShiftFaceSl = 16U,
+  kTopScreenShiftFaceSr = 32U,
+};
+
+// A face button's native item icon in the 400-unit canvas (item regions 0..3
+// of AppendTopScreenNativeItemIconCopies): its lane's centre and its size. Payload
+// table 0x005D33C8 moves each slot's corner, where its icon quad starts, so
+// the icon is twice the lane centre's distance from it: X and Y 22 units,
+// items I and II the whole 32-unit circle. Nothing ({}) for regions 4 and 5.
+struct TopScreenItemSlotFrame {
+  TopScreenVec2 Centre;
+  float Size = 0.0F;
+};
+TopScreenItemSlotFrame TopScreenNativeItemSlotFrame(std::size_t region) noexcept;
+
+// A face button's ammo digit as AppendTopScreenNativeCounters draws it in
+// the lane centred on `lane` (before the special counters' translation):
+// digit 0 the ones, 1 the tens, right of the lane's centre and 3 below it.
+oot3d::ui::UiRect TopScreenNativeAmmoDigitRect(TopScreenVec2 lane, std::uint32_t digit) noexcept;
+
 // Item regions of kNativeItemIconRegions: 0 Item I, 1 X, 2 Y, 3 Item II,
-// 4 D-pad lane, 5 action.
+// 4 D-pad lane, 5 action. With `shift` turning: Y's region turns to item I's
+// icon, X's to item II's, each in the frame of the target button's own native
+// icon (as an item equipped there; TopScreenNativeItemSlotFrame without one),
+// and the action icon (B's item) goes.
 bool AppendTopScreenNativeItemIconCopies(
     NativeA32Memory &memory, float nativeAlpha,
     const oot3d::ui::UiTextureIdentity &itemIcons,
     std::vector<oot3d::ui::UiPrimitive> &output, std::string *error = nullptr,
     bool renderDpadIcons = true,
-    TopScreenNativeItemOpacity *itemOpacity = nullptr);
+    TopScreenNativeItemOpacity *itemOpacity = nullptr,
+    const TopScreenShiftFlip *shift = nullptr);
+
+// The shift layer on the ammo counts in output[first..] (AppendTopScreen-
+// NativeCounters' lanes, before the HUD scale): X's and Y's counts turn with
+// their icons, then item II's and item I's counts show in those lanes.
+void ApplyTopScreenShiftFlipToAmmo(std::vector<oot3d::ui::UiPrimitive> &output,
+                                   std::size_t first,
+                                   const TopScreenShiftFlip &shift);
+
+// Narrows primitives to `width` of their width about x = centreX (hidden at 0).
+void SqueezeTopScreenPrimitives(std::span<oot3d::ui::UiPrimitive> primitives,
+                                float centreX, float width) noexcept;
+
+// The A button's two quads in the native Quest render buffer (bound at
+// 0x004FC660; positions +0x10, as drawn after the HUD's transform): the ring
+// (square) and its action word, told apart by shape. Nothing while the
+// buffer is not the 8-quad one or the ring is off screen.
+struct TopScreenActionButtonQuads {
+  std::uint32_t Positions = 0U; // the position stream
+  std::uint32_t RingQuad = 0U, LabelQuad = 1U;
+  oot3d::ui::UiRect Ring;
+};
+std::optional<TopScreenActionButtonQuads>
+ReadTopScreenActionButtonQuads(NativeA32Memory &memory);
+// Narrows the action word to `width` about its centre (0: moved off screen,
+// as the native hidden quads); at the A atlas hook, after its transform.
+bool SqueezeTopScreenActionLabel(NativeA32Memory &memory, float width);
+
+// The shift layer's A and B contents: the Ocarina (`Ocarina`, ItemId 7 or 8)
+// in A's ring and the touchscreen's View button (`View`, BuildTopScreen-
+// AuxiliaryTouchGeometry's quad 4) `BSize` wide about `BCentre`, both turning
+// in after the middle. Returns the faces it can show (kTopScreenShiftFaceA /
+// B), turning or not.
+struct TopScreenShiftFaceInputs {
+  std::optional<oot3d::ui::UiRect> ARing;
+  std::uint8_t Ocarina = 0U;
+  std::optional<TopScreenVec2> BCentre;
+  float BSize = 0.0F;
+  std::optional<TopScreenTexturedQuad> View;
+  float Alpha = 1.0F;
+};
+std::uint8_t AppendTopScreenShiftFaces(
+    const TopScreenShiftFlip &shift, const TopScreenShiftFaceInputs &inputs,
+    const oot3d::ui::UiTextureIdentity &itemIcons,
+    const oot3d::ui::UiTextureIdentity &uiAtlas,
+    std::vector<oot3d::ui::UiPrimitive> &output);
 
 // Reconstructs the six PauseCounter instances allocated by payload
 // 0x005C9474: rupees, dungeon keys and four action-item ammo counters. Native
@@ -620,6 +716,9 @@ struct TopScreenQuestCopiedQuad {
   oot3d::ui::UiColor Color;
   bool NumberGlyphs = false;
 };
+// The B button's centre after the HUD transform: (248, 24) about the
+// top-right corner, in final native coordinates.
+TopScreenVec2 TopScreenQuestBButtonCentre(const TopScreenUiConfig &config) noexcept;
 bool CaptureTopScreenQuestBButtonCopies(NativeA32Memory &memory,
                                         const TopScreenUiConfig &config,
                                         std::vector<TopScreenQuestCopiedQuad> *copies,

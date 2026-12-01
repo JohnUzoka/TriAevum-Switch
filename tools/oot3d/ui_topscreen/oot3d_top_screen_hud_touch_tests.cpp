@@ -6,8 +6,10 @@
 #include "oot3d_top_screen_dpad_presentation.h"
 #include "oot3d_top_screen_mod_profile.h"
 #include "three_ds_input.h"
+#include "oot3d_ui/ui_pause_atlas_regions.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -85,13 +87,20 @@ template <typename T> std::span<const std::uint8_t> Bytes(const T &values) {
 }
 
 // The native item renderer read by AppendTopScreenNativeItemIconCopies, with
-// one 48-unit icon in each lower-screen item slot of payload table 0x005D33C8
-// (sources 0-3: Item I, X, Y, Item II, at their slot corners) and source 4 in
-// the D-pad lane, which the bridge leaves out (render_dpad_icons off).
+// one icon in each lower-screen item slot of payload table 0x005D33C8
+// (sources 0-3: Item I, X, Y, Item II, at their slot corners, sized as the
+// game's: items I and II fill their 32-unit circles, X's and Y's 22 units,
+// TopScreenNativeItemSlotFrame) and source 4 (48 units) in the D-pad lane,
+// which the bridge leaves out (render_dpad_icons off).
 // itemIAlpha is the native alpha of source 0 (0: the game draws no Item I).
+// Each source has its own UVs (u from 0.1 x source); `actionSlot` puts
+// source 4 in the action region (5) instead; `shift`: the shift layer;
+// `parked`: a source the game parks off screen at (500,300) (none: 5).
 std::vector<oot3d::ui::UiPrimitive>
 NativeItemIcons(float alpha, float itemIAlpha = 1.0F,
-                TopScreenNativeItemOpacity *opacity = nullptr) {
+                TopScreenNativeItemOpacity *opacity = nullptr,
+                const TopScreenShiftFlip *shift = nullptr,
+                bool actionSlot = false, std::uint32_t parked = 5U) {
   NativeA32Memory memory;
   std::string error;
   Require(memory.MapRegion({"hud-item-icons", 0x00500000U, 0x00040000U, true,
@@ -111,29 +120,38 @@ NativeItemIcons(float alpha, float itemIAlpha = 1.0F,
               memory.Write32(kRenderer + 0x18U, kColors) &&
               memory.Write32(kRenderer + 0x1CU, kTranslations),
           "could not seed the item renderer");
-  constexpr std::array<float, 12> kQuad{0, 0, 0, 48, 0, 0, 0, 48, 0, 48, 48, 0};
-  constexpr std::array<float, 8> kUv{0.0F, 0.8F, 0.1F, 0.8F,
-                                     0.0F, 0.6F, 0.1F, 0.6F};
+  const auto quad = [](float size) {
+    return std::array<float, 12>{0, 0, 0, size, 0, 0, 0, size, 0, size, size, 0};
+  };
+  std::array<float, 8> uv{0.0F, 0.8F, 0.1F, 0.8F, 0.0F, 0.6F, 0.1F, 0.6F};
   std::array<float, 16> white{};
   white.fill(1.0F);
   auto itemI = white;
   for (std::size_t vertex = 0; vertex < 4; ++vertex)
     itemI[vertex * 4U + 3U] = itemIAlpha;
-  constexpr std::array<std::array<float, 2>, 5> kSlots{
+  std::array<std::array<float, 2>, 5> slots{
       {{266, 2}, {282, 65}, {264, 107}, {266, 186}, {2, 186}}};
-  for (std::uint32_t source = 0; source < kSlots.size(); ++source)
-    Require(memory.WriteBytes(kPositions + source * 0x30U, Bytes(kQuad)) &&
-                memory.WriteBytes(kUvs + source * 0x20U, Bytes(kUv)) &&
+  if (actionSlot) slots[4] = {346, 191};
+  if (parked < slots.size()) slots[parked] = {500, 300};
+  for (std::uint32_t source = 0; source < slots.size(); ++source) {
+    const float u = 0.1F * static_cast<float>(source);
+    uv[0] = uv[4] = u;
+    uv[2] = uv[6] = u + 0.1F;
+    // The regions' scale is 0.6.
+    const float size = source < 4U ? TopScreenNativeItemSlotFrame(source).Size / 0.6F : 48.0F;
+    Require(memory.WriteBytes(kPositions + source * 0x30U, Bytes(quad(size))) &&
+                memory.WriteBytes(kUvs + source * 0x20U, Bytes(uv)) &&
                 memory.WriteBytes(kColors + source * 0x40U,
                                   Bytes(source == 0 ? itemI : white)) &&
                 memory.WriteBytes(kTranslations + source * 0x08U,
-                                  Bytes(kSlots[source])),
+                                  Bytes(slots[source])),
             "could not seed an item icon");
+  }
   oot3d::ui::UiTextureIdentity items;
   items.semantic_name = "native-items";
   std::vector<oot3d::ui::UiPrimitive> icons;
   Require(AppendTopScreenNativeItemIconCopies(memory, alpha, items, icons,
-                                              &error, false, opacity),
+                                              &error, false, opacity, shift),
           "the item icons were not copied");
   return icons;
 }
@@ -737,6 +755,191 @@ void TestMenuOwnership() {
           "a gameplay finger is not the menu pointer");
 }
 
+bool SameRect(const oot3d::ui::UiRect &a, const oot3d::ui::UiRect &b) {
+  return Near(a.x, b.x) && Near(a.y, b.y) && Near(a.width, b.width) && Near(a.height, b.height);
+}
+
+// A sideways Joy-Con's shift layer (L3 held) turns the face buttons'
+// contents: Y to item I, X to item II, A to the Ocarina, B to View.
+void TestShiftLayerFaces() {
+  TopScreenShiftFlip flip;
+  flip.Advance(true, TopScreenShiftFlip::kTurnSeconds * 0.5F);
+  Require(flip.Swapped() && Near(flip.Width(), 0.0F) && Near(flip.NativeWidth(), 0.0F),
+          "half a turn: the contents are edge-on");
+  flip.Advance(true, 1.0F);
+  Require(flip.Progress == 1.0F && Near(flip.Width(), 1.0F), "held: the shifted contents");
+  flip.Advance(false, TopScreenShiftFlip::kTurnSeconds * 0.25F);
+  Require(flip.Swapped() && Near(flip.Width(), 0.5F), "released: turning back");
+  flip.Advance(false, -1.0F);
+  Require(Near(flip.Progress, 0.75F), "time never runs backwards");
+
+  // Item icons: X and Y narrow, then show item II's and item I's icons.
+  const auto plain = NativeItemIcons(1.0F);
+  Require(plain.size() == 4U, "four face-button icons");
+  TopScreenShiftFlip quarter{0.25F};
+  const auto turning = NativeItemIcons(1.0F, 1.0F, nullptr, &quarter);
+  Require(turning.size() == 4U && SameRect(turning[0].destination, plain[0].destination) &&
+              SameRect(turning[3].destination, plain[3].destination),
+          "items I and II never turn");
+  for (const std::size_t lane : {1U, 2U}) {
+    const auto &a = turning[lane].destination, &b = plain[lane].destination;
+    Require(Near(a.width, b.width * 0.5F) && Near(CenterX(a), CenterX(b)) && Near(a.y, b.y) &&
+                Near(turning[lane].uv.x, plain[lane].uv.x),
+            "X and Y turn about their centres");
+  }
+  TopScreenShiftFlip held{1.0F};
+  const auto shifted = NativeItemIcons(1.0F, 1.0F, nullptr, &held);
+  Require(shifted.size() == 4U && SameRect(shifted[1].destination, plain[1].destination) &&
+              Near(shifted[1].uv.x, plain[3].uv.x) && shifted[1].source_quad == 3U &&
+              SameRect(shifted[2].destination, plain[2].destination) &&
+              Near(shifted[2].uv.x, plain[0].uv.x) && shifted[2].source_quad == 0U &&
+              Near(shifted[0].uv.x, plain[0].uv.x) && Near(shifted[3].uv.x, plain[3].uv.x),
+          "held: X shows item II's icon and Y item I's, where theirs were");
+  // Exactly a native item's frame in its circle (int3 h-02-L3: the bomb in Y
+  // and the jar in X kept item I's and II's larger frames, off centre),
+  // not the source's.
+  Require(!Near(plain[2].destination.width, plain[0].destination.width) &&
+              Near(shifted[2].destination.width, TopScreenNativeItemSlotFrame(2U).Size) &&
+              Near(CenterX(shifted[2].destination), 334.0F) && Near(CenterY(shifted[2].destination), 44.0F) &&
+              Near(CenterX(shifted[1].destination), 358.0F) && Near(CenterY(shifted[1].destination), 20.0F) &&
+              Near(shifted[2].color.alpha, plain[0].color.alpha),
+          "held: item I's icon in Y must take a native Y item's size, place and its own opacity");
+  // No native Y quad (parked off screen): Y's frame from its region.
+  const auto noY = NativeItemIcons(1.0F, 1.0F, nullptr, &held, false, 2U);
+  Require(noY.size() == 5U && SameRect(noY.back().destination, plain[2].destination) &&
+              Near(noY.back().uv.x, plain[0].uv.x),
+          "held without a native Y icon: item I's icon in Y's native frame");
+  // No item I: Y's lane is empty while shifted.
+  const auto noItemI = NativeItemIcons(1.0F, 0.0F, nullptr, &held);
+  Require(!noItemI[2].visible || noItemI[2].color.alpha == 0.0F, "an empty item I leaves Y empty");
+  // The action icon (B's item) goes for View.
+  const auto action = NativeItemIcons(1.0F, 1.0F, nullptr, nullptr, true);
+  const auto actionShifted = NativeItemIcons(1.0F, 1.0F, nullptr, &held, true);
+  Require(action.size() == 5U && action[4].visible && actionShifted.size() == 5U && !actionShifted[4].visible,
+          "shifted, B's item goes");
+
+  // Ammo counts: X's and Y's turn out, then item II's and item I's show there.
+  const auto digit = [](float x, float y) {
+    oot3d::ui::UiPrimitive p;
+    p.role = oot3d::ui::UiPrimitiveRole::CounterDigit;
+    p.destination = {x - 4.0F, y - 5.0F, 8.0F, 10.0F};
+    return p;
+  };
+  std::vector<oot3d::ui::UiPrimitive> counts{digit(24.0F, 218.0F), digit(334.0F, 47.0F), digit(382.0F, 47.0F),
+                                             digit(358.0F, 71.0F)};
+  auto turningCounts = counts;
+  ApplyTopScreenShiftFlipToAmmo(turningCounts, 0U, quarter);
+  Require(turningCounts.size() == 4U && SameRect(turningCounts[0].destination, counts[0].destination) &&
+              Near(turningCounts[1].destination.width, 4.0F) && Near(CenterX(turningCounts[1].destination), 334.0F) &&
+              SameRect(turningCounts[2].destination, counts[2].destination),
+          "Y's count turns with its icon; the rupees and item I's stay");
+  auto shiftedCounts = counts;
+  ApplyTopScreenShiftFlipToAmmo(shiftedCounts, 1U, held);
+  Require(shiftedCounts.size() == 6U && !shiftedCounts[1].visible && shiftedCounts[2].visible &&
+              Near(CenterX(shiftedCounts[4].destination), 334.0F) && Near(CenterY(shiftedCounts[4].destination), 47.0F) &&
+              Near(CenterX(shiftedCounts[5].destination), 358.0F) && Near(CenterY(shiftedCounts[5].destination), 23.0F),
+          "held: item I's count in Y, item II's in X");
+  // Digit for digit where a native count of Y's own item draws.
+  std::vector<oot3d::ui::UiPrimitive> itemICount;
+  for (std::uint32_t d = 0U; d < 2U; ++d) {
+    oot3d::ui::UiPrimitive p;
+    p.role = oot3d::ui::UiPrimitiveRole::AmmoCounter;
+    p.source_quad = d;
+    p.destination = TopScreenNativeAmmoDigitRect({382.0F, 44.0F}, d);
+    itemICount.push_back(p);
+  }
+  ApplyTopScreenShiftFlipToAmmo(itemICount, 0U, held);
+  Require(itemICount.size() == 4U &&
+              SameRect(itemICount[2].destination, TopScreenNativeAmmoDigitRect({334.0F, 44.0F}, 0U)) &&
+              SameRect(itemICount[3].destination, TopScreenNativeAmmoDigitRect({334.0F, 44.0F}, 1U)),
+          "held: item I's count must sit where a native Y count does");
+  std::vector<oot3d::ui::UiPrimitive> untouched = counts;
+  ApplyTopScreenShiftFlipToAmmo(untouched, 0U, TopScreenShiftFlip{});
+  Require(untouched.size() == 4U && SameRect(untouched[1].destination, counts[1].destination), "unshifted: no change");
+
+  // A: the native Quest render buffer's ring and action word.
+  NativeA32Memory memory;
+  std::string error;
+  Require(memory.MapRegion({"hud-action", 0x004F0000U, 0x00050000U, true, false, {}}, &error),
+          "could not map the A fixture");
+  constexpr std::uint32_t kBuffer = 0x00530000U, kPositions = 0x00531000U;
+  Require(memory.Write32(0x004FC660U, kBuffer) && memory.Write32(kBuffer, 8U) &&
+              memory.Write32(kBuffer + 0x10U, kPositions),
+          "could not seed the A buffer");
+  const auto quad = [&](std::uint32_t index, float left, float top, float right, float bottom) {
+    const std::array<float, 12> v{left, top, 0, right, top, 0, left, bottom, 0, right, bottom, 0};
+    Require(memory.WriteBytes(kPositions + index * 0x30U, Bytes(v)), "could not seed an A quad");
+  };
+  quad(0U, 272.0F, 8.0F, 304.0F, 40.0F);
+  quad(1U, 270.0F, 40.0F, 306.0F, 50.0F);
+  const auto buttons = ReadTopScreenActionButtonQuads(memory);
+  Require(buttons.has_value() && buttons->RingQuad == 0U && buttons->LabelQuad == 1U &&
+              SameRect(buttons->Ring, {272.0F, 8.0F, 32.0F, 32.0F}),
+          "A's ring is the square quad");
+  const auto label = [&]() {
+    std::array<float, 12> v{};
+    Require(memory.ReadBytes(kPositions + 0x30U,
+                             std::span<std::uint8_t>(reinterpret_cast<std::uint8_t *>(v.data()), sizeof(v))),
+            "could not read the label");
+    return v;
+  };
+  Require(SqueezeTopScreenActionLabel(memory, 0.5F) && Near(label()[0], 279.0F) && Near(label()[3], 297.0F) &&
+              Near(label()[1], 40.0F),
+          "the action word narrows about its centre");
+  Require(SqueezeTopScreenActionLabel(memory, 0.0F) && Near(label()[0], 491.0F) && Near(label()[1], 295.0F),
+          "edge-on, the action word goes off screen");
+  quad(0U, 488.0F, 288.0F, 520.0F, 320.0F);
+  Require(!ReadTopScreenActionButtonQuads(memory).has_value(), "no ring off screen");
+
+  // A's Ocarina and B's View.
+  oot3d::ui::UiTextureIdentity items, atlas;
+  items.semantic_name = "native-items";
+  atlas.semantic_name = "custom-ui01";
+  TopScreenShiftFaceInputs faces;
+  faces.ARing = oot3d::ui::UiRect{272.0F, 8.0F, 32.0F, 32.0F};
+  faces.Ocarina = 8U;
+  faces.BCentre = TopScreenVec2{248.0F, 24.0F};
+  faces.BSize = 20.0F;
+  faces.View = BuildTopScreenAuxiliaryTouchGeometry({}, 1.0F).Quads[4];
+  faces.Alpha = 0.5F;
+  std::vector<oot3d::ui::UiPrimitive> drawn;
+  Require(AppendTopScreenShiftFaces(quarter, faces, items, atlas, drawn) ==
+                  (kTopScreenShiftFaceA | kTopScreenShiftFaceB) &&
+              drawn.empty(),
+          "before the middle: A and B can turn, nothing new drawn yet");
+  Require(AppendTopScreenShiftFaces(held, faces, items, atlas, drawn) ==
+                  (kTopScreenShiftFaceA | kTopScreenShiftFaceB) &&
+              drawn.size() == 2U,
+          "held: the Ocarina and View");
+  const auto *ocarina = oot3d::ui::Oot3dItemIconAtlasRegion(static_cast<oot3d::ui::ItemId>(8U));
+  Require(ocarina != nullptr && drawn[0].texture.semantic_name == "native-items" &&
+              Near(CenterX(drawn[0].destination), 288.0F) && Near(CenterY(drawn[0].destination), 24.0F) &&
+              Near(drawn[0].destination.width, 32.0F * 0.72F) && Near(drawn[0].uv.x, ocarina->rect.x / 512.0F) &&
+              Near(drawn[0].color.alpha, 0.5F),
+          "the Ocarina of Time in A's ring");
+  Require(drawn[1].texture.semantic_name == "custom-ui01" && Near(CenterX(drawn[1].destination), 248.0F) &&
+              Near(CenterY(drawn[1].destination), 24.0F) && Near(drawn[1].destination.width, 20.0F) &&
+              Near(drawn[1].destination.height, 12.5F) && Near(drawn[1].uv.x, 451.0F / 512.0F),
+          "the View eye in B");
+  TopScreenShiftFlip back{0.75F};
+  drawn.clear();
+  (void)AppendTopScreenShiftFaces(back, faces, items, atlas, drawn);
+  Require(drawn.size() == 2U && Near(drawn[0].destination.width, 32.0F * 0.72F * 0.5F) &&
+              Near(CenterX(drawn[0].destination), 288.0F),
+          "turning back: narrower about the centre");
+  faces.Ocarina = 0U;
+  drawn.clear();
+  Require(AppendTopScreenShiftFaces(held, faces, items, {}, drawn) == 0U && drawn.empty(),
+          "no Ocarina and no UI atlas: neither turns (the hint shows them)");
+  TopScreenUiConfig unscaled;
+  unscaled.HudScale = 1.0F;
+  unscaled.HudMarginX = unscaled.HudMarginY = 0;
+  Require(Near(TopScreenQuestBButtonCentre(unscaled).X, 248.0F) && Near(TopScreenQuestBButtonCentre(unscaled).Y, 24.0F) &&
+              Near(TopScreenQuestBButtonCentre(SwitchConfig()).X, 400.0F - 152.0F * 0.9F - 4.0F) &&
+              Near(TopScreenQuestBButtonCentre(SwitchConfig()).Y, 24.0F * 0.9F + 1.0F),
+          "B's centre after the HUD scale");
+}
+
 } // namespace
 
 int main() {
@@ -751,6 +954,7 @@ int main() {
   TestAimRates();
   TestAimThroughMotionSources();
   TestMenuOwnership();
+  TestShiftLayerFaces();
   std::cout << "oot3d_top_screen_hud_touch_tests: ok\n";
   return 0;
 }

@@ -251,14 +251,18 @@ bool NativeA32HostServices::CompleteSynchronousWait(
 
 NativeA32Process::NativeA32Process(
     const oot3d::recomp::a32::Registry& registry,
-    NativeA32HostServices& hostServices)
+    NativeA32HostServices& hostServices, NativeA32GuestWindowClaim windowClaim)
     : mRegistry(registry), mHostServices(hostServices) {
     mThreadProfile.ProcessorIds.fill(kNativeA32UnknownProcessor);
-    // fastmem window (config/fastmem_window): this image's regions, the
+    // fastmem windows (config/fastmem_window): this image's regions, the
     // primary stack and TLS pages, the ones a savestate or CreatePrimaryThread
-    // stages, all end up at window base + guest address (memory.cpp re-homes
-    // them in its assignments). The newest process is the owner.
-    if (GuestWindow::Accepting()) GuestWindow::Claim(&mMemory);
+    // stages, all end up at its window's base + guest address (memory.cpp
+    // re-homes them in its assignments). The newest process claiming a
+    // window is its owner; one that leaves them only gets window 0 if it is
+    // vacant when its first region maps (memory.cpp, ClaimIfVacant: no other
+    // image lives there).
+    if (windowClaim != NativeA32GuestWindowClaim::Leave)
+        GuestWindow::Claim(&mMemory, windowClaim == NativeA32GuestWindowClaim::Game ? 0U : 1U);
 }
 
 bool NativeA32Process::MapRegion(const NativeA32MemoryRegionConfig& config,
@@ -390,9 +394,10 @@ bool NativeA32Process::ResumeThread(
     // waits on the kernel condition for one of its own threads. The game
     // thread readying one of its own threads concerns no waiter (the second
     // core's idle work only waits longer for it): config/kernel_wake skips it.
-    if (SecondCore::Active() &&
-        (!SecondCore::gQuietWakes || hostCore != 0U || SecondCore::Processor() != 0U)) {
-        SecondCore::NotifyKernel();
+    SecondCore::Kernel& kernel = Kernel();
+    if (kernel.Active() &&
+        (!kernel.QuietWakes || hostCore != 0U || SecondCore::Processor() != 0U)) {
+        kernel.Notify();
     }
     return true;
 }
@@ -457,7 +462,7 @@ std::optional<uint32_t> NativeA32Process::CreateThread(
     const bool secondCore = thread.HostCore != 0U;
     mSecondaryThreads.push_back(std::move(thread));
     mThreadProfile.ProcessorIds[ThreadProfileSlot(id)] = config.ProcessorId;
-    if (secondCore) SecondCore::NotifyKernel();
+    if (secondCore) Kernel().Notify();
     return id;
 }
 
@@ -530,10 +535,10 @@ bool NativeA32Process::SelectReadyThread() {
         ChargeThreadProfile(mCurrentThreadId, ReadThreadProfileCounter());
         ++mThreadProfile.Switches;
     }
-    // The kernel clears the exclusive monitor on a context switch (the global
-    // monitor serves the single-core path too).
+    // The kernel clears the exclusive monitor on a context switch (the
+    // image's monitor serves the single-core path too).
     if (selectedId != mCurrentThreadId) {
-        SecondCore::ClearExclusive();
+        mMemory.ClearExclusive();
     }
     mCurrentThreadId = selectedId;
     CurrentThreadStatus() = NativeA32ThreadStatus::Running;
@@ -582,7 +587,7 @@ oot3d::recomp::a32::ExecutionResult NativeA32Process::HandleDispatchFallback(
     uint32_t pc, const oot3d::recomp::a32::PackedOp& op,
     oot3d::recomp::a32::GuestState& state, NativeA32Memory& nativeMemory) {
     // Reached from inside a dispatch, where the kernel lock is released.
-    const SecondCore::KernelGuard kernel;
+    const SecondCore::KernelGuard kernel(Kernel());
     const auto hostStart = mTimingEnabled
                                ? TimingClock::now()
                                : TimingClock::time_point{};
@@ -642,7 +647,7 @@ NativeA32ProcessRunResult NativeA32Process::FaultThread(
     uint32_t hostTransitions, std::string error) {
     // The other core's registers are read below: stop it at its next dispatch
     // boundary first (nothing while the second core is off).
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(Kernel());
     if (threadId == 0U) {
         mPrimaryThreadStatus = NativeA32ThreadStatus::Faulted;
     } else if (threadId - 1U < mSecondaryThreads.size()) {
@@ -706,8 +711,8 @@ NativeA32ProcessRunResult NativeA32Process::Run(
     CpuPhaseProbe::Scope cpuRun(CpuPhaseProbe::Phase::GuestScheduler);
     // The game thread already holds the kernel lock while the second core is
     // on (recursive); it is released only around the guest code below.
-    const SecondCore::KernelGuard kernel;
-    const bool concurrent = SecondCore::Active();
+    const SecondCore::KernelGuard kernel(Kernel());
+    const bool concurrent = Kernel().Active();
     if (concurrent && mSecondCoreFault.has_value()) {
         return *mSecondCoreFault;
     }
@@ -746,19 +751,19 @@ NativeA32ProcessRunResult NativeA32Process::Run(
         const auto dispatchStart = timed ? TimingClock::now()
                                          : TimingClock::time_point{};
         CpuPhaseProbe::Scope cpuDispatch(CpuPhaseProbe::Phase::Aot);
-        if (concurrent) SecondCore::EnterGuest();
+        if (concurrent) Kernel().EnterGuest();
         oot3d::recomp::a32::ExecutionResult exit;
         uint64_t guestStart = 0U;
         uint64_t guestEnd = 0U;
         {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(Kernel());
             guestStart = ReadThreadProfileCounter();
             exit = DispatchGuest(state, dispatchBudget, false);
             guestEnd = ReadThreadProfileCounter();
         }
         ChargeDispatch(guestStart, guestEnd,
                        concurrent ? ReadThreadProfileCounter() : guestEnd);
-        if (concurrent) SecondCore::LeaveGuest();
+        if (concurrent) Kernel().LeaveGuest();
         cpuDispatch.Stop();
         if (timed) {
             const uint64_t nanoseconds = ElapsedNanoseconds(dispatchStart);
@@ -903,7 +908,7 @@ bool NativeA32Process::InvokeFunctionWithState(
     CpuPhaseProbe::Scope cpuInvoke(CpuPhaseProbe::Phase::GuestScheduler);
     // Host-driven guest code (TopScreen routing and the like): it keeps the
     // kernel lock for its whole run, so the second core sees it as host work.
-    const SecondCore::KernelGuard kernel;
+    const SecondCore::KernelGuard kernel(Kernel());
     if (!mMemory.IsExecutable(entryAddress, 1U)) {
         SetError(error, "native A32 function entry is not executable");
         return false;
@@ -965,7 +970,7 @@ bool NativeA32Process::InvokeFunctionWithState(
         }
 #endif
         if (exit.kind == oot3d::recomp::a32::ExitKind::Svc) {
-            if (SecondCore::Active()) WaitOutReleasedIdleWorkForSvc(exit.detail, state);
+            if (Kernel().Active()) WaitOutReleasedIdleWorkForSvc(exit.detail, state);
             NativeA32HostContext context{*this, mCurrentThreadId};
             CpuPhaseProbe::Scope cpuSvc(CpuPhaseProbe::Phase::Svc);
             auto hostResult =
@@ -1020,7 +1025,7 @@ bool NativeA32Process::InvokeFunctionWithState(
 bool NativeA32Process::InvokeSvcWithState(
     uint32_t immediate, oot3d::recomp::a32::GuestState& state,
     std::string* error) {
-    const SecondCore::KernelGuard kernel;
+    const SecondCore::KernelGuard kernel(Kernel());
     NativeA32HostContext context{*this, mCurrentThreadId};
     const auto svcStart =
         mTimingEnabled ? TimingClock::now() : TimingClock::time_point{};
@@ -1142,7 +1147,7 @@ NativeA32GuestThreadProfile NativeA32Process::GuestThreadProfile() const noexcep
     profile.SecondCoreCpuTicks = mSecondCoreCpuTicks.load(std::memory_order_relaxed);
     profile.SecondCoreCpuKnown = mSecondCoreCpuKnown.load(std::memory_order_relaxed);
     profile.SecondCoreLockWaitNanoseconds =
-        SecondCore::gCore1LockWaitNanoseconds.load(std::memory_order_relaxed);
+        Kernel().Core1LockWaitNanoseconds.load(std::memory_order_relaxed);
     profile.SecondCoreIdleWakes = mSecondCoreIdleWakes.load(std::memory_order_relaxed);
     profile.SecondCoreEmptyWakes = mSecondCoreEmptyWakes.load(std::memory_order_relaxed);
     profile.SecondCoreIdleReleasedTicks =
@@ -1154,7 +1159,7 @@ NativeA32GuestThreadProfile NativeA32Process::GuestThreadProfile() const noexcep
     profile.SecondCoreIdleHeldWaiting =
         mSecondCoreIdleHeldWaiting.load(std::memory_order_relaxed);
     profile.Core0IdleSvcGateWaits = mCore0IdleSvcGateWaits.load(std::memory_order_relaxed);
-    const SecondCore::Core0LockSample core0Lock = SecondCore::SampleCore0Lock();
+    const SecondCore::Core0LockSample core0Lock = Kernel().SampleCore0Lock();
     profile.Core0LockWaits = core0Lock.Waits;
     profile.Core0LockWaitNanoseconds = core0Lock.WaitNanoseconds;
     return profile;
@@ -1188,12 +1193,12 @@ void NativeA32Process::EnableSecondCore() {
     for (auto& thread : mSecondaryThreads) {
         thread.HostCore = HostCoreFor(thread.ProcessorId);
     }
-    SecondCore::ResetExclusiveMonitor();
-    SecondCore::SetActive(true);
+    mMemory.ResetExclusiveMonitor();
+    Kernel().SetActive(true);
 }
 
 void NativeA32Process::DisableSecondCore() {
-    SecondCore::SetActive(false);
+    Kernel().SetActive(false);
     mSecondCoreEnabled = false;
     for (auto& thread : mSecondaryThreads) {
         thread.HostCore = 0U;
@@ -1204,7 +1209,7 @@ void NativeA32Process::DisableSecondCore() {
 }
 
 uint8_t NativeA32Process::ThreadHostCore(uint32_t threadId) const {
-    const SecondCore::KernelGuard kernel;
+    const SecondCore::KernelGuard kernel(Kernel());
     return threadId != 0U && threadId - 1U < mSecondaryThreads.size()
                ? mSecondaryThreads[threadId - 1U].HostCore
                : 0U;
@@ -1235,17 +1240,17 @@ bool NativeA32Process::AuxiliaryWorkPending() const {
 
 bool NativeA32Process::WaitSecondCoreIdle(
     std::chrono::steady_clock::duration timeout) {
-    if (!SecondCore::Active()) return true;
-    return SecondCore::WaitKernelFor(timeout, [this] {
+    if (!Kernel().Active()) return true;
+    return Kernel().WaitFor(timeout, [this] {
         return !mSecondCoreRunning || mSecondCoreFault.has_value() ||
                !SecondCoreBusy();
     });
 }
 
 void NativeA32Process::RequestSecondCoreStop() {
-    const SecondCore::KernelGuard kernel;
+    const SecondCore::KernelGuard kernel(Kernel());
     mSecondCoreStopRequested = true;
-    SecondCore::NotifyKernel();
+    Kernel().Notify();
 }
 
 void NativeA32Process::SetSecondCoreIdleWork(NativeA32SecondCoreIdleWork work) {
@@ -1254,17 +1259,17 @@ void NativeA32Process::SetSecondCoreIdleWork(NativeA32SecondCoreIdleWork work) {
 
 bool NativeA32Process::SecondCoreIdleWorkDue() const {
     return mSecondCoreIdleWork.Run && mSecondCoreIdleWork.Pending &&
-           SecondCore::gStopRequests == 0U && !mSecondCoreFault.has_value() &&
+           Kernel().StopRequests == 0U && !mSecondCoreFault.has_value() &&
            !AuxiliaryWorkPending() && mSecondCoreIdleWork.Pending();
 }
 
 void NativeA32Process::NoteCore0ThreadParked() noexcept {
-    if (!SecondCore::Active() || !mSecondCoreIdleWork.Run || mCurrentThreadId == 0U ||
+    if (!Kernel().Active() || !mSecondCoreIdleWork.Run || mCurrentThreadId == 0U ||
         mCurrentThreadId - 1U >= mSecondaryThreads.size() ||
         mSecondaryThreads[mCurrentThreadId - 1U].Priority >= mPrimaryThreadPriority) {
         return;
     }
-    SecondCore::NotifyKernel();
+    Kernel().Notify();
 }
 
 bool NativeA32Process::RunSecondCoreIdleWorkAfterEffect(uint64_t core0WakesBefore,
@@ -1272,7 +1277,7 @@ bool NativeA32Process::RunSecondCoreIdleWorkAfterEffect(uint64_t core0WakesBefor
                                                         const NativeA32SvcFilter& observesEffect,
                                                         const std::function<void()>& work) {
     const bool woken = mCore0ThreadWakes != core0WakesBefore;
-    if (!SecondCore::Active() || SecondCore::Processor() != 1U || !SecondCore::KernelHeld() ||
+    if (!Kernel().Active() || SecondCore::Processor() != 1U || !Kernel().Held() ||
         woken || core0Waits) {
         if (woken) {
             mSecondCoreIdleHeldWoken.fetch_add(1U, std::memory_order_relaxed);
@@ -1289,15 +1294,15 @@ bool NativeA32Process::RunSecondCoreIdleWorkAfterEffect(uint64_t core0WakesBefor
     struct Section {
         Section(NativeA32Process& process, const NativeA32SvcFilter& filter)
             : Process(process), Start(ReadThreadProfileCounter()) {
-            ++SecondCore::gInKernel[1];
+            ++Process.Kernel().InKernel[1];
             Process.mSecondCoreIdleReleased = true;
             Process.mReleasedSvcFilter = &filter;
         }
         ~Section() {
             Process.mSecondCoreIdleReleased = false;
             Process.mReleasedSvcFilter = nullptr;
-            --SecondCore::gInKernel[1];
-            SecondCore::NotifyKernel();
+            --Process.Kernel().InKernel[1];
+            Process.Kernel().Notify();
             Process.mSecondCoreIdleReleasedTicks.fetch_add(ReadThreadProfileCounter() - Start,
                                                            std::memory_order_relaxed);
             Process.mSecondCoreIdleReleasedUnits.fetch_add(1U, std::memory_order_relaxed);
@@ -1307,7 +1312,7 @@ bool NativeA32Process::RunSecondCoreIdleWorkAfterEffect(uint64_t core0WakesBefor
         NativeA32Process& Process;
         uint64_t Start;
     } section{*this, observesEffect};
-    const SecondCore::KernelRelease release;
+    const SecondCore::KernelRelease release(Kernel());
     work();
     return true;
 }
@@ -1321,7 +1326,7 @@ void NativeA32Process::WaitOutReleasedIdleWorkForSvc(
     while (mSecondCoreIdleReleased && mReleasedSvcFilter != nullptr && *mReleasedSvcFilter &&
            (*mReleasedSvcFilter)(immediate, state)) {
         mCore0IdleSvcGateWaits.fetch_add(1U, std::memory_order_relaxed);
-        SecondCore::WaitKernel([this] { return !mSecondCoreIdleReleased; });
+        Kernel().Wait([this] { return !mSecondCoreIdleReleased; });
     }
 }
 
@@ -1332,7 +1337,7 @@ void NativeA32Process::WaitOutReleasedIdleWork() {
         // Such a thread never ran during a DSP frame (none starts while one
         // is ready or running, and the frame held the kernel lock throughout).
         mCore0IdleGateWaits.fetch_add(1U, std::memory_order_relaxed);
-        SecondCore::WaitKernel([this] { return !mSecondCoreIdleReleased; });
+        Kernel().Wait([this] { return !mSecondCoreIdleReleased; });
         // What is ready may have changed meanwhile: choose again, as after a
         // block-limit exit (the current thread is ready, so one is chosen).
         CurrentThreadStatus() = NativeA32ThreadStatus::Ready;
@@ -1387,9 +1392,10 @@ oot3d::recomp::a32::ExecutionResult NativeA32Process::DispatchGuest(
 
 void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
     SecondCore::tProcessor = 1U;
-    const SecondCore::KernelGuard kernel;
+    SecondCore::Kernel& kernelLock = Kernel();
+    const SecondCore::KernelGuard kernel(kernelLock);
     mSecondCoreRunning = true;
-    SecondCore::NotifyKernel();
+    kernelLock.Notify();
     const uint32_t budget = std::max(blockLimitPerDispatch, 1U);
     uint32_t lastThread = 0U;
     uint64_t cpuStart = 0U;
@@ -1400,7 +1406,7 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
         bool idleWork = false;
         const auto ready = [&] {
             if (mSecondCoreStopRequested) return true;
-            if (SecondCore::gStopRequests != 0U || mSecondCoreFault.has_value()) {
+            if (kernelLock.StopRequests != 0U || mSecondCoreFault.has_value()) {
                 return false;
             }
             thread = SelectSecondCoreThread();
@@ -1413,12 +1419,12 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
             if (cpuKnown && ReadThreadCpuCounter(&cpu)) {
                 mSecondCoreCpuTicks.store(cpu - cpuStart, std::memory_order_relaxed);
             }
-            // WaitKernel tests the predicate twice before it sleeps (its own
-            // check and the condition's), then once per wake; counted as they
-            // happen, so a perf window sees the wakes of a wait still going on.
+            // Kernel::Wait tests the predicate once before it sleeps, then
+            // once per wake; counted as they happen, so a perf window sees the
+            // wakes of a wait still going on.
             uint32_t tests = 0U;
-            SecondCore::WaitKernel([&] {
-                const bool wake = ++tests > 2U;
+            kernelLock.Wait([&] {
+                const bool wake = ++tests > 1U;
                 const bool go = ready();
                 if (wake) {
                     mSecondCoreIdleWakes.fetch_add(1U, std::memory_order_relaxed);
@@ -1448,33 +1454,33 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
         }
         if (thread->Id != lastThread) {
             // A context switch on this core clears its exclusive monitor.
-            SecondCore::ClearExclusive();
+            mMemory.ClearExclusive();
             lastThread = thread->Id;
         }
         thread->Status = NativeA32ThreadStatus::Running;
         mSecondCorePendingFallback = {};
-        ++SecondCore::gInGuest[1];
+        ++kernelLock.InGuest[1];
         const uint64_t start = ReadThreadProfileCounter();
         oot3d::recomp::a32::ExecutionResult exit{};
         uint64_t dispatched = start;
         std::string dispatchError;
         try {
-            const SecondCore::KernelRelease release;
+            const SecondCore::KernelRelease release(kernelLock);
             exit = DispatchGuest(thread->State, budget, true);
             dispatched = ReadThreadProfileCounter();
         } catch (const std::exception& exception) {
             dispatchError = exception.what();
         }
         const uint64_t locked = ReadThreadProfileCounter();
-        SecondCore::LeaveGuest();
-        if (SecondCore::gStopRequests != 0U) {
+        kernelLock.LeaveGuest();
+        if (kernelLock.StopRequests != 0U) {
             // The game thread stops the world (savestate, page-table
             // rebuild): the exit's SVC waits until it is over. A restore in
             // between replaced the thread records; the restored thread then
             // resumes from its saved state instead.
             const uint64_t generation = mThreadRecordGeneration;
-            SecondCore::WaitKernel([this] {
-                return SecondCore::gStopRequests == 0U || mSecondCoreStopRequested;
+            kernelLock.Wait([&] {
+                return kernelLock.StopRequests == 0U || mSecondCoreStopRequested;
             });
             if (generation != mThreadRecordGeneration || mSecondCoreStopRequested) {
                 continue;
@@ -1483,7 +1489,7 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
         {
             // The thread record and registers stay ours until the exit is
             // complete, even if an SVC below waits for a world stop.
-            const SecondCore::KernelSection section;
+            const SecondCore::KernelSection section(kernelLock);
             try {
                 if (!dispatchError.empty()) {
                     mSecondCoreFault = FaultThread(thread->Id, exit, 0U,
@@ -1503,11 +1509,11 @@ void NativeA32Process::RunSecondCore(uint32_t blockLimitPerDispatch) {
                              exit.kind == oot3d::recomp::a32::ExitKind::Svc);
         if (thread->Status != NativeA32ThreadStatus::Ready) {
             // Waiting, terminated or faulted: the second core may be idle.
-            SecondCore::NotifyKernel();
+            kernelLock.Notify();
         }
     }
     mSecondCoreRunning = false;
-    SecondCore::NotifyKernel();
+    kernelLock.Notify();
     SecondCore::tProcessor = 0U;
 }
 
@@ -1794,7 +1800,7 @@ std::string FormatNativeA32GuestThreadCreated(
 
 uint64_t NativeA32Process::StateFingerprint() const {
     // Registers and memory of a second core held at a dispatch boundary.
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(Kernel());
     uint64_t hash = mMemory.StateFingerprint();
     const auto append = [&](const void* data, size_t size) {
         const auto* bytes = static_cast<const uint8_t*>(data);
@@ -1856,7 +1862,7 @@ uint64_t NativeA32Process::StateFingerprint() const {
 
 nlohmann::json NativeA32Process::CaptureState() const {
     // The second core is held at a dispatch boundary (nothing while it is off).
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(Kernel());
     nlohmann::json secondaryThreads = nlohmann::json::array();
     for (const auto& thread : mSecondaryThreads) {
         nlohmann::json record{
@@ -1913,7 +1919,7 @@ bool NativeA32Process::RestoreState(const nlohmann::json& state,
                                     std::string* error) {
     // Thread records and the image are replaced: the second core must hold
     // no reference into them (nothing while it is off).
-    const SecondCore::WorldStop stop;
+    const SecondCore::WorldStop stop(Kernel());
     try {
         if (!state.is_object() ||
             state.value("format", std::string{}) !=
@@ -2054,8 +2060,8 @@ bool NativeA32Process::RestoreState(const nlohmann::json& state,
         }
         // A restored thread's exclusive token (an old savestate's is a write
         // generation) never meets a live reservation: one STREX retry.
-        SecondCore::ResetExclusiveMonitor();
-        if (SecondCore::Active() && secondCoreReady) SecondCore::NotifyKernel();
+        mMemory.ResetExclusiveMonitor();
+        if (Kernel().Active() && secondCoreReady) Kernel().Notify();
         return true;
     } catch (const std::exception& exception) {
         if (error != nullptr) {

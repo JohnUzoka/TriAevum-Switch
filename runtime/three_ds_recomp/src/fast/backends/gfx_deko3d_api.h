@@ -143,6 +143,14 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
                                      bool can_extract_depth) override;
     GfxNativePicaBackendStats GetNativePicaBackendStats() const noexcept override;
     void SetNativePicaGeometryCacheEnabled(bool enabled) noexcept override;
+    // Split screen's slow view presents: where player 2's replay went.
+    void SetNativePicaDrawTiming(bool enabled) noexcept override {
+        mPicaDrawTiming = enabled;
+    }
+    void SetNativePicaNewTextureCap(uint32_t maxTextures, uint64_t maxNanoseconds) noexcept override {
+        mResources.SetNewTextureCap(maxTextures, maxNanoseconds);
+    }
+    GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept override;
 
     bool SubmitPicaDraw(const GfxNativePicaDrawView& draw, std::string* error = nullptr) override;
     bool SubmitPicaDisplayTransfer(const GfxNativePicaDisplayTransferView& transfer,
@@ -151,6 +159,8 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // (gfx_deko3d_pica_copies.h): the set says which versions draws may still sample.
     bool SetPinnedPicaTextureCopies(std::span<const Renderer3ds::PicaTextureCopyReference> copies,
                                     std::string* error = nullptr) override;
+    bool SetPicaScanoutRegion(uint64_t renderTargetNamespace,
+                              std::optional<PicaScanoutRegion> region) override;
     bool ClearPicaRenderTarget(uint64_t renderTargetNamespace, uint32_t colorPhysicalAddress,
                                std::string* error = nullptr) override;
     bool SubmitPicaMemoryFill(const GfxNativePicaMemoryFillView& fill, std::string* error = nullptr) override;
@@ -295,11 +305,17 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // projection (reused across draws).
     bool mDrawWideHud = false;
     std::vector<uint8_t> mWideHudUniforms;
+    // Split screen's SariaUI HUD and pause views (PlanPicaSplitHudView): the
+    // current draw's placement, its uniforms in mWideHudUniforms.
+    std::optional<Deko3d::PicaSplitHudView> mSplitHudView;
     Deko3d::PicaTargets mTargets;
     std::vector<GfxNativePicaMemoryFillView> mPendingFills;
     // What dkCmdBufBindRenderTargets holds: a PICA target, the window, or
     // nothing known (frame start, after a target was created).
     const void* mBoundTarget = nullptr;
+    // Split screen (SetPicaScanoutRegion): the window part of each namespace
+    // with one; a handful at most.
+    std::vector<std::pair<uint64_t, PicaScanoutRegion>> mPicaScanoutRegions;
     const DkShader* mScanoutVertex = nullptr;
     const DkShader* mScanoutFragment = nullptr;
     uint32_t mLinearClampSampler = 0;
@@ -408,6 +424,11 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     std::vector<uint64_t> mCompletions;
     Deko3dBackendCounters mCounters{};
     Deko3dPicaCalls mCalls{};
+    // SetNativePicaDrawTiming: the timed draws' parts, and the backend's
+    // counts at the previous TakeNativePicaDrawTimes.
+    bool mPicaDrawTiming = false;
+    GfxNativePicaDrawTimes mPicaDrawTimes{};
+    GfxNativePicaDrawTimes mPicaDrawCountsTaken{};
 
     // config/grass = draw (gfx_deko3d_grass.cpp). mGrassDraws is false in
     // every other case, and then nothing below is touched.

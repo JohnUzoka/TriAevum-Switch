@@ -112,6 +112,34 @@ struct GfxNativePicaBackendStats {
     uint64_t PublishedUniformUploads = 0;
 };
 
+// Where the PICA draws' time went while timed (SetNativePicaDrawTiming,
+// deko3d; render thread), since the previous TakeNativePicaDrawTimes. The
+// counts and the decode and memory block times are the backend's own over
+// the same span, timed or not.
+struct GfxNativePicaDrawTimes {
+    uint64_t Draws = 0;
+    uint64_t FrameNs = 0;    // the frame begun, a pending copy taken
+    uint64_t TargetNs = 0;   // render target found or made, its fills
+    uint64_t OverlayNs = 0;  // grass and the player shadow at their draw points
+    uint64_t ProgramNs = 0;  // shader stages found or loaded
+    uint64_t PrepareNs = 0;  // textures, LUTs and uniforms (PicaResources::Prepare)
+    uint64_t RecordNs = 0;   // commands recorded
+    uint64_t TransferNs = 0; // display transfers, scanout and fills
+    uint64_t TargetsCreated = 0;
+    uint64_t DisplaysCreated = 0;
+    uint64_t StagesLoaded = 0;
+    uint64_t TexturesCreated = 0;
+    uint64_t TexturesPredecoded = 0;  // decoded on a worker ahead
+    uint64_t TexturesDecoded = 0;     // decoded at their draw
+    uint64_t TextureDecodeNs = 0;     // of those
+    uint64_t PackUploads = 0;         // texture pack images uploaded
+    uint64_t TexturesDecodeReused = 0; // mips of another texture of the same content (no decode)
+    uint64_t TexturesDecodedHeld = 0;  // of those decoded: the content was on the GPU under another key
+    uint64_t TexturesDeferred = 0;     // draws over SetNativePicaNewTextureCap (fallback, made later)
+    uint64_t MemoryBlocks = 0;        // dkMemBlockCreate calls
+    uint64_t MemoryBlockNs = 0;
+};
+
 // A hash function used to hash a: pair<float, float>
 struct hash_pair_ff {
     size_t operator()(const std::pair<float, float>& p) const {
@@ -238,6 +266,16 @@ class GfxRenderingAPI : public ::Fast::Renderer3ds::PicaRenderBackend {
         return {};
     }
     virtual void SetNativePicaGeometryCacheEnabled(bool) noexcept {
+    }
+    virtual void SetNativePicaDrawTiming(bool) noexcept {
+    }
+    // Split screen's covered join (deko3d): at most `maxTextures` new
+    // textures, none `maxNanoseconds` after the first, until the next call;
+    // (UINT32_MAX, UINT64_MAX) lifts it. The rest draw with the fallback.
+    virtual void SetNativePicaNewTextureCap(uint32_t, uint64_t) noexcept {
+    }
+    virtual GfxNativePicaDrawTimes TakeNativePicaDrawTimes() noexcept {
+        return {};
     }
     bool SubmitPicaDraw(const GfxNativePicaDrawView&,
                         std::string* error = nullptr) override {

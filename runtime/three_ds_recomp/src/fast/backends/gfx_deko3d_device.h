@@ -96,6 +96,8 @@ struct DeviceStats {
     uint64_t StreamBlocks = 0;     // live stream blocks (all slots)
     uint64_t CommandOverflows = 0; // frames that needed more than their slice
     uint64_t FenceTimeouts = 0;
+    uint64_t MemoryBlocks = 0;          // MakeBlock calls, and their time
+    uint64_t MemoryBlockNanoseconds = 0;
 };
 
 using AcquireHook = void (*)(bool after);

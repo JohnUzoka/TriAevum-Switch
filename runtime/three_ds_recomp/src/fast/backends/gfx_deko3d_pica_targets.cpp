@@ -166,6 +166,46 @@ void PicaTargets::BeginFrame(uint64_t frame) {
     mRetired.erase(keep, mRetired.end());
 }
 
+uint32_t PicaTargets::SetTopShape(uint64_t targetNamespace, std::optional<PicaTopShape> shape) {
+    const auto found = std::find_if(mTopShapes.begin(), mTopShapes.end(),
+                                    [&](const auto& entry) { return entry.first == targetNamespace; });
+    const std::optional<PicaTopShape> before =
+        found != mTopShapes.end() ? std::optional<PicaTopShape>(found->second) : std::nullopt;
+    if (before == shape) {
+        return 0U;
+    }
+    if (!shape.has_value()) {
+        mTopShapes.erase(found);
+    } else if (found != mTopShapes.end()) {
+        found->second = *shape;
+    } else {
+        mTopShapes.emplace_back(targetNamespace, *shape);
+    }
+    // The namespace's top-screen targets in the old shape go: the frames in
+    // flight may still draw or sample them, so their memory is retired like
+    // a display image's; the next draw makes each again in the new shape.
+    uint32_t dropped = 0U;
+    for (auto it = mTargets.begin(); it != mTargets.end();) {
+        const PicaTargetKey& key = it->first;
+        if (key.Namespace != targetNamespace || key.Width != kTopScreenPhysicalWidth ||
+            key.Height != kTopScreenPhysicalHeight) {
+            ++it;
+            continue;
+        }
+        if (it->second.Memory != nullptr) {
+            mStats.TargetBytes -= std::min<uint64_t>(mStats.TargetBytes, dkMemBlockGetSize(it->second.Memory));
+            mRetired.push_back({it->second.Memory, PicaResources::kMaxImages, mFrame});
+        }
+        it = mTargets.erase(it);
+        ++dropped;
+    }
+    mStats.TargetsReshaped += dropped;
+    Log("targets: ns %llu reshaped (%s): %u top-screen target%s made again at their next draw",
+        static_cast<unsigned long long>(targetNamespace), shape.has_value() ? "region" : "widescreen", dropped,
+        dropped == 1U ? "" : "s");
+    return dropped;
+}
+
 PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
     if (created != nullptr) {
         *created = false;
@@ -174,9 +214,14 @@ PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
         return &found->second;
     }
     PicaTarget target;
-    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale, mWidescreenFactor, kTopScreenPhysicalWidth,
-                                         kTopScreenPhysicalHeight,
-                                         PicaTargetSamplingX(key.Width, key.Height, mScale, mLines));
+    const auto shape = std::find_if(mTopShapes.begin(), mTopShapes.end(),
+                                    [&](const auto& entry) { return entry.first == key.Namespace; });
+    const bool shaped = shape != mTopShapes.end();
+    target.Extent = PlanPicaTargetExtent(key.Width, key.Height, mScale,
+                                         shaped ? shape->second.WidthFactor : mWidescreenFactor,
+                                         kTopScreenPhysicalWidth, kTopScreenPhysicalHeight,
+                                         PicaTargetSamplingX(key.Width, key.Height, mScale, mLines),
+                                         shaped ? shape->second.CanvasFactor : 1.0F);
     ImagePlacement color{MakeLayout(mDevice->Handle(), DkImageFormat_RGBA8_Unorm, ColorFlags(*mDevice), target.Extent.Width,
                                     target.Extent.Height)};
     ImagePlacement depth{MakeLayout(mDevice->Handle(), DkImageFormat_Z24S8, kDepthFlags, target.Extent.Width,
@@ -215,10 +260,11 @@ PicaTarget* PicaTargets::Get(const PicaTargetKey& key, bool* created) {
     dkCmdBufClearDepthStencil(cmd, true, 1.0F, 0xFF, 0);
     ++stored.Version;
     if (mStats.TargetsCreated <= 32U) {
-        Log("targets: %ux%u (native %ux%u, ns %llu, colour %08x, depth %08x%s), %llu KiB", stored.Extent.Width,
-            stored.Extent.Height, key.Width, key.Height, static_cast<unsigned long long>(key.Namespace),
-            key.ColorAddress, key.DepthAddress, stored.Extent.Wide ? ", wide" : "",
-            static_cast<unsigned long long>(bytes >> 10));
+        Log("targets: %ux%u (native %ux%u, ns %llu, colour %08x, depth %08x%s, width x%.3f canvas x%.3f), %llu KiB",
+            stored.Extent.Width, stored.Extent.Height, key.Width, key.Height,
+            static_cast<unsigned long long>(key.Namespace), key.ColorAddress, key.DepthAddress,
+            stored.Extent.Wide ? ", wide" : "", static_cast<double>(stored.Extent.WideFactor),
+            static_cast<double>(stored.Extent.CanvasFactor), static_cast<unsigned long long>(bytes >> 10));
     }
     if (created != nullptr) {
         *created = true;

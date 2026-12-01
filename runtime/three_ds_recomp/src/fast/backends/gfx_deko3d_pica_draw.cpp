@@ -25,6 +25,7 @@
 
 #include <switch.h>
 
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -55,6 +56,79 @@ static_assert(DkPrimitive_Triangles == 4 && DkPrimitive_TriangleStrip == 5 && Dk
 // Keys of the built-in scanout stages in the ShaderStore (not text hashes).
 constexpr uint64_t kScanoutVertexKey = 0xDE0C3D5CA0000001ULL;
 constexpr uint64_t kScanoutFragmentKey = 0xDE0C3D5CA0000002ULL;
+
+// SetNativePicaDrawTiming: each lap adds the time since the previous one (or
+// the start) to a part of GfxNativePicaDrawTimes; a draw or transfer of
+// kSlowTimedDrawNs or more is logged with its laps (logs/deko3d.txt).
+class PicaDrawLaps {
+  public:
+    static constexpr uint64_t kSlowTimedDrawNs = 8'000'000U;
+    PicaDrawLaps(bool on, GfxNativePicaDrawTimes& times, const char* what) noexcept
+        : mOn(on), mTimes(times), mWhat(what) {
+        if (mOn) mStart = mLast = std::chrono::steady_clock::now();
+    }
+    PicaDrawLaps(const PicaDrawLaps&) = delete;
+    PicaDrawLaps& operator=(const PicaDrawLaps&) = delete;
+    ~PicaDrawLaps() {
+        if (!mOn) return;
+        const auto total = std::chrono::duration<double, std::milli>(mLast - mStart).count();
+        if (total * 1.0e6 < static_cast<double>(kSlowTimedDrawNs)) return;
+        std::string parts;
+        for (size_t index = 0U; index < mCount; ++index) {
+            char text[48];
+            std::snprintf(text, sizeof(text), " %s=%.1f", mLaps[index].first, mLaps[index].second);
+            parts += text;
+        }
+        Log("timed %s: %.1f ms:%s%s", mWhat, total, parts.c_str(), mDetail.c_str());
+    }
+    void Lap(uint64_t GfxNativePicaDrawTimes::*part, const char* name) noexcept {
+        if (!mOn) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - mLast).count();
+        mTimes.*part += static_cast<uint64_t>(ns);
+        if (mCount < mLaps.size()) mLaps[mCount++] = {name, static_cast<double>(ns) / 1.0e6};
+        mLast = now;
+    }
+    // Timed and over kSlowTimedDrawNs at the last lap: logged, with a Detail.
+    [[nodiscard]] bool On() const noexcept { return mOn; }
+    [[nodiscard]] bool Slow() const noexcept {
+        return mOn && static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(mLast - mStart)
+                                                .count()) >= kSlowTimedDrawNs;
+    }
+    void Detail(std::string detail) { mDetail = std::move(detail); }
+
+  private:
+    bool mOn;
+    GfxNativePicaDrawTimes& mTimes;
+    const char* mWhat;
+    std::chrono::steady_clock::time_point mStart{}, mLast{};
+    std::array<std::pair<const char*, double>, 8> mLaps{};
+    size_t mCount = 0U;
+    std::string mDetail;
+};
+
+// SetNativePicaDrawTiming: a transfer, scanout or fill's time (its scope) to
+// GfxNativePicaDrawTimes::TransferNs.
+class PicaTransferTime {
+  public:
+    PicaTransferTime(bool on, GfxNativePicaDrawTimes& times) noexcept : mOn(on), mTimes(times) {
+        if (mOn) mStart = std::chrono::steady_clock::now();
+    }
+    PicaTransferTime(const PicaTransferTime&) = delete;
+    PicaTransferTime& operator=(const PicaTransferTime&) = delete;
+    ~PicaTransferTime() {
+        if (!mOn) return;
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mStart);
+        mTimes.TransferNs += static_cast<uint64_t>(ns.count());
+        if (static_cast<uint64_t>(ns.count()) >= PicaDrawLaps::kSlowTimedDrawNs)
+            Log("timed transfer: %.1f ms", static_cast<double>(ns.count()) / 1.0e6);
+    }
+
+  private:
+    bool mOn;
+    GfxNativePicaDrawTimes& mTimes;
+    std::chrono::steady_clock::time_point mStart{};
+};
 
 std::optional<std::string> ReadFirstLine(const char* path) {
     std::ifstream file(path);
@@ -410,6 +484,8 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     if (draw.FramebufferWidth == 0U || draw.FramebufferHeight == 0U) {
         return reject("PICA framebuffer has zero extent");
     }
+    PicaDrawLaps laps(mPicaDrawTiming, mPicaDrawTimes, "draw");
+    mPicaDrawTimes.Draws += mPicaDrawTiming ? 1U : 0U;
     // A draw sampling the copy still reading back takes it first (before the
     // frame and target state below: the take may submit the frame).
     if (mPendingCopy != nullptr && Deko3d::PicaTexturesReferenceCopy(draw.Textures, mPendingCopyId)) {
@@ -418,6 +494,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     EnsureFrame();
     Deko3d::GrassObserveDraw(draw, mDevice.Frame()); // config/grass
     ObservePlayerShadowDraw(draw);                   // config/simple_shadow
+    laps.Lap(&GfxNativePicaDrawTimes::FrameNs, "frame");
 
     const PicaTargetKey key = MakePicaTargetKey(draw);
     bool created = false;
@@ -433,6 +510,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         mBoundTarget = target; // bound by the logical clear
     }
     ApplyPendingPicaFills(key, *target);
+    laps.Lap(&GfxNativePicaDrawTimes::TargetNs, created ? "target_made" : "target");
     if (draw.FragmentOperationMode == 3U) {
         // Shadow2D producer: writes an R32UI image through image stores,
         // which no packed program declares yet. Its consumers read the
@@ -464,9 +542,12 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
             DrawGrass(key, *target, *point);
         }
     }
+    laps.Lap(&GfxNativePicaDrawTimes::OverlayNs, "overlay");
 
     const uint64_t shadersLoadedBefore = mShaders.Stats().Loaded;
     const PicaProgram program = ResolvePicaProgram(draw);
+    laps.Lap(&GfxNativePicaDrawTimes::ProgramNs,
+             mShaders.Stats().Loaded != shadersLoadedBefore ? "program_loaded" : "program");
     if (program.Vertex == nullptr || program.Fragment == nullptr) {
         ++mCounters.PicaDrawsSkipped;
         return true;
@@ -474,24 +555,65 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     // SariaUI's HUD view (Oot3d::GlWideHudView): its projection narrowed by
     // the widescreen factor, stretched over the target in RecordPicaDraw.
     // Only draws placed on the centred canvas: a cover of the whole target
-    // (a fade) keeps stretching as it is.
+    // (a fade) keeps stretching as it is. Split screen (fill=tall/zoom,
+    // CanvasFactor < 1): the HUD at the half's HUD scale and the pause
+    // pages whole (PlanPicaSplitHudView), the projection widened to match;
+    // a page's textured cover (the maps' art) on the page's band
+    // (PlanPicaSplitPageCover), as a full screen's 16:9 is the page's.
     std::span<const uint8_t> vertexUniforms = draw.VertexUniformBytes;
     mDrawWideHud = false;
+    mSplitHudView.reset();
     if (target->Extent.Wide && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Ui &&
         Oot3d::IsGlWideHudView(draw.Composition.SourcePc, draw.Composition.NativeValue) &&
         Oot3d::GlWideHudView().load(std::memory_order_relaxed) &&
         draw.VertexUniformBytes.size() >= Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
-        const float factor = target->Extent.ScaleY / target->Extent.Scale;
         std::array<float, 16> rows{};
         std::memcpy(rows.data(), draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexFloatOffset, sizeof(rows));
-        if (ResolveWidescreenPlacement(draw, factor).Canvas && Oot3d::NarrowGlWideHudProjection(rows, factor)) {
+        bool changed = false;
+        if (target->Extent.CanvasFactor < 1.0F) {
+            const auto placement = ResolveWidescreenPlacement(draw, 1.0F);
+            if (placement.Canvas && !placement.FillTarget) {
+                // The shown band in native units: the 400 across, 240 / CanvasFactor down.
+                const float units =
+                    draw.Composition.SourcePc == Oot3d::kGlWideHudViewSourcePc
+                        ? Oot3d::PlanSplitHudCanvas(static_cast<float>(Oot3d::kNativeTopScreenLogicalWidth),
+                                                    static_cast<float>(Oot3d::kNativeTopScreenLogicalHeight) /
+                                                        target->Extent.CanvasFactor)
+                              .Width
+                        : Oot3d::kSplitPauseCanvasUnits;
+                const auto view = PlanPicaSplitHudView(target->Extent, draw.FramebufferWidth, draw.FramebufferHeight,
+                                                       units, draw.ViewportX, draw.ViewportY, draw.ViewportWidth,
+                                                       draw.ViewportHeight, draw.ScissorMode, draw.ScissorX1,
+                                                       draw.ScissorY1, draw.ScissorX2, draw.ScissorY2);
+                if (Oot3d::WidenGlProjectionView(rows, view.WidenX, view.WidenY)) {
+                    mSplitHudView = view;
+                    changed = view.WidenX != 1.0F || view.WidenY != 1.0F;
+                }
+            } else if (Oot3d::IsSplitPageCover(draw.Composition.SourcePc, draw.Composition.NativeValue,
+                                               !draw.Textures.empty(),
+                                               std::any_of(draw.Textures.begin(), draw.Textures.end(),
+                                                           [](const auto& texture) {
+                                                               return !texture.CopyReferences.empty();
+                                                           }))) {
+                mSplitHudView = PlanPicaSplitPageCover(
+                    target->Extent, draw.FramebufferWidth, draw.FramebufferHeight, Oot3d::kSplitPauseCanvasUnits,
+                    draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight, draw.ScissorMode,
+                    draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2);
+            }
+        } else {
+            const float factor = target->Extent.ScaleY / target->Extent.Scale;
+            mDrawWideHud =
+                ResolveWidescreenPlacement(draw, factor).Canvas && Oot3d::NarrowGlWideHudProjection(rows, factor);
+            changed = mDrawWideHud;
+        }
+        if (changed) {
             mWideHudUniforms.assign(draw.VertexUniformBytes.begin(), draw.VertexUniformBytes.end());
             std::memcpy(mWideHudUniforms.data() + Oot3d::kPicaPackedVertexFloatOffset, rows.data(), sizeof(rows));
             vertexUniforms = mWideHudUniforms;
-            mDrawWideHud = true;
         }
     }
     std::string why;
+    const PicaResourceStats resourcesBefore = laps.On() ? mResources.Stats() : PicaResourceStats{};
     if (!mResources.Prepare(draw, vertexUniforms, mDrawResources, &why)) {
         if (mCounters.PicaDrawsRejected++ < 10U) {
             Deko3d::Log("draw rejected: %s", why.c_str());
@@ -507,12 +629,30 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         }
         return true;
     }
+    laps.Lap(&GfxNativePicaDrawTimes::PrepareNs, "prepare");
     ++mCounters.PicaDrawsPrepared;
     mDevice.Checkpoint("prepare", mCalls.Draws, draw.VertexCount);
     if (RecordPicaDraw(draw, program, key, *target)) {
         ++mCounters.PicaDrawsIssued;
     }
     mDevice.Checkpoint("draw", mCalls.Draws, draw.VertexCount);
+    laps.Lap(&GfxNativePicaDrawTimes::RecordNs, "record");
+    if (laps.Slow()) {
+        const auto& after = mResources.Stats();
+        char detail[192];
+        std::snprintf(detail, sizeof(detail),
+                      " (ns %llu, target %ux%u, %zu textures: made %llu, predecoded %llu, decoded %llu in %.1f ms, "
+                      "pack %llu)",
+                      static_cast<unsigned long long>(draw.RenderTargetNamespace), target->Extent.Width,
+                      target->Extent.Height, draw.Textures.size(),
+                      static_cast<unsigned long long>(after.TexturesCreated - resourcesBefore.TexturesCreated),
+                      static_cast<unsigned long long>(after.TexturesPredecoded - resourcesBefore.TexturesPredecoded),
+                      static_cast<unsigned long long>(after.TexturesDecoded - resourcesBefore.TexturesDecoded),
+                      static_cast<double>(after.TextureDecodeNanoseconds - resourcesBefore.TextureDecodeNanoseconds) /
+                          1.0e6,
+                      static_cast<unsigned long long>(after.TextureReplacements - resourcesBefore.TextureReplacements));
+        laps.Detail(detail);
+    }
     if (mDevice.TakeSyncFailure()) {
         LogFailedPicaDraw(draw, mDrawResources, *target, mShaders.Stats().Loaded - shadersLoadedBefore);
     }
@@ -684,6 +824,34 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
                                     scale);
         scissor = PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
                                   scaleX, scale, target.Extent.Width, target.Extent.Height);
+    } else if (target.Extent.CanvasFactor < 1.0F) {
+        // Split screen's fill=tall/zoom: the scene stretches over the target
+        // (tall: the half's shape, which the game's taller frustum matches;
+        // zoom: the 3DS's, of which only the middle band is shown, so the
+        // rest is not drawn); placed UI (the game's HUD and menus) goes on a
+        // native canvas scaled whole into the shown width, centred; SariaUI's
+        // HUD and pause views at their own scale (mSplitHudView).
+        const auto placement = ResolveWidescreenPlacement(draw, 1.0F);
+        if (mSplitHudView.has_value()) {
+            viewport = mSplitHudView->Viewport;
+            scissor = mSplitHudView->Scissor;
+        } else if (placement.Canvas && !placement.FillTarget) {
+            PlanPicaCanvasDraw(PlanPicaCanvas(target.Extent, draw.FramebufferWidth, draw.FramebufferHeight),
+                               draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
+                               draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
+                               viewport, scissor);
+        } else {
+            viewport = PlanPicaViewport(draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
+                                        scaleX, target.Extent.ScaleY);
+            scissor = PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2,
+                                      draw.ScissorY2, scaleX, target.Extent.ScaleY, target.Extent.Width,
+                                      target.Extent.Height);
+            const auto [shownBegin, shownEnd] = PicaShownBandY(target.Extent);
+            const int32_t begin = std::max(scissor.Y, shownBegin);
+            const int32_t end = std::min(scissor.Y + scissor.Height, shownEnd);
+            scissor.Y = begin;
+            scissor.Height = std::max(0, end - begin);
+        }
     } else {
         // Widescreen top target (GL: PicaGlTarget::Wide): the scene stretches
         // over the widened axis, placed UI keeps a centred native canvas.
@@ -892,6 +1060,7 @@ void GfxRenderingAPIDeko3d::LogPicaResetDraw(const GfxNativePicaDrawView& draw,
 
 bool GfxRenderingAPIDeko3d::SubmitPicaDisplayTransfer(const GfxNativePicaDisplayTransferView& transfer,
                                                       std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     const auto reject = [&](const char* why) {
         if (mCounters.PicaTransfersRejected++ < 10U) {
             Deko3d::Log("transfer rejected: %s", why);
@@ -1202,6 +1371,30 @@ bool GfxRenderingAPIDeko3d::SetPinnedPicaTextureCopies(std::span<const Renderer3
     return true;
 }
 
+bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
+                                                 std::optional<PicaScanoutRegion> region) {
+    const auto found = std::find_if(mPicaScanoutRegions.begin(), mPicaScanoutRegions.end(),
+                                    [&](const auto& entry) { return entry.first == renderTargetNamespace; });
+    if (!region.has_value()) {
+        if (found != mPicaScanoutRegions.end()) {
+            mPicaScanoutRegions.erase(found);
+        }
+    } else if (found != mPicaScanoutRegions.end()) {
+        found->second = *region;
+    } else {
+        mPicaScanoutRegions.emplace_back(renderTargetNamespace, *region);
+    }
+    // The top-screen shape of its targets (PlanPicaTopShape): the backend's
+    // widescreen (no region, or a widened Fit), the 3DS aspect (unwidened
+    // Fit), the region's shape (Tall) or the 3DS aspect cropped (Crop);
+    // under Tall and Crop the placed UI fits the region's width. A change
+    // drops the namespace's top-screen targets, made again at their next draw.
+    if (mTargets.SetTopShape(renderTargetNamespace, PlanPicaTopShape(region)) != 0U) {
+        mBoundTarget = nullptr;
+    }
+    return true;
+}
+
 void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferView& transfer,
                                             const PicaDisplay& display, const PicaTransferPlan& plan,
                                             float allocScale) {
@@ -1212,11 +1405,26 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
     DkCmdBuf cmd = mDevice.Cmd();
     const uint32_t windowWidth = mDevice.Width();
     const uint32_t windowHeight = mDevice.Height();
-    const PicaScanoutPlacement placement =
-        PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight, allocScale, windowWidth, windowHeight);
+    // The window, or the namespace's part of it (split screen), clamped to it.
+    DkScissor area = {0, 0, windowWidth, windowHeight};
+    bool cover = false;
+    for (const auto& [ns, region] : mPicaScanoutRegions) {
+        if (ns != transfer.RenderTargetNamespace) {
+            continue;
+        }
+        area.x = std::min(region.X, windowWidth);
+        area.y = std::min(region.Y, windowHeight);
+        area.width = std::max(1U, std::min(region.Width, windowWidth - area.x));
+        area.height = std::max(1U, std::min(region.Height, windowHeight - area.y));
+        cover = region.Mode == PicaScanoutRegion::Fill::Crop;
+        break;
+    }
+    PicaScanoutPlacement placement = PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight,
+                                                     allocScale, area.width, area.height, cover);
+    placement.Viewport.X += static_cast<int>(area.x);
+    placement.Viewport.Y += static_cast<int>(area.y);
     const bool overlay = transfer.PresentationMode == GfxNativePicaPresentationMode::AlphaOverlay;
-    const DkScissor whole = {0, 0, windowWidth, windowHeight};
-    dkCmdBufSetScissors(cmd, 0, &whole, 1);
+    dkCmdBufSetScissors(cmd, 0, &area, 1);
     if (!overlay && !(mPicaLean && placement.CoversWindow)) {
         dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, mClearColor[0], mClearColor[1], mClearColor[2],
                                 mClearColor[3]);
@@ -1275,6 +1483,7 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
 
 bool GfxRenderingAPIDeko3d::ClearPicaRenderTarget(uint64_t renderTargetNamespace, uint32_t colorPhysicalAddress,
                                                   std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     if (mCalls.Clears++ == 0U) {
         Deko3d::Log("pica: first render-target clear (ns %llu, colour %08x)",
                     static_cast<unsigned long long>(renderTargetNamespace), colorPhysicalAddress);
@@ -1308,6 +1517,7 @@ bool GfxRenderingAPIDeko3d::ClearPicaRenderTarget(uint64_t renderTargetNamespace
 }
 
 bool GfxRenderingAPIDeko3d::SubmitPicaMemoryFill(const GfxNativePicaMemoryFillView& fill, std::string* error) {
+    const PicaTransferTime timed(mPicaDrawTiming, mPicaDrawTimes);
     if (mCalls.Fills++ == 0U) {
         Deko3d::Log("pica: first memory fill (ns %llu, %08x-%08x, control %04x)",
                     static_cast<unsigned long long>(fill.RenderTargetNamespace), fill.StartPhysicalAddress,

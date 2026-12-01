@@ -65,23 +65,39 @@ enum class State : uint8_t { Unstarted, Off, On };
 struct Placement {
     uintptr_t Begin = 0;
     size_t Size = 0;
+    size_t Window = 0;
 };
-// Region buffers of all live images together: 15-25 in the game, one more
-// per TLS page of eight threads.
+// Region buffers of all live images together: 15-25 per game instance, one
+// more per TLS page of eight threads.
 constexpr size_t kMaxPlacements = 4096;
+
+// One reservation and what lives in it.
+struct WindowSlot {
+    std::atomic<uintptr_t> Base{0};
+    std::atomic<const void*> Owner{nullptr};
+    std::atomic<bool> Accepting{false};
+    std::atomic<size_t> Live{0};
+    std::atomic<uint64_t> Conflicts{0};
+    std::atomic<uint64_t> Misses{0};
+    std::atomic<uint64_t> Placed{0};
+    // Under gLock.
+    bool Reserved = false;  // reservation attempted (window 1: at its first claim)
+    uintptr_t Reservation = 0;  // start of the raw reservation
+    uint64_t SlabMapped[kSlabCount / 64U] = {};
+    size_t Slabs = 0;
+    size_t Regions = 0;
+    size_t RegionBytes = 0;
+    char Reason[192] = "not started";
+#if defined(__SWITCH__)
+    VirtmemReservation* Virtmem = nullptr;
+#endif
+};
 
 Lock gLock;         // everything below that is not atomic
 Lock gReserveLock;  // one armed placement at a time
 std::atomic<State> gState{State::Unstarted};
-std::atomic<bool> gAccepting{false};
 std::atomic<bool> gHooked{false};
 std::atomic<bool> gVerify{false};
-std::atomic<uintptr_t> gBase{0};
-std::atomic<const void*> gOwner{nullptr};
-std::atomic<size_t> gLive{0};
-std::atomic<uint64_t> gConflicts{0};
-std::atomic<uint64_t> gMisses{0};
-std::atomic<uint64_t> gPlaced{0};
 std::atomic<uint64_t> gShadowChecks{0};
 std::atomic<uint64_t> gShadowMismatches{0};
 // Armed placement: written in the order thread, size, target (release);
@@ -90,27 +106,38 @@ std::atomic<uintptr_t> gArmedTarget{0};
 std::atomic<size_t> gArmedSize{0};
 std::atomic<uintptr_t> gArmedThread{0};
 
+WindowSlot gWindows[kWindowCount];
 bool gRequested = false;
-char gReason[192] = "not started";
 const char* gRoute = "";
-uintptr_t gReservation = 0;  // start of the raw reservation
 Placement gPlacements[kMaxPlacements];
 size_t gPlacementCount = 0;
-size_t gPlacementBytes = 0;
-uint64_t gSlabMapped[kSlabCount / 64U] = {};
-size_t gSlabs = 0;
+size_t gSlabsMapped = 0;  // both windows (the test's refusal counts these)
 size_t gFailSlabsAfter = SIZE_MAX;
 #if defined(__SWITCH__)
 Handle gProcess = INVALID_HANDLE;
-VirtmemReservation* gVirtmem = nullptr;
 #endif
 
-void SetReason(const char* format, unsigned long long value = 0, unsigned long long value2 = 0) {
-    std::snprintf(gReason, sizeof(gReason), format, value, value2);
+void SetReason(WindowSlot& slot, const char* format, unsigned long long value = 0,
+               unsigned long long value2 = 0) {
+    std::snprintf(slot.Reason, sizeof(slot.Reason), format, value, value2);
 }
 
-bool SlabMapped(size_t index) noexcept {
-    return (gSlabMapped[index / 64U] >> (index % 64U)) & 1U;
+// The window is off for every slot (configuration, no hook).
+void SetReasonAll(const char* reason) {
+    for (WindowSlot& slot : gWindows) std::snprintf(slot.Reason, sizeof(slot.Reason), "%s", reason);
+}
+
+bool SlabMapped(const WindowSlot& slot, size_t index) noexcept {
+    return (slot.SlabMapped[index / 64U] >> (index % 64U)) & 1U;
+}
+
+// The slot whose owner is `memory`; kWindowCount when none.
+size_t WindowOf(const void* memory) noexcept {
+    if (memory == nullptr) return kWindowCount;
+    for (size_t index = 0; index < kWindowCount; ++index) {
+        if (gWindows[index].Owner.load(std::memory_order_acquire) == memory) return index;
+    }
+    return kWindowCount;
 }
 
 // ---- platform ---------------------------------------------------------------
@@ -129,59 +156,58 @@ bool ReadMode(Mode& mode) {
     std::fclose(file);
     text[read] = '\0';
     mode = ParseMode(text);
-    if (mode == Mode::Off) SetReason("config/fastmem_window says off");
+    if (mode == Mode::Off) SetReasonAll("config/fastmem_window says off");
     return mode != Mode::Off;
 #else
     const char* value = std::getenv("TRIAEVUM_FASTMEM_WINDOW");
     if (value == nullptr) {
         mode = Mode::Off;
-        SetReason("TRIAEVUM_FASTMEM_WINDOW unset");
+        SetReasonAll("TRIAEVUM_FASTMEM_WINDOW unset");
         return false;
     }
     mode = ParseMode(value);
-    if (mode == Mode::Off) SetReason("TRIAEVUM_FASTMEM_WINDOW says off");
+    if (mode == Mode::Off) SetReasonAll("TRIAEVUM_FASTMEM_WINDOW says off");
     return mode != Mode::Off;
 #endif
 }
 
-bool PlatformReserve() {
+bool PlatformReserve(WindowSlot& slot) {
 #if defined(__SWITCH__)
     gProcess = envGetOwnProcessHandle();
     if (gProcess == INVALID_HANDLE) {
-        SetReason("no process handle (emulator or no loader)");
+        SetReason(slot, "no process handle (emulator or no loader)");
         return false;
     }
     virtmemLock();
     void* raw = virtmemFindAslr(kReservationSize, 0);
-    gVirtmem = raw != nullptr ? virtmemAddReservation(raw, kReservationSize) : nullptr;
+    slot.Virtmem = raw != nullptr ? virtmemAddReservation(raw, kReservationSize) : nullptr;
     virtmemUnlock();
-    if (gVirtmem == nullptr) {
-        SetReason("no free 4 GiB of address space");
+    if (slot.Virtmem == nullptr) {
+        SetReason(slot, "no free 4 GiB of address space");
         return false;
     }
-    gReservation = reinterpret_cast<uintptr_t>(raw);
-    gRoute = "";
+    slot.Reservation = reinterpret_cast<uintptr_t>(raw);
     return true;
 #elif defined(OOT3D_GUEST_WINDOW_HOST_MMAP)
     void* raw = mmap(nullptr, kReservationSize, PROT_NONE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (raw == MAP_FAILED) {
-        SetReason("mmap of the 4 GiB reservation failed");
+        SetReason(slot, "mmap of the 4 GiB reservation failed");
         return false;
     }
-    gReservation = reinterpret_cast<uintptr_t>(raw);
+    slot.Reservation = reinterpret_cast<uintptr_t>(raw);
     gRoute = "host";
     return true;
 #else
-    SetReason("no window on this platform");
+    SetReason(slot, "no window on this platform");
     return false;
 #endif
 }
 
 #if defined(OOT3D_GUEST_WINDOW_HOST_MMAP)
-void PlatformReleaseReservation() {
-    if (gReservation != 0) munmap(reinterpret_cast<void*>(gReservation), kReservationSize);
-    gReservation = 0;
+void PlatformReleaseReservation(WindowSlot& slot) {
+    if (slot.Reservation != 0) munmap(reinterpret_cast<void*>(slot.Reservation), kReservationSize);
+    slot.Reservation = 0;
 }
 #endif
 
@@ -217,10 +243,11 @@ Result MapThroughShadow(uintptr_t va, uintptr_t source) {
 #endif
 
 // Under gLock. Never unmapped: the slabs stay for the process's lifetime.
-bool PlatformMapSlab(size_t index) {
-    const uintptr_t va = gBase.load(std::memory_order_relaxed) + index * kSlabSize;
-    if (gSlabs >= gFailSlabsAfter) {
-        SetReason("slab 0x%llx refused (test)", static_cast<unsigned long long>(index * kSlabSize));
+bool PlatformMapSlab(WindowSlot& slot, size_t index) {
+    const uintptr_t va = slot.Base.load(std::memory_order_relaxed) + index * kSlabSize;
+    if (gSlabsMapped >= gFailSlabsAfter) {
+        SetReason(slot, "slab 0x%llx refused (test)",
+                  static_cast<unsigned long long>(index * kSlabSize));
         return false;
     }
 #if defined(__SWITCH__)
@@ -228,12 +255,12 @@ bool PlatformMapSlab(size_t index) {
     // line up too; whole pages of its own (newlib's headers sit outside).
     void* source = memalign(kSlabSize, kSlabSize);
     if (source == nullptr) {
-        SetReason("no heap for slab 0x%llx", static_cast<unsigned long long>(index * kSlabSize));
+        SetReason(slot, "no heap for slab 0x%llx", static_cast<unsigned long long>(index * kSlabSize));
         return false;
     }
     const uintptr_t from = reinterpret_cast<uintptr_t>(source);
-    // The route of the first slab sticks: once the kernel refused the direct
-    // mapping, every slab goes through a shadow.
+    // The route of the first slab sticks (both windows): once the kernel
+    // refused the direct mapping, every slab goes through a shadow.
     const bool tryDirect = std::strcmp(gRoute, "shadow") != 0;
     const Result direct = tryDirect ? MapDirect(va, from)
                                     : MAKERESULT(Module_Libnx, LibnxError_NotFound);
@@ -243,7 +270,7 @@ bool PlatformMapSlab(size_t index) {
         const Result shadow = MapThroughShadow(va, from);
         if (R_FAILED(shadow)) {
             std::free(source);
-            std::snprintf(gReason, sizeof(gReason),
+            std::snprintf(slot.Reason, sizeof(slot.Reason),
                           "slab 0x%llx not mapped: direct rc=0x%x, shadow rc=0x%x",
                           static_cast<unsigned long long>(index * kSlabSize),
                           static_cast<unsigned>(direct), static_cast<unsigned>(shadow));
@@ -259,7 +286,8 @@ bool PlatformMapSlab(size_t index) {
     void* mapped = mmap(reinterpret_cast<void*>(va), kSlabSize, PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (mapped != reinterpret_cast<void*>(va)) {
-        SetReason("mmap of slab 0x%llx failed", static_cast<unsigned long long>(index * kSlabSize));
+        SetReason(slot, "mmap of slab 0x%llx failed",
+                  static_cast<unsigned long long>(index * kSlabSize));
         return false;
     }
     return true;
@@ -271,7 +299,21 @@ bool PlatformMapSlab(size_t index) {
 
 // ---- state ------------------------------------------------------------------
 
-// Under gLock.
+// Under gLock, with the module on: reserves the slot once. True while it
+// takes placements.
+bool ReserveLocked(WindowSlot& slot) {
+    if (slot.Reserved) return slot.Accepting.load(std::memory_order_acquire);
+    slot.Reserved = true;
+    if (!PlatformReserve(slot)) return false;
+    // Before the base is published: no placement can be armed yet.
+    slot.Reason[0] = '\0';
+    const uintptr_t base = (slot.Reservation + kSlabSize - 1U) & ~(uintptr_t{kSlabSize} - 1U);
+    slot.Base.store(base, std::memory_order_release);
+    slot.Accepting.store(true, std::memory_order_release);
+    return true;
+}
+
+// Under gLock. Window 0 is reserved at once, window 1 at its first claim.
 void StartLocked(Mode mode) {
     gRequested = mode != Mode::Off;
     if (mode == Mode::Off) {
@@ -279,29 +321,28 @@ void StartLocked(Mode mode) {
         return;
     }
     if (!gHooked.load(std::memory_order_acquire)) {
-        SetReason("allocator hook not linked");
+        SetReasonAll("allocator hook not linked");
         gState.store(State::Off, std::memory_order_release);
         return;
     }
-    if (!PlatformReserve()) {
-        gState.store(State::Off, std::memory_order_release);
-        return;
-    }
-    // Before the base is published: no placement can be armed yet.
-    gReason[0] = '\0';
     gVerify.store(mode == Mode::Verify, std::memory_order_relaxed);
-    const uintptr_t base = (gReservation + kSlabSize - 1U) & ~(uintptr_t{kSlabSize} - 1U);
-    gBase.store(base, std::memory_order_release);
-    gAccepting.store(true, std::memory_order_release);
+    for (size_t index = 1; index < kWindowCount; ++index) SetReason(gWindows[index], "not claimed");
     gState.store(State::On, std::memory_order_release);
+    ReserveLocked(gWindows[0]);
 }
 
-void Start() {
-    const std::lock_guard<Lock> lock(gLock);
-    if (gState.load(std::memory_order_acquire) != State::Unstarted) return;
-    Mode mode = Mode::Off;
-    ReadMode(mode);
-    StartLocked(mode);
+// The module started (configuration read, window 0 reserved); true when it
+// is on.
+bool Started() {
+    if (gState.load(std::memory_order_acquire) == State::Unstarted) [[unlikely]] {
+        const std::lock_guard<Lock> lock(gLock);
+        if (gState.load(std::memory_order_acquire) == State::Unstarted) {
+            Mode mode = Mode::Off;
+            ReadMode(mode);
+            StartLocked(mode);
+        }
+    }
+    return gState.load(std::memory_order_acquire) == State::On;
 }
 
 // Under gLock: a live buffer already covers part of the range.
@@ -313,20 +354,21 @@ bool Overlaps(uintptr_t begin, size_t size) noexcept {
     return false;
 }
 
-// Under gLock: maps every slab of [address, address + size).
-bool Commit(uint32_t address, size_t size) {
+// Under gLock: maps every slab of [address, address + size) in the slot.
+bool Commit(WindowSlot& slot, uint32_t address, size_t size) {
     const size_t first = address / kSlabSize;
     const size_t last = static_cast<size_t>((uint64_t{address} + size - 1U) / kSlabSize);
     for (size_t index = first; index <= last; ++index) {
-        if (SlabMapped(index)) continue;
-        if (!PlatformMapSlab(index)) {
-            // Any refused mapping: no new placement from here on (regions
-            // already placed stay valid memory).
-            gAccepting.store(false, std::memory_order_release);
+        if (SlabMapped(slot, index)) continue;
+        if (!PlatformMapSlab(slot, index)) {
+            // Any refused mapping: no new placement in this window from here
+            // on (regions already placed stay valid memory).
+            slot.Accepting.store(false, std::memory_order_release);
             return false;
         }
-        gSlabMapped[index / 64U] |= uint64_t{1} << (index % 64U);
-        ++gSlabs;
+        slot.SlabMapped[index / 64U] |= uint64_t{1} << (index % 64U);
+        ++slot.Slabs;
+        ++gSlabsMapped;
     }
     return true;
 }
@@ -340,9 +382,11 @@ Placement* FindPlacement(uintptr_t begin) noexcept {
 }
 
 void RemovePlacementLocked(Placement* placement) noexcept {
-    gPlacementBytes -= placement->Size;
+    WindowSlot& slot = gWindows[placement->Window];
+    slot.RegionBytes -= placement->Size;
+    --slot.Regions;
+    slot.Live.fetch_sub(1U, std::memory_order_relaxed);
     *placement = gPlacements[--gPlacementCount];
-    gLive.fetch_sub(1U, std::memory_order_relaxed);
 }
 
 } // namespace
@@ -355,30 +399,35 @@ Mode ParseMode(std::string_view text) noexcept {
     return Mode::On;
 }
 
-Status CurrentStatus() {
+Status CurrentStatus(size_t window) {
     const std::lock_guard<Lock> lock(gLock);
     Status status;
+    if (window >= kWindowCount) return status;
+    const WindowSlot& slot = gWindows[window];
+    status.Window = window;
     status.Requested = gRequested;
-    status.On = gAccepting.load(std::memory_order_acquire);
+    status.On = slot.Accepting.load(std::memory_order_acquire);
     status.Verify = gVerify.load(std::memory_order_relaxed);
-    status.Base = gBase.load(std::memory_order_relaxed);
-    status.Regions = gPlacementCount;
-    status.RegionBytes = gPlacementBytes;
-    status.Slabs = gSlabs;
-    status.Conflicts = gConflicts.load(std::memory_order_relaxed);
-    status.Misses = gMisses.load(std::memory_order_relaxed);
-    status.Placed = gPlaced.load(std::memory_order_relaxed);
+    status.Base = slot.Base.load(std::memory_order_relaxed);
+    status.Regions = slot.Regions;
+    status.RegionBytes = slot.RegionBytes;
+    status.Slabs = slot.Slabs;
+    status.Conflicts = slot.Conflicts.load(std::memory_order_relaxed);
+    status.Misses = slot.Misses.load(std::memory_order_relaxed);
+    status.Placed = slot.Placed.load(std::memory_order_relaxed);
     status.ShadowChecks = gShadowChecks.load(std::memory_order_relaxed);
     status.ShadowMismatches = gShadowMismatches.load(std::memory_order_relaxed);
     status.Route = gRoute;
-    status.Reason = gReason;
+    status.Reason = slot.Reason;
     return status;
 }
 
 std::string FormatStatus(const Status& status) {
+    char name[32] = "fastmem_window";
+    if (status.Window != 0U) std::snprintf(name, sizeof(name), "fastmem_window_%zu", status.Window + 1U);
     char text[512];
     if (!status.On) {
-        std::snprintf(text, sizeof(text), "fastmem_window: off (%s)",
+        std::snprintf(text, sizeof(text), "%s: off (%s)", name,
                       status.Reason.empty() ? "not started" : status.Reason.c_str());
         std::string line = text;
         if (status.Regions != 0U) {
@@ -389,9 +438,9 @@ std::string FormatStatus(const Status& status) {
         return line;
     }
     std::snprintf(text, sizeof(text),
-                  "fastmem_window: on base=0x%llx regions=%zu mapped_kb=%zu slabs=%zu "
+                  "%s: on base=0x%llx regions=%zu mapped_kb=%zu slabs=%zu "
                   "region_kb=%zu route=%s",
-                  static_cast<unsigned long long>(status.Base), status.Regions,
+                  name, static_cast<unsigned long long>(status.Base), status.Regions,
                   status.Slabs * (kSlabSize / 1024U), status.Slabs, status.RegionBytes / 1024U,
                   status.Route);
     std::string line = text;
@@ -411,54 +460,84 @@ std::string FormatStatus(const Status& status) {
 }
 
 bool Accepting() {
-    if (gState.load(std::memory_order_acquire) == State::Unstarted) [[unlikely]] Start();
-    return gAccepting.load(std::memory_order_acquire);
+    Started();
+    return gWindows[0].Accepting.load(std::memory_order_acquire);
 }
 
-void Claim(const void* memory) noexcept {
-    gOwner.store(memory, std::memory_order_release);
+bool Claim(const void* memory, size_t window) {
+    if (window >= kWindowCount || !Started()) return false;
+    WindowSlot& slot = gWindows[window];
+    if (window != 0U) {
+        const std::lock_guard<Lock> lock(gLock);
+        ReserveLocked(slot);
+    }
+    slot.Owner.store(memory, std::memory_order_release);
+    return slot.Accepting.load(std::memory_order_acquire);
 }
 
 bool IsOwner(const void* memory) noexcept {
-    return memory != nullptr && gOwner.load(std::memory_order_acquire) == memory;
+    return WindowOf(memory) != kWindowCount;
 }
 
-bool ClaimIfVacant(const void* memory) noexcept {
-    if (gOwner.load(std::memory_order_acquire) == nullptr ||
-        gLive.load(std::memory_order_acquire) == 0U) {
-        Claim(memory);
+bool ClaimIfVacant(const void* memory) {
+    if (!Accepting()) return false;
+    WindowSlot& slot = gWindows[0];
+    if (slot.Owner.load(std::memory_order_acquire) == nullptr ||
+        slot.Live.load(std::memory_order_acquire) == 0U) {
+        slot.Owner.store(memory, std::memory_order_release);
     }
     return IsOwner(memory);
 }
 
 size_t LivePlacements() noexcept {
-    return gLive.load(std::memory_order_acquire);
+    size_t live = 0;
+    for (const WindowSlot& slot : gWindows) live += slot.Live.load(std::memory_order_acquire);
+    return live;
 }
 
-uint8_t* Base() noexcept {
-    return reinterpret_cast<uint8_t*>(gBase.load(std::memory_order_acquire));
+uint8_t* Base(size_t window) noexcept {
+    return window < kWindowCount
+               ? reinterpret_cast<uint8_t*>(gWindows[window].Base.load(std::memory_order_acquire))
+               : nullptr;
 }
 
-bool Reserve(std::vector<uint8_t>& bytes, uint32_t address, size_t size) {
-    if (size == 0U || bytes.capacity() != 0U || uint64_t{address} + size > kGuestSpan ||
-        !Accepting()) {
+uint8_t* BaseOf(const void* memory) noexcept {
+    return Base(WindowOf(memory));
+}
+
+uint8_t* HomeBase(const uint8_t* data, uint32_t address) noexcept {
+    for (const WindowSlot& slot : gWindows) {
+        const uintptr_t base = slot.Base.load(std::memory_order_acquire);
+        if (base != 0U && reinterpret_cast<uintptr_t>(data) == base + address)
+            return reinterpret_cast<uint8_t*>(base);
+    }
+    return nullptr;
+}
+
+bool Reserve(const void* owner, std::vector<uint8_t>& bytes, uint32_t address, size_t size) {
+    const size_t window = WindowOf(owner);
+    if (window == kWindowCount || size == 0U || bytes.capacity() != 0U ||
+        uint64_t{address} + size > kGuestSpan) {
         return false;
     }
+    WindowSlot& slot = gWindows[window];
+    if (!slot.Accepting.load(std::memory_order_acquire)) return false;
     const std::lock_guard<Lock> reserve(gReserveLock);
     uintptr_t target = 0;
     {
         const std::lock_guard<Lock> lock(gLock);
-        if (!gAccepting.load(std::memory_order_acquire)) return false;
-        target = gBase.load(std::memory_order_relaxed) + address;
+        if (!slot.Accepting.load(std::memory_order_acquire)) return false;
+        target = slot.Base.load(std::memory_order_relaxed) + address;
         if (Overlaps(target, size) || gPlacementCount == kMaxPlacements) {
-            gConflicts.fetch_add(1U, std::memory_order_relaxed);
+            slot.Conflicts.fetch_add(1U, std::memory_order_relaxed);
             return false;
         }
-        if (!Commit(address, size)) return false;
-        gPlacements[gPlacementCount++] = {target, size};
-        gPlaced.fetch_add(1U, std::memory_order_relaxed);
-        gPlacementBytes += size;
-        gLive.fetch_add(1U, std::memory_order_release);
+        if (!Commit(slot, address, size)) return false;
+        gPlacements[gPlacementCount++] = {target, size, window};
+        slot.Placed.fetch_add(1U, std::memory_order_relaxed);
+        slot.RegionBytes += size;
+        ++slot.Regions;
+        slot.Live.fetch_add(1U, std::memory_order_release);
     }
     gArmedThread.store(ThreadToken(), std::memory_order_relaxed);
     gArmedSize.store(size, std::memory_order_relaxed);
@@ -475,7 +554,7 @@ bool Reserve(std::vector<uint8_t>& bytes, uint32_t address, size_t size) {
     if (reinterpret_cast<uintptr_t>(bytes.data()) == target) return true;
     // The allocation did not go through the hook (an allocator path the
     // wrappers do not see): it stays an ordinary heap buffer, released here.
-    gMisses.fetch_add(1U, std::memory_order_relaxed);
+    slot.Misses.fetch_add(1U, std::memory_order_relaxed);
     std::vector<uint8_t>().swap(bytes);
     if (left != 0U) {
         const std::lock_guard<Lock> lock(gLock);
@@ -509,9 +588,12 @@ void* TakePlacement(size_t size) noexcept {
 }
 
 bool Contains(const void* pointer) noexcept {
-    const uintptr_t base = gBase.load(std::memory_order_acquire);
     const uintptr_t address = reinterpret_cast<uintptr_t>(pointer);
-    return base != 0U && address >= base && address - base < kGuestSpan;
+    for (const WindowSlot& slot : gWindows) {
+        const uintptr_t base = slot.Base.load(std::memory_order_acquire);
+        if (base != 0U && address >= base && address - base < kGuestSpan) return true;
+    }
+    return false;
 }
 
 void ReleaseAllocation(void* pointer) noexcept {
@@ -531,18 +613,23 @@ bool ResetForTesting(Mode mode, size_t failSlabsAfter) {
 #if defined(OOT3D_GUEST_WINDOW_HOST_MMAP)
     const std::lock_guard<Lock> lock(gLock);
     if (gPlacementCount != 0U) return false;
-    gAccepting.store(false, std::memory_order_release);
-    gBase.store(0, std::memory_order_release);
-    PlatformReleaseReservation();
-    gOwner.store(nullptr, std::memory_order_release);
-    std::memset(gSlabMapped, 0, sizeof(gSlabMapped));
-    gSlabs = 0;
+    for (WindowSlot& slot : gWindows) {
+        slot.Accepting.store(false, std::memory_order_release);
+        slot.Base.store(0, std::memory_order_release);
+        PlatformReleaseReservation(slot);
+        slot.Owner.store(nullptr, std::memory_order_release);
+        std::memset(slot.SlabMapped, 0, sizeof(slot.SlabMapped));
+        slot.Reserved = false;
+        slot.Slabs = slot.Regions = slot.RegionBytes = 0;
+        slot.Conflicts = slot.Misses = slot.Placed = 0;
+    }
+    gSlabsMapped = 0;
     gFailSlabsAfter = failSlabsAfter;
-    gConflicts = gMisses = gPlaced = gShadowChecks = gShadowMismatches = 0;
+    gShadowChecks = gShadowMismatches = 0;
     gRoute = "";
-    SetReason(mode == Mode::Off ? "off for this test" : "");
+    SetReasonAll(mode == Mode::Off ? "off for this test" : "");
     StartLocked(mode);
-    return mode == Mode::Off || gState.load(std::memory_order_acquire) == State::On;
+    return mode == Mode::Off || gWindows[0].Accepting.load(std::memory_order_acquire);
 #else
     static_cast<void>(mode);
     static_cast<void>(failSlabsAfter);

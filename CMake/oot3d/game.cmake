@@ -197,6 +197,8 @@ target_include_directories(oot3d_saria_hud_tests PRIVATE
     tools/oot3d/ui_n64
     runtime/three_ds_recomp/include)
 target_compile_features(oot3d_saria_hud_tests PRIVATE cxx_std_20)
+# A sideways Joy-Con's SL/SR (AppendTopScreenShiftDpadSides) on its buttons.
+target_link_libraries(oot3d_saria_hud_tests PRIVATE oot3d_ui_topscreen)
 oot3d_target_defaults(oot3d_saria_hud_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # SariaUI interface: the pause pages (oot3d_saria_pause.h): the route, a
@@ -322,6 +324,25 @@ if (WIN32)
     target_link_libraries(oot3d_lan_session_tests PRIVATE ws2_32 iphlpapi)
 endif()
 oot3d_target_defaults(oot3d_lan_session_tests FOLDER Tests)
+
+# LAN multiplayer (oot3d_lan_multiplayer.h) at split screen's join: player
+# 1's session links to player 2's, which reads no Wi-Fi settings (no SD card
+# access on the game thread at the join); both connect, a rejoin too.
+add_executable(oot3d_lan_multiplayer_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
+    tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp
+    tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_multiplayer_tests.cpp
+)
+target_link_libraries(oot3d_lan_multiplayer_tests PRIVATE oot3d_native_a32_process)
+if (WIN32)
+    target_link_libraries(oot3d_lan_multiplayer_tests PRIVATE ws2_32 iphlpapi)
+endif()
+oot3d_target_defaults(oot3d_lan_multiplayer_tests FOLDER Tests)
 
 # LAN multiplayer test peer (developer tool): finds, joins or hosts a game as
 # a player without the game, mirrors poses and sends progress events.
@@ -782,7 +803,14 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_native_a32_candidate_dispatch.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp
+        # TopScreen's per-game hook lists and input step (both players).
+        tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp
         tools/oot3d/native_game_runtime/oot3d_native_a32_window_summary.cpp
+        # config/split_screen: the second instance's host thread, its
+        # picture in the right half (mode=view), and its TopScreen and pad.
+        tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp
+        tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp
+        tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp
         tools/oot3d/native_game_runtime/oot3d_native_preparation_screen.cpp
         tools/oot3d/native_game_runtime/oot3d_native_render_command_stream.cpp
         tools/oot3d/native_game_runtime/oot3d_hang_watchdog.cpp
@@ -806,6 +834,7 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_panel.cpp
+        tools/oot3d/native_game_runtime/oot3d_split_screen_panel.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_link_ext.cpp
         tools/oot3d/native_game_runtime/oot3d_native_actor_interactions.cpp
         tools/oot3d/native_game_runtime/oot3d_actor_visibility_policy.cpp
@@ -878,6 +907,7 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         oot3d_native_a32_input
         oot3d_native_a32_process_image
         oot3d_native_a32_ctr_host
+        oot3d_native_headless_instance
         oot3d_native_ui_lifecycle_bridge
         oot3d_native_ui_texture_provider
         oot3d_ui_legacy_adapters

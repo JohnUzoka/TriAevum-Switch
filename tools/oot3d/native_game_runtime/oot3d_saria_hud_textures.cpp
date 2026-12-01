@@ -10,8 +10,12 @@
 #include <cstring>
 #include <charconv>
 #include <cmath>
+#include <deque>
 #include <future>
+#include <memory>
+#include <mutex>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame::SariaHudTextures {
@@ -570,6 +574,119 @@ void BuildOval(float softness, UiTexturePixels &out) {
     }
 }
 
+// --- Shared number atlases (split screen) --------------------------------------
+
+namespace {
+
+struct SharedAtlas {
+  std::uint16_t Width = 0U, Height = 0U;
+  std::shared_ptr<const std::vector<std::uint8_t>> Pixels; // null: the build failed
+};
+struct AtlasMemo {
+  std::mutex Mutex;
+  bool On = false;
+  // Oldest first; an entry's future is ready once its build is done.
+  std::deque<std::pair<std::string, std::shared_future<SharedAtlas>>> Entries;
+};
+constexpr std::size_t kSharedAtlases = 8U;
+
+AtlasMemo &Memo() {
+  static AtlasMemo memo;
+  return memo;
+}
+
+// Everything the build reads: the base's size and texels (FNV-1a), the look
+// and the style's shadow and outline.
+std::string AtlasKey(char kind, const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style) {
+  std::uint64_t hash = 0xCBF29CE484222325ULL;
+  for (const std::uint8_t byte : base.Data()) hash = (hash ^ byte) * 0x100000001B3ULL;
+  std::string key(1U, kind);
+  key += '/';
+  AppendField(key, base.width);
+  AppendField(key, base.height);
+  key += std::to_string(hash);
+  key += '/';
+  AppendField(key, (look.Bold ? 1L : 0L) | (look.Shadow ? 2L : 0L) | (look.Outline ? 4L : 0L));
+  const auto bits = [&key](float value) {
+    std::uint32_t word = 0U;
+    std::memcpy(&word, &value, sizeof(word));
+    AppendField(key, static_cast<long>(word));
+  };
+  AppendField(key, style.Shadow.Enabled ? 1L : 0L);
+  for (const float value : {style.Shadow.X, style.Shadow.Y, style.Shadow.Blur, style.Shadow.Strength}) bits(value);
+  AppendField(key, style.Outline.Enabled ? 1L : 0L);
+  bits(style.Outline.Thickness);
+  for (const float value : style.Outline.Color) bits(value);
+  return key;
+}
+
+using AtlasBuild = bool (*)(const UiTexturePixels &, const NumberLook &, const SariaHud::Style &, UiTexturePixels &);
+
+bool SharedBuild(char kind, const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                 UiTexturePixels &out, AtlasBuild build) {
+  auto &memo = Memo();
+  bool on = false;
+  {
+    const std::lock_guard lock(memo.Mutex);
+    on = memo.On;
+  }
+  // A provisional base (a texture pack image still decoding) is never kept.
+  if (!on || base.provisional) return build(base, look, style, out);
+  const std::string key = AtlasKey(kind, base, look, style);
+  std::promise<SharedAtlas> promise;
+  std::shared_future<SharedAtlas> atlasFuture;
+  bool mine = false;
+  {
+    const std::lock_guard lock(memo.Mutex);
+    const auto found = std::find_if(memo.Entries.begin(), memo.Entries.end(),
+                                    [&key](const auto &entry) { return entry.first == key; });
+    if (found != memo.Entries.end()) {
+      atlasFuture = found->second;
+    } else {
+      atlasFuture = promise.get_future().share();
+      memo.Entries.emplace_back(key, atlasFuture);
+      if (memo.Entries.size() > kSharedAtlases) memo.Entries.pop_front();
+      mine = true;
+    }
+  }
+  if (mine) {
+    UiTexturePixels built;
+    SharedAtlas atlas;
+    if (build(base, look, style, built)) {
+      atlas.Width = built.width;
+      atlas.Height = built.height;
+      atlas.Pixels = std::make_shared<const std::vector<std::uint8_t>>(std::move(built.rgba8));
+    }
+    promise.set_value(std::move(atlas));
+  }
+  const SharedAtlas &atlas = atlasFuture.get();
+  if (atlas.Pixels == nullptr) return false;
+  out = {};
+  out.width = atlas.Width;
+  out.height = atlas.Height;
+  out.shared_rgba8 = atlas.Pixels;
+  return true;
+}
+
+} // namespace
+
+void ShareNumberAtlases(bool on) {
+  auto &memo = Memo();
+  const std::lock_guard lock(memo.Mutex);
+  memo.On = on;
+  if (!on) memo.Entries.clear();
+}
+
+bool SharedNumberAtlas(const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                       UiTexturePixels &out) {
+  return SharedBuild('d', base, look, style, out, &BuildNumberAtlas);
+}
+
+bool SharedNativeLayoutNumberAtlas(const UiTexturePixels &base, const NumberLook &look, const SariaHud::Style &style,
+                                   UiTexturePixels &out) {
+  return SharedBuild('n', base, look, style, out, &BuildNativeLayoutNumberAtlas);
+}
+
 // --- Provider ------------------------------------------------------------------
 
 namespace {
@@ -585,6 +702,8 @@ bool SamePixels(const UiTexturePixels &a, const UiTexturePixels &b) {
 
 // The atlases kept besides those being made: each holds a 1584x624 one.
 constexpr std::size_t kDigitsKept = 4U;
+// Styled textures being made (or made and not asked for again) kept at most.
+constexpr std::size_t kStyledKept = 32U;
 
 } // namespace
 
@@ -610,10 +729,14 @@ SariaHudTextureProvider::MadeDigits &SariaHudTextureProvider::Digits(NumberVaria
   made.Variant = variant;
   made.Base = base;
   ++mDigitBuilds;
+  // Split screen: the other game's atlas when it built the same one
+  // (SharedNumberAtlas; a build it has started is waited for here, on the
+  // worker).
   auto build = [base = made.Base, look = LookOf(variant, mStyle), style = mStyle]() -> Rgba8 {
     UiTexturePixels out;
-    if (!BuildNumberAtlas(base, look, style, out)) return nullptr;
-    return std::make_shared<const std::vector<std::uint8_t>>(std::move(out.rgba8));
+    if (!SharedNumberAtlas(base, look, style, out)) return nullptr;
+    return out.shared_rgba8 != nullptr ? out.shared_rgba8
+                                       : std::make_shared<const std::vector<std::uint8_t>>(std::move(out.rgba8));
   };
   try {
     made.Job = std::async(std::launch::async, build);
@@ -625,11 +748,60 @@ SariaHudTextureProvider::MadeDigits &SariaHudTextureProvider::Digits(NumberVaria
   return made;
 }
 
+bool SariaHudTextureProvider::BuildStyled(std::string_view name, const StyledJob &job, UiTexturePixels &pixels) const {
+  if (mStyledOnWorkers) {
+    if (mStyled.size() >= kStyledKept) {
+      // One never asked for again goes once made (dropping one being made
+      // would wait for it).
+      const auto done = std::find_if(mStyled.begin(), mStyled.end(), [](const MadeStyled &m) {
+        return m.Job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+      });
+      if (done != mStyled.end()) mStyled.erase(done);
+    }
+    try {
+      mStyled.push_back({std::string(name), mBase.Revision(), std::async(std::launch::async, [job]() {
+                           UiTexturePixels out;
+                           return job(out) ? std::optional<UiTexturePixels>(std::move(out)) : std::nullopt;
+                         })});
+      ++mStyledBuilds;
+      ++mStyledHolds;
+      Transparent(pixels);
+      pixels.provisional = pixels.native_stand_in = true;
+      return true;
+    } catch (...) {
+      // No thread to be had: made here, as before.
+    }
+  }
+  return job(pixels);
+}
+
 bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identity, UiTexturePixels &pixels,
                                       std::string *error) const {
   const std::string_view name = identity.semantic_name;
   const HostStallScope stall("ui texture resolve", name);
   if (!name.starts_with(kPrefix)) return mBase.Resolve(identity, pixels, error);
+  // Started on a worker: held until made (waited for once the HUD shows); one
+  // started before a new revision (a pack change) is made again.
+  if (const auto made = std::find_if(mStyled.begin(), mStyled.end(), [&](const MadeStyled &m) { return m.Name == name; });
+      made != mStyled.end() && made->Revision != mBase.Revision()) {
+    mStyled.erase(made);
+  } else if (made != mStyled.end()) {
+    if (mStyledOnWorkers && made->Job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      ++mStyledHolds;
+      Transparent(pixels);
+      pixels.provisional = pixels.native_stand_in = true;
+      return true;
+    }
+    auto result = made->Job.get();
+    mStyled.erase(made);
+    if (result.has_value()) {
+      pixels = std::move(*result);
+    } else {
+      ++mFailures;
+      Transparent(pixels);
+    }
+    return true;
+  }
   std::string_view baseName;
   const auto resolveBase = [&](UiTexturePixels &base) {
     oot3d::ui::UiTextureIdentity baseIdentity = identity;
@@ -640,10 +812,22 @@ bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identi
   if (name.starts_with(kSprite)) {
     std::array<long, 7> f{};
     UiTexturePixels base;
-    if (ParseFields(name.substr(kSprite.size()), f, &baseName) && f[0] >= 0 && f[0] <= 2 && resolveBase(base))
-      built = BuildSprite(base, static_cast<SpriteKind>(f[0]),
-                          {f[1] / kUvQuantum, f[2] / kUvQuantum, f[3] / kUvQuantum, f[4] / kUvQuantum},
-                          f[5] / (kUvQuantum * 256.0F), f[6] / (kUvQuantum * 256.0F), mStyle, pixels);
+    if (ParseFields(name.substr(kSprite.size()), f, &baseName) && f[0] >= 0 && f[0] <= 2 && resolveBase(base)) {
+      const auto kind = static_cast<SpriteKind>(f[0]);
+      // Shared, so the job's copies copy no texels.
+      if (!base.shared_rgba8) {
+        base.shared_rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(base.rgba8));
+        base.rgba8.clear();
+      }
+      const UiRect cell{f[1] / kUvQuantum, f[2] / kUvQuantum, f[3] / kUvQuantum, f[4] / kUvQuantum};
+      const float uvPerUnitX = f[5] / (kUvQuantum * 256.0F), uvPerUnitY = f[6] / (kUvQuantum * 256.0F);
+      built = BuildStyled(
+          name,
+          [base = std::move(base), kind, cell, uvPerUnitX, uvPerUnitY, style = mStyle](UiTexturePixels &out) {
+            return BuildSprite(base, kind, cell, uvPerUnitX, uvPerUnitY, style, out);
+          },
+          pixels);
+    }
   } else if (name.starts_with(kDigits)) {
     std::array<long, 1> f{};
     UiTexturePixels base;
@@ -669,14 +853,21 @@ bool SariaHudTextureProvider::Resolve(const oot3d::ui::UiTextureIdentity &identi
   } else if (name.starts_with(kMeter)) {
     std::array<long, 8> f{};
     if (ParseFields(name.substr(kMeter.size()), f, nullptr) && f[0] >= 0 && f[0] <= 2) {
-      BuildMeterShape({static_cast<MeterShape>(f[0]), f[1] / kUnitQuantum, f[2] / kUnitQuantum, f[3] / kUnitQuantum,
-                       f[4] / kUnitQuantum, f[5] / kUnitQuantum, f[6] / kUnitQuantum, f[7] / kUnitQuantum},
-                      pixels);
-      built = true;
+      const MeterShapeParameters shape{static_cast<MeterShape>(f[0]), f[1] / kUnitQuantum, f[2] / kUnitQuantum,
+                                       f[3] / kUnitQuantum,          f[4] / kUnitQuantum, f[5] / kUnitQuantum,
+                                       f[6] / kUnitQuantum,          f[7] / kUnitQuantum};
+      built = BuildStyled(
+          name,
+          [shape](UiTexturePixels &out) {
+            BuildMeterShape(shape, out);
+            return true;
+          },
+          pixels);
     }
   } else if (name.starts_with(kOval)) {
     std::array<long, 1> f{};
     if (ParseFields(name.substr(kOval.size()), f, nullptr)) {
+      // 64x64: made here.
       BuildOval(f[0] / 1000.0F, pixels);
       built = true;
     }

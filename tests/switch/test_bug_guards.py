@@ -142,7 +142,7 @@ GUARDS = [
           "keeps the direction from the game and puts the item back after the release; issue #13 follow-up (0.2.4): "
           "a direction still held when A was released moved the cursor and the drop put the item elsewhere, so "
           "held directions stay kept until released",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'const auto pickerStep = Oot3dNativeGame::StepTopScreenDpadItemPicker\(\s*pickerHold, pickerRead \? &picker : nullptr, slot, aHeld, directionsHeld,\s*directionsPressed\);.*?'
           r'if \(pickerStep\.KeepFromGame\[direction\]\)\s*inputFrame\.Hid\.Buttons &= ~button\(kPickerDirections\[direction\]\);.*?'
           r'if \(pickerStep\.Drop\) inputFrame\.Hid\.Buttons \|= aMask;',
@@ -163,10 +163,10 @@ GUARDS = [
           "oot3d_top_screen_mod_profile_tests (TestPickerHold)"),
     Guard("issue #13 follow-up: a freeze on a D-pad item use left no log of the path: each D-pad item press in "
           "gameplay and each item the slot resolver gives a press scan write a game log line",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'if \(!topScreenDpadItemHeld\[direction\] \|\| !directionsPressed\[direction\]\) continue;.*?'
           r'DescribeTopScreenDpadItemPress\(dpadState, direction\).*?'
-          r'if \(dpadItemDispatch\.DpadItemPressResolves != loggedDpadItemResolves\) \{.*?DescribeTopScreenDpadItemResolve\(',
+          r'if \(dpadItemDispatch\.DpadItemPressResolves != player\.LoggedDpadItemResolves\) \{.*?DescribeTopScreenDpadItemResolve\(',
           "oot3d_top_screen_mod_profile_tests (TestPickerMatchesShortcuts)"),
     Guard("issue #13 follow-up: the resolver records the item it gave a press scan's D-pad button for the log",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_item_dispatch.cpp",
@@ -205,7 +205,7 @@ GUARDS = [
           "oot3d_player_shadow_tests (TestLightEasing)"),
     Guard("issue #13: holding A on the Items page to put an item on the D-pad did nothing, with no log to say "
           "why: the picker writes what it read and decided on the A press and each direction",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'if \(picker\.PageState != 0U && pickerLogLines < 30\) \{.*?'
           r'DescribeTopScreenDpadItemPicker\(picker, slot, -1\).*?'
           r'DescribeTopScreenDpadItemPicker\(\s*picker, slot, static_cast<int>\(direction\)\)',
@@ -316,7 +316,7 @@ GUARDS = [
           "oot3d_top_screen_mod_profile_tests"),
     Guard("B icon copies: captured around (248, 24) after the HUD transform, native quads moved off screen",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_mod_profile_quest.cpp",
-          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\);.*?'
+          r'400\.0F \+ \(248\.0F - 400\.0F\) \* scale - static_cast<float>\(config\.HudMarginX\),.*?'
           r'vertex\.X \+= 500\.0F - quadX;',
           "oot3d_top_screen_mod_profile_tests"),
     Guard("lower-screen controls (circles, rupees, D-pad) stayed on screen in cutscenes (6f478bcc: "
@@ -383,13 +383,13 @@ GUARDS = [
     # header (the 256 shards and the PGO profile stay valid).
     Guard("fastmem window, switch absent: a region is allocated as before unless the window takes it",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'const bool windowOwner =\s+GuestWindow::Accepting\(\) &&.*?'
-          r'if \(windowOwner\) GuestWindow::Reserve\(region\.Bytes, config\.BaseAddress, config\.Size\);\s+'
+          r'const bool windowOwner =\s+GuestWindow::IsOwner\(this\) \|\|.*?'
+          r'if \(windowOwner\) GuestWindow::Reserve\(this, region\.Bytes, config\.BaseAddress, config\.Size\);\s+'
           r'region\.Bytes\.assign\(config\.Size, 0\);',
           test="oot3d_switch_guest_window_tests (TestAbsent), sweep of the memory tests with the window off"),
     Guard("fastmem window, switch absent: a copy assignment copies the regions as before",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'if \(GuestWindow::IsOwner\(this\)\) \{\s+CopyRegionsHome\(mRegions, other\.mRegions\);\s+'
+          r'if \(GuestWindow::IsOwner\(this\)\) \{\s+CopyRegionsHome\(this, mRegions, other\.mRegions\);\s+'
           r'\} else \{\s+mRegions = other\.mRegions;',
           test="oot3d_switch_guest_window_tests (TestAbsent, TestRehome)"),
     Guard("fastmem window: on by default on Switch (the file only turns it off or asks for verify), "
@@ -397,9 +397,9 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
           r'"sdmc:/switch/oot3dre/config/fastmem_window".*?if \(file == nullptr\) \{\s+mode = Mode::On;.*?'
           r'gProcess = envGetOwnProcessHandle\(\);\s+if \(gProcess == INVALID_HANDLE\) \{'),
-    Guard("fastmem window: a refused slab mapping stops every new placement (today's allocation from then on)",
+    Guard("fastmem window: a refused slab mapping stops every new placement in that window (today's allocation from then on)",
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
-          r'if \(!PlatformMapSlab\(index\)\) \{.*?gAccepting\.store\(false, std::memory_order_release\);',
+          r'if \(!PlatformMapSlab\(slot, index\)\) \{.*?slot\.Accepting\.store\(false, std::memory_order_release\);',
           test="oot3d_switch_guest_window_tests (TestRefusedMapping)"),
     Guard("fastmem window: newlib's free never gets a window buffer",
           "tools/oot3d/native_game_runtime/oot3d_switch_guard_alloc.cpp",
@@ -456,8 +456,8 @@ GUARDS = [
           forbid=r'if \(!SecondCore::Active\(\)\)|token != WriteGeneration\(\)'),
     Guard("fastmem phase 2: every guest context switch drops the reservation, every savestate load resets the monitor",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'if \(selectedId != mCurrentThreadId\) \{\s*SecondCore::ClearExclusive\(\);\s*\}.*?'
-          r'SecondCore::ResetExclusiveMonitor\(\);\s*if \(SecondCore::Active\(\) && secondCoreReady\)',
+          r'if \(selectedId != mCurrentThreadId\) \{\s*mMemory\.ClearExclusive\(\);\s*\}.*?'
+          r'mMemory\.ResetExclusiveMonitor\(\);\s*if \(Kernel\(\)\.Active\(\) && secondCoreReady\)',
           test="oot3d_native_a32_second_core_tests (TestMonitorInactive, TestSchedulerExclusion)"),
     Guard("fastmem phase 2: the fastmem_window log line says whether the game's image takes the window (access=window|slow)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
@@ -470,11 +470,148 @@ GUARDS = [
     # --- 06/11: second guest core, config/second_core (oot3d_native_a32_second_core.h) ---
     # With it on, STREX must go through the global exclusive monitor (the write-generation token
     # fails under a second writer); since fastmem phase 2 the monitor serves single-core too.
-    Guard("second core: STREX is a compare-and-swap under the global exclusive monitor (reservation per host core)",
+    Guard("second core: STREX is a compare-and-swap under the image's exclusive monitor (reservation per host core)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
-          r'if \(gExclusiveGranule\[processor\] != granule\) \{.*?ClearExclusiveGranule\(granule\);\s+'
+          r'if \(mExclusiveGranule\[processor\] != granule\) \{.*?ClearExclusiveGranule\(mExclusiveGranule, granule\);\s+'
           r'if \(!AtomicCompareExchangeGuest\(bytes, size, token, value\)\)',
           test="oot3d_native_a32_second_core_tests (TestMonitorSemantics, TestMonitorTwoThreads)"),
+    # --- 11/28: split screen, a second game instance (oot3d_native_headless_instance.h) ---
+    Guard("split screen: the exclusive monitor belongs to each image, so two instances never share reservations or a lock",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.h",
+          r'std::mutex mExclusiveMutex;\s*std::array<uint32_t, kExclusiveCores> mExclusiveGranule\{1U, 1U\};',
+          test="oot3d_native_a32_second_core_tests (TestMonitorPerImage), oot3d_switch_guest_window_tests (TestTwoInstances)",
+          forbid=r'gExclusiveGranule'),
+    Guard("split screen: the second instance claims fastmem window 1 (the game keeps window 0)",
+          "tools/oot3d/native_game_runtime/oot3d_native_headless_instance.cpp",
+          r'mProcess\(Oot3dNativeA32Registry\(\), mHostServices, NativeA32GuestWindowClaim::SecondInstance\)',
+          test="oot3d_switch_guest_window_tests (TestSecondWindow, TestTwoInstances)"),
+    Guard("split screen view: the second instance's completions start at their own base (copy versions are keyed by completion)",
+          "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
+          r'auto& queue = mQueue\.emplace\(view, true\);\s+queue\.SetFirstCompletionId\(mFirstCompletionId\);',
+          test="oot3d_native_pica_submission_tests (second instance's completion base)"),
+    Guard("split screen view: a deko3d scanout clears and fills only its namespace's region",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'PlanPicaScanout\(plan\.OutputWidth, plan\.OutputHeight, display\.AllocHeight,\s+allocScale, area\.width, area\.height, cover\);.*?'
+          r'dkCmdBufSetScissors\(cmd, 0, &area, 1\);\s+if \(!overlay',
+          forbid=r'const DkScissor whole = \{0, 0, windowWidth, windowHeight\};'),
+    Guard("split screen fill=tall/zoom: placed UI goes on the shrunk native canvas, the zoomed scene only in its shown band",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'else if \(target\.Extent\.CanvasFactor < 1\.0F\) \{.*?'
+          r'if \(placement\.Canvas && !placement\.FillTarget\) \{\s+PlanPicaCanvasDraw\(PlanPicaCanvas\(target\.Extent.*?'
+          r'PicaShownBandY\(target\.Extent\)',
+          test="oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen probe: input=menu stops in gameplay (it walked into the pause menu's Save page and saved every 6 s)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'\(script == SplitScreenProbeOptions::Input::Menu && inGameplay\)\)\s+return state;',
+          test="oot3d_splitscreen_probe_tests (TestInput)"),
+    Guard("save writes off the guest's thread: the game and instance 2 post Write/SetSize/Flush/Close and ControlArchive's commit",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
+          r'if \(event\.Detail != kFsControlArchiveRequest\) DrainSaveWrites\(\);.*?'
+          r'writer->Post\(\[journal = mSaveJournal\] \{\s+const bool committed = journal->CommitAll\(\);',
+          test="oot3d_native_a32_ctr_host_tests (save writer on)"),
+    Guard("split screen view: the second instance's images live in their own render-target namespace",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitViewScheduler\.Execute\(\s+api, splitViewSample, kSplitViewRenderTargetNamespace,'),
+    Guard("split screen: player 2's HUD textures are staged before a skipped renderer frame returns (each is prepared once)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);.*?if \(rendererFrameSkipped \|\| !splitRegionsSet\) return;'),
+    Guard("split screen: player 2's HUD is built on its own thread from its own memory, after a refresh that closed a frame",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'auto& textures = mTextures\.emplace\(\*memory, mConfig\.TexturePack\);.*?'
+          r'if \(!frameClosed \|\| !mRenderer\.has_value\(\)\) return;.*?'
+          r'BuildTopScreenPresentation\(oot3d::ui::UiSubsystem::GameplayHud\)'),
+    Guard("split screen: player 2 runs player 1's TopScreen hooks (a subset of the whole-AOT hook gates), the product "
+          "hook with its own dispatcher and the layout patch before its guest runs",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'for \(const auto& hook : Oot3dNativeGame::Oot3dNativeBlockEntryHookSources\(options\)\).*?'
+          r'instance\.NativeBlock = \{&ExecuteProductTopScreenHook, &mDispatch\};.*?'
+          r'ApplyTopScreenVerifiedLayout\(process\.Memory\(\)'),
+    Guard("split screen: player 2's TopScreen input step is player 1's (UpdateTopScreenGuestInput), after START's latch and routing",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'frame = ResolveNativeA32GuestInput\(.*?UpdateTopScreenGuestInput\(process, mDispatch, bridge,'),
+    Guard("split screen pad=1: logs/splitscreen_probe.txt names the moment player 2's controller goes live (the session script waits for it)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'if \(pad && !padLive && mClient != nullptr && mClient->PadLive\(\)\) \{.*?pad live: player 2\'s controller'),
+    Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay (offered then), and "
+          "controller 1 that played player 1's title stays player 1's",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'else if \(mPinned == 0U && !inGameplay && \(pads\.Pressed & PadBit\(1U\)\)\) mOneClaimed = true;\s+'
+          r'std::uint32_t offered = 0U;\s+if \(inGameplay\) \{',
+          test="oot3d_splitscreen_probe_tests (TestOffer)"),
+    Guard("split screen drop-in: controller 1 offered to or played by player 2 never moves player 1 (the join is "
+          "decided before player 1's pad, which then reads the handheld alone)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitScreenPads\(\);',
+          test="oot3d_splitscreen_probe_tests (TestOffer)"),
+    # --- 11/30 (split screen, sideways Joy-Cons): shift layer, menu chord, shared menu ---
+    Guard("split screen Joy-Con: L3 + its +/- opened the menu and also started player 2's leave hold (or pressed START)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_input.cpp",
+          r'set\(base\(start\), kPlus\);.*?pad\.Menu = shifted\(start\);.*?'
+          r'buttons\.Leave = \(pad\.Buttons & \(joyCon \? kPlus : kMinus\)\) != 0U;',
+          test="oot3d_native_a32_input_tests (TestSplitScreenSeatButtons)"),
+    Guard("split screen: the shared settings menu let either game run on behind it",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(SplitScreenMenuPauses\(\)\) \{.*?presentationScheduler\.Restore\(presentationStateBeforeFrame',
+          test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
+    # --- 11/29 (split screen drop-in join): player 2 boots on A and leaves on − held 2 s ---
+    Guard("split screen join: only a fresh A joins (held through the hand-off, a leave or the file select's last A it does not)",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'if \(!in\.JoinHeld\) \{\s+mArmed = true;\s+return Action::None;\s+\}\s+if \(!mArmed\) return Action::None;',
+          test="oot3d_splitscreen_probe_tests (TestJoinPhases)"),
+    Guard("split screen leave: the render thread forgets player 2's frames and releases its HUD textures after its "
+          "thread is over and before player 2 and the link go",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!splitScreenProbe->Finished\(\)\) return false;.*?splitView = nullptr;.*?'
+          r'hudRenderer->Release\(\);\s+splitViewReleased\.store\(true, std::memory_order_release\);.*?'
+          r'if \(!splitViewReleased\.load\(std::memory_order_acquire\)\) return false;.*?'
+          r'splitScreenProbe\.reset\(\);\s+.*?splitPlayerTwo\.reset\(\);\s+if \(lanMultiplayer\) lanMultiplayer->Unlink\(\);'),
+    Guard("split screen join: each join's view numbers its completions from its own base (copy versions an earlier "
+          "join left in the renderer are never hit)",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'kViewFirstCompletionId \+ \(static_cast<uint64_t>\(join == 0U \? 0U : join - 1U\) << kViewJoinShift\)'),
+    Guard("LAN link: a session is left and closed before its transport is replaced (the session sends through it)",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'mSession\.reset\(\);\s+mTransport\.reset\(\);.*?EndSession\(\);\s+mTransport = std::move\(transport\);'),
+    Guard("split screen join: player 2's LAN session reads no Wi-Fi settings on the game thread (the join's link step "
+          "took ~40 ms: its config/lan_* reads waited behind the log writers' SD card writes)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
+          r'playerTwo\.Lan = Oot3dNativeGame::LanMultiplayer::CreateLinked\(',
+          test="oot3d_lan_multiplayer_tests",
+          forbid=r'std::make_unique<Oot3dNativeGame::LanMultiplayer>'),
+    Guard("split screen drop-in: the frame begin places the halves or takes them away as the game thread's layout "
+          "says (captured with the frame, not read across threads), each half with its player's fill",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'halves = splitHalves,.*?fills = std::array\{.*?\}\] \{.*?'
+          r'if \(splitDropIn \|\| halves\) ApplySplitScreenRegions\(width, height, halves, fills\);'),
+    Guard("split screen fill=tall (default, 11/30): a half zooms in the ten rooms modelled only inside the 3DS's "
+          "view, switching only when its player's game reports a new scene id (a scene load), never mid-scene",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'bool SplitScreenFillFollower::Observe\(int scene\) noexcept \{\s+'
+          r'if \(scene < 0 \|\| scene == mScene\) return false;',
+          "oot3d_splitscreen_probe_tests (TestTallFill)"),
+    Guard("split screen drop-in: a namespace whose top-screen shape changes (full screen <-> half) has its top-screen "
+          "targets made again in the new shape, their memory retired until the frames in flight are done",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_targets.cpp",
+          r'if \(before == shape\) \{\s+return 0U;\s+\}.*?'
+          r'mRetired\.push_back\(\{it->second\.Memory, PicaResources::kMaxImages, mFrame\}\);\s+\}\s+'
+          r'it = mTargets\.erase\(it\);',
+          test="oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen drop-in off: no controller is read and nothing is offered while nobody plays",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!on && waiting\) \{.*?splitHalves = splitDip\.Step\(now, false\);\s+return;\s+\}\s+'
+          r'if \(splitSeats == nullptr\) \{',
+          test="oot3d_splitscreen_probe_tests (TestJoinDisconnectAndOff)"),
+    # --- 11/30 (dropin.0 on the console): player 2's held − reached player 1 after the leave (the save screen) ---
+    Guard("split screen leave: player 2's controller stays away from player 1 until its buttons are up (the − that "
+          "left is still held when the layout is whole again, before the offer comes back)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitOffer\.Offered\(\) != 0U\s+\? splitOffer\.Offered\(\)\s+: splitLeftPad\.Number\(\);.*?'
+          r'splitOffer\.Watched\(inGameplay\) \| Join::PadBit\(splitLeftPad\.Number\(\)\).*?'
+          r'splitLeftPad\.Step\(pads\);.*?splitLeftPad\.Left\(splitPlayerTwoPad\);\s+splitPlayerTwoPad = 0U;',
+          test="oot3d_splitscreen_probe_tests (TestLeftPad)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',
@@ -484,25 +621,38 @@ GUARDS = [
           r'"sdmc:/switch/oot3dre/config/second_core".*?if \(secondCore\) StartSecondCore\(\);'),
     Guard("second core: Run() drops the kernel lock only for the dispatch",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'if \(concurrent\) SecondCore::EnterGuest\(\);.*?const SecondCore::KernelRelease release;\s+'
+          r'if \(concurrent\) Kernel\(\)\.EnterGuest\(\);.*?const SecondCore::KernelRelease release\(Kernel\(\)\);\s+'
           r'guestStart = ReadThreadProfileCounter\(\);\s+'
           r'exit = DispatchGuest\(state, dispatchBudget, false\);\s+'
           r'guestEnd = ReadThreadProfileCounter\(\);\s+\}\s+'
           r'ChargeDispatch\(guestStart, guestEnd,\s+concurrent \? ReadThreadProfileCounter\(\) : guestEnd\);\s+'
-          r'if \(concurrent\) SecondCore::LeaveGuest\(\);'),
+          r'if \(concurrent\) Kernel\(\)\.LeaveGuest\(\);'),
+    # --- 11/29 (split screen B1): the kernel lock, world stops and counters were process-wide
+    # globals, so a second game instance ran in turns with the game while config/second_core was on
+    # (the probe refused to start). Each guest image now owns its kernel ---
+    Guard("second core: one kernel (lock, world stops, counters) per guest image, not process-wide",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.h",
+          r'mutable SecondCore::Kernel mKernel;',
+          test="oot3d_native_a32_second_core_tests (TestTwoKernels)",
+          forbid=r'inline std::mutex gKernelMutex'),
+    Guard("second core: memory paths and world stops take their own image's kernel",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_memory.cpp",
+          r'const SecondCore::WorldStop stop\(mKernel\);.*?const KernelGuard kernel\(mKernel\);',
+          test="oot3d_native_a32_second_core_tests (TestTwoKernels)",
+          forbid=r'const KernelGuard kernel;|WorldStop stop;'),
     # --- 11/07 (Profile18): the idle second core woke at every game-thread SVC (LeaveGuest
     # notified the kernel condition), retook the kernel lock the game thread needed next and
     # handed it back; core1_lock_ms 5 ms/frame, SVC stubs 11-27 us. config/kernel_wake ---
     Guard("kernel_wake: a guest exit wakes the kernel waiters only while a world stop waits for it",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_second_core.h",
-          r'inline void LeaveGuest\(\) \{\s+--gInGuest\[tProcessor\];\s+'
-          r'if \(!gQuietWakes \|\| gStopWaiters != 0U\) NotifyKernel\(\);.*?'
-          r'LockKernel\(\);\s+\+\+gStopWaiters;.*?WaitKernel\(\[\] \{ return !OtherCoresInGuest\(\); \}\);\s+'
-          r'--gStopWaiters;',
+          r'void LeaveGuest\(\) \{\s+--InGuest\[tProcessor\];\s+'
+          r'if \(!QuietWakes \|\| StopWaiters != 0U\) Notify\(\);.*?'
+          r'k\.Lock\(\);\s+\+\+k\.StopWaiters;.*?k\.Wait\(\[&k\] \{ return !k\.OtherCoresInGuest\(\); \}\);\s+'
+          r'--k\.StopWaiters;',
           test="oot3d_native_a32_second_core_tests (TestQuietWakes, every two-core test with it off and on)"),
     Guard("kernel_wake: only config/kernel_wake (Switch: absent = on) sets the quiet wakes",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'Oot3dNativeGame::SecondCore::gQuietWakes = kernelOptions\.Wake;'),
+          r'process\.Kernel\(\)\.QuietWakes = kernelOptions\.Wake;'),
     Guard("kernel_svc: a hot SVC's name is written when the history is read, never lost",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host.cpp",
           r'mSnapshot\.push_back\(\(\*candidate\)->Event\);\s+MaterializeSvcEventName\(mSnapshot\.back\(\)\);.*?'
@@ -531,16 +681,16 @@ GUARDS = [
     Guard("kernel_retake: released idle work is a kernel section (a world stop waits for it), else held and counted",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'woken \|\| core0Waits\) \{\s+if \(woken\) \{\s+mSecondCoreIdleHeldWoken.*?work\(\);\s+return false;.*?'
-          r'\+\+SecondCore::gInKernel\[1\];\s+Process\.mSecondCoreIdleReleased = true;.*?'
+          r'\+\+Process\.Kernel\(\)\.InKernel\[1\];\s+Process\.mSecondCoreIdleReleased = true;.*?'
           r'Process\.mSecondCoreIdleReleased = false;\s+Process\.mReleasedSvcFilter = nullptr;\s+'
-          r'--SecondCore::gInKernel\[1\];\s+SecondCore::NotifyKernel\(\);',
+          r'--Process\.Kernel\(\)\.InKernel\[1\];\s+Process\.Kernel\(\)\.Notify\(\);',
           test="oot3d_native_a32_second_core_tests (TestReleasedIdleWork)"),
     Guard("kernel_retake: a game-thread wait on the DSP interrupt starts only after a released mix",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'if \(exit\.kind == oot3d::recomp::a32::ExitKind::Svc\) \{\s+'
           r'if \(concurrent\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);.*?'
           r'if \(exit\.kind == oot3d::recomp::a32::ExitKind::Svc\) \{\s+'
-          r'if \(SecondCore::Active\(\)\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);',
+          r'if \(Kernel\(\)\.Active\(\)\) WaitOutReleasedIdleWorkForSvc\(exit\.detail, state\);',
           test="oot3d_native_a32_second_core_tests (TestReleasedIdleWorkWaitGate)"),
     Guard("kernel_retake: no thread above the main thread's priority is dispatched during a released DSP frame",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
@@ -567,15 +717,15 @@ GUARDS = [
           test="oot3d_native_a32_second_core_tests (TestEventPingPong, TestSleepTimeout)"),
     Guard("second core: savestates hold it at a dispatch boundary",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_savestate.cpp",
-          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop;.*?'
-          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop;',
+          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop\(process\.Kernel\(\)\);.*?'
+          r'renderStream\.Drain\(\);.*?const Oot3dNativeGame::SecondCore::WorldStop secondCoreStop\(process\.Kernel\(\)\);',
           test="oot3d_native_a32_second_core_tests (TestSavestate)"),
     # 06/11 (logs13sc): core 0 waited 6-7 ms per frame in the Forest Temple for the sound
     # thread to park before each DSP frame, and audio got worse; the second core now delivers
     # the frames itself, only with its threads parked and nothing an interrupt woke still ready.
     Guard("second core: DSP frames run on the second core only while its threads are parked and no auxiliary work is ready",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
-          r'SecondCoreIdleWorkDue\(\) const \{.*?SecondCore::gStopRequests == 0U && !mSecondCoreFault\.has_value\(\) &&\s+'
+          r'SecondCoreIdleWorkDue\(\) const \{.*?Kernel\(\)\.StopRequests == 0U && !mSecondCoreFault\.has_value\(\) &&\s+'
           r'!AuxiliaryWorkPending\(\) && mSecondCoreIdleWork\.Pending\(\);.*?'
           r'thread = SelectSecondCoreThread\(\);\s+idleWork = thread == nullptr && SecondCoreIdleWorkDue\(\);',
           test="oot3d_native_a32_second_core_tests (TestDspOnSecondCore)"),
@@ -583,7 +733,7 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(deferredDspAudioFrames != 0U && !dspOnSecondCore &&.*?'
           r'if \(deferredDspAudioFrames != 0U && !dspOnSecondCore\) \{.*?'
-          r'if \(dspOnSecondCore && dspAudioFrames != 0U\)\s+Oot3dNativeGame::SecondCore::NotifyKernel\(\);',
+          r'if \(dspOnSecondCore && dspAudioFrames != 0U\)\s+processStorage->Kernel\(\)\.Notify\(\);',
           test="oot3d_native_a32_second_core_tests (TestDspOnSecondCore)"),
     Guard("second core: the DSP frames go to the second core only with the host audio stream",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
@@ -1085,7 +1235,7 @@ GUARDS = [
           r'PauseDungeonMap_HandleCursorInput \(0x00442F38\) is not intercepted',
           forbid=r'kPauseDungeonMapCursorInput|0x00442F38U'),
     Guard("dungeon map: 0x00442F38 must not go back into the TopScreen block lists",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
           r'kPauseLowerScreenBlock,\s+kPauseUiNativeUpdateCall,',
           forbid=r'kPauseDungeonMapCursorInput|0x00442F38'),
     # --- 04/11: "cannot replace native control config" when saving controls in the dev menu ---
@@ -1179,7 +1329,7 @@ GUARDS = [
           test="oot3d_deko3d_backend_tests (TestTopScreenLineSamples)"),
     Guard("deko3d top screen at one sample per line: targets and dynamic resolution keep the allocation's sampling",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_targets.cpp",
-          r'PicaTargetSamplingX\(key\.Width, key\.Height, mScale, mLines\)\);.*?'
+          r'PicaTargetSamplingX\(key\.Width, key\.Height, mScale, mLines\),.*?'
           r'target\.Extent = PlanPicaDynamicExtent\(key\.Width, key\.Height, desired, target\.Alloc\);',
           test="oot3d_deko3d_backend_tests (TestTopScreenLineSamples)"),
     Guard("deko3d top screen at one sample per line: viewport, scissor and widened X edges use ScaleX",
@@ -1795,7 +1945,7 @@ GUARDS = [
           "oot3d_debug_menu_tests"),
     Guard("L3+R3 didn't open the menu on Switch: the shortcut was only in module_host (outside the .nro)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
-          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\)\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
+          r'__SWITCH__.*?pollingState\.DebugMenuCombo\.Update\(debugCombo\) && pollingState\.SdlMenuCombo\) Fast::Oot3d::ToggleDebugMenu\(\);\s+\}\s+if \(Fast::Oot3d::DebugMenuOpen\(\)\) \{\s+hostGuiVisible = true;',
           "Eden: F+G (L3+R3) opens the debug menu"),
     Guard("Game received button presses with the debug menu open",
           "tools/oot3d/native_game_runtime/triaevum_oot3d_input_backend.cpp",
@@ -1956,6 +2106,11 @@ GUARDS = [
     Guard("Exit game / Close game (L3+R3) close the window like HOME > Close",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(physicalInputFrame\.Exit \|\| devLabQuit \|\| Fast::Oot3d::ExitGameRequested\(\)\) \{'),
+    Guard("'Exit game?' warning: B cancels it (ImGui closes no modal on B; the two-player warning stayed up)",
+          "runtime/three_ds_recomp/src/fast/Fast3dGui.cpp",
+          r'static void DrawExitGame\(float fontScale\) \{.*?'
+          r'if \(ImGui::Button\("Cancel"\) \|\| ImGui::IsKeyPressed\(ImGuiKey_GamepadFaceRight, false\)\)\s+'
+          r'ImGui::CloseCurrentPopup\(\);'),
     # --- 04/11: crash on Exit game (hbl + 0x3810, 2001-0106) and right after the ROM import ---
     Guard("Exit game must leave through AM: returning to hbl crashed it (InvalidCurrentMemory), svcExitProcess still showed a crash",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
@@ -2053,8 +2208,52 @@ GUARDS = [
     # --- 07/11 (test.8): first start, empty HUD list: two HUD images first seen in play, held up to 263 ms ---
     Guard("the HUD's textures are asked for ahead of its first frame (title screen), one per frame, again per revision",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'uiLifecycleBridge\.HudTexturesAhead\(.*?n64UiRenderer\.RequestAhead\(ahead\) && complete',
+          r'uiLifecycleBridge\.HudTexturesAhead\(.*?if \(n64UiRenderer\.RequestAhead\(ahead\)\) \{.*?'
+          r'if \(prepared && complete\) \{',
           "oot3d_n64_ui_renderer_tests (TestRequestAhead), oot3d_native_ui_lifecycle_bridge_tests"),
+    # --- 11/30 (english.8): the SariaUI HUD's first frame after a file load: ui prepare 58 ms + ui render 40 ms ---
+    Guard("english.8: the HUD's first frame after a file load resolved and uploaded every HUD texture (ui prepare "
+          "58 ms + ui render 40 ms, gameplay_hud); once asked for they are resolved one per frame "
+          "(PrepareAhead) and uploaded in a render task ahead of that frame (Upload), only final pixels",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(n64UiRenderer\.RequestAhead\(ahead\)\) \{\s+'
+          r'if \(auto textures = n64UiRenderer\.PrepareAhead\(ahead, &prepared\); !textures\.empty\(\)\) \{.*?'
+          r'n64UiRenderer\.Upload\(std::move\(textures\)\);',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: PrepareAhead hands only final pixels (a pack image or digit atlas being made is polled, "
+          "then given up; a failure is left to its first draw, which reports it)",
+          "tools/oot3d/ui_n64/oot3d_n64_ui_renderer.cpp",
+          r'PreparedUiTextures N64UiFast3dRenderer::PrepareAhead\(.*?if \(!resolved \|\| pixels\.provisional\) \{.*?'
+          r'poll->second\.polls = resolved \? poll->second\.polls \+ 1U : kUiHoldPolls;',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: player 2's HUD textures are prepared ahead of its first HUD frame too",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'if \(mRenderer->RequestAhead\(identities\)\) ahead = mRenderer->PrepareAhead\(identities, &preparedAll\);'
+          r'.*?mHud\.Ahead\.insert\(',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: player 2's textures prepared ahead are uploaded in the render task, not at their first draw",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'hud->Renderer->Stage\(std::move\(hud->Prepared\)\);\s+if \(rendererFrameSkipped\)\s+'
+          r'hud->Renderer->Stage\(std::move\(hud->Ahead\)\);\s+else\s+hud->Renderer->Upload\(std::move\(hud->Ahead\)\);',
+          "oot3d_n64_ui_renderer_tests (TestPrepareAhead)"),
+    Guard("english.8: SariaUI's styled sprites and meter shapes (names from the HUD's placed geometry) are made "
+          "on workers and held while the HUD fades in (from its last presentation), at once once it shows; "
+          "never detached",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_textures.cpp",
+          r'bool SariaHudTextureProvider::BuildStyled\(.*?if \(mStyledOnWorkers\) \{.*?'
+          r'std::async\(std::launch::async, \[job\]\(\) \{.*?pixels\.provisional = pixels\.native_stand_in = true;.*?'
+          r'return job\(pixels\);',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)",
+          forbid=r'\.detach\(\)'),
+    Guard("english.8: both players' styled textures follow their HUD's fade (SetBuildStyledOnWorkers)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaHudTextures->SetBuildStyledOnWorkers\(uiLifecycleBridge\.SariaHudFadingIn\(\)\);',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)"),
+    Guard("english.8: player 2's styled textures follow its HUD's fade",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSariaTextures->SetBuildStyledOnWorkers\(bridge\.SariaHudFadingIn\(\)\);\s+'
+          r'auto gameplay = bridge\.BuildTopScreenPresentation',
+          "oot3d_saria_hud_tests (TestStyledOnWorkers)"),
     Guard("the UI renderer's provider (ocarina text runtime) passes the pack revision and ahead requests through",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_ocarina_text_runtime.h",
           r'Revision\(\) const noexcept override \{ return mNativeTextures\.Revision\(\); \}.*?'
@@ -2652,9 +2851,124 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
           r'if \(saria\) \{\s+if \(mSariaHud->TransformActionGroup\(.*?return true;\s+\}\s+'
           r'context\.HudScale = mTopScreenConfig\.HudScale;.*?'
-          r'if \(saria\) \{\s+ComposeSariaHud\(output, \*texture, naviCalling\);\s+\} else \{\s+'
+          r'if \(saria\) \{\s+const float opacity = ComposeSariaHud\(output, \*texture, naviCalling\);.*?\} else \{\s+'
+          r'output\.insert\(output\.end\(\), std::make_move_iterator\(shiftSides\.begin\(\)\),\s+'
+          r'std::make_move_iterator\(shiftSides\.end\(\)\)\);\s+'
           r'ApplyTopScreenHudScale\(output, mTopScreenConfig\);',
           "oot3d_saria_hud_tests"),
+    # --- 11/30: a sideways Joy-Con's shift layer turns the HUD's face buttons (split-joycon) ---
+    Guard("shift layer: A's action word turns out after either A placement (SariaUI's and Single Screen's), "
+          "not only one of them",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'TransformActionGroup\(.*?SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);\s+return true;.*?'
+          r'\+\+mStats\.topscreen_quest_transforms;\s+if \(mShiftActionLabelWidth < 1\.0F\) '
+          r'\(void\)SqueezeTopScreenActionLabel\(mMemory, mShiftActionLabelWidth\);',
+          "oot3d_top_screen_hud_touch_tests"),
+    # --- 11/30: a sideways Joy-Con has no D-pad: SL/SR under its shift, no D-pad on its HUD half ---
+    Guard("an adult on a sideways Joy-Con could not use the boots (the D-pad's left/right): under the stick "
+          "click SL/SR are the D-pad's left and right (whatever the D-pad assignment holds), without it the "
+          "game's L/R",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_input.cpp",
+          r'set\(base\(sl\), kZl\);\s+set\(base\(sr\), kZr\);\s+'
+          r'set\(shifted\(sl\), kLeft\);\s+set\(shifted\(sr\), kRight\);',
+          "oot3d_native_a32_input_tests (TestSidewaysJoyConDpadSides)"),
+    Guard("a sideways Joy-Con's HUD half showed a D-pad it does not have, or a full controller's half lost its "
+          "D-pad: the cross, icons and ammo go only for the player whose controller has none",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'const auto dpadDraw = mDpadShown \? TopScreenDpadDraw::Whole : TopScreenDpadDraw::NaviOnly;\s+'
+          r'if \(!mTopScreenConfig\.RenderDpadIcons \|\| dpadDraw == TopScreenDpadDraw::NaviOnly\) \{\s+'
+          r'touchGeometry\.Alpha\[5\] = 0\.0F;.*?'
+          r'items, uiAtlas, output, dpadDraw\);.*?\*numberGlyphs, output, dpadDraw\);',
+          "oot3d_top_screen_mod_profile_tests (D-pad presentation)"),
+    Guard("the D-pad's hiding follows each player's own controller (player 1's pad override even under the "
+          "menu, player 2's pad), set at every TopScreen input step",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_top_screen_input.cpp",
+          r'uiLifecycleBridge\.SetShiftLayerHeld\(inputFrame\.ShiftHeld\);\s+'
+          r'uiLifecycleBridge\.SetDpadShown\(!inputFrame\.NoDpad\);'),
+    Guard("player 1's D-pad came back on its sideways Joy-Con while the menu was open (the pad override reads "
+          "as no pad then)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
+          r'frame\.NoDpad = pollingState\.PadOverride != nullptr && pollingState\.PadOverride->Sideways;'),
+    Guard("player 2's sideways Joy-Con half kept the D-pad",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'frame\.ShiftHeld = pad\.Shift;\s+frame\.NoDpad = pad\.Sideways;'),
+    # --- 11/30: SariaUI HUD letters under the item icons; R/L; a sideways Joy-Con's R/L bubbles (hud-overlap) ---
+    Guard("SariaUI HUD: the item icons covered the button letters (the bomb's fuse over I, the bottle's cork over "
+          "II): the letters are host primitives appended after the icons, ammo, shift faces and SL/SR",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'shiftFaces \|= AppendTopScreenShiftFaces\(mShiftFlip, shiftFaceInputs,.*?'
+          r'StyleAmmoCounts\(output, sidesStart, mSariaHud->Layout\(\)\.Hud\.Style\);\s+\}.*?'
+          r'\(void\)mSariaHud->AppendLetters\(.*?shoulders, opacity, output\);\s+\} else \{',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: a guest letter mesh draws under every host primitive (the item icons hid the letters)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_buttons.h",
+          r'inline constexpr std::uint32_t kLetterLayer = 14U;',
+          "oot3d_saria_hud_tests (TestLetters)",
+          forbid=r'mLetterMesh|LetterGeometry'),
+    Guard("SariaUI HUD: items I and II are on the Switch's R and L: their bubbles read R and L (custom_ui01's R of ZR "
+          "and L of ZL, the whole ZR/ZL after Swap shoulders), not I and II",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'BuildTopScreenTouchLabelsGeometry\(1\.0F, mTopScreenSwappedItemLabels\[0\],\s+'
+          r'mTopScreenSwappedItemLabels\[1\]\);',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: a sideways Joy-Con has no R or L, so its half draws no item I/II bubbles, labels, icons or "
+          "counts (B, A, X and Y only); a full controller keeps them",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'if \(!mShoulderItems\) buttons\.Buttons\[SariaHud::I\]\.Enabled = buttons\.Buttons\[SariaHud::II\]\.Enabled = false;.*?'
+          r'if \(!mShoulderItems\) anchors\[SariaLaneI\]\.Hidden = anchors\[SariaLaneII\]\.Hidden = true;.*?'
+          r'return mButtons\.Execute\(m, state, kSariaHudEntryPc, ButtonsNow\(\),',
+          "oot3d_saria_hud_tests (TestLetters)"),
+    Guard("SariaUI HUD: the R/L bubbles follow each half's controller (no D-pad: a sideways Joy-Con)",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'mSariaHud->SetShoulderItemsShown\(mDpadShown\);\s+.*?RelocateSariaHudControls\(output, '
+          r'mSariaHud->ControlAnchorsNow\(mMemory\)'),
+    Guard("SariaUI HUD: a sideways Joy-Con's SL/SR (L3 held) sat behind X's bubble and II's (moved with Y and item "
+          "I); they take the R (item I) and L (item II) bubbles' places in the rail's order, SL left of SR",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'const auto &to = anchors\[side == 0U \? SariaLaneI : SariaLaneII\];',
+          "oot3d_saria_hud_tests (TestShiftSides)"),
+    Guard("SariaUI HUD: SL/SR placed by PlaceSariaShiftSides, not moved with a face button's anchor",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'PlaceSariaShiftSides\(shiftSides, ',
+          "oot3d_saria_hud_tests (TestShiftSides)",
+          forbid=r'MoveWithSariaAnchor\(side'),
+    # --- 11/30: SariaUI pause help line; a sideways Joy-Con's own buttons (pause-labels) ---
+    Guard("SariaUI pause: the help line names the slots as the slot bar does (I and II; its R/L relabel is "
+          "deferred), with the buttons in use: 'R - Equip to I', 'L - Equip to II'",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
+          r'SwitchButtonLabel\(controls\.EquipI, crossed\)\}, \{\}\}\}, EquipText\(false, true\)\};\s+'
+          r'l\.Row\[4\] = \{\{\{\{Glyph::None, SwitchButtonLabel\(controls\.EquipII, crossed\)\}, \{\}\}\}, EquipText\(true, true\)\};',
+          "oot3d_saria_pause_tests (TestPrompts)",
+          forbid=r'"-? ?Equip to (R|L|ZR|ZL)"'),
+    Guard("SariaUI pause: a sideways Joy-Con has no R/L/ZL/ZR; its prompts name SL/SR and stick click + Y/X "
+          "(MapSidewaysJoyCon)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
+          r'if \(label == "ZL"\) return \{Glyph::Shoulder, "SL"\};\s+if \(label == "ZR"\) return \{Glyph::Shoulder, "SR"\};\s+'
+          r'if \(label == "R"\) return \{Glyph::Round, "Y", true\};\s+if \(label == "L"\) return \{Glyph::Round, "X", true\};',
+          "oot3d_saria_pause_tests (TestPrompts)"),
+    Guard("SariaUI pause: player 1's prompts follow its controller (sideways Joy-Con: no D-pad, as the HUD)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaPauseControls\.Sideways = inputFrame\.NoDpad;'),
+    Guard("SariaUI pause: player 2's prompts follow its own controller in split screen",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSariaPauseControls\.Sideways = frame\.NoDpad;'),
+    # --- 11/30 (int.3 h-02-L3): shift-layer items and SL/SR as the circles' own (hud-match) ---
+    Guard("shift layer: item I/II flipped into Y/X kept their source slot's larger native frame (off centre); "
+          "they take the target button's own native quad (or its region's frame)",
+          "tools/oot3d/ui_topscreen/oot3d_top_screen_mod_profile_hud.cpp",
+          r'd = output\[index\]\.destination;\s+\} else \{\s+'
+          r'const auto from = TopScreenNativeItemSlotFrame\(kLanes\[lane\]\[1\]\);',
+          "oot3d_top_screen_hud_touch_tests (TestShiftLayerFaces)",
+          forbid=r'copy\.destination\.x \+= static_cast<float>\(to\.DestinationCenterX - from\.DestinationCenterX\)'),
+    Guard("shift layer: SL/SR drew faint (the D-pad cross's group alpha); lit as the face buttons' items",
+          "tools/oot3d/ui_topscreen/oot3d_top_screen_dpad_presentation.cpp",
+          r'auto lit = state;\s+lit\.GroupAlpha = 1\.0F;',
+          "oot3d_top_screen_mod_profile_tests (D-pad sides)"),
+    Guard("SariaUI HUD: SL/SR were small with the D-pad's native ammo digits; sized as an item in X's circle, "
+          "their count a circle count in SariaUI's HD digits, at the face items' alpha",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'touchState\.Alpha, items, uiAtlas,.*?saria \? TopScreenShiftSideSize::FaceItem',
+          "oot3d_saria_hud_tests (TestShiftSides)"),
     # --- 11/29: SariaUI pause pages (oot3d_saria_pause.h) in the upper pass ---
     Guard("SariaUI pause: after its routed draw the lower pass's PauseUi_Draw returns at once (the pages' "
           "counters and animations run once a frame), ahead of Single Screen's page suppression",
@@ -2685,6 +2999,16 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
           r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
           "oot3d_saria_pause_tests (TestMaps)"),
+    Guard("SariaUI maps: the clouds made ahead are those the page's next draw shows (english.8/int.2: the "
+          "meshes keep their constructors' clouds until the world draw, so every first open composed them "
+          "again and held the page 38-50 ms); the draw itself reads its live geometry",
+          "tools/oot3d/native_game_runtime/oot3d_saria_maps.h",
+          r'if \(drawn && !\(clouds = DrawnClouds\(m, owner\)\)\) return std::nullopt;.*?'
+          r'if \(drawn && q == 0U\) \{\s+const auto quad = DrawnMap\(m, mapHelper\);.*?'
+          r'if \(clouds\) v\.P = \(\*clouds\)\[q\];.*?'
+          r'const auto scene = ObserveClouds\(m, l, model, false\);.*?'
+          r'auto scene = ObserveClouds\(m, l, Read\(m, owner \+ 4U\)\.value_or\(0U\), true\);',
+          "oot3d_saria_pause_tests (TestMapCloudsAhead)"),
     # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
     Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
@@ -2952,7 +3276,7 @@ GUARDS = [
     # committed on Close/Flush of ANY handle, even a read-only one (S3).
     Guard("in-place save write (a crash midway truncated the save): journal .triaevum-tmp/.triaevum-new, per-handle commit",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
-          r'journal->BeginWrite\(file\.FilePath, file\.SaveJournalWriter\).*?'
+          r'journal->BeginWrite\(file, writer\).*?'
           r'journal->Flush\(file\.FilePath, file\.SaveJournalWriter\).*?'
           r'journal->Close\(file\.FilePath, file\.SaveJournalWriter\)',
           "oot3d_native_a32_ctr_fs_tests (TestSaveWriteIsAtomic, TestReadOnlyCloseDoesNotCommit)",
@@ -2968,8 +3292,8 @@ GUARDS = [
                  r'(std::filesystem::rename|RenamePath)\(source, destination'),
     Guard("failed save Write/SetSize (SD full) was committed on Close (S2)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
-          r'if \(!success && journal != nullptr\) journal->MarkFailed\(file\.FilePath\);.*?'
-          r'if \(!resized && journal != nullptr\) journal->MarkFailed\(file\.FilePath\);',
+          r'if \(journal != nullptr\) journal->MarkFailed\(file\);.*?'
+          r'if \(error && journal != nullptr\) journal->MarkFailed\(file\);',
           "oot3d_native_a32_ctr_fs_tests (TestFailedWriteIsNotCommitted)"),
     Guard("svcCloseHandle of the last writer handle commits the save transaction (S3)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host.cpp",
@@ -3019,12 +3343,22 @@ GUARDS = [
           "11/13): the message atlas (parts.ctxb) is its own texture while relabelled, and its L/R cells are "
           "rewritten in the native and the texture pack image",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
-          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs\).*?'
+          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs, content\).*?'
           r'const PicaTextureKey key = MakePicaTextureKey\(view, contentHash \^ glyphSalt\);.*?'
           r'Oot3d::IsMessagePartsAtlas\(view\.NativeFormat, view\.Width, view\.Height, view\.NativeBytes\).*?'
           r'std::memcpy\(destination, bytes\.data\(\), copied\);\s+Oot3d::RewriteMessageShoulderGlyphs\(messageGlyphs, bytes,.*?'
           r'std::memcpy\(destination, source, mip\.Bytes\);.*?Oot3d::RewriteMessageShoulderGlyphs\(messageGlyphs, std::span<const uint8_t>\(source, mip\.Bytes\)',
           "oot3d_message_button_glyphs_tests"),
+    Guard("split screen join: player 1 lost a 101-106 ms frame at player 2's title (split-int.1): its textures were "
+          "decoded on the render thread (a pack image's eviction never forgot its content) and each made its own "
+          "memory block; contents are held per GPU texture, images share chunks, and the covered join spreads them",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'if \(texture\.Content\.MipLevels != 0U\) \{\s+Oot3d::SharedPicaPredecodeCache\(\)\.Release\(texture\.Content\);.*?'
+          r'mArena\.Allocate\(static_cast<uint32_t>\(size\), alignment\).*?'
+          r'if \(!mayMake && !MayMakeTexture\(\)\) \{.*?'
+          r'auto decoded = mRecentDecodes\.Find\(content\);.*?'
+          r'texture\.Content = content;\s+Oot3d::SharedPicaPredecodeCache\(\)\.Hold\(content\);',
+          "oot3d_pica_texture_predecode_tests + oot3d_deko3d_backend_tests"),
     Guard("message L/R icons follow the bindings every frame (ZL/ZR on the defaults, L/R after Swap shoulders / triggers)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'Fast::Oot3d::SetMessageShoulderGlyphs\(\s*Oot3dNativeGame::MessageShoulderGlyphsForBindings\(controls\.Config\)\);',
@@ -3245,7 +3579,8 @@ GUARDS = [
     Guard("the sensor PollSwitchMotion starts is the selector's pick of this poll (aim.gyro_joycon), not a "
           "right-else-left choice of its own",
           "tools/oot3d/native_game_runtime/oot3d_switch_motion.cpp",
-          r'provider\.Available = provider\.Selector\.Select\(ReadDevices\(provider\), joyCon, NowMicroseconds\(\)\);'
+          r'provider\.Available = provider\.Selector\.Select\(PlayerOneMotionDevices\(ReadDevices\(provider\), '
+          r'handheldOnly\), joyCon,\s*NowMicroseconds\(\)\);'
           r'.*?const MotionSource target = wanted && inFocus \? provider\.Available : MotionSource::None;',
           "oot3d_switch_motion_tests (TestSourceSelector)",
           forbid=r'IsRightConnected\) != 0\) return MotionSource::JoyDualRight'),
@@ -3254,17 +3589,26 @@ GUARDS = [
           r'ReadNamedField\(aim, "gyro_joycon", &parsed\.GyroJoyCon,.*?'
           r'\{"gyro_joycon", NativeGyroJoyConName\(config\.GyroJoyCon\)\}',
           "oot3d_native_a32_input_tests"),
-    Guard("the input poll picks the motion sensor with the player's gyro Joy-Con",
+    Guard("the input poll picks the motion sensor with the player's gyro Joy-Con; split screen's pad override "
+          "reads the handheld's sensor alone (int.2: player 2's Pro Controller on No1 aimed player 1)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
-          r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon\);',
+          r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon, '
+          r'pollingState\.PadOverride != nullptr\);',
           "oot3d_switch_motion_tests (TestSourceSelector)"),
+    Guard("split screen showed \"P1\" on player 2's map and gear pages (int.2, 11/30): the LAN names are projected "
+          "only in gameplay, not while the pause, save menu or Game Over menu is up",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'if \(SariaPauseDetail::PauseActive\(memory\) \|\| SariaPauseDetail::SaveMenuActive\(memory\) \|\|\s*'
+          r'SariaPauseDetail::DeathMenuActive\(memory\)\)\s*return std::nullopt;.*?'
+          r'const auto camera = session && mGhosts != nullptr \? ReadLanTagCamera\(process\.Memory\(\)\)',
+          "oot3d_lan_multiplayer_tests (TestTagCamera)"),
     Guard("sys-autopilot's virtual Pro Controller (npad No1) pressed buttons but its stick never moved Link "
           "(11/28, LAN/HUD/rando sessions): SDL pad 0 is libnx's handheld + No1 pad, whose padUpdate takes "
           "each stick from the handheld unless it rests at exactly (0, 0). Player 1's sticks are the "
           "largest deflection over both devices",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
           r'const std::array<Oot3dNativeGame::SwitchSticks, 2> sources\{read\(pads\.Handheld\), read\(pads\.PlayerOne\)\};'
-          r'.*?if \(selectedController\.InstanceId == 0\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
+          r'.*?if \(selectedController\.InstanceId == 0 && padOverride == nullptr\) playerOneSticks = ReadPlayerOneSticks\(\);\s+'
           r'if \(playerOneSticks && config\.ControllerEnabled && !hostGuiVisible\) \{\s+'
           r'host\.LeftStickX = playerOneSticks->Left\.X;',
           "oot3d_switch_sticks_tests (TestControllerStickBeatsRestingHandheld)"),
@@ -3338,6 +3682,74 @@ GUARDS = [
           r'mNumberJob\.wait_for\(std::chrono::seconds\(0\)\) == std::future_status::ready.*?'
           r'mNumberJob = std::async\(std::launch::async, build\);',
           forbid=r'\.detach\(\)'),
+    Guard("split screen's p2file=N never copied player 1's file on the console (11/30): devkitA64's "
+          "std::filesystem::copy_file fails on the SD card ('Function not implemented'), so player 2 got "
+          "savedata-p2's empty slots instead. The copy is a stream write read back and compared",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
+          r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
+          r'.*?if \(copied != bytes\)',
+          "oot3d_splitscreen_probe_tests (p2file copy)"),
+    Guard("split screen's player 2 had no SariaUI bubbles, A or B (shud.1, 11/30): its HUD draws carried no "
+          "composition, so the renderer drew SariaUI's HUD view on the old canvas above the half. Player 2 runs "
+          "the pica_composition hooks with its own tracker, its UI spans only reaching the renderer",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"pica_composition",.*?return span\.Attribution\.Layer != Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui;'
+          r'.*?instance\.PicaCompositionProvider = &mUiComposition;',
+          "console (split.15)"),
+    Guard("split screen's SariaUI item preview drew larger and further right than its page (shud.1, 11/30): a "
+          "scene model at the scene's scale in the half; PreviewMatrix scales it to the page's",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'previewScale = width / Fast::Oot3d::kSplitPauseCanvasUnits / scene;.*?'
+          r'sariaPause\.SetPreviewViewScale\(SplitPreviewViewScale\(onHalf, fill\)\);',
+          "oot3d_saria_pause_tests (TestPreviewViewScale)"),
+    Guard("split screen's player 2 got Single Screen pause pages and song lane with SariaUI on (split.15, 11/30): "
+          "it runs player 1's saria_pause/maps/save/songs hooks with its own SariaPauseRuntime and "
+          "SariaSongsRuntime (player 1's art shared, the pages' layout left native, their L/R and Start/B filtered "
+          "in its input step)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"saria_pause",\s+"saria_maps",\s+"saria_save",\s+"saria_songs",.*?'
+          r'mSariaPause\.ShareArt\(\*mConfig\.SariaPauseArt\);.*?'
+          r'bridge\.SetSariaSongs\(mConfig\.Saria\.has_value\(\) \? &mSariaSongs : nullptr\);.*?'
+          r'mDispatch\.SariaPause = &mSariaPause;\s+mDispatch\.SariaSongs = &mSariaSongs;.*?'
+          r'ApplyTopScreenVerifiedLayout\(process\.Memory\(\), &layout, &patchError,\s+!mConfig\.Saria\.has_value\(\)\).*?'
+          r'mSariaPauseMenuInput\.Filter\(.*?mSariaSongs\.FilterButtons\(process\.Memory\(\), frame\.Hid\.Buttons\);\s+\}\s+'
+          r'UpdateTopScreenGuestInput\(',
+          "console"),
+    Guard("split screen: player 2's SariaUI prompts (pages, song list, vignette) are made on its thread and drawn by "
+          "the game thread's ImGui pass on its half, only while it plays",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'DrawSariaDeathPrompts\(\);\s+DrawPlayerTwoSariaPrompts\(\);.*?'
+          r'splitJoin\.Current\(\) != Oot3dNativeGame::SplitScreenJoin::Phase::Playing\)\)\s+return;\s+'
+          r'const auto prompts = splitPlayerTwo->NewestSariaPrompts\(\);\s+const auto area = SariaPromptArea\(true\);',
+          "console"),
+    Guard("split screen's player 2 Single Screen Items page showed clipped bits (SELECT, 1, F) at its half's left "
+          "edge and was smaller than player 1's (split.15, 11/30): the TopScreen layout patch's Items anchors only "
+          "fit the widened page; both players' pages go on the half's 400-unit canvas, so both widen Items",
+          "tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.h",
+          r'explicit TopScreenWideItemsRuntime\(NativeA32Memory &memory\) : mMemory\(memory\) \{\}',
+          "console (split.16)",
+          forbid=r'widenItems'),
+    Guard("split screen's SariaUI page title showed a second, larger pill (\"...S\") above and left of the page "
+          "(split.15, 11/30): the HUD pass's title, at the half's HUD scale; collapsed in a split half, the "
+          "header's title draws",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'if \(SariaSave::HideHeader\(m, mSaveLayout\) \|\| mSplitHalf\.load\(std::memory_order_relaxed\)\)\s+'
+          r'return HideModel\(m, view\);',
+          "oot3d_saria_pause_tests (TestModelView)"),
+    Guard("split screen's SariaUI Map art filled the half's whole height at the scene's scale (split.15, 11/30): "
+          "a page's textured cover takes the page's 16:9 band (PlanPicaSplitPageCover)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'Oot3d::IsSplitPageCover\(draw\.Composition\.SourcePc, draw\.Composition\.NativeValue,.*?'
+          r'mSplitHudView = PlanPicaSplitPageCover\(',
+          "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    Guard("split screen: one 50-67 ms frame of player 1's ~1.8 s after A at every join (int2, split-int; "
+          "tex_new=0): player 2's title's first frame, a 44-56 ms refresh on core 1, kept the plan worker off core 1 "
+          "while player 1's render thread waited for a plan slot it had started (plan_slot_wait_ms); from the "
+          "instance's boot to its close the worker may also run on core 2",
+          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
+          r'PlaceSwitchPlanWorkerForSecondInstance\(true\);\s+struct PlanWorkerBack \{\s+'
+          r'~PlanWorkerBack\(\) \{ PlaceSwitchPlanWorkerForSecondInstance\(false\); \}',
+          "oot3d_switch_thread_layout_tests (TestSecondInstancePlan)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

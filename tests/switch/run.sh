@@ -52,6 +52,7 @@ UNIT_TESTS=(
     oot3d_link_ghost_tests
     oot3d_tunic_colors_tests
     oot3d_lan_session_tests
+    oot3d_lan_multiplayer_tests
     oot3d_lan_progress_tests
     oot3d_native_a32_ctr_fs_tests
     oot3d_native_a32_ctr_host_tests
@@ -94,6 +95,7 @@ UNIT_TESTS=(
     oot3d_switch_sticks_tests
     oot3d_switch_performance_tests
     oot3d_switch_thread_layout_tests
+    oot3d_splitscreen_probe_tests
     oot3d_texture_pack_scale_tests
     oot3d_top_screen_hud_touch_tests
     oot3d_top_screen_mod_profile_tests

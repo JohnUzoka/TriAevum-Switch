@@ -118,6 +118,16 @@ struct SwitchMotionDevices {
   bool Handheld = false;
 };
 
+// Split screen: while player 1 reads the console's own controls alone
+// (the session's pad override: controller 1 offered to or played by player
+// 2), controller 1's sensors are player 2's: only the handheld's are
+// player 1's.
+[[nodiscard]] constexpr SwitchMotionDevices PlayerOneMotionDevices(SwitchMotionDevices devices,
+                                                                   bool handheldOnly) noexcept {
+  if (!handheldOnly) return devices;
+  return {.Handheld = devices.Handheld};
+}
+
 // Picks the sensor in the order of preference above. Of a dual pair the
 // chosen Joy-Con (aim.gyro_joycon) is kept: the other one is read only once
 // the chosen one has been missing for FallbackMicroseconds. In a player's
@@ -220,9 +230,10 @@ struct SwitchMotionPoll {
 
 // The sensor of player 1 or handheld this poll reads, None when no supported
 // one is connected (SwitchMotionSourceSelector over HID's shared memory, no
-// IPC). Called once per poll, before PollSwitchMotion, which starts the
-// sensor picked here. Game thread only.
-[[nodiscard]] SwitchMotionSource SwitchMotionAvailableSource(NativeGyroJoyCon joyCon) noexcept;
+// IPC); `handheldOnly`: the handheld's alone (PlayerOneMotionDevices).
+// Called once per poll, before PollSwitchMotion, which starts the sensor
+// picked here. Game thread only.
+[[nodiscard]] SwitchMotionSource SwitchMotionAvailableSource(NativeGyroJoyCon joyCon, bool handheldOnly) noexcept;
 
 // Game thread only. `wanted` false stops the sensor (no IMU streaming while
 // nothing uses it). Starts and stops the sensor on device changes, restarts

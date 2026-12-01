@@ -4,6 +4,7 @@
 #include "oot3d_gameplay_settings_panel.h"
 #include "oot3d_saria_file_select_assets.h"
 #include "oot3d_tunic_colors_panel.h"
+#include "oot3d_split_screen_panel.h"
 #include "oot3d_draw_distance_config.h"
 #include "oot3d_landing_roll.h"
 #include "oot3d_roll_dash.h"
@@ -12,6 +13,7 @@
 #include "oot3d_native_guest_overrides.h"
 #include "oot3d_native_a32_memory_peek.h"
 #include "oot3d_native_kernel_options.h"
+#include "oot3d_native_guest_pica_view.h"
 #include "oot3d_switch_threads.h"
 #include "oot3d_switch_guest_window.h"
 #if defined(__SWITCH__)
@@ -47,20 +49,6 @@
 namespace Oot3dA32Window {
 
 namespace {
-
-std::vector<Oot3dNativeGame::Oot3dPicaPhysicalMemoryRegion>
-BuildPicaMemoryRegions(
-    const Oot3dNativeGame::NativeA32ProcessImageManifest &manifest) {
-  std::vector<Oot3dNativeGame::Oot3dPicaPhysicalMemoryRegion> regions{
-      {0x20000000U, manifest.LinearHeapBaseAddress, manifest.LinearHeapSize}};
-  for (const auto &region : manifest.SystemRegions) {
-    if (region.Name == "ctr_vram") {
-      regions.push_back({0x18000000U, region.Address, region.MappedSize});
-      break;
-    }
-  }
-  return regions;
-}
 
 #if defined(__SWITCH__)
 constexpr const char *kSwitchAudioSampleRatePath =
@@ -244,9 +232,10 @@ void NativeA32WindowSession::Setup() {
     // player's offsets from config/saria_hud.ini. Its view is presented over
     // the whole widened width as SariaUI does (GlWideHudView); only the
     // deko3d backend does that, the others keep the 400-unit canvas.
-    if (sariaInterface)
-      sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(
-          Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory)));
+    if (sariaInterface) {
+      sariaUserLayout = Oot3dNativeGame::SariaHud::ReadUserLayout(configDirectory);
+      sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout));
+    }
     Fast::Oot3d::GlWideHudView().store(sariaInterface && Fast::Deko3dRendererSelected());
     // Its rumble (oot3d_saria_rumble.h): L3+R3 > HUD > Interface > Rumble.
     Oot3dNativeGame::SariaRumbleEnabled().store(sariaInterface &&
@@ -439,7 +428,9 @@ void NativeA32WindowSession::Setup() {
   const Oot3dNativeGame::NativeKernelOptions kernelOptions =
       Oot3dNativeGame::ReadNativeKernelOptions();
   hostConfig.FastSvc = kernelOptions.Svc;
-  Oot3dNativeGame::SecondCore::gQuietWakes = kernelOptions.Wake;
+  // Save writes on the writer thread, not the game's (a save on the SD took
+  // 70-110 ms there; oot3d_native_a32_ctr_save_writer.h).
+  hostConfig.AsyncSaveWrites = true;
   uiSubmitHoldsKernel = kernelOptions.UiLock;
   dspMixReleasesKernel = kernelOptions.Retake;
   {
@@ -455,6 +446,7 @@ void NativeA32WindowSession::Setup() {
     std::fprintf(stderr, "%s\n", line.c_str());
 #endif
   }
+  romFsOverlay = hostConfig.RomFsOverlay;
   auto &hostServices = hostServicesStorage.emplace(std::move(hostConfig));
   frameRateContract =
       Oot3dNativeGame::ResolveNativeFrameRateContract(
@@ -728,86 +720,25 @@ void NativeA32WindowSession::Setup() {
   // Sorted TopScreen entries the product hook owns (product builds only).
   std::vector<uint32_t> productTopScreenBlocks;
   if (launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen) {
-    topScreenSourcePortBlocks = {
-        kPauseTouchButtonsDrawCall,       kPauseTouchButtonsTouchBranch,
-        kPauseTouchButtonsHeldDownQuery,
-        kPauseLowerScreenBlock,           kPauseUiNativeUpdateCall,
-        kPauseProjectionPrepareCall,
-        kPauseAlternateViewportDrawCall,  kPauseConditionalDrawCall,
-        kPauseRoutedCommandCallA,         kPauseRoutedCommandCallB,
-        kPauseOverlayViewportDrawCall,    kPauseAlternateRendererUpdateCall,
-        kPauseSceneSevenDrawCall,         kPauseSceneViewportDrawCall,
-        kPauseSceneFiveDrawCall,          kPauseUiDrawReturn,
-        Oot3dNativeGame::kTopScreenSystemPageBoundary,
-        kPauseTouchCoordinateUpdateCall,  kPauseRendererVisibilityCall,
-        kPauseControllerDrawCall,         kTopScreenCameraNormal1Scalar,
-        kTopScreenCameraFovScalar,
-        kTopScreenCameraUpdateEntry,      kTopScreenCameraUpdatePatchSite,
-        kTopScreenTitleLogoFadeHoldPrefix,
-        Oot3dNativeGame::kTopScreenPageProjectionUploadCall,
-        Oot3dNativeGame::kTopScreenItemsPageDrawCall,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallA,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallB};
-    for (const auto &contract :
-         Oot3dNativeGame::TopScreenVerifiedControlFlowContracts()) {
-      topScreenSourcePortBlocks.push_back(contract.Entry);
-    }
-    for (const auto &contract :
-         Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts()) {
-      topScreenSourcePortBlocks.push_back(contract.Entry);
-    }
-    const auto mapIconSites =
-        Oot3dNativeGame::TopScreenDungeonMapIconCoordinateSites();
-    topScreenSourcePortBlocks.insert(topScreenSourcePortBlocks.end(),
-                                    mapIconSites.begin(), mapIconSites.end());
-    const auto itemEntries = Oot3dNativeGame::TopScreenItemDispatchEntries();
-    topScreenSourcePortBlocks.insert(topScreenSourcePortBlocks.end(),
-                                    itemEntries.begin(), itemEntries.end());
-    topScreenSourcePortBlocks.push_back(kTopScreenGameplayCompositionPrefix);
-    topScreenSourcePortBlocks.push_back(Oot3dNativeGame::kTopScreenInputUpdateBoundary);
-    // These source ports are reached from inside large AOT regions. Make
-    // their native entries observable so execution returns to the dispatcher
-    // before applying the typed replacement. Keep this list sorted because
-    // the whole-AOT block-entry callback uses binary_search.
-    const std::array topScreenObservableExitBlocks{
-        kTopScreenCameraNormal1Scalar,
-        kTopScreenCameraUpdateEntry,
-        kTopScreenGameplayCompositionPrefix,
-        kTopScreenTitleLogoFadeHoldPrefix,
-    };
-#if !defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
-    wholeAotObservableExitBlocks.insert(
-        wholeAotObservableExitBlocks.end(),
-        topScreenObservableExitBlocks.begin(),
-        topScreenObservableExitBlocks.end());
-#else
-    // The product runs the same TopScreen source port as developer builds:
-    // every block is an observable exit of the whole-AOT graph, because the
-    // product keeps whole-AOT execution through pause routes.
+    // The same lists as split screen's player 2 (BuildTopScreenHookBlocks).
+    auto topScreenBlocks = BuildTopScreenHookBlocks();
     wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       topScreenObservableExitBlocks.begin(),
-                                       topScreenObservableExitBlocks.end());
-    wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       topScreenSourcePortBlocks.begin(),
-                                       topScreenSourcePortBlocks.end());
-    productTopScreenBlocks = topScreenSourcePortBlocks;
-    productTopScreenBlocks.push_back(kPauseRendererVisibilityNativeDraw);
-    productTopScreenBlocks.insert(productTopScreenBlocks.end(), itemEntries.begin(),
-                                  itemEntries.end());
-    std::sort(productTopScreenBlocks.begin(), productTopScreenBlocks.end());
+                                       topScreenBlocks.ObservableExits.begin(),
+                                       topScreenBlocks.ObservableExits.end());
+#if defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
     // The whole-AOT graph reports only its block starts: a hook or resume pc
     // that is not an entry of the title module would silently never run.
     // tools/oot3d/native_a32_runtime/whole_aot_observed_sites.json makes the
     // generator start a block at each of them.
     {
-      std::vector<uint32_t> required = productTopScreenBlocks;
+      std::vector<uint32_t> required = topScreenBlocks.Product;
       for (const auto &contract :
            Oot3dNativeGame::TopScreenVerifiedControlFlowContracts())
         required.push_back(contract.Target);
       for (const auto &contract :
            Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts())
         required.push_back(contract.Entry + 4U);
-      for (const auto pc : mapIconSites)
+      for (const auto pc : Oot3dNativeGame::TopScreenDungeonMapIconCoordinateSites())
         required.push_back(pc + 4U);
       required.push_back(kTopScreenCameraFovScalar + 4U);
       const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints();
@@ -827,13 +758,10 @@ void NativeA32WindowSession::Setup() {
             "; rebuild it with whole_aot_observed_sites.json");
     }
 #endif
-    wholeAotObservableExitBlocks.push_back(Oot3dNativeGame::kTopScreenInputUpdateBoundary);
-    wholeAotObservableExitBlocks.push_back(kPauseRendererVisibilityNativeDraw);
-    wholeAotObservableExitBlocks.insert(wholeAotObservableExitBlocks.end(),
-                                       itemEntries.begin(), itemEntries.end());
+    productTopScreenBlocks = std::move(topScreenBlocks.Product);
     nativeCandidateEntries.insert(nativeCandidateEntries.end(),
-                                  topScreenSourcePortBlocks.begin(),
-                                  topScreenSourcePortBlocks.end());
+                                  topScreenBlocks.SourcePort.begin(),
+                                  topScreenBlocks.SourcePort.end());
   }
   std::sort(wholeAotObservableExitBlocks.begin(),
             wholeAotObservableExitBlocks.end());
@@ -849,6 +777,7 @@ void NativeA32WindowSession::Setup() {
       nativeCandidateEntries);
   auto &process = processStorage.emplace(
       Oot3dNativeGame::Oot3dNativeA32Registry(), hostServices);
+  process.Kernel().QuietWakes = kernelOptions.Wake;
   widescreenProjection.TraceMemory = &process.Memory();
   widescreenProjection.ActorVisibility.HostMemory = &process.Memory();
   process.Memory().EnableWriteTraceFingerprint(
@@ -999,6 +928,19 @@ void NativeA32WindowSession::Setup() {
       nativeCandidateDispatch.TopScreenCamera.Camera, activeTopScreenConfig);
   appliedTopScreenConfigRevision =
       topScreenConfigRuntime->Snapshot().Revision;
+  // Player 1's Items page picker writes the TopScreen config (saved), and
+  // its minimap toggle lasts for the session.
+  topScreenGuestInput.AssignDpadItem = [this](bool child, std::size_t direction,
+                                              std::uint8_t slot) {
+    auto config = topScreenConfigRuntime->Snapshot().Config;
+    Oot3dNativeGame::AssignTopScreenDpadItem(config, child, direction, slot);
+    std::string pickerError;
+    if (!topScreenConfigRuntime->Apply(config, &pickerError))
+      topScreenConfigRuntime->Preview(config);
+  };
+  topScreenGuestInput.ToggleMinimap = [this] {
+    SetTopScreenSessionMinimapVisible(!activeTopScreenConfig.MinimapVisible);
+  };
   widescreenProjection.TopScreenPauseTargetRoute =
       &nativeCandidateDispatch.TopScreenPauseRoute;
   widescreenProjection.TopScreenTouchCoordinateRoute =
@@ -1028,7 +970,7 @@ void NativeA32WindowSession::Setup() {
   WriteSwitchBootStage("process_image_mounted");
 #endif
 
-  picaMemoryRegions = BuildPicaMemoryRegions(*manifest);
+  picaMemoryRegions = Oot3dNativeGame::BuildOot3dPicaMemoryRegions(*manifest);
   const auto &picaMemoryView = picaMemoryViewStorage.emplace(
       process.Memory(), picaMemoryRegions);
   if (topScreenTextureOverridePackPointer != nullptr) {
@@ -1233,6 +1175,7 @@ void NativeA32WindowSession::Setup() {
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
+  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig, splitJoinControl));
 #if defined(__SWITCH__)
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/oot3dre/config"));
@@ -1461,7 +1404,7 @@ void NativeA32WindowSession::Setup() {
   // texture and returned for the provider's identity cache: a texture
   // resolved again (a pack change, a poll) comes with both hashes and is
   // neither decoded nor hashed again here.
-  nativeUiTextureProvider.SetCustomTextureSource({
+  uiCustomTextureSource = {
       [uiHdAtlas, uiHdImages](const Oot3dNativeGame::Oot3dNativeUiCustomTextureRequest &request) {
         Oot3d::Renderer::AzaharTextureRequest identity{
             .Width = request.width,
@@ -1496,7 +1439,8 @@ void NativeA32WindowSession::Setup() {
       // Not bumped by a change of only "HD texture size" (HUD images are 3x
       // whatever it says): the HUD does nothing then.
       [] { return Oot3d::Renderer::AzaharTexturePackRuntime::Instance().UiRevision(); },
-  });
+  };
+  nativeUiTextureProvider.SetCustomTextureSource(uiCustomTextureSource);
   if (hdFontsLoaded) nativeUiTextureProvider.SetGeneratedTextureTransform(
       [&](const Oot3dNativeGame::Oot3dPicaTextureState& texture,
           Oot3dNativeGame::Oot3dPicaResourceSnapshot& resource) {
@@ -2349,8 +2293,20 @@ void NativeA32WindowSession::UpdateScenePresentation() {
                 Fast::Oot3d::kNativeTopScreenAspect * factor)));
   }
   sceneAspect = static_cast<float>(sceneWidth) / static_cast<float>(sceneHeight);
-  widescreenProjection.Projection.Presentation =
-      Fast::Oot3d::ResolveScenePresentationPolicy(sceneWidth, sceneHeight);
+  using SplitFill = Oot3dNativeGame::SplitScreenProbeOptions::Fill;
+  if (splitFill != SplitFill::Letterbox && splitRegionsPlaced.load(std::memory_order_relaxed)) {
+    // Split screen: fill=tall draws the half's 8:9 shape (a taller
+    // frustum), fill=zoom (and tall's zoom rooms) the 3DS's 5:3 the half
+    // crops.
+    widescreenProjection.Projection.Presentation =
+        splitPlayerOneFill.Shown() == SplitFill::Tall
+            ? SplitHalfPresentation()
+            : Fast::Oot3d::ResolveScenePresentationPolicy(Fast::Oot3d::kNativeTopScreenLogicalWidth,
+                                                          Fast::Oot3d::kNativeTopScreenLogicalHeight);
+  } else {
+    widescreenProjection.Projection.Presentation =
+        Fast::Oot3d::ResolveScenePresentationPolicy(sceneWidth, sceneHeight);
+  }
   const auto graphics = Fast::Oot3d::GraphicsSettingsRuntime::Instance().Snapshot();
   widescreenProjection.Projection.FovMultiplier = graphics.FovMultiplier;
   auto &visibility = widescreenProjection.ActorVisibility;

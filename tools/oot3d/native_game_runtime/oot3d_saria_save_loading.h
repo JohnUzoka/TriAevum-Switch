@@ -107,6 +107,8 @@ public:
     mPose = pose;
   }
   bool HasArt() const noexcept { return !mPixels.empty(); }
+  const std::vector<U32> &Pixels() const noexcept { return mPixels; }
+  Pose ArtPose() const noexcept { return mPose; }
   bool Pending() const noexcept { return mMesh.Pending(); }
   bool Drawing() const noexcept { return mMesh.Drawing(); }
   // The fade for this frame; the first call's pc when it shows (the

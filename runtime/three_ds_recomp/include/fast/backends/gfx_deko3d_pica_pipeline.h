@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -260,14 +261,21 @@ struct PicaTargetExtent {
     float ScaleY = 1.0F;    // along Y (wider on a widescreen top target)
     bool Wide = false;
     float WideFactor = 1.0F;
+    // Split screen (fill=tall/zoom): placed UI (HUD, menus) on the native
+    // canvas scaled by this along both axes and centred (PlanPicaCanvas), so
+    // it stays whole and undistorted inside the half; 1 = the usual rule.
+    float CanvasFactor = 1.0F;
 };
 
 // GetPicaGlTarget's extent: the native extent times the scale (X times the
-// sampling too); a top-screen target taller by the widescreen factor (> 1
-// only when enabled and the window is wider than 5:3).
+// sampling too); a top-screen target wider by the widescreen factor (> 1
+// only when enabled and the window is wider than 5:3), or narrower (< 1:
+// split screen's fill=tall, the half's 8:9 shape). canvasFactor < 1 (split
+// screen's fill=tall and fill=zoom) shrinks the top target's placed-UI canvas.
 [[nodiscard]] inline PicaTargetExtent PlanPicaTargetExtent(uint32_t width, uint32_t height, float scale,
                                                            float widescreenFactor, uint32_t topWidth,
-                                                           uint32_t topHeight, float samplingX = 1.0F) noexcept {
+                                                           uint32_t topHeight, float samplingX = 1.0F,
+                                                           float canvasFactor = 1.0F) noexcept {
     PicaTargetExtent extent;
     extent.Scale = scale;
     extent.SamplingX = samplingX;
@@ -275,11 +283,14 @@ struct PicaTargetExtent {
     extent.Width = ScaledExtent(width, extent.ScaleX);
     extent.Height = ScaledExtent(height, scale);
     extent.ScaleY = scale;
-    if (width == topWidth && height == topHeight && widescreenFactor > 1.0F) {
-        extent.Height = static_cast<uint32_t>(std::lround(static_cast<float>(extent.Height) * widescreenFactor));
+    if (width == topWidth && height == topHeight && (widescreenFactor != 1.0F || canvasFactor < 1.0F) &&
+        widescreenFactor > 0.0F) {
+        extent.Height = std::max<uint32_t>(
+            1U, static_cast<uint32_t>(std::lround(static_cast<float>(extent.Height) * widescreenFactor)));
         extent.ScaleY = static_cast<float>(extent.Height) / static_cast<float>(height);
         extent.Wide = true;
         extent.WideFactor = widescreenFactor;
+        extent.CanvasFactor = std::clamp(canvasFactor, 0.05F, 1.0F);
     }
     return extent;
 }
@@ -305,6 +316,42 @@ struct PicaTargetExtent {
     extent.Height = std::min(alloc.Height, std::max<uint32_t>(1U, scaledHeight));
     extent.ScaleY = static_cast<float>(extent.Height) / static_cast<float>(height);
     return extent;
+}
+
+// Split screen (SetPicaScanoutRegion): the top-screen shape of a namespace's
+// targets in its region: its presented-width factor (1 = the 3DS aspect;
+// < 1 narrower than 5:3, Tall) and its placed-UI canvas factor
+// (PicaTargetExtent::CanvasFactor). Nothing: the backend's widescreen (no
+// region, or a widened Fit). A namespace whose shape changes has its
+// top-screen targets made again in the new one (the live switch between
+// full screen and the halves).
+struct PicaTopShape {
+    float WidthFactor = 1.0F;
+    float CanvasFactor = 1.0F;
+
+    bool operator==(const PicaTopShape&) const = default;
+};
+
+[[nodiscard]] inline std::optional<PicaTopShape> PlanPicaTopShape(
+    const std::optional<Renderer3ds::PicaRenderBackend::PicaScanoutRegion>& region) noexcept {
+    using Fill = Renderer3ds::PicaRenderBackend::PicaScanoutRegion::Fill;
+    if (!region.has_value() || region->Width == 0U || region->Height == 0U) {
+        return std::nullopt;
+    }
+    const float aspect = static_cast<float>(region->Width) / static_cast<float>(region->Height) /
+                         Oot3d::kNativeTopScreenAspect;
+    switch (region->Mode) {
+    case Fill::Fit:
+        if (region->Widened) {
+            return std::nullopt;
+        }
+        return PicaTopShape{};
+    case Fill::Tall:
+        return PicaTopShape{aspect, std::min(aspect, 1.0F)};
+    case Fill::Crop:
+        return PicaTopShape{1.0F, std::min(aspect, 1.0F)};
+    }
+    return std::nullopt;
 }
 
 struct PicaRect {
@@ -343,6 +390,187 @@ struct PicaRect {
     const auto sy = static_cast<int64_t>(y1);
     return {ScaledEdge(sx, scaleX), ScaledEdge(sy, scaleY), ScaledEdge(sx + width, scaleX) - ScaledEdge(sx, scaleX),
             ScaledEdge(sy + height, scaleY) - ScaledEdge(sy, scaleY)};
+}
+
+// Split screen (fill=tall/zoom, PicaTargetExtent::CanvasFactor < 1): the
+// placed-UI canvas of a top-screen target, the native framebuffer scaled by
+// CanvasFactor on both axes (at the drawn resolution scale) and centred.
+struct PicaCanvas {
+    float ScaleX = 1.0F; // target pixels per native pixel, X (presented vertical)
+    float ScaleY = 1.0F; // and Y (presented horizontal)
+    float OffsetX = 0.0F;
+    float OffsetY = 0.0F;
+    PicaRect Area;       // the canvas in target pixels
+};
+
+[[nodiscard]] inline PicaCanvas PlanPicaCanvas(const PicaTargetExtent& extent, uint32_t framebufferWidth,
+                                               uint32_t framebufferHeight) noexcept {
+    PicaCanvas canvas;
+    canvas.ScaleX = extent.ScaleX * extent.CanvasFactor;
+    canvas.ScaleY = extent.Scale * extent.CanvasFactor;
+    // Whole pixels, never past the target (float error must not move it).
+    const auto width = std::min<int32_t>(static_cast<int32_t>(extent.Width),
+                                         static_cast<int32_t>(std::lround(framebufferWidth * canvas.ScaleX)));
+    const auto height = std::min<int32_t>(static_cast<int32_t>(extent.Height),
+                                          static_cast<int32_t>(std::lround(framebufferHeight * canvas.ScaleY)));
+    const int32_t x = (static_cast<int32_t>(extent.Width) - width) / 2;
+    const int32_t y = (static_cast<int32_t>(extent.Height) - height) / 2;
+    canvas.OffsetX = static_cast<float>(x);
+    canvas.OffsetY = static_cast<float>(y);
+    canvas.Area = {x, y, width, height};
+    return canvas;
+}
+
+// A placed-UI draw on the canvas: its viewport and its scissor (the game's,
+// mode 3, inside the canvas; the canvas otherwise).
+inline void PlanPicaCanvasDraw(const PicaCanvas& canvas, float viewportX, float viewportY, float viewportWidth,
+                               float viewportHeight, uint8_t scissorMode, uint32_t x1, uint32_t y1, uint32_t x2,
+                               uint32_t y2, PicaRect& viewport, PicaRect& scissor) noexcept {
+    const auto edgeX = [&](float native) {
+        return static_cast<int32_t>(std::lround(canvas.OffsetX + native * canvas.ScaleX));
+    };
+    const auto edgeY = [&](float native) {
+        return static_cast<int32_t>(std::lround(canvas.OffsetY + native * canvas.ScaleY));
+    };
+    const int32_t vx0 = edgeX(viewportX);
+    const int32_t vy0 = edgeY(viewportY);
+    viewport = {vx0, vy0, std::max(0, edgeX(viewportX + viewportWidth) - vx0),
+                std::max(0, edgeY(viewportY + viewportHeight) - vy0)};
+    int32_t sx0 = canvas.Area.X;
+    int32_t sy0 = canvas.Area.Y;
+    int32_t sx1 = canvas.Area.X + canvas.Area.Width;
+    int32_t sy1 = canvas.Area.Y + canvas.Area.Height;
+    if (scissorMode == 3U) {
+        sx0 = std::max(sx0, edgeX(static_cast<float>(x1)));
+        sy0 = std::max(sy0, edgeY(static_cast<float>(y1)));
+        sx1 = std::min(sx1, x2 >= x1 ? edgeX(static_cast<float>(x2) + 1.0F) : sx0);
+        sy1 = std::min(sy1, y2 >= y1 ? edgeY(static_cast<float>(y2) + 1.0F) : sy0);
+    }
+    scissor = {sx0, sy0, std::max(0, sx1 - sx0), std::max(0, sy1 - sy0)};
+}
+
+// The rows of a top-screen target's presented width (Y) its region shows:
+// all of them, except under split screen's fill=zoom, which shows the
+// middle CanvasFactor / WideFactor of them (the crop).
+[[nodiscard]] inline std::pair<int32_t, int32_t> PicaShownBandY(const PicaTargetExtent& extent) noexcept {
+    const float shown = std::min(1.0F, extent.CanvasFactor / std::max(extent.WideFactor, 1.0e-3F));
+    const auto height = static_cast<int32_t>(extent.Height);
+    const auto band = static_cast<int32_t>(std::lround(static_cast<float>(height) * shown));
+    const int32_t begin = (height - band) / 2;
+    return {begin, begin + band};
+}
+
+// Split screen (fill=tall/zoom): SariaUI's HUD and pause views
+// (Oot3d::IsGlWideHudView) on a top-screen target at their own scale,
+// `units` native units across the shown width (Oot3d::PlanSplitHudCanvas
+// for the HUD, Oot3d::kSplitPauseCanvasUnits for the pages), centred on the
+// native screen's middle as the placed-UI canvas. What lies past the native
+// screen (the HUD's corners moved out to the half's) comes into the view by
+// its projection, divided by WidenX/WidenY (Oot3d::WidenGlProjectionView),
+// and the viewport grows about its centre to match. The scissor is the
+// shown band, or the game's inside it unless the game's covers its whole
+// framebuffer.
+struct PicaSplitHudView {
+    float WidenX = 1.0F; // presented vertical (projection row 0)
+    float WidenY = 1.0F; // presented horizontal (row 1)
+    PicaRect Viewport;
+    PicaRect Scissor;
+};
+
+[[nodiscard]] inline PicaSplitHudView PlanPicaSplitHudView(const PicaTargetExtent& extent, uint32_t framebufferWidth,
+                                                           uint32_t framebufferHeight, float units, float viewportX,
+                                                           float viewportY, float viewportWidth,
+                                                           float viewportHeight, uint8_t scissorMode, uint32_t x1,
+                                                           uint32_t y1, uint32_t x2, uint32_t y2) noexcept {
+    PicaSplitHudView view;
+    const PicaCanvas canvas = PlanPicaCanvas(extent, framebufferWidth, framebufferHeight);
+    const float magnify = static_cast<float>(framebufferHeight) / std::max(units, 1.0F);
+    const float scaleX = canvas.ScaleX * magnify;
+    const float scaleY = canvas.ScaleY * magnify;
+    const float middleX = static_cast<float>(extent.Width) * 0.5F;
+    const float middleY = static_cast<float>(extent.Height) * 0.5F;
+    const auto [bandBegin, bandEnd] = PicaShownBandY(extent);
+    view.WidenX = std::max(1.0F, static_cast<float>(extent.Width) / scaleX / static_cast<float>(framebufferWidth));
+    view.WidenY = std::max(1.0F, static_cast<float>(bandEnd - bandBegin) / scaleY /
+                                     static_cast<float>(framebufferHeight));
+    const auto edgeX = [&](float native) {
+        return static_cast<int32_t>(
+            std::lround(middleX + (native - static_cast<float>(framebufferWidth) * 0.5F) * scaleX));
+    };
+    const auto edgeY = [&](float native) {
+        return static_cast<int32_t>(
+            std::lround(middleY + (native - static_cast<float>(framebufferHeight) * 0.5F) * scaleY));
+    };
+    const float centreX = viewportX + viewportWidth * 0.5F;
+    const float centreY = viewportY + viewportHeight * 0.5F;
+    const int32_t vx0 = edgeX(centreX - viewportWidth * view.WidenX * 0.5F);
+    const int32_t vy0 = edgeY(centreY - viewportHeight * view.WidenY * 0.5F);
+    view.Viewport = {vx0, vy0, std::max(0, edgeX(centreX + viewportWidth * view.WidenX * 0.5F) - vx0),
+                     std::max(0, edgeY(centreY + viewportHeight * view.WidenY * 0.5F) - vy0)};
+    int32_t sx0 = 0;
+    int32_t sy0 = bandBegin;
+    int32_t sx1 = static_cast<int32_t>(extent.Width);
+    int32_t sy1 = bandEnd;
+    const bool wholeFramebuffer = x1 == 0U && y1 == 0U && x2 + 1U >= framebufferWidth && y2 + 1U >= framebufferHeight;
+    if (scissorMode == 3U && !wholeFramebuffer) {
+        sx0 = std::max(sx0, edgeX(static_cast<float>(x1)));
+        sy0 = std::max(sy0, edgeY(static_cast<float>(y1)));
+        sx1 = std::min(sx1, x2 >= x1 ? edgeX(static_cast<float>(x2) + 1.0F) : sx0);
+        sy1 = std::min(sy1, y2 >= y1 ? edgeY(static_cast<float>(y2) + 1.0F) : sy0);
+    }
+    view.Scissor = {sx0, sy0, std::max(0, sx1 - sx0), std::max(0, sy1 - sy0)};
+    return view;
+}
+
+// Split screen (fill=tall/zoom): a SariaUI page's covering art (the maps'
+// world and paper, the save backdrop: textured, over the whole framebuffer)
+// on its page band. On a full screen it stretches over the 16:9 target like
+// the scene (not narrowed, so the page's 16:9 is its whole picture); here
+// over the pages' `units` x 240 band at their scale (PlanPicaSplitHudView's,
+// centred alike): the guest framebuffer's height (presented width) across
+// the band's `units`, its width down the band's 240 rows. The projection is
+// left as it is; the scissor is the band inside the shown band, or the
+// game's inside it unless the game's covers its whole framebuffer.
+[[nodiscard]] inline PicaSplitHudView PlanPicaSplitPageCover(const PicaTargetExtent& extent, uint32_t framebufferWidth,
+                                                             uint32_t framebufferHeight, float units, float viewportX,
+                                                             float viewportY, float viewportWidth,
+                                                             float viewportHeight, uint8_t scissorMode, uint32_t x1,
+                                                             uint32_t y1, uint32_t x2, uint32_t y2) noexcept {
+    PicaSplitHudView view;
+    const PicaCanvas canvas = PlanPicaCanvas(extent, framebufferWidth, framebufferHeight);
+    const float height = std::max(static_cast<float>(framebufferHeight), 1.0F);
+    // Down: the pages' scale (the canvas's magnified to `units` across);
+    // across: the framebuffer's presented width stretched over those
+    // `units`, which the canvas already spans.
+    const float scaleX = canvas.ScaleX * height / std::max(units, 1.0F);
+    const float scaleY = canvas.ScaleY;
+    const float middleX = static_cast<float>(extent.Width) * 0.5F;
+    const float middleY = static_cast<float>(extent.Height) * 0.5F;
+    const auto edgeX = [&](float native) {
+        return static_cast<int32_t>(
+            std::lround(middleX + (native - static_cast<float>(framebufferWidth) * 0.5F) * scaleX));
+    };
+    const auto edgeY = [&](float native) {
+        return static_cast<int32_t>(std::lround(middleY + (native - height * 0.5F) * scaleY));
+    };
+    const int32_t vx0 = edgeX(viewportX);
+    const int32_t vy0 = edgeY(viewportY);
+    view.Viewport = {vx0, vy0, std::max(0, edgeX(viewportX + viewportWidth) - vx0),
+                     std::max(0, edgeY(viewportY + viewportHeight) - vy0)};
+    const auto [bandBegin, bandEnd] = PicaShownBandY(extent);
+    int32_t sx0 = std::max(0, edgeX(0.0F));
+    int32_t sy0 = std::max(bandBegin, edgeY(0.0F));
+    int32_t sx1 = std::min(static_cast<int32_t>(extent.Width), edgeX(static_cast<float>(framebufferWidth)));
+    int32_t sy1 = std::min(bandEnd, edgeY(height));
+    const bool wholeFramebuffer = x1 == 0U && y1 == 0U && x2 + 1U >= framebufferWidth && y2 + 1U >= framebufferHeight;
+    if (scissorMode == 3U && !wholeFramebuffer) {
+        sx0 = std::max(sx0, edgeX(static_cast<float>(x1)));
+        sy0 = std::max(sy0, edgeY(static_cast<float>(y1)));
+        sx1 = std::min(sx1, x2 >= x1 ? edgeX(static_cast<float>(x2) + 1.0F) : sx0);
+        sy1 = std::min(sy1, y2 >= y1 ? edgeY(static_cast<float>(y2) + 1.0F) : sy0);
+    }
+    view.Scissor = {sx0, sy0, std::max(0, sx1 - sx0), std::max(0, sy1 - sy0)};
+    return view;
 }
 
 // A deko3d scissor is unsigned: clip a rectangle to the target (an empty
@@ -529,17 +757,21 @@ struct PicaScanoutPlacement {
 };
 
 // Presentation of a portrait display image on the window (GL scanout): the
-// transposed logical extent, widened like its target, fitted and centred.
-// `allocScale` is the source target's allocation scale.
+// transposed logical extent, widened like its target, fitted and centred;
+// `cover` (split screen's fill=zoom) scales it to cover the window instead,
+// cropping what is past it (the caller's scissor). `allocScale` is the
+// source target's allocation scale.
 [[nodiscard]] inline PicaScanoutPlacement PlanPicaScanout(uint32_t outputWidth, uint32_t outputHeight,
                                                           uint32_t displayAllocHeight, float allocScale,
-                                                          uint32_t windowWidth, uint32_t windowHeight) noexcept {
+                                                          uint32_t windowWidth, uint32_t windowHeight,
+                                                          bool cover = false) noexcept {
     PicaScanoutPlacement placement;
     const float presentedWidth = static_cast<float>(outputHeight) * static_cast<float>(displayAllocHeight) /
                                  (static_cast<float>(outputHeight) * allocScale);
     const float presentedHeight = static_cast<float>(outputWidth);
-    const float scale = std::min(static_cast<float>(windowWidth) / presentedWidth,
-                                 static_cast<float>(windowHeight) / presentedHeight);
+    const float widthScale = static_cast<float>(windowWidth) / presentedWidth;
+    const float heightScale = static_cast<float>(windowHeight) / presentedHeight;
+    const float scale = cover ? std::max(widthScale, heightScale) : std::min(widthScale, heightScale);
     int width = std::max(1, static_cast<int>(std::lround(presentedWidth * scale)));
     int height = std::max(1, static_cast<int>(std::lround(presentedHeight * scale)));
     const int ww = static_cast<int>(windowWidth);

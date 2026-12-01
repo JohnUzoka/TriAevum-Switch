@@ -503,11 +503,20 @@ inline SariaHudControlAnchors BuildSariaHudControlAnchors(const SariaHud::Resolv
   return anchors;
 }
 
+// One primitive moved with an anchor: its offset from the anchor's centre
+// kept in proportion to the anchor's size.
+inline void MoveWithSariaAnchor(oot3d::ui::UiPrimitive &p, const SariaHudControlAnchor &anchor) {
+  auto &d = p.destination;
+  const float f = anchor.TargetSize / anchor.SourceSize;
+  d = {anchor.TargetX + (d.x - anchor.SourceX) * f, anchor.TargetY + (d.y - anchor.SourceY) * f, d.width * f,
+       d.height * f};
+}
+
 // Moves each Single Screen control primitive with the nearest anchor, keeping
 // its offset from the anchor's centre in proportion to the anchor's size.
-// `guestBubbles`: SariaUI's own bubbles, letters and sword are drawn by the
-// game (oot3d_saria_hud_buttons.h), so of the button lanes only the item
-// icons and ammo counts stay.
+// `guestBubbles`: SariaUI's own bubbles and sword are drawn by the game and
+// its letters after the icons (oot3d_saria_hud_buttons.h), so of the button
+// lanes only the item icons and ammo counts stay.
 inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitives,
                                      const SariaHudControlAnchors &anchors, bool guestBubbles = false) {
   constexpr std::string_view kItemIcons = "oot3d/native/pause_shared/item_icons";
@@ -528,9 +537,35 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
       p.visible = false;
       continue;
     }
-    const float f = nearest->TargetSize / nearest->SourceSize;
-    d = {nearest->TargetX + (d.x - nearest->SourceX) * f, nearest->TargetY + (d.y - nearest->SourceY) * f,
-         d.width * f, d.height * f};
+    MoveWithSariaAnchor(p, *nearest);
+  }
+}
+
+// A sideways Joy-Con's SL and SR on SariaUI's buttons: its half has no R/L
+// (item I/II) bubbles (SariaHudRuntime::SetShoulderItemsShown), and the
+// shift layer's D-pad left and right (AppendTopScreenShiftDpadSides with
+// TopScreenShiftSideSize::FaceItem, each centred on `sources[side]` in Single
+// Screen's canvas, its ammo with it) take their places as the rail runs held
+// sideways (SL the left shoulder): SL R's (item I, below X), SR L's (item II,
+// right of X). Moved with the lanes, so icon and count are the size of an
+// item and its count in X's or Y's circle at any HUD scale and keep within
+// the bubble they replace. `middleX`: Single Screen's split between the two
+// sides. Hidden with the face buttons (a minigame, items off).
+inline void PlaceSariaShiftSides(std::span<oot3d::ui::UiPrimitive> sides,
+                                 const std::array<std::array<float, 2>, 2> &sources, float middleX,
+                                 const SariaHudControlAnchors &anchors) {
+  const bool faces = !anchors[SariaLaneX].Hidden || !anchors[SariaLaneY].Hidden;
+  for (auto &p : sides) {
+    auto &d = p.destination;
+    const unsigned side = d.x + d.width * 0.5F < middleX ? 0U : 1U;
+    if (!faces) {
+      p.visible = false;
+      continue;
+    }
+    const auto &to = anchors[side == 0U ? SariaLaneI : SariaLaneII];
+    const float f = to.TargetSize / to.SourceSize;
+    d = {to.TargetX + (d.x - sources[side][0]) * f, to.TargetY + (d.y - sources[side][1]) * f, d.width * f,
+         d.height * f};
   }
 }
 
@@ -549,7 +584,10 @@ inline float SariaNaviOpacity(std::int64_t nowUs, float speed) {
 inline constexpr float kSariaHudWideCanvasWidth = 1280.0F / 3.0F;
 inline constexpr float kSariaHudWideMargin = (kSariaHudWideCanvasWidth - 400.0F) * 0.5F;
 
-inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
+// Native-unit primitives moved by -origin, scaled about the canvas's
+// top-left corner and clipped (with their UVs) to [0,width] x [0,height].
+inline void PlaceSariaHudPrimitives(std::span<oot3d::ui::UiPrimitive> primitives, float originX, float originY,
+                                    float scale, float width, float height) noexcept {
   const auto clip = [](float low, float high, float &position, float &extent, float &uvPosition, float &uvExtent) {
     if (!(extent > 0.0F)) return false;
     const float start = std::max(position, low), end = std::min(position + extent, high);
@@ -562,11 +600,49 @@ inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitiv
   };
   for (auto &p : primitives) {
     auto &d = p.destination;
-    d.x += kSariaHudWideMargin;
-    if (p.visible && (!clip(0.0F, kSariaHudWideCanvasWidth, d.x, d.width, p.uv.x, p.uv.width) ||
-                      !clip(0.0F, 240.0F, d.y, d.height, p.uv.y, p.uv.height)))
+    d.x = (d.x - originX) * scale;
+    d.y = (d.y - originY) * scale;
+    d.width *= scale;
+    d.height *= scale;
+    if (p.visible && (!clip(0.0F, width, d.x, d.width, p.uv.x, p.uv.width) ||
+                      !clip(0.0F, height, d.y, d.height, p.uv.y, p.uv.height)))
       p.visible = false;
   }
+}
+
+inline void PlaceSariaHudOnWideCanvas(std::span<oot3d::ui::UiPrimitive> primitives) noexcept {
+  PlaceSariaHudPrimitives(primitives, -kSariaHudWideMargin, 0.0F, 1.0F, kSariaHudWideCanvasWidth, 240.0F);
+}
+
+// Split screen's fill=tall/zoom (Fast::Oot3d::PlanSplitHudCanvas): a half
+// shows a HUD canvas of canvasWidth x canvasHeight native units centred on
+// the native screen's middle (200,120). The player's layout with its
+// corners moved in (or out) to the canvas's: SariaUI's padding, which moves
+// each element from its own edge (the hearts, magic, D-pad and counters
+// from the left, the buttons and map from the right, ...), plus the
+// difference between the 16:9 view's edges and the canvas's.
+inline SariaHud::UserLayout SplitHalfUserLayout(SariaHud::UserLayout player, float canvasWidth,
+                                                float canvasHeight) noexcept {
+  const float side = (kSariaHudWideCanvasWidth - canvasWidth) * 0.5F;
+  const float vertical = (240.0F - canvasHeight) * 0.5F;
+  player.Pad.Left += side;
+  player.Pad.Right += side;
+  player.Pad.Top += vertical;
+  player.Pad.Bottom += vertical;
+  return player;
+}
+
+// The host HUD of such a layout on the half's
+// N64UiCanvasMode::Widescreen16x9FullHeight canvas (the 16:9 width across
+// the half, as many rows as its shape gives): the HUD canvas scaled whole
+// onto it, so it lands where the game's HUD view does
+// (gfx_deko3d_pica_pipeline.h PlanPicaSplitHudView).
+inline void PlaceSariaHudOnSplitHalf(std::span<oot3d::ui::UiPrimitive> primitives, float canvasWidth,
+                                     float canvasHeight) noexcept {
+  if (!(canvasWidth > 0.0F) || !(canvasHeight > 0.0F)) return;
+  const float scale = kSariaHudWideCanvasWidth / canvasWidth;
+  PlaceSariaHudPrimitives(primitives, 200.0F - canvasWidth * 0.5F, 120.0F - canvasHeight * 0.5F, scale,
+                          kSariaHudWideCanvasWidth, canvasHeight * scale);
 }
 
 // hud_fade.h: the HUD follows the A button's opacity at a fixed rate.
@@ -642,12 +718,25 @@ public:
     mAnchors = BuildSariaHudControlAnchors(mLayout, scale);
   }
 
+  // Each frame, by the compositor: whether the player's controller has the
+  // R and L that items I and II are on. A sideways Joy-Con has neither: its
+  // half draws no I/II bubbles, letters, icons or counts (its shift layer
+  // puts the items on Y and X, and SL/SR in their places, PlaceSariaShiftSides).
+  void SetShoulderItemsShown(bool shown) noexcept { mShoulderItems = shown; }
+  // The button layout drawn now: I and II off without the shoulders.
+  SariaHud::ButtonLayout ButtonsNow() const {
+    auto buttons = mLayout.Buttons;
+    if (!mShoulderItems) buttons.Buttons[SariaHud::I].Enabled = buttons.Buttons[SariaHud::II].Enabled = false;
+    return buttons;
+  }
+
   const SariaHud::Resolved &Layout() const noexcept { return mLayout; }
   const SariaHudControlAnchors &ControlAnchors() const noexcept { return mAnchors; }
   // This frame's anchors: in minigame and horseback modes (1..5) B is the
   // native special B, and minigames (4) draw no buttons or D-pad.
   template <typename M> SariaHudControlAnchors ControlAnchorsNow(M &m) const {
     auto anchors = mAnchors;
+    if (!mShoulderItems) anchors[SariaLaneI].Hidden = anchors[SariaLaneII].Hidden = true;
     if (SariaHudDetail::MinigameActive(m))
       for (auto &anchor : anchors) anchor.Hidden = true;
     else if (SariaHudDetail::UsesBLayout(m))
@@ -991,12 +1080,14 @@ public:
     }
     mNumberSurface = surface;
     mNumberSample = sample;
+    // Split screen: the other game's atlas when it built the same one
+    // (SharedNativeLayoutNumberAtlas; 0.7 s of CPU otherwise).
     auto build = [bytes = std::move(bytes),
                   look = SariaHudTextures::LookOf(SariaHudTextures::NumberVariant::Timer, style),
                   style]() mutable -> std::shared_ptr<Oot3d::Renderer::TextureSubstitution> {
       oot3d::ui::UiTexturePixels native, hd;
       if (!SariaHudTextures::DecodeNumberAtlas(bytes, native) ||
-          !SariaHudTextures::BuildNativeLayoutNumberAtlas(native, look, style, hd))
+          !SariaHudTextures::SharedNativeLayoutNumberAtlas(native, look, style, hd))
         return nullptr;
       auto substitution = std::make_shared<Oot3d::Renderer::TextureSubstitution>();
       substitution->NativeFormat = 4U; // RGBA4
@@ -1006,7 +1097,8 @@ public:
       auto &r = substitution->Replacement;
       r.Width = r.SourceWidth = hd.width;
       r.Height = r.SourceHeight = hd.height;
-      r.Rgba8 = std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
+      r.Rgba8 = hd.shared_rgba8 != nullptr ? hd.shared_rgba8
+                                           : std::make_shared<const std::vector<std::uint8_t>>(std::move(hd.rgba8));
       return substitution;
     };
     try {
@@ -1023,6 +1115,30 @@ public:
 
   // The bubbles' guest meshes (a state load or a new session: forgotten).
   const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
+  // SariaUI's letters (X, Y; R and L on items I and II, `shoulders`) over
+  // everything in its bubbles (the item icons, ammo counts and a sideways
+  // Joy-Con's shift layer): appended last, while the game drew its bubbles
+  // in the last pass.
+  std::size_t AppendLetters(const oot3d::ui::UiTextureIdentity &cursor,
+                            const std::array<SariaHudButtons::ShoulderLabel, 2> &shoulders, float opacity,
+                            std::vector<oot3d::ui::UiPrimitive> &output) const {
+    if (!mButtons.Drawn()) return 0U;
+    return SariaHudButtons::AppendLetters(ButtonsNow(), opacity, cursor, shoulders, output);
+  }
+  // A sideways Joy-Con's shift layer (TopScreenShiftFlip): B's sword turns
+  // out for View, drawn by the host where the sword sits: its centre and
+  // size while the last pass drew SariaUI's own B (not a native special B).
+  void SetShiftSwordWidth(float width) noexcept { mButtons.SetSwordWidth(width); }
+  template <typename M> std::optional<std::array<float, 3>> BItemPlace(M &m) const {
+    using namespace SariaHudDetail;
+    if (!mButtons.Drawn()) return std::nullopt;
+    const auto &l = mLayout.Buttons;
+    const auto p = SariaHudButtons::ButtonPose(l, SariaHud::B, SariaHudButtons::NativeBVisible(m, UsesBLayout(m)));
+    if (!p || !SariaHudButtons::ValidPose(l.ItemIcons)) return std::nullopt;
+    // SariaHudButtons::IconQuad's sword: 30 units at the item offset.
+    return std::array<float, 3>{p->X + l.ItemIcons.X * p->Scale, p->Y + (5.0F + l.ItemIcons.Y) * p->Scale,
+                                30.0F * p->Scale * l.ItemIcons.Scale};
+  }
   void Reset() {
     mButtons.Forget();
     mMaterialSaved = mMapForcedPending = false;
@@ -1227,7 +1343,7 @@ private:
   std::optional<std::uint32_t> Bubbles(oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
     using namespace SariaHudDetail;
     const bool allowed = !mPaused && !mPagesOpen && !mReturn.Hidden && !MinigameActive(m);
-    return mButtons.Execute(m, state, kSariaHudEntryPc, mLayout.Buttons, mFade.Opacity, allowed, UsesBLayout(m),
+    return mButtons.Execute(m, state, kSariaHudEntryPc, ButtonsNow(), mFade.Opacity, allowed, UsesBLayout(m),
                             compiled);
   }
 
@@ -1543,6 +1659,7 @@ private:
   SariaHud::Resolved mLayout;
   // The Switch default (kTopScreenHudScaleDefault) until the compositor's.
   float mSingleScreenHudScale = 0.75F;
+  bool mShoulderItems = true;
   SariaHudControlAnchors mAnchors;
   std::atomic<Code> mCode{Code::Unchecked};
   SariaHudFade mFade;

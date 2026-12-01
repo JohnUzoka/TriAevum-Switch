@@ -1061,8 +1061,11 @@ template <typename M> std::optional<Transform> DescriptionTransform(M &m, U32 mo
 
 // The preview's freshly composed matrix (a perspective view down -Z):
 // moved and scaled, its rotation and animation kept. Master Quest mirrors
-// the projection, so its X offset is reversed.
-template <typename M> bool PreviewMatrix(M &m, U32 owner, U32 model, U32 matrix, const Pose &p) {
+// the projection, so its X offset is reversed. `viewScale`: the page's
+// pixels a unit over the scene's (split screen: the scene fills the half,
+// the page fits its 16:9 width; 1 otherwise), about the view's middle.
+template <typename M>
+bool PreviewMatrix(M &m, U32 owner, U32 model, U32 matrix, const Pose &p, float viewScale) {
   if (!Valid(p) || !Is(m, kAction + 0x34U, owner) || !Pointer(owner, 0x120U) ||
       (!Is(m, owner + 0xFCU, model) && !Is(m, owner + 0x100U, model)))
     return false;
@@ -1074,6 +1077,13 @@ template <typename M> bool PreviewMatrix(M &m, U32 owner, U32 model, U32 matrix,
   v[7] -= p.Y * units;
   for (unsigned row = 0; row < 3U; ++row)
     for (unsigned col = 0; col < 3U; ++col) v[row * 4U + col] *= p.Scale;
+  if (std::isfinite(viewScale) && viewScale > 0.0F && viewScale != 1.0F) {
+    // At its depth: the offset from the middle and the size alike.
+    v[3] *= viewScale;
+    v[7] *= viewScale;
+    for (unsigned row = 0; row < 3U; ++row)
+      for (unsigned col = 0; col < 3U; ++col) v[row * 4U + col] *= viewScale;
+  }
   for (unsigned i = 0; i < 12U; ++i) m.Write32(matrix + i * 4U, std::bit_cast<U32>(v[i]));
   return true;
 }

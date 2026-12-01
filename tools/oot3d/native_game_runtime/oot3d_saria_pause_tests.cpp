@@ -196,6 +196,16 @@ void TestModelView() {
   const auto titles = SariaPause::DefaultLayout().Parts[SariaPause::Titles];
   Require(Near(m.Float(kView), titles.Scale) && Near(m.Float(kView + 12U), titles.X + 200.0F * (1.0F - titles.Scale)),
           "the page title's pose about its anchor");
+  // In a split half the HUD view has the half's HUD scale, not the page's:
+  // the HUD pass's title is collapsed (the header draws it in the page pass).
+  pause.SetSplitHalf(true);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && m.Float(kView) == 0.0F && m.Float(kView + 20U) == 0.0F,
+          "no HUD-pass page title in a split half");
+  pause.SetSplitHalf(false);
+  PutIdentityView(m);
+  Require(pause.TransformModelView(m, kView, kModel) && Near(m.Float(kView), titles.Scale),
+          "the HUD-pass page title back on a full screen");
 }
 
 void TestNavigationAndPanels() {
@@ -387,6 +397,33 @@ void TestClosingPreview() {
   Require(!pause.Execute(kSariaPauseOpaqueQueuePc, state, m, true), "other models are drawn");
 }
 
+// The preview's matrix: moved and scaled by its pose; in a split screen
+// half also scaled about the view's middle to the page's scale.
+void TestPreviewViewScale() {
+  constexpr std::uint32_t kOwner = 0x08900000U, kPreview = 0x08910000U, kMatrix = 0x08930000U;
+  const auto matrix = [&](float viewScale) {
+    FakeMemory m;
+    m.Words[SariaPauseGuest::kAction + 0x34U] = kOwner;
+    m.Words[kOwner + 0xFCU] = kPreview;
+    const std::array<float, 12> v{1, 0, 0, 10, 0, 1, 0, 5, 0, 0, 1, -100};
+    for (unsigned i = 0; i < 12U; ++i) m.PutFloat(kMatrix + i * 4U, v[i]);
+    Require(SariaPauseDetail::PreviewMatrix(m, kOwner, kPreview, kMatrix, {20.0F, 10.0F, 0.5F}, viewScale),
+            "preview matrix written");
+    std::array<float, 12> out{};
+    for (unsigned i = 0; i < 12U; ++i) out[i] = m.Float(kMatrix + i * 4U);
+    return out;
+  };
+  const float units = 100.0F * 2.0F * 0.5773502692F / 240.0F;
+  const auto whole = matrix(1.0F);
+  Require(Near(whole[3], 10.0F + 20.0F * units) && Near(whole[7], 5.0F - 10.0F * units) && Near(whole[0], 0.5F) &&
+              Near(whole[11], -100.0F),
+          "full screen: the pose alone");
+  const auto half = matrix(0.5F);
+  Require(Near(half[3], whole[3] * 0.5F) && Near(half[7], whole[7] * 0.5F) && Near(half[0], 0.25F) &&
+              Near(half[5], 0.25F) && Near(half[10], 0.25F) && Near(half[11], -100.0F),
+          "split zoom: offset and size halved at the same depth");
+}
+
 // oot3d_saria_maps.h: the world map page with the location banner held back
 // for after the header, tinted and faded; the banner's early setup; the
 // maps' exits waiting for the slide; the dungeon entrance; the world map's
@@ -573,6 +610,117 @@ void TestPreparedArt() {
   art.Start(4, [] { return std::optional<int>{40}; });
   for (int i = 0; i < 200 && art.Find(4) == nullptr; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
   Require(art.Find(4) != nullptr && *art.Find(4) == 40, "a finished worker's found without waiting");
+}
+
+// oot3d_saria_maps.h ObserveClouds `drawn`: the clouds composed ahead (on
+// another page) are those the world map's first draw shows. Until that draw
+// the meshes hold their constructors' geometry, every cloud out; the draw
+// parks the visited areas' clouds (english.8, int.2: the first open
+// composed them again and held the page 38-50 ms).
+void TestMapCloudsAhead() {
+  using SariaPauseGuest::kMap;
+  constexpr std::uint32_t kOwner = 0x08A00000U, kCloudMesh = 0x08A10000U, kCloudModel = 0x08A20000U,
+                          kHelper = 0x08A30000U, kDesc = 0x08A40000U, kLive = 0x08A50000U, kBase = 0x08A60000U,
+                          kTexture = 0x14B00000U, kMapModel = 0x08B00000U, kMapMesh = 0x08B10000U,
+                          kMapDesc = 0x08B20000U, kMapHelper = 0x08B30000U, kMapLive = 0x08B40000U,
+                          kMapBase = 0x08B50000U, kMapOffsets = 0x08B60000U, kSave = 0x00587958U;
+  // The EUR tables 0x004FAEC4 (each cloud's area), 0x004FAEA4 (its bit),
+  // 0x004D2448 and 0x004D24C8 (left edges and widths).
+  constexpr std::array<std::uint16_t, 16> kAreaOf{2, 8, 7, 4, 3, 14, 13, 12, 15, 11, 10, 6, 9, 0, 5, 1};
+  constexpr std::array<std::uint16_t, 16> kAreas{5, 0, 19, 14, 15, 1, 2, 16, 18, 3, 7, 8, 9, 12, 11, 6};
+  constexpr std::array<float, 16> kLeft{136, 175, 180, 146, 136, 0, 38, 51, 84, 264, 272, 225, 213, 239, 189, 96};
+  constexpr std::array<float, 16> kWidth{42, 38, 72, 48, 68, 80, 72, 68, 104, 56, 48, 48, 96, 40, 48, 160};
+  auto m = WorldMapMemory();
+  for (const auto &word : kSariaMapsCloudDrawCode) m.Words[word.Address] = word.Word;
+  for (std::uint32_t i = 0; i < 8U; ++i) {
+    m.Words[0x004FAEC4U + 4U * i] = kAreaOf[2U * i] | (std::uint32_t(kAreaOf[2U * i + 1U]) << 16);
+    m.Words[0x004FAEA4U + 4U * i] = kAreas[2U * i] | (std::uint32_t(kAreas[2U * i + 1U]) << 16);
+  }
+  for (std::uint32_t i = 0; i < 20U; ++i) m.Words[0x0053CB24U + 4U * i] = 1U << i;
+  for (std::uint32_t q = 0; q < 16U; ++q) {
+    m.PutFloat(0x004D2448U + 4U * q, kLeft[q]);
+    m.PutFloat(0x004D24C8U + 4U * q, kWidth[q]);
+  }
+  // Visited: the areas of clouds 0 (bit 19) and 6 (bit 12).
+  const std::uint32_t visited = (1U << 19) | (1U << 12);
+  m.Words[kSave + 0xF50U] = visited;
+  // The world controller: its map (quad 0, 320x240) and 16 clouds, both
+  // models at rest.
+  const std::array<float, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kMapModel + 0xCU + 4U * i, identity[i]);
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kCloudModel + 0xCU + 4U * i, identity[i]);
+  m.Words[kMap] = kMapMesh, m.Words[kMap + 4U] = kMapModel, m.Words[kMap + 0x10U] = kMapHelper;
+  m.Words[kMapModel] = SariaPauseGuest::kModelVtable, m.Words[kMapModel + 4U] = kMapMesh;
+  m.Words[kMapMesh] = kMapDesc, m.Words[kMapDesc + 12U] = 120U, m.Words[kMapMesh + 0x124U] = 0U;
+  m.Words[kMapMesh + 0x1A0U] = kMapLive;
+  m.Words[kMapHelper] = 30U, m.Words[kMapHelper + 0xCU] = kMapBase, m.Words[kMapHelper + 0x1CU] = kMapOffsets;
+  m.PutFloat(kMapOffsets, 0.0F), m.PutFloat(kMapOffsets + 4U, 0.0F);
+  const auto putMap = [&](bool mirrored) {
+    const float l = mirrored ? 320.0F : 0.0F, r = 320.0F - l;
+    const std::array<float, 12> p{l, 0, 0, r, 0, 0, l, 240, 0, r, 240, 0};
+    for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kMapLive + 4U * i, p[i]), m.PutFloat(kMapBase + 4U * i, p[i]);
+  };
+  putMap(false);
+  for (std::uint32_t q = 0; q < 30U; ++q) {
+    const auto uv = q == 0U ? std::array<float, 8>{0, 1, 320.0F / 512, 1, 0, 16.0F / 256, 320.0F / 512, 16.0F / 256}
+                            : std::array<float, 8>{.8F, .9F, .9F, .9F, .8F, .8F, .9F, .8F};
+    for (std::uint32_t i = 0; i < 8U; ++i) m.PutFloat(kMapLive + 120U * 12U + q * 32U + 4U * i, uv[i]);
+    if (q != 0U)
+      for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kMapLive + q * 48U + 4U * i, 0.0F);
+  }
+  m.Words[kMap + 0x28U] = kOwner;
+  m.Words[kOwner] = kCloudMesh, m.Words[kOwner + 4U] = kCloudModel, m.Words[kOwner + 8U] = kHelper;
+  m.Words[kOwner + 0xCU] = 0U;
+  m.Words[kHelper] = 16U, m.Words[kHelper + 0xCU] = kBase;
+  m.Words[kCloudModel + 4U] = kCloudMesh;
+  m.Words[kCloudMesh] = kDesc, m.Words[kDesc + 12U] = 64U, m.Words[kDesc + 0x1CU] = 0x1E4U;
+  m.Words[kCloudMesh + 0x124U] = 0U, m.Words[kCloudMesh + 0x1A0U] = kLive, m.Words[kCloudMesh + 0x158U] = kTexture;
+  m.Words[kCloudMesh + 0x15CU] = 256U | (256U << 16), m.Words[kCloudMesh + 0x164U] = 13U;
+  for (std::uint32_t i = 0; i < 16384U; ++i) m.Words[kTexture + 4U * i] = i * 2654435761U;
+  // The constructors' geometry: each cloud at its left edge, out.
+  const auto putClouds = [&](std::uint32_t at, bool mirrored, bool parking) {
+    for (std::uint32_t q = 0; q < 16U; ++q) {
+      const float d = (160.0F - kLeft[q]) * 2.0F;
+      const bool parked = parking && (visited & (1U << kAreas[kAreaOf[q]])) != 0U;
+      const float x0 = (mirrored ? kLeft[q] + d : kLeft[q]) + (parked ? 320.0F : 0.0F);
+      const float x1 = (mirrored ? kLeft[q] + (d - kWidth[q]) : kLeft[q] + kWidth[q]) + (parked ? 320.0F : 0.0F);
+      const float y = 10.0F + 8.0F * float(q);
+      const std::array<float, 12> p{x0, y, 0, x1, y, 0, x0, y + 30.0F, 0, x1, y + 30.0F, 0};
+      for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(at + q * 48U + 4U * i, p[i]);
+    }
+  };
+  putClouds(kBase, false, false);
+  putClouds(kLive, false, false);
+  for (std::uint32_t q = 0; q < 16U; ++q) {
+    const std::array<float, 8> uv{0, 1, 1, 1, 0, 0, 1, 0};
+    for (std::uint32_t i = 0; i < 8U; ++i) m.PutFloat(kLive + 64U * 12U + q * 32U + 4U * i, uv[i] * 0.25F + 0.0625F * float(q % 4U));
+    for (std::uint32_t i = 0; i < 16U; ++i) m.PutFloat(kLive + 64U * 20U + q * 64U + 4U * i, 1.0F);
+  }
+  const auto layout = SariaPause::DefaultLayout();
+  const auto out = [](const SariaMapsDetail::CloudScene &s) {
+    return std::count_if(s.Quads.begin(), s.Quads.end(), [](const auto &q) { return q.P[3] > q.P[0]; });
+  };
+  const auto ahead = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, true);
+  const auto stale = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, false);
+  Require(ahead && stale && out(*stale) == 16 && out(*ahead) == 14 && stale->Key != ahead->Key,
+          "before the page's draw the meshes show every cloud; the prediction parks the visited two");
+  putClouds(kLive, false, true); // the world draw
+  const auto shown = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, false);
+  Require(shown && shown->Key == ahead->Key && !shown->Reflected, "the composition made ahead is the one drawn");
+  const auto again = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, true);
+  Require(again && again->Key == shown->Key, "after the draw the prediction is unchanged");
+  // A mirrored save (+0xE 1): the clouds' and the map's X mirrored by the draw.
+  m.Words[kSave + 0xCU] |= 1U << 16;
+  putClouds(kLive, false, false), putMap(false);
+  const auto mirroredAhead = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, true);
+  putClouds(kLive, true, true), putMap(true);
+  const auto mirroredShown = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, false);
+  Require(mirroredAhead && mirroredShown && mirroredShown->Reflected && mirroredAhead->Key == mirroredShown->Key,
+          "a mirrored save's map and clouds predicted");
+  m.Words[0x002F0E6CU] = 0U;
+  Require(!SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, true) &&
+              SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, false),
+          "another cloud draw: nothing made ahead, the draw still composes its own");
 }
 
 // pause_description.h: built and revealed in one update.
@@ -774,7 +922,7 @@ void TestPrompts() {
           "ZL / ZR Change tab");
   Require(items.Row[3].Buttons[0].Label == "R" && items.Row[3].Text == "- Equip to I" &&
               items.Row[4].Buttons[0].Label == "L" && items.Row[4].Text == "- Equip to II",
-          "R - Equip to I, L - Equip to II");
+          "R - Equip to I, L - Equip to II: the slot bar's names");
   const auto map = LayoutFor(Page::Map, triggers);
   Require(map.RowCount == 0U && map.ColumnCount == 2U && map.Arrow == -1 && map.ArrowButton.Label == "ZL",
           "Map: the column, < ZL Items");
@@ -783,12 +931,47 @@ void TestPrompts() {
       {B::LeftShoulder, B::RightShoulder, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Bumpers, true);
   const auto original = LayoutFor(Page::Gear, bumpers);
   Require(original.Row[0].Buttons[0].Label == "L" && original.Row[0].Buttons[1].Label == "R" &&
-              original.Row[3].Buttons[0].Label == "ZL" && original.Row[4].Buttons[0].Label == "ZR",
+              original.Row[3].Buttons[0].Label == "ZL" && original.Row[3].Text == "- Equip to I" &&
+              original.Row[4].Buttons[0].Label == "ZR" && original.Row[4].Text == "- Equip to II",
           "Bumpers: L / R Change tab, ZL - Equip to I, ZR - Equip to II");
   Require(LayoutFor(Page::Items, bumpers).ArrowButton.Label == "R" && LayoutFor(Page::Map, bumpers).ArrowButton.Label == "L",
           "Bumpers: R > Map, < L Items");
+  // Swap shoulders / triggers: the buttons follow the swap, the slots stay I / II.
+  const auto swapped = LayoutFor(Page::Items, ResolveSariaPauseControls({B::LeftTrigger, B::RightTrigger, B::LeftShoulder,
+                                                                          B::RightShoulder},
+                                                                         SariaPauseButtons::Triggers, true));
+  Require(swapped.Row[3].Buttons[0].Label == "L" && swapped.Row[3].Text == "- Equip to I" &&
+              swapped.Row[4].Buttons[0].Label == "R" && swapped.Row[4].Text == "- Equip to II",
+          "swapped: the swapped buttons, Equip to I / II");
   const auto face = ResolveSariaPauseControls({B::X, B::Y, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
   Require(LayoutFor(Page::Items, face).Row[0].Buttons[0].Shape == Glyph::Round, "a face button's glyph");
+
+  // A sideways Joy-Con (no R/L, no D-pad): its own buttons, never R or L.
+  auto sideways = triggers;
+  sideways.Sideways = true;
+  const auto joyCon = LayoutFor(Page::Items, sideways);
+  const auto is = [](const Button &b, Glyph shape, std::string_view label, bool held) {
+    return b.Shape == shape && b.Label == label && b.Held == held;
+  };
+  Require(is(joyCon.Row[0].Buttons[0], Glyph::Shoulder, "SL", false) &&
+              is(joyCon.Row[0].Buttons[1], Glyph::Shoulder, "SR", false) && is(joyCon.ArrowButton, Glyph::Shoulder, "SR", false),
+          "sideways: SL / SR Change tab, SR > Map");
+  Require(is(joyCon.Row[3].Buttons[0], Glyph::Round, "Y", true) && joyCon.Row[3].Text == "Equip to I" &&
+              is(joyCon.Row[4].Buttons[0], Glyph::Round, "X", true) && joyCon.Row[4].Text == "Equip to II",
+          "sideways: stick click + Y Equip to I, stick click + X Equip to II (MapSidewaysJoyCon)");
+  Require(is(LayoutFor(Page::Map, sideways).ArrowButton, Glyph::Shoulder, "SL", false), "sideways: < SL Items");
+  for (const auto &p : joyCon.Row)
+    for (const auto &b : p.Buttons)
+      Require(b.Label != "R" && b.Label != "L" && b.Label != "ZR" && b.Label != "ZL", "sideways: no R/L/ZR/ZL button");
+  auto sidewaysBumpers = bumpers;
+  sidewaysBumpers.Sideways = true;
+  const auto joyConBumpers = LayoutFor(Page::Gear, sidewaysBumpers);
+  Require(is(joyConBumpers.Row[0].Buttons[0], Glyph::Round, "X", true) &&
+              is(joyConBumpers.Row[0].Buttons[1], Glyph::Round, "Y", true) &&
+              is(joyConBumpers.Row[3].Buttons[0], Glyph::Shoulder, "SL", false) &&
+              joyConBumpers.Row[3].Text == "Equip to I" &&
+              is(joyConBumpers.Row[4].Buttons[0], Glyph::Shoulder, "SR", false),
+          "sideways, Bumpers: stick + X / Y Change tab, SL Equip to I, SR Equip to II");
   m.Words[kItems + 0x34U] = 0U;
   Require(CurrentPage(m) == Page::None, "no page while the next builds");
 }
@@ -1221,9 +1404,11 @@ int main() {
   TestPanelShadows();
   TestCloseAndCards();
   TestClosingPreview();
+  TestPreviewViewScale();
   TestDescription();
   TestMaps();
   TestPreparedArt();
+  TestMapCloudsAhead();
   TestSaveMenu();
   TestThrobber();
   TestDeathLayout();

@@ -149,6 +149,49 @@ void TestGuestCore1() {
             "second guest core is named in the threads: summary");
 }
 
+// config/split_screen: a second game instance never shares core 0 with
+// the game thread nor core 2 with the render thread; it preempts the plan
+// worker on core 1 (player 1's loads made it wait there), never the audio
+// threads, and stays above the time-sliced service threads.
+void TestGuestInstance() {
+    for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
+                              SwitchThreadLayout::Legacy}) {
+        const auto instance = Place(layout, SwitchThreadRole::GuestInstance);
+        Require(instance.CoreMask == 0x2U && instance.IdealCore == 1,
+                "second instance pinned to core 1 (core 2 stays the render thread's)");
+        Require(instance.Priority < Place(layout, SwitchThreadRole::PicaPlan).Priority &&
+                    instance.Priority > Place(layout, SwitchThreadRole::HostAudio).Priority &&
+                    instance.Priority > Place(layout, SwitchThreadRole::SdlAudio).Priority &&
+                    instance.Priority < kSwitchServicePriority,
+                "second instance above the plan worker, below audio, above services");
+    }
+    Require(std::string_view(SwitchThreadRoleName(SwitchThreadRole::GuestInstance)) ==
+                "guest_instance",
+            "second instance is named in the threads: summary");
+}
+
+// While a second instance holds core 1, the plan worker may also take core
+// 2, still below the render thread there (which it never preempts) and with
+// its own priority; without core 2 in the process, its role's cores.
+void TestSecondInstancePlan() {
+    for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
+                              SwitchThreadLayout::Legacy}) {
+        const auto plan = ResolveSecondInstancePlanPlacement(layout, kAllCores);
+        Require(plan.CoreMask == 0x6U && plan.IdealCore == 1,
+                "second instance: plan worker on cores 1|2, ideal 1");
+        Require(plan.Priority == Place(layout, SwitchThreadRole::PicaPlan).Priority &&
+                    plan.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
+                    plan.Priority > Place(layout, SwitchThreadRole::GuestInstance).Priority,
+                "second instance: plan worker keeps its priority, below render and the instance");
+    }
+    const auto withoutCore2 = ResolveSecondInstancePlanPlacement(SwitchThreadLayout::Fixed, 0x3U);
+    Require(withoutCore2.CoreMask == 0x2U && withoutCore2.IdealCore == 1,
+            "second instance without core 2: plan worker stays on core 1");
+    const auto withoutCore1 = ResolveSecondInstancePlanPlacement(SwitchThreadLayout::Fixed, 0x5U);
+    Require(withoutCore1.CoreMask == 0U && withoutCore1.IdealCore == -1,
+            "second instance without core 1: plan worker's affinity left alone");
+}
+
 } // namespace
 
 int main() {
@@ -157,6 +200,8 @@ int main() {
     TestLayouts();
     TestProcessMask();
     TestGuestCore1();
+    TestGuestInstance();
+    TestSecondInstancePlan();
     std::cout << "oot3d_switch_thread_layout_tests: ok\n";
     return 0;
 }

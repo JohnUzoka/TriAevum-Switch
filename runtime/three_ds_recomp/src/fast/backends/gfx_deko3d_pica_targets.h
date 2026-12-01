@@ -79,6 +79,8 @@ struct PicaTargetStats {
     uint64_t TargetBytes = 0;
     uint64_t DisplaysCreated = 0;
     uint64_t Failures = 0;
+    // Top-screen targets dropped by a shape change (SetTopShape).
+    uint64_t TargetsReshaped = 0;
 };
 
 class PicaTargets {
@@ -147,6 +149,13 @@ class PicaTargets {
 
     [[nodiscard]] float Scale() const noexcept { return mScale; }
     [[nodiscard]] float WidescreenFactor() const noexcept { return mWidescreenFactor; }
+    // Split screen: the top-screen target shape of a namespace's targets
+    // (PicaTopShape; nothing: the backend's widescreen). A change drops the
+    // namespace's top-screen targets made in the old shape (their memory
+    // retired until the GPU is past this frame): the next draw makes each
+    // again, cleared, in the new one, so full screen and the halves switch
+    // live. The number dropped.
+    uint32_t SetTopShape(uint64_t targetNamespace, std::optional<PicaTopShape> shape);
     [[nodiscard]] const PicaTargetStats& Stats() const noexcept { return mStats; }
 
   private:
@@ -161,6 +170,7 @@ class PicaTargets {
     PicaResources* mResources = nullptr;
     float mScale = 1.0F;
     float mWidescreenFactor = 1.0F;
+    std::vector<std::pair<uint64_t, PicaTopShape>> mTopShapes;
     TopScreenLineSamples mLines = TopScreenLineSamples::One;
     uint64_t mNextId = 1;
     uint64_t mFrame = 0;

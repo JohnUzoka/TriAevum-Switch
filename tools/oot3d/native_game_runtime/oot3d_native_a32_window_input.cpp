@@ -317,7 +317,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
         pad != nullptr &&
         SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0 &&
         SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
-    if (pollingState.DebugMenuCombo.Update(debugCombo)) Fast::Oot3d::ToggleDebugMenu();
+    if (pollingState.DebugMenuCombo.Update(debugCombo) && pollingState.SdlMenuCombo) Fast::Oot3d::ToggleDebugMenu();
   }
   if (Fast::Oot3d::DebugMenuOpen()) {
     hostGuiVisible = true;
@@ -331,8 +331,10 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
 #if defined(__SWITCH__)
   // SDL pad 0 is player 1 plus handheld. Its sensors come from
   // oot3d_switch_motion.h, which devkitPro's SDL does not report; of a
-  // detached Joy-Con pair, the one of aim.gyro_joycon.
-  const auto availableMotion = SwitchMotionAvailableSource(config.GyroJoyCon);
+  // detached Joy-Con pair, the one of aim.gyro_joycon. Split screen's pad
+  // override (player 1 on its own npad: the console's controls while
+  // controller 1 is player 2's, or a lone Joy-Con): the handheld's alone.
+  const auto availableMotion = SwitchMotionAvailableSource(config.GyroJoyCon, pollingState.PadOverride != nullptr);
   if (availableMotion != SwitchMotionSource::None) {
     for (auto &device : selectedController.Devices) {
       if (device.InstanceId == 0) device.HasGyroscope = device.HasAccelerometer = true;
@@ -353,10 +355,11 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
                         bool keyboardCaptured,
                         bool mouseCaptured,
                         SDL_GameController *controller,
-                        int16_t triggerThreshold)
+                        int16_t triggerThreshold,
+                        const NativeSwitchPadSample *pad = nullptr)
         : mWindow(window), mKeyboardCaptured(keyboardCaptured),
           mMouseCaptured(mouseCaptured), mController(controller),
-          mTriggerThreshold(triggerThreshold) {}
+          mTriggerThreshold(triggerThreshold), mPad(pad) {}
 
     bool IsKeyboardKeyHeld(
         NativeKeyboardKey key) const noexcept override {
@@ -372,6 +375,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
 
     bool IsGamepadButtonHeld(
         NativeGamepadButton binding) const noexcept override {
+      if (mPad != nullptr) return NativeSwitchPadButtonSource(*mPad).IsGamepadButtonHeld(binding);
       return ThreeDsRecomp::Input::IsSdlControllerButtonHeld(mController, binding, mTriggerThreshold);
     }
 
@@ -381,6 +385,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
     bool mMouseCaptured = false;
     SDL_GameController *mController = nullptr;
     int16_t mTriggerThreshold = 0;
+    const NativeSwitchPadSample *mPad = nullptr;
   };
   // Remapping observes the same physical source, before gameplay's device and
   // UI filters. It works even for a currently disabled device.
@@ -395,10 +400,15 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
         phase != ThreeDsRecomp::Input::BindingCapturePhase::Cancelled)
       controls.CancelBindingCapture();
   }
+  // Split screen's pad=1: the handheld's buttons instead (none while host
+  // UI is visible, as SDL's).
+  static const NativeSwitchPadSample kNoPad{};
+  const NativeSwitchPadSample *padOverride =
+      pollingState.PadOverride == nullptr ? nullptr : hostGuiVisible ? &kNoPad : pollingState.PadOverride;
   LusHostButtonSource buttonSource(
       window, keyboardCaptured, mouseCaptured,
       !hostGuiVisible ? selectedController.Controller : nullptr,
-      triggerThreshold);
+      triggerThreshold, padOverride);
   const ThreeDsRecomp::Input::HostDeviceEnablement enabledDevices{
       config.KeyboardEnabled,
       config.MouseEnabled,
@@ -429,13 +439,16 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   ThreeDsRecomp::Input::SampleSdlController(
       config.ControllerEnabled ? selectedController.Controller : nullptr, host, !hostGuiVisible,
       config.ControllerTouchpadEnabled ? config.ControllerTouchpadIndex : -1, triggerThreshold);
+  if (padOverride != nullptr)
+    SampleNativeSwitchPad(config.ControllerEnabled ? *padOverride : kNoPad, host);
 #if defined(__SWITCH__)
   // SDL pad 0 takes each stick from the handheld unless it rests at exactly
   // (0, 0) (libnx padUpdate), so a controller on No1 never moved Link while
   // its buttons worked (oot3d_switch_sticks.h). Its sticks are replaced by
-  // the merge over both devices.
+  // the merge over both devices. Not with split screen's PadOverride: player
+  // 1 reads that npad alone (with pad=1, No1 is player 2's).
   std::optional<SwitchSticks> playerOneSticks;
-  if (selectedController.InstanceId == 0) playerOneSticks = ReadPlayerOneSticks();
+  if (selectedController.InstanceId == 0 && padOverride == nullptr) playerOneSticks = ReadPlayerOneSticks();
   if (playerOneSticks && config.ControllerEnabled && !hostGuiVisible) {
     host.LeftStickX = playerOneSticks->Left.X;
     host.LeftStickY = playerOneSticks->Left.Y;
@@ -553,11 +566,13 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   // when one opens.
   const bool hudTouchEligible =
       topScreenUiProfile && !nativeFrontendTouchEnabled && !hostGuiVisible;
+  // Split screen: the HUD is drawn on the left half's canvas.
   const auto hudTargets =
       hudTouchEligible
-          ? ResolveTopScreenHudTouchTargets(topScreenHudPrimitives,
-                                            window.GetWidth(),
-                                            window.GetHeight())
+          ? ResolveTopScreenHudTouchTargets(
+                topScreenHudPrimitives,
+                pollingState.HudOnLeftHalf ? window.GetWidth() / 2U : window.GetWidth(),
+                window.GetHeight())
           : TopScreenHudTouchTargets{};
   auto &touchScreen = SwitchTouch();
   ObserveSwitchTouchScreen(touchScreen);
@@ -641,6 +656,26 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
     }
   }
   ApplyNativeControlShortcutTouch(host, frame);
+  // Player 1 on a sideways Joy-Con (PadOverride): its shift layer's View and
+  // Ocarina; a press shorter than a refresh waits for one, as the buttons'.
+  const std::array<bool, 2> shortcuts{
+      padOverride != nullptr && config.ControllerEnabled && padOverride->View,
+      padOverride != nullptr && config.ControllerEnabled && padOverride->Ocarina};
+  std::array<bool, 2> shortcutHeld{};
+  for (size_t index = 0; index < shortcuts.size(); ++index) {
+    if (shortcuts[index] && !pollingState.ShortcutHeld[index]) pollingState.ShortcutPending[index] = true;
+    pollingState.ShortcutHeld[index] = shortcuts[index];
+    shortcutHeld[index] = shortcuts[index];
+    if (guestRefreshWillConsume) {
+      shortcutHeld[index] = shortcutHeld[index] || pollingState.ShortcutPending[index];
+      pollingState.ShortcutPending[index] = false;
+    }
+  }
+  frame.ViewHeld = shortcutHeld[0];
+  frame.OcarinaHeld = shortcutHeld[1];
+  frame.ShiftHeld = padOverride != nullptr && config.ControllerEnabled && padOverride->Shift;
+  // Its controller itself, menu or not (the D-pad stays hidden under it).
+  frame.NoDpad = pollingState.PadOverride != nullptr && pollingState.PadOverride->Sideways;
   return frame;
 }
 
