@@ -6,11 +6,13 @@
 #include "oot3d_game_log.h"
 #include "oot3d_message_button_glyphs.h"
 #include "oot3d_native_block_entry_hooks.h"
+#include "oot3d_switch_sticks.h"
 #include "oot3d_top_screen_input_cadence.h"
 #include "oot3d_top_screen_mod_profile.h"
 #include "oot3d_tunic_colors.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <iterator>
@@ -49,6 +51,28 @@ struct SplitScreenNpad {
     Oot3dNativeGame::NativeSidewaysJoyConState JoyCon;
 #if defined(__SWITCH__)
     PadState State{};
+    // Player 1's with a controller (the console's own controls and npad N
+    // together): those two read apart again for the sticks, each stick from
+    // the one deflecting it most (MergeSwitchSticks). libnx's padUpdate takes
+    // each stick from the handheld unless it rests at exactly (0, 0), which a
+    // Lite's never does (oot3d_switch_sticks.h): player 1's Pro Controller
+    // on 2 never moved Link or the camera.
+    bool Apart = false;
+    PadState Handheld{};
+    PadState Controller{};
+    static Oot3dNativeGame::SwitchSticks Sticks(PadState& pad) {
+        Oot3dNativeGame::SwitchSticks sticks;
+        padUpdate(&pad);
+        if (!padIsConnected(&pad)) return sticks;
+        const auto stick = [&pad](u32 index) {
+            const HidAnalogStickState state = padGetStickPos(&pad, index);
+            return Oot3dNativeGame::SwitchStick{static_cast<int16_t>(std::clamp<s32>(state.x, -32767, 32767)),
+                                                static_cast<int16_t>(std::clamp<s32>(state.y, -32767, 32767))};
+        };
+        sticks.Left = stick(0);
+        sticks.Right = stick(1);
+        return sticks;
+    }
 #endif
     SplitScreenNpad(uint64_t idMask, std::optional<Oot3dNativeGame::NativeJoyConSide> testSide)
         : TestSide(testSide),
@@ -58,6 +82,11 @@ struct SplitScreenNpad {
                      : 0U) {
 #if defined(__SWITCH__)
         padInitializeWithMask(&State, idMask);
+        Apart = ((idMask >> 0x20U) & 1U) != 0U && (idMask & 0xFFU) != 0U;
+        if (Apart) {
+            padInitializeWithMask(&Handheld, idMask & ~uint64_t{0xFFU});
+            padInitializeWithMask(&Controller, idMask & 0xFFU);
+        }
 #endif
     }
     Oot3dNativeGame::NativeSwitchPadSample Read() {
@@ -84,6 +113,14 @@ struct SplitScreenNpad {
             sample.LeftY = clamp(left.y);
             sample.RightX = clamp(right.x);
             sample.RightY = clamp(right.y);
+            if (Apart) {
+                const std::array<Oot3dNativeGame::SwitchSticks, 2> sources{Sticks(Handheld), Sticks(Controller)};
+                const auto merged = Oot3dNativeGame::MergeSwitchSticks(sources).Sticks;
+                sample.LeftX = merged.Left.X;
+                sample.LeftY = merged.Left.Y;
+                sample.RightX = merged.Right.X;
+                sample.RightY = merged.Right.Y;
+            }
             const u32 style = padGetStyleSet(&State);
             if (style == HidNpadStyleTag_NpadJoyLeft || style == HidNpadStyleTag_NpadJoyRight) {
                 Lone = true;

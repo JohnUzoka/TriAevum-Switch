@@ -126,6 +126,19 @@ NativeHeadlessGuestView ReadNativeGuestView(NativeA32Memory& memory);
 constexpr bool InNativeGameplay(const NativeHeadlessGuestView& view) noexcept {
     return view.Valid && view.GameMode == 0U && view.GameStateType == 3U && view.Scene >= 0;
 }
+// A scene change in gameplay: its frames between the two scenes (no state
+// between two states, or the new PlayState before its scene is set; the
+// mode stays gameplay's). Neither in gameplay nor out of it.
+constexpr bool BetweenNativeScenes(const NativeHeadlessGuestView& view) noexcept {
+    return view.Valid && view.GameMode == 0U && (view.GameState == 0U || (view.GameStateType == 3U && view.Scene < 0));
+}
+// In gameplay, from `before` (the last answer): a scene change's frames and
+// an unreadable view keep it. Split screen's drop-in (player 1's controller
+// chosen by use before gameplay, the others offered in it): a door is not
+// the title.
+constexpr bool StaysInNativeGameplay(bool before, const NativeHeadlessGuestView& view) noexcept {
+    return !view.Valid || BetweenNativeScenes(view) ? before : InNativeGameplay(view);
+}
 
 // Where one RunRefresh spent its host time (milliseconds).
 struct NativeHeadlessRefreshPhases {

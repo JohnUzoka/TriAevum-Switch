@@ -321,6 +321,12 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   const bool on = splitJoinControl->DropIn.load(std::memory_order_acquire);
   const auto before = splitJoin.Current();
   const bool waiting = before == Join::Phase::Waiting;
+  // Player 1 in gameplay, its scene changes included: their frames between
+  // two scenes are not the title's (else every door took the offer back,
+  // gave controller 1 to player 1 and let a press there make the waiting
+  // controller player 1's).
+  splitPlayerOneInGameplay = Oot3dNativeGame::StaysInNativeGameplay(
+      splitPlayerOneInGameplay, Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory()));
   if (!on && waiting) {
     // Off, nobody plays: no controller is read, nothing offered, the lone
     // Joy-Cons back to dual assignment; the layout back to full screen if a
@@ -346,8 +352,7 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   // While nobody plays: every candidate's buttons (their join buttons),
   // controller 1's while it may still be player 1's and the one that just
   // left; then player 2's controller alone (the others are ignored).
-  const bool inGameplay =
-      waiting && Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory()));
+  const bool inGameplay = waiting && splitPlayerOneInGameplay;
   const auto pads = splitSeats->Poll(now,
                                      waiting ? splitOffer.Watched(inGameplay) | Join::PadBit(splitLeftPad.Number())
                                              : Join::PadBit(splitPlayerTwoPad),

@@ -659,6 +659,30 @@ GUARDS = [
           r'if \(!splitSeats->PlayerOneReadsNpad\(controls\)\) return;\s+'
           r'splitPlayerOnePad = splitSeats->PlayerOnePad\(controls\.Controllers\);',
           test="oot3d_splitscreen_probe_tests (TestPlayerOneController)"),
+    Guard("drop-in: each of player 1's scene changes (its frames between two scenes) counted as the title: the "
+          "offer was taken back, controller 1 reached player 1 and a press or tilt on the waiting controller "
+          "made it player 1's for good (never offered again); player 1's gameplay holds through its doors",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitPlayerOneInGameplay = Oot3dNativeGame::StaysInNativeGameplay\(\s*'
+          r'splitPlayerOneInGameplay, Oot3dNativeGame::ReadNativeGuestView\(processStorage->Memory\(\)\)\);\s+'
+          r'if \(!on && waiting\) \{.*?const bool inGameplay = waiting && splitPlayerOneInGameplay;',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneAcrossScenes)"),
+    Guard("drop-in: a scene change's frames (no state, or a PlayState before its scene) keep the last gameplay "
+          "answer",
+          "tools/oot3d/native_game_runtime/oot3d_native_headless_instance.h",
+          r'view\.Valid && view\.GameMode == 0U && \(view\.GameState == 0U \|\| '
+          r'\(view\.GameStateType == 3U && view\.Scene < 0\)\);.*?'
+          r'return !view\.Valid \|\| BetweenNativeScenes\(view\) \? before : InNativeGameplay\(view\);',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneAcrossScenes)"),
+    Guard("drop-in: on a Lite, player 1's Pro Controller or pair on controller 2 (used on the title) pressed "
+          "buttons but its sticks never moved Link or the camera: player 1's npad (the handheld with that "
+          "controller) is libnx's merged pad, whose padUpdate keeps the Lite's resting stick. The two are "
+          "read apart for the sticks, the larger deflection wins",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'Apart = \(\(idMask >> 0x20U\) & 1U\) != 0U && \(idMask & 0xFFU\) != 0U;.*?'
+          r'if \(Apart\) \{\s+const std::array<Oot3dNativeGame::SwitchSticks, 2> sources\{Sticks\(Handheld\), '
+          r'Sticks\(Controller\)\};\s+const auto merged = Oot3dNativeGame::MergeSwitchSticks\(sources\)\.Sticks;',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneAcrossScenes, (b))"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

@@ -326,6 +326,9 @@ class Toast {
 // - pad=N (test word) pins the offer to controller N. pad=1 is the test mode
 //   for sys-autopilot's virtual controller (controller 1 on the Lite): it is
 //   player 1's until player 1 is in gameplay, then offered.
+// - In gameplay (`inGameplay`, the session's): from player 1's first scene
+//   until the title or file select again; its scene changes stay in it
+//   (StaysInNativeGameplay).
 class Offer {
   public:
     explicit Offer(std::uint32_t pinned = 0U) noexcept : mPinned(pinned) {}

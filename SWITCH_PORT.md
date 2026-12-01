@@ -8925,6 +8925,31 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     reach player 2. (4) Pro + Joy-Con both offered: either one's join press joins; the other is
     then ignored. (5) Disconnect the switched Joy-Con and reconnect the pair: still one
     controller. (6) Quit the game: the HOME menu's controller screen shows the Joy-Cons as before.
+- **Player 1's controls through doors; player 1's controller's sticks (12/01, `p1-routing`).**
+  Found tracing the english.11 split test (player 1 walked out of Link's house while the agent
+  sent player 2 only −, D-pad down and L3: not routed input, see below).
+  - *Doors:* `Offer` took "player 1 in gameplay" from the view each frame (`InNativeGameplay`),
+    which a scene change's frames fail (no state between two states, the new PlayState before
+    its scene). Each door was the title again for a few frames: the candidates dropped (the
+    toast came back after it), controller 1 reached player 1 (SDL's pad 0), and a press or a
+    tilt on a waiting controller then made it player 1's for good (never offered again; it
+    played player 1). Now the session keeps the answer through those frames
+    (`StaysInNativeGameplay`, `BetweenNativeScenes`): only the title and file select are
+    before gameplay. Also pad=1 (before the join).
+  - *Sticks:* player 1's npad (another number than 1: the handheld with that controller) was
+    one libnx pad, whose `padUpdate` keeps the handheld's stick unless it rests at exactly
+    (0, 0); a Lite's never does (`oot3d_switch_sticks.h`). A Pro Controller or pair on 2 used on
+    the title pressed buttons but never moved Link or the camera. `SplitScreenNpad` reads the
+    two apart for the sticks, each from the larger deflection (`MergeSwitchSticks`).
+  - *The english.11 walk:* after the join player 1 reads the handheld alone (code: `away` holds
+    controller 1, `PlayerOneHandheldOnly`); the same choice before lone-joycon kept 15 s of stick
+    on controller 1 from player 1 (int.3) and the same taps (english.9); the taps sent (−, D-pad
+    down twice, L3) hold no movement, yet player 1 walked out of the house and down the ladder, as
+    in int.2 with only A taps. The walk came from the console's own controls or outside the input
+    path.
+  - Tests: `oot3d_splitscreen_probe_tests` TestPlayerOneAcrossScenes (the view sequence; Lite +
+    lone Joy-Con, Pro 2 used on the title + Joy-Con 1 with the Lite's resting stick, Lite + Pro
+    never used on the title pressed at a door, pad=1); guards in `test_bug_guards.py`.
 - **Tall as the default fill (11/30, `oot3d_splitscreen_probe.h` `kSplitScreenZoomScenes`,
   `SplitScreenFillFollower`).** The user's decision after the tall survey
   (`~/workshop-OOT/runs/tall-survey/README-table.md`, 93 spots): `fill=tall` is the default, and

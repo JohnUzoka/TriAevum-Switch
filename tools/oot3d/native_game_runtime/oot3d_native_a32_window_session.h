@@ -1257,6 +1257,9 @@ private:
   // The lone Joy-Cons the last poll read (SplitScreenJoin::Pads::Lone): one
   // on controller 1 is never player 1's beside the console's own controls.
   std::uint8_t splitLoneJoyCons = 0U;
+  // Player 1 in gameplay as the offer sees it (StaysInNativeGameplay: its
+  // scene changes keep it), looked at every frame.
+  bool splitPlayerOneInGameplay = false;
   bool splitPlayerTwoGone = false;
   Oot3dNativeGame::SplitScreenJoin::Machine splitJoin;
   std::chrono::steady_clock::time_point splitClockStart = std::chrono::steady_clock::now();
