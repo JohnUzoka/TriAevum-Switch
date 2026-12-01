@@ -211,8 +211,9 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
 // its own host thread, with the same image, RomFS mods and language and its
 // own save folder beside savedata. With player 2's own controller
 // (input=pad, mode=view: the default) it is drop-in: nothing runs while
-// player 1 plays alone; a second controller is offered the join and its A
-// splits the screen and boots player 2 (oot3d_split_screen_join.h,
+// player 1 plays alone; other controllers are offered the join and the
+// first one's join button splits the screen and boots player 2
+// (oot3d_split_screen_join.h,
 // oot3d_native_a32_window_split_view.cpp). Headless and scripted input
 // (test words) boot at once with split=on.
 void NativeA32WindowSession::StartSplitScreenProbe() {

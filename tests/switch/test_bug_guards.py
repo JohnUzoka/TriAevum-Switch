@@ -533,11 +533,11 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
           r'if \(pad && !padLive && mClient != nullptr && mClient->PadLive\(\)\) \{.*?pad live: player 2\'s controller'),
     Guard("split screen pad=1: controller 1 goes to player 2 only once player 1 is in gameplay (offered then), and "
-          "controller 1 that played player 1's title stays player 1's",
+          "the controller that played player 1's title stays player 1's",
           "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
-          r'else if \(mPinned == 0U && !inGameplay && \(pads\.Pressed & PadBit\(1U\)\)\) mOneClaimed = true;\s+'
-          r'std::uint32_t offered = 0U;\s+if \(inGameplay\) \{',
-          test="oot3d_splitscreen_probe_tests (TestOffer)"),
+          r'if \(mPinned == 0U && !inGameplay\) \{\s+const std::uint8_t pressed = pads\.Pressed & pads\.Connected;.*?'
+          r'std::uint8_t candidates = 0U;\s+if \(inGameplay\) \{',
+          test="oot3d_splitscreen_probe_tests (TestOffer, TestPlayerOneController)"),
     Guard("split screen drop-in: controller 1 offered to or played by player 2 never moves player 1 (the join is "
           "decided before player 1's pad, which then reads the handheld alone)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
@@ -608,10 +608,57 @@ GUARDS = [
     Guard("split screen leave: player 2's controller stays away from player 1 until its buttons are up (the − that "
           "left is still held when the layout is whole again, before the offer comes back)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'splitOffer\.Offered\(\) != 0U\s+\? splitOffer\.Offered\(\)\s+: splitLeftPad\.Number\(\);.*?'
+          r'Join::PadBit\(splitLeftPad\.Number\(\)\) \| splitLoneJoyCons;.*?'
           r'splitOffer\.Watched\(inGameplay\) \| Join::PadBit\(splitLeftPad\.Number\(\)\).*?'
           r'splitLeftPad\.Step\(pads\);.*?splitLeftPad\.Left\(splitPlayerTwoPad\);\s+splitPlayerTwoPad = 0U;',
           test="oot3d_splitscreen_probe_tests (TestLeftPad)"),
+    # --- 11/30 (lone-joycon): one right Joy-Con could not play player 2 sideways; mixes of controllers ---
+    Guard("lone Joy-Con: a Joy-Con without its partner sat in dual assignment (the pair's style, one side): "
+          "read upright, its stick was the camera's and Link could not move; it is read sideways at once",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'hidGetNpadJoyAssignment\(static_cast<HidNpadIdType>\(HidNpadIdType_No1 \+ Number - 1U\)\) ==\s+'
+          r'HidNpadJoyAssignmentMode_Dual\) \{.*?if \(leftSide != rightSide\) \{\s+Lone = true;\s+'
+          r'LoneDual = leftSide \? JoySide::Left : JoySide::Right;',
+          test="oot3d_splitscreen_probe_tests (TestLoneJoyCons)"),
+    Guard("lone Joy-Con: a pair connects one side a moment before the other; switched to single at once, the pair "
+          "would be two players. Only a fresh press (not a stick tilt) after 1.5 s alone switches it",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'inline constexpr double kLoneJoyConSeconds = 1\.5;.*?'
+          r'constexpr std::uint64_t kStickDirections = std::uint64_t\{0xFF\} << 16U;.*?'
+          r'if \(fresh == 0U \|\| now - seat\.AloneSince < kLoneJoyConSeconds\) \{\s+seat\.Pending = true;',
+          test="oot3d_splitscreen_probe_tests (TestLoneJoyCons)"),
+    Guard("lone Joy-Con: a number switched to single goes back to dual when its Joy-Con disconnects (a pair "
+          "connecting there later stays one controller), at drop-in off and when the seats go",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'if \(!look\.Connected\) \{\s+seat = \{\};\s+if \(!\(mSwitched & bit\)\) return Assignment::Keep;\s+'
+          r'mSwitched &= static_cast<std::uint8_t>\(~bit\);\s+return Assignment::Dual;',
+          test="oot3d_splitscreen_probe_tests (TestLoneJoyCons)"),
+    Guard("lone Joy-Con: the switch keeps the connected side on its number; the seats put switched numbers back to "
+          "dual and the hold type back when they go",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'const uint8_t switched = mLoneJoyCons\.Release\(\);.*?'
+          r'if \(mHoldTypeBefore >= 0\) hidSetNpadJoyHoldType.*?'
+          r'id, side == JoySide::Left \? HidNpadJoyDeviceType_Left : HidNpadJoyDeviceType_Right\)'),
+    Guard("lone Joy-Con: its buttons join nothing while it waits to be used alone (its switching press may)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'const bool pending = mLoneJoyCons\.Pending\(number\);.*?buttons\.Join = seat\.Join && !pending;'),
+    Guard("lone Joy-Con: drop-in off puts the switched Joy-Cons back to dual assignment",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(!on && waiting\) \{.*?if \(splitSeats != nullptr\) splitSeats->ReleaseJoyCons\(\);'),
+    Guard("drop-in: with a Pro Controller on 1 and a lone Joy-Con on 2 the Joy-Con's join press did nothing (only "
+          "the first controller was offered); every candidate's join button is read, the first fresh press joins",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'joining = splitOffer\.Joining\(candidates != 0U && !menu, joinHeld\);.*?'
+          r'in\.JoinHeld = joining != 0U;.*?splitPlayerTwoPad = joining;\s+splitPlayerTwoGone = false;\s+'
+          r'splitOffer\.Joined\(joining\);',
+          test="oot3d_splitscreen_probe_tests (TestOfferMixes)"),
+    Guard("drop-in: player 1's Pro Controller or pair on controller 2 (connected after a lone Joy-Con) could not "
+          "play player 1 and was offered to player 2; player 1 reads the full controller used on the title",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'const auto controls = Join::ResolvePlayerOneControls\(splitOffer\.PlayerOne\(\), away, splitHandheld\);\s+'
+          r'if \(!splitSeats->PlayerOneReadsNpad\(controls\)\) return;\s+'
+          r'splitPlayerOnePad = splitSeats->PlayerOnePad\(controls\.Controllers\);',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneController)"),
     Guard("second core: the cooperative scheduler never selects a second-core thread",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'thread\.HostCore == 0U && thread\.Priority < selectedPriority',

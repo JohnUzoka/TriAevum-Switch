@@ -620,9 +620,9 @@ void TestJoinDisconnectAndOff() {
     Require(booting.Step(b) == Action::Close && booting.Reason() == LeaveReason::Off, "off while booting: closed");
 }
 
-// Which controller is offered: never player 1's (the handheld; controller
-// 1 docked or when it played player 1's title), the first other one once
-// player 1 is in gameplay; pad=N pins it (pad=1: the test mode).
+// Which controllers may join: never player 1's (the handheld; controller 1
+// docked or when it played player 1's title), every other one once player 1
+// is in gameplay; pad=N pins it (pad=1: the test mode).
 void TestOffer() {
     using namespace SplitScreenJoin;
     Pads lite;
@@ -632,14 +632,18 @@ void TestOffer() {
     // Controller 1 used at the title (it started the game): player 1's.
     Pads one = lite;
     one.Connected = PadBit(1U);
+    offer.Step(0.05, one, false);
     Require((offer.Watched(false) & PadBit(1U)) != 0U, "controller 1 watched before gameplay");
     one.Pressed = PadBit(1U);
-    Require(offer.Step(0.1, one, false) == 0U, "nothing offered before gameplay");
+    Require(offer.Step(0.1, one, false) == 0U && offer.PlayerOne() == 1U, "nothing offered before gameplay");
     one.Pressed = 0U;
-    Require(offer.Step(0.2, one, true) == 0U && offer.Watched(true) == 0U, "controller 1 claimed by player 1");
+    Require(offer.Step(0.2, one, true) == 0U && offer.Watched(true) == 0U && offer.ControllerAway() == 0U &&
+                ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), true).Sdl,
+            "controller 1 claimed by player 1 (SDL's pad 0)");
     // Off and on again (or paired mid-game): offered once player 1 plays.
     offer.Step(0.3, lite, true);
-    Require(offer.Step(0.4, one, true) == 1U && PlayerOneHandheldOnly(offer.Offered(), lite.Handheld),
+    Require(offer.Step(0.4, one, true) == PadBit(1U) && offer.Shown() == 1U &&
+                PlayerOneHandheldOnly(offer.ControllerAway(), lite.Handheld),
             "a new controller 1 on a Lite is offered; player 1 reads the handheld alone");
     Require(offer.ToastAlpha(0.4 + kToastInSeconds) == 1.0F && (offer.Watched(true) & PadBit(1U)) != 0U,
             "the toast shows; its buttons are read");
@@ -651,14 +655,17 @@ void TestOffer() {
     one.Pressed = 0U;
     Require(offer.ToastAlpha(faded + 1.0) == 1.0F, "and it holds");
     offer.Clear();
-    Require(offer.Offered() == 0U && offer.ToastAlpha(faded + 1.0) == 0.0F, "cleared at a join");
-    Require(offer.Step(faded + 2.0, one, true) == 1U && offer.ToastAlpha(faded + 2.0 + kToastInSeconds) == 1.0F,
-            "offered again after the leave, the toast with it");
+    Require(offer.Candidates() == 0U && offer.ControllerAway() == 0U && offer.ToastAlpha(faded + 1.0) == 0.0F,
+            "cleared (drop-in off)");
+    Require(offer.Step(faded + 2.0, one, true) == PadBit(1U) &&
+                offer.ToastAlpha(faded + 2.0 + kToastInSeconds) == 1.0F,
+            "offered again, the toast with it");
     // Docked (no console controls): controller 1 is player 1's; 2 is offered.
     Offer docked;
     Pads tv;
     tv.Connected = PadBit(1U) | PadBit(2U);
-    Require(docked.Step(0.0, tv, true) == 2U && !PlayerOneHandheldOnly(2U, tv.Handheld),
+    Require(docked.Step(0.0, tv, true) == PadBit(2U) && docked.ControllerAway() == 0U &&
+                ResolvePlayerOneControls(docked.PlayerOne(), docked.ControllerAway() | PadBit(2U), tv.Handheld).Sdl,
             "docked: controller 2 offered, player 1 keeps SDL's pad");
     tv.Connected = PadBit(1U);
     Require(docked.Step(0.1, tv, true) == 0U, "docked, controller 1 only: nothing offered");
@@ -667,15 +674,284 @@ void TestOffer() {
     Offer test(1U);
     Require(test.Watched(false) == 0U, "pad=1: not read before gameplay");
     one.Pressed = PadBit(1U);
-    Require(test.Step(0.0, one, false) == 0U, "pad=1: player 1's at the title");
-    Require(test.Step(0.1, one, true) == 1U, "pad=1: offered in gameplay");
+    Require(test.Step(0.0, one, false) == 0U && test.PlayerOne() == 0U, "pad=1: player 1's at the title");
+    Require(test.Step(0.1, one, true) == PadBit(1U), "pad=1: offered in gameplay");
     Offer pinned(3U);
     Pads two = lite;
     two.Connected = PadBit(2U);
     Require(pinned.Step(0.0, two, true) == 0U, "pad=3: controller 2 is not offered");
     two.Connected |= PadBit(3U);
-    Require(pinned.Step(0.1, two, true) == 3U, "pad=3: offered when connected");
-    Require(!PlayerOneHandheldOnly(1U, false) && !PlayerOneHandheldOnly(0U, true), "handheld alone only for 1");
+    Require(pinned.Step(0.1, two, true) == PadBit(3U), "pad=3: offered when connected");
+    Require(!PlayerOneHandheldOnly(PadBit(1U), false) && !PlayerOneHandheldOnly(PadBit(2U), true),
+            "handheld alone only for 1");
+}
+
+// Player 1's controller is the full controller used on the title, whatever
+// its number (the user: player 1 on a Pro Controller or an upright pair,
+// player 2 on one sideways Joy-Con).
+void TestPlayerOneController() {
+    using namespace SplitScreenJoin;
+    for (const bool handheld : {true, false}) {
+        // A lone Joy-Con on 1, a Pro Controller on 2 (connected after it).
+        Pads pads;
+        pads.Handheld = handheld;
+        pads.Connected = PadBit(1U) | PadBit(2U);
+        pads.Lone = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        Require(offer.Watched(false) == (PadBit(1U) | PadBit(2U)), "before gameplay: both read");
+        pads.Pressed = PadBit(2U);
+        offer.Step(0.1, pads, false);
+        const auto controls = ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), handheld);
+        Require(offer.PlayerOne() == 2U && !controls.Sdl && controls.Controllers == PadBit(2U),
+                "Pro 2 used on the title: player 1's, read from its npad (with the handheld)");
+        Require(offer.Watched(false) == 0U, "player 1's chosen: the others are not read before gameplay");
+        pads.Pressed = 0U;
+        Require(offer.Step(0.2, pads, true) == PadBit(1U), "the Joy-Con on 1 is offered to player 2, not the Pro");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "the Joy-Con joins");
+        offer.Joined(1U);
+        const auto playing = ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway() | PadBit(1U), handheld);
+        Require(!playing.Sdl && playing.Controllers == PadBit(2U), "player 1 keeps the Pro while player 2 plays");
+        // The Pro disconnects: forgotten.
+        pads.Connected = PadBit(1U);
+        offer.Step(0.3, pads, true);
+        Require(offer.PlayerOne() == 0U, "player 1's controller gone: forgotten");
+    }
+    {
+        // A pair on 1 (one full controller) used on the title, a lone
+        // Joy-Con on 2: player 1 on SDL's pad 0, the Joy-Con offered.
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U) | PadBit(2U);
+        pads.Lone = PadBit(2U);
+        pads.Pressed = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        pads.Pressed = 0U;
+        Require(offer.PlayerOne() == 1U && offer.Step(0.1, pads, true) == PadBit(2U) &&
+                    ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), true).Sdl,
+                "pair 1 + Joy-Con 2: the pair is player 1's (SDL), the Joy-Con offered");
+    }
+    {
+        // A Lite with a lone Joy-Con on 1 used on the title: the handheld is
+        // player 1, the Joy-Con never is.
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        Require(offer.PlayerOne() == 0U, "Lite + Joy-Con: the Joy-Con is not player 1's");
+        const auto title = ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway() | pads.Lone, true);
+        Require(!title.Sdl && title.Controllers == 0U, "player 1 reads the handheld alone at the title");
+        pads.Pressed = 0U;
+        Require(offer.Step(0.1, pads, true) == PadBit(1U), "the Joy-Con is offered in gameplay");
+    }
+    {
+        // Docked, a lone Joy-Con alone used on the title: player 1's, until
+        // a full controller is used there.
+        Pads pads;
+        pads.Connected = PadBit(1U) | PadBit(2U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        Require(offer.PlayerOne() == 1U, "docked, Joy-Con only: player 1's");
+        pads.Pressed = PadBit(2U);
+        offer.Step(0.1, pads, false);
+        Require(offer.PlayerOne() == 2U, "a full controller used on the title takes over");
+        pads.Pressed = PadBit(1U);
+        offer.Step(0.2, pads, false);
+        Require(offer.PlayerOne() == 2U, "and keeps it");
+        pads.Pressed = 0U;
+        Require(offer.Step(0.3, pads, true) == PadBit(1U), "the Joy-Con is offered");
+    }
+}
+
+// Several controllers may join at once (the user: a Pro Controller and a
+// lone Joy-Con, a pair and a lone Joy-Con): the first fresh join press
+// wins, the toast pictures the last one pressed, the others are ignored
+// (not read, kept from player 1) until player 2 leaves.
+void TestOfferMixes() {
+    using namespace SplitScreenJoin;
+    Pads lite;
+    lite.Handheld = true;
+    // A Pro Controller on 1, a lone Joy-Con on 2.
+    Pads both = lite;
+    both.Connected = PadBit(1U) | PadBit(2U);
+    both.Lone = PadBit(2U);
+    {
+        Offer offer;
+        Require(offer.Step(0.0, both, true) == (PadBit(1U) | PadBit(2U)) &&
+                    offer.Watched(true) == (PadBit(1U) | PadBit(2U)),
+                "Pro 1 + Joy-Con 2: both may join, both read");
+        Require(offer.Shown() == 1U && offer.ToastAlpha(kToastInSeconds) == 1.0F,
+                "the toast pictures the lowest (A) at first");
+        Require(offer.Joining(true, 0U) == 0U, "nothing pressed");
+        Pads pressed = both;
+        pressed.Pressed = PadBit(2U);
+        offer.Step(0.1, pressed, true);
+        Require(offer.Shown() == 2U, "the Joy-Con pressed something: the toast pictures its button");
+        Require(offer.Joining(true, PadBit(2U)) == 2U, "Pro 1 + Joy-Con 2: the Joy-Con's press joins");
+        offer.Joined(2U);
+        Require(offer.Candidates() == 0U && offer.Watched(true) == 0U && offer.ToastAlpha(0.2) == 0.0F,
+                "player 2 plays: the Pro Controller is not read, no toast");
+        Require(PlayerOneHandheldOnly(offer.ControllerAway() | PadBit(2U), lite.Handheld),
+                "and its presses do not reach player 1 (the handheld alone)");
+    }
+    {
+        Offer offer;
+        offer.Step(0.0, both, true);
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "Pro 1 + Joy-Con 2: the Pro Controller's A joins");
+        offer.Joined(1U);
+        Require(offer.Watched(true) == 0U && PlayerOneHandheldOnly(offer.ControllerAway(), lite.Handheld),
+                "the Joy-Con is ignored; controller 1 is player 2's");
+        // Player 2 left: both may join again (the toast shows again).
+        Require(offer.Step(5.0, both, true) == (PadBit(1U) | PadBit(2U)) &&
+                    offer.ToastAlpha(5.0 + kToastInSeconds) == 1.0F,
+                "after the leave both may join again");
+        Require(offer.Joining(true, PadBit(1U)) == 0U, "the − that left still held: no join until released");
+    }
+    {
+        Offer offer;
+        offer.Step(0.0, both, true);
+        Require(offer.Joining(true, PadBit(2U)) == 0U, "held through its offer: no join");
+        Require(offer.Joining(true, PadBit(2U)) == 0U, "still held: no join");
+        Require(offer.Joining(true, PadBit(1U) | PadBit(2U)) == 1U, "the fresh press wins over the held one");
+    }
+    {
+        Offer offer;
+        offer.Step(0.0, both, true);
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U) | PadBit(2U)) == 1U, "the same frame: the lowest joins");
+    }
+    {
+        Offer offer;
+        offer.Step(0.0, both, true);
+        offer.Joining(true, 0U);
+        Require(offer.Joining(false, PadBit(2U)) == 0U, "the settings menu open: no join");
+        Require(offer.Joining(true, PadBit(2U)) == 0U, "held as the menu closed: no join");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(2U)) == 2U, "released and pressed: joins");
+    }
+    // A pair on 1 (one controller, A) and a lone Joy-Con on 3.
+    {
+        Pads pairAndLone = lite;
+        pairAndLone.Connected = PadBit(1U) | PadBit(3U);
+        pairAndLone.Lone = PadBit(3U);
+        Offer offer;
+        Require(offer.Step(0.0, pairAndLone, true) == (PadBit(1U) | PadBit(3U)), "pair 1 + Joy-Con 3: both may join");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "the pair's A joins");
+        offer.Joined(1U);
+        Require(offer.Watched(true) == 0U, "the lone Joy-Con is ignored while the pair plays");
+    }
+    // Controller 1 played player 1's title; a lone Joy-Con on 2 joins.
+    {
+        Offer offer;
+        Pads title = both;
+        title.Lone = 0U;
+        title.Pressed = PadBit(1U);
+        offer.Step(0.0, title, false);
+        Require(offer.Step(0.1, both, true) == PadBit(2U), "controller 1 is player 1's: only 2 may join");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(2U)) == 2U, "2 joins");
+        offer.Joined(2U);
+        Require(offer.ControllerAway() == 0U, "controller 1 stays player 1's");
+    }
+}
+
+// A lone Joy-Con to single assignment (LoneJoyCons): only once its side is
+// used alone 1.5 s after it connected; a pair arriving staggered stays one
+// controller.
+void TestLoneJoyCons() {
+    using namespace SplitScreenJoin;
+    constexpr std::uint64_t kA = 1U, kX = 4U, kStickRRight = std::uint64_t{1} << 22U;
+    const auto look = [](JoySide lone, std::uint64_t buttons = 0U, bool connected = true) {
+        NpadLook l;
+        l.Connected = connected;
+        l.LoneDual = lone;
+        l.Buttons = buttons;
+        return l;
+    };
+    {
+        // A pair whose right side connects 0.5 s before its left (pressed
+        // to wake it): never switched, one controller.
+        LoneJoyCons lone;
+        Require(lone.Step(1U, 0.0, look(JoySide::Right, kA), true) == Assignment::Keep && lone.Pending(1U),
+                "pair: its first side alone (pressed) waits");
+        Require(lone.Step(1U, 0.3, look(JoySide::Right), true) == Assignment::Keep, "pair: released");
+        Require(lone.Step(1U, 0.5, look(JoySide::None), true) == Assignment::Keep && !lone.Pending(1U),
+                "pair: both sides: not alone");
+        Require(lone.Step(1U, 2.0, look(JoySide::None, kA), true) == Assignment::Keep && lone.Switched() == 0U,
+                "pair: its presses switch nothing");
+    }
+    {
+        // A lone right Joy-Con: a press before 1.5 s alone waits; the next
+        // fresh press after it switches it (and that press may join:
+        // Pending is false on that frame).
+        LoneJoyCons lone;
+        lone.Step(2U, 0.0, look(JoySide::Right), true);
+        Require(lone.Step(2U, 1.0, look(JoySide::Right, kX), true) == Assignment::Keep && lone.Pending(2U),
+                "lone: a press at 1.0 s waits");
+        Require(lone.Step(2U, 1.6, look(JoySide::Right, kX), true) == Assignment::Keep,
+                "lone: held past 1.5 s is not a fresh press");
+        Require(lone.Step(2U, 1.7, look(JoySide::Right, kStickRRight), true) == Assignment::Keep,
+                "lone: a stick tilt is not a press");
+        Require(lone.Step(2U, 1.8, look(JoySide::Right, kX), true) == Assignment::Single && !lone.Pending(2U) &&
+                    lone.Switched() == PadBit(2U),
+                "lone: a fresh press after 1.5 s alone switches it");
+        // Its HID look once single: no longer dual, kept.
+        Require(lone.Step(2U, 1.9, look(JoySide::None, kX), true) == Assignment::Keep && !lone.Pending(2U),
+                "switched: kept");
+        // Its other side connects (on 3, dual, alone): 2 stays as it is, 3
+        // is a second lone Joy-Con once used alone.
+        Require(lone.Step(2U, 3.0, look(JoySide::None), true) == Assignment::Keep, "switched: stays");
+        lone.Step(3U, 3.0, look(JoySide::Left), true);
+        Require(lone.Pending(3U) && lone.Step(3U, 3.5, look(JoySide::Left, kA), true) == Assignment::Keep,
+                "its other side on 3: waits");
+        lone.Step(3U, 4.5, look(JoySide::Left), true);
+        Require(lone.Step(3U, 4.6, look(JoySide::Left, kA), true) == Assignment::Single &&
+                    lone.Switched() == (PadBit(2U) | PadBit(3U)),
+                "a second lone Joy-Con, switched on its own");
+        // Disconnect: back to dual at once (a pair connecting there later
+        // stays a pair); reconnected it waits again.
+        Require(lone.Step(2U, 5.0, look(JoySide::None, 0U, false), true) == Assignment::Dual &&
+                    lone.Switched() == PadBit(3U),
+                "disconnected: dual again");
+        Require(lone.Step(2U, 5.1, look(JoySide::None, 0U, false), true) == Assignment::Keep, "restored once");
+        lone.Step(2U, 6.0, look(JoySide::Right), true);
+        Require(lone.Step(2U, 6.5, look(JoySide::Right, kX), true) == Assignment::Keep, "reconnected: waits again");
+        lone.Step(2U, 7.0, look(JoySide::Right), true);
+        Require(lone.Step(2U, 7.6, look(JoySide::Right, kX), true) == Assignment::Single,
+                "reconnected: switched again once used alone");
+        // Exit (or drop-in off): every switched number back to dual, once.
+        Require(lone.Release() == (PadBit(2U) | PadBit(3U)) && lone.Switched() == 0U, "released at exit");
+        Require(lone.Step(2U, 8.0, look(JoySide::None, 0U, false), true) == Assignment::Keep,
+                "released: nothing restored twice");
+    }
+    {
+        // A Pro Controller (or a pair) is never switched.
+        LoneJoyCons lone;
+        lone.Step(4U, 0.0, look(JoySide::None), true);
+        Require(lone.Step(4U, 3.0, look(JoySide::None, kA), true) == Assignment::Keep && !lone.Pending(4U),
+                "a full controller: kept");
+    }
+    {
+        // Not while it may not join (another plays; controller 1 docked):
+        // its time alone counts from when it may.
+        LoneJoyCons lone;
+        lone.Step(1U, 0.0, look(JoySide::Right), false);
+        Require(lone.Step(1U, 3.0, look(JoySide::Right, kX), false) == Assignment::Keep && !lone.Pending(1U),
+                "may not: kept, not waiting");
+        lone.Step(1U, 3.1, look(JoySide::Right), true);
+        Require(lone.Step(1U, 3.5, look(JoySide::Right, kX), true) == Assignment::Keep, "may: counts from now");
+        lone.Step(1U, 4.5, look(JoySide::Right), true);
+        Require(lone.Step(1U, 4.7, look(JoySide::Right, kX), true) == Assignment::Single, "then switched");
+    }
 }
 
 // After a leave, player 2's controller stays away from player 1 until its
@@ -690,7 +966,7 @@ void TestLeftPad() {
     Require(left.Step(lite) == 0U, "nobody left: nothing kept");
     left.Left(1U);
     lite.Pressed = PadBit(1U);
-    Require(left.Step(lite) == 1U && PlayerOneHandheldOnly(left.Number(), lite.Handheld),
+    Require(left.Step(lite) == 1U && PlayerOneHandheldOnly(PadBit(left.Number()), lite.Handheld),
             "− still held: controller 1 kept from player 1");
     lite.Pressed = PadBit(2U);
     Require(left.Step(lite) == 0U, "its buttons up: player 1's again");
@@ -770,6 +1046,9 @@ int main() {
     TestJoinReveal();
     TestJoinDisconnectAndOff();
     TestOffer();
+    TestPlayerOneController();
+    TestOfferMixes();
+    TestLoneJoyCons();
     TestLeftPad();
     TestLayoutDip();
     TestToastLayout();
