@@ -644,8 +644,9 @@ void ApplyNativeWidescreenProjectionPolicy(
     }
   }
   // Damage multiplier (oot3d_damage_multiplier.h): Health_ChangeBy's change,
-  // before the game's Master Quest doubling and double defence.
-  if (pc == Oot3dNativeGame::kDamageMultiplierHookPc) {
+  // before the game's Master Quest doubling and double defence (not in
+  // player 2's game, which hooks the entry for its rumble).
+  if (pc == Oot3dNativeGame::kDamageMultiplierHookPc && runtime.ScaleDamage) {
     const auto multiplier = Oot3dNativeGame::DamageMultiplier().load(std::memory_order_relaxed);
     if (multiplier != Oot3dNativeGame::kDamageMultiplierNormal)
       state.r[1] = static_cast<uint32_t>(Oot3dNativeGame::ScaleHealthChange(

@@ -155,9 +155,9 @@ constexpr uint64_t kHandheldIdMask = 1ULL << 0x20U;
 constexpr uint64_t kController1IdMask = 1ULL << 0U;
 
 // Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources;
-// the SariaUI ones exist only with that interface on): SariaUI's HUD, pause
-// pages, maps, save menu (routed with the pages) and song list.
-constexpr std::array<std::string_view, 14> kPlayerTwoHookSources{
+// the SariaUI ones exist only with that interface on): SariaUI's HUD,
+// rumble, pause pages, maps, save menu (routed with the pages) and song list.
+constexpr std::array<std::string_view, 15> kPlayerTwoHookSources{
     "pica_composition",
     "ui_lifecycle",
     "top_screen",
@@ -168,6 +168,7 @@ constexpr std::array<std::string_view, 14> kPlayerTwoHookSources{
     "top_screen_item_dispatch",
     "top_screen_input_boundary",
     "saria_hud",
+    "saria_rumble",
     "saria_pause",
     "saria_maps",
     "saria_save",
@@ -416,6 +417,15 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
             if (std::find(kPlayerTwoHookSources.begin(), kPlayerTwoHookSources.end(), hook.Source) !=
                 kPlayerTwoHookSources.end())
                 mBlockEntryPcs.push_back(hook.Pc);
+        }
+        // Its rumble (oot3d_saria_rumble.h): its game's events into its own
+        // mixer (the session sends it to its controller alone), damage at
+        // Health_ChangeBy (gameplay_options' gate; the damage multiplier
+        // stays player 1's: ScaleDamage).
+        if (mConfig.Saria.has_value()) {
+            mBlockEntryPcs.push_back(Oot3dNativeGame::SariaRumble::kHealthChangePc);
+            mProjection.SariaRumble = &mSariaRumble;
+            mProjection.ScaleDamage = false;
         }
     }
     // The LAN link's ghosts: their hooks (player 1's base and

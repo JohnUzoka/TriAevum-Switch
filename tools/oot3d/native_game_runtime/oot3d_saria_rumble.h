@@ -284,8 +284,9 @@ inline const char *EventName(Event event) {
   return kNames[std::min<unsigned>(event, EventCount)];
 }
 
-// The hooks and the mixer. Requests come from the game thread; the output
-// samples on it too (Present), so one lock is enough.
+// The hooks and the mixer of one instance (player 1's on the game thread,
+// player 2's on its instance's thread, reading its own guest memory); the
+// output samples on the game thread (Present): the lock covers the mixer.
 class Runtime {
 public:
   template <typename M> bool CodeMatches(M &m) {
@@ -326,7 +327,7 @@ public:
     const auto now = Clock::now();
     if (request.Override) mMixer.Override(request.Value, now);
     else mMixer.Request(request.Value, now);
-    ++mRequests;
+    mRequests.fetch_add(1U, std::memory_order_relaxed);
     mLast = request;
   }
   // 0..255 now (0 while off).
@@ -338,7 +339,7 @@ public:
     }
     return mMixer.Sample(Clock::now());
   }
-  std::uint64_t Requests() const noexcept { return mRequests; }
+  std::uint64_t Requests() const noexcept { return mRequests.load(std::memory_order_relaxed); }
   std::optional<Request> TakeLast() {
     std::lock_guard lock{mMutex};
     auto last = mLast;
@@ -353,18 +354,20 @@ public:
 private:
   std::mutex mMutex;
   Mixer mMixer;
-  std::uint64_t mRequests = 0U;
+  std::atomic<std::uint64_t> mRequests{0U};
   std::optional<Request> mLast;
   int mCode = 0;
 };
 
-// The vibration devices of the console's own Joy-Cons and of player 1's
-// controllers (`controllers`, bit n: controller n + 1; the drop-in's choice,
-// SplitScreenJoin::PlayerOneRumbleControllers): each as a Pro Controller, a
+// The vibration devices of one player's controllers (`controllers`, bit n:
+// controller n + 1; player 1's: the drop-in's choice,
+// SplitScreenJoin::PlayerOneRumbleControllers, with the console's own
+// Joy-Cons (`handheld`); player 2's: its controller alone,
+// SplitScreenJoin::PlayerTwoRumbleControllers): each as a Pro Controller, a
 // Joy-Con pair (or one side of it in dual assignment) and a lone Joy-Con in
 // single assignment (one motor), whichever is connected answers. Never
-// another controller: player 2's does not shake with player 1's events.
-// Npad and Style are libnx's HidNpadIdType and HidNpadStyleTag values.
+// another controller: neither player's controller shakes with the other's
+// events. Npad and Style are libnx's HidNpadIdType and HidNpadStyleTag values.
 struct VibrationDevice {
   std::uint32_t Npad = 0U;
   std::uint32_t Style = 0U;
@@ -377,8 +380,9 @@ inline constexpr std::uint32_t kVibrationStyleHandheld = 1U << 1U;
 inline constexpr std::uint32_t kVibrationStyleJoyDual = 1U << 2U;
 inline constexpr std::uint32_t kVibrationStyleJoyLeft = 1U << 3U;
 inline constexpr std::uint32_t kVibrationStyleJoyRight = 1U << 4U;
-inline std::vector<VibrationDevice> VibrationDevices(std::uint8_t controllers) {
-  std::vector<VibrationDevice> devices{{kVibrationNpadHandheld, kVibrationStyleHandheld, 2}};
+inline std::vector<VibrationDevice> VibrationDevices(std::uint8_t controllers, bool handheld) {
+  std::vector<VibrationDevice> devices;
+  if (handheld) devices.push_back({kVibrationNpadHandheld, kVibrationStyleHandheld, 2});
   for (std::uint32_t npad = 0U; npad < 8U; ++npad) {
     if ((controllers & (1U << npad)) == 0U) continue;
     devices.push_back({npad, kVibrationStyleFullKey, 2});
@@ -389,25 +393,35 @@ inline std::vector<VibrationDevice> VibrationDevices(std::uint8_t controllers) {
   return devices;
 }
 
-// The motors (oot3d_saria_rumble_output.cpp): libnx HID vibration on the
-// Switch (VibrationDevices), at 160/320 Hz with SariaUI's amplitude; nothing
-// elsewhere. Sends only changes.
+// The motors of one player (oot3d_saria_rumble_output.cpp): libnx HID
+// vibration on the Switch (VibrationDevices), at 160/320 Hz with SariaUI's
+// amplitude; elsewhere the same devices, counted as sent. Sends only changes.
 class Output {
 public:
-  // `amplitude` 0..255 to player 1's `controllers` (as VibrationDevices); a
-  // change of controllers stops the previous ones' motors and sets up the
-  // new ones'. A line for the log when the motors were set up or refused,
-  // else empty.
+  // Player 1's (with the handheld) or player 2's (its controller alone).
+  explicit Output(unsigned player) : mPlayer(player) {}
+  // `amplitude` 0..255 to the player's `controllers` (as VibrationDevices);
+  // a change of controllers stops the previous ones' motors and sets up the
+  // new ones' (none: nothing more is sent). A line for the log when the
+  // motors were set up or refused, else empty.
   std::string Present(int amplitude, std::uint8_t controllers);
   std::uint64_t Sends() const noexcept { return mSends; }
-  // The controllers the motors were last set up for.
+  // The amplitude last sent (-1: none since the controllers last changed).
+  int Amplitude() const noexcept { return mLast; }
+  // The controllers the motors were last set up for, and their devices.
   std::uint8_t Controllers() const noexcept { return mControllers; }
+  std::vector<VibrationDevice> Targets() const {
+    std::vector<VibrationDevice> targets;
+    for (const auto &device : mDevices) targets.push_back(device.Target);
+    return targets;
+  }
 
 private:
   struct Device {
+    VibrationDevice Target;
     std::array<std::uint32_t, 2> Handles{};
-    int Motors = 0;
   };
+  unsigned mPlayer = 1U;
   int mLast = -1;
   bool mInitialized = false;
   std::uint8_t mControllers = 0U;

@@ -330,6 +330,11 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // Game thread, each host frame: the newest (kept until the next).
     [[nodiscard]] SariaPrompts NewestSariaPrompts();
 
+    // SariaUI's rumble of its game (with SariaUI on): requested by its hooks
+    // on its thread from its own guest memory, sampled by the session on the
+    // game thread for its controller (Runtime's lock).
+    [[nodiscard]] Oot3dNativeGame::SariaRumble::Runtime& Rumble() noexcept { return mSariaRumble; }
+
   private:
     using Npad = SplitScreenNpad;
 
@@ -361,6 +366,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     NativeCandidateDispatchState mDispatch;
     TopScreenGuestInputPlayer mTopScreenInput;
     Oot3dNativeGame::SariaHudRuntime mSariaHud;
+    Oot3dNativeGame::SariaRumble::Runtime mSariaRumble;
     // SariaUI's pages and song list (with SariaUI on), their L/R and Start/B
     // filters and the pages' buttons of its last input step (the prompts').
     Oot3dNativeGame::SariaPauseRuntime mSariaPause;

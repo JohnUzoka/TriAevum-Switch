@@ -1753,9 +1753,21 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     controller chosen by use on the title, none when controller 1 is kept from player 1), each as a
     Pro Controller, a pair (or one side of it) and a lone Joy-Con (`NpadJoyLeft/Right`, one motor)
     (`SariaRumble::VibrationDevices`); a change stops the old motors and sets up the new
-    (`rumble: player 1's controllers (bits) N: D vibration device(s) ready, R refused`). Player 2 has
-    no rumble (its instance runs no rumble hooks). Test: `oot3d_splitscreen_probe_tests`
-    (TestPlayerOneRumble); guards.
+    (`rumble: player 1's controllers (bits) N: D vibration device(s) ready, R refused`). Test:
+    `oot3d_splitscreen_probe_tests` (TestPlayerOneRumble); guards.
+    *Player 2's rumble (11/30, `p2rumble`):* player 2 had none (its instance ran no rumble hooks).
+    Instance 2 now runs the `saria_rumble` group (`kPlayerTwoHookSources`) and Health_ChangeBy
+    (gameplay_options' gate, for damage) into its own `SariaRumble::Runtime`
+    (`SplitScreenPlayerTwo::Rumble`), reading its own guest memory on its thread; the damage
+    multiplier stays player 1's there (`ScaleDamage` false: player 2's damage unchanged). The session
+    samples it each frame into `sariaRumbleTwoOutput` (`Output{2}`: no handheld) for
+    `SplitScreenJoin::PlayerTwoRumbleControllers` (the controller that joined, while Booting,
+    Revealing, Playing; none from Covering on, which stops its motors; a new join sets them up again).
+    Player 1's never reaches player 2's controller and vice versa; L3+R3 > HUD > Interface > Rumble
+    covers both. Log: `rumble: player 2's controllers (bits) N: D vibration device(s) ready, R
+    refused` at each join/leave, `rumble: player 2: <event> amplitude A ... to controller N` (first 64
+    events of each join). Census unchanged (no new PC). Test: `oot3d_splitscreen_probe_tests`
+    (TestPlayerTwoRumble); guards.
   - **Hooks:** 27 more gates, all existing block starts (census 410): no observed site, the program
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout

@@ -251,6 +251,7 @@ oot3d_target_defaults(oot3d_native_headless_instance FOLDER Tools)
 
 add_executable(oot3d_splitscreen_probe_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp
 )
 target_link_libraries(oot3d_splitscreen_probe_tests PRIVATE
     oot3d_native_headless_instance)

@@ -2770,7 +2770,7 @@ GUARDS = [
           "oot3d_master_quest_mirror_tests (TestDecision, TestConfig)"),
     Guard("Damage taken: Health_ChangeBy's change is scaled at its entry, before Master Quest's doubling",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
-          r'if \(pc == Oot3dNativeGame::kDamageMultiplierHookPc\) \{.*?'
+          r'if \(pc == Oot3dNativeGame::kDamageMultiplierHookPc && runtime\.ScaleDamage\) \{.*?'
           r'state\.r\[1\] = static_cast<uint32_t>\(Oot3dNativeGame::ScaleHealthChange\(',
           "oot3d_damage_multiplier_tests (TestWithTheGame)"),
     Guard("Quick put away: the 30-frame wait becomes one by leaving the graph at its store",
@@ -3924,6 +3924,25 @@ GUARDS = [
           r'devices\.push_back\(\{npad, kVibrationStyleJoyLeft, 1\}\);\s+'
           r'devices\.push_back\(\{npad, kVibrationStyleJoyRight, 1\}\);',
           test="oot3d_splitscreen_probe_tests (TestPlayerOneRumble)"),
+    # --- 11/30 (p2rumble): player 2's rumble ---
+    Guard("split screen: player 2 had no rumble (its instance ran no rumble hooks); it runs saria_rumble and "
+          "Health_ChangeBy (damage) into its own mixer on its own guest memory, without player 1's damage multiplier",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'"saria_hud",\s+"saria_rumble",.*?'
+          r'if \(mConfig\.Saria\.has_value\(\)\) \{\s+'
+          r'mBlockEntryPcs\.push_back\(Oot3dNativeGame::SariaRumble::kHealthChangePc\);\s+'
+          r'mProjection\.SariaRumble = &mSariaRumble;\s+mProjection\.ScaleDamage = false;',
+          test="oot3d_splitscreen_probe_tests (TestPlayerTwoRumble)"),
+    Guard("rumble: player 2's mixer goes to player 2's controller alone while it plays (none once it leaves)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaRumbleTwoOutput\.Present\(\s*playerTwoRumble != nullptr \? playerTwoRumble->Sample\(\) : 0,\s*'
+          r'playerTwoRumble != nullptr\s*\? Oot3dNativeGame::SplitScreenJoin::PlayerTwoRumbleControllers\('
+          r'splitJoin\.Current\(\), splitPlayerTwoPad\)',
+          test="oot3d_splitscreen_probe_tests (TestPlayerTwoRumble)"),
+    Guard("rumble: only player 1's motors include the handheld; player 2's are its controller's alone",
+          "tools/oot3d/native_game_runtime/oot3d_saria_rumble_output.cpp",
+          r'VibrationDevices\(controllers, mPlayer == 1U\)',
+          test="oot3d_splitscreen_probe_tests (TestPlayerTwoRumble)"),
     Guard("texture pack scene lists: player 2's draws were listed for player 1's scene (NoteSceneImage, on "
           "sight), so later visits decoded images that scene never uses; player 2's replay runs unlisted",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
