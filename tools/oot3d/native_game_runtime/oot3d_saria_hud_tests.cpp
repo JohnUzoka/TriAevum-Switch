@@ -788,14 +788,42 @@ void TestLetters() {
   output[1].destination = {itemI.X, itemI.Y, 6.0F, 8.0F};
   Require(SariaHudButtons::AppendLetters(buttons, 0.5F, cursor, shoulders, output) == 4U,
           "four letters: X, Y, R and L");
+  constexpr std::size_t outlines = 4U * SariaHudButtons::kLetterOutlineDirections;
+  const std::size_t first = 2U + outlines;
+  Require(output.size() == first + 4U, "each letter: its outline copies, then the letter");
   // The renderer's order: stable by layer.
   std::vector<std::size_t> order(output.size());
   for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
   std::stable_sort(order.begin(), order.end(),
                    [&](std::size_t a, std::size_t b) { return output[a].layer < output[b].layer; });
-  Require(order[0] == 0U && order[1] == 1U, "the letters must draw after the item icons and ammo digits");
+  for (std::size_t i = 0; i < order.size(); ++i)
+    Require(order[i] == i, "outlines over the item icons and ammo digits, letters over the outlines");
+  // The outline: every letter's own glyph in black, all around it within
+  // kLetterOutlineWidth screen units, 1-2 px at 720p (the bottle's orange
+  // cork under L, english.9), drawn under every letter and above the icon.
+  for (std::size_t n = 0; n < 4U; ++n) {
+    const auto &l = output[first + n];
+    constexpr float r = SariaHudButtons::kLetterOutlineWidth;
+    float left = 0.0F, right = 0.0F, up = 0.0F, down = 0.0F;
+    for (unsigned d = 0; d < SariaHudButtons::kLetterOutlineDirections; ++d) {
+      const auto &o = output[2U + n * SariaHudButtons::kLetterOutlineDirections + d];
+      const float dx = o.destination.x - l.destination.x, dy = o.destination.y - l.destination.y;
+      Require(o.texture.semantic_name == l.texture.semantic_name && Near(o.uv.x, l.uv.x) && Near(o.uv.y, l.uv.y) &&
+                  Near(o.uv.width, l.uv.width) && Near(o.destination.width, l.destination.width) &&
+                  Near(o.destination.height, l.destination.height) && o.source_quad == l.source_quad &&
+                  o.layer == l.layer,
+              "an outline copy: the letter's own glyph and size");
+      Require(o.color.red == 0.0F && o.color.green == 0.0F && o.color.blue == 0.0F &&
+                  Near(o.color.alpha, 0.5F * SariaHudButtons::kLetterOutlineOpacity),
+              "an outline copy: black, in the HUD's fade");
+      Require(std::hypot(dx, dy) <= r * 1.001F && r >= 1.0F / 3.0F && r <= 2.0F / 3.0F,
+              "an outline copy: 1-2 px out at 720p (3 px a unit)");
+      left = std::min(left, dx), right = std::max(right, dx), up = std::min(up, dy), down = std::max(down, dy);
+    }
+    Require(Near(left, -r) && Near(right, r) && Near(up, -r) && Near(down, r), "the outline goes all around");
+  }
   const auto &labels = buttons.ItemLabels;
-  for (std::size_t i = 2; i < output.size(); ++i) {
+  for (std::size_t i = first; i < output.size(); ++i) {
     const auto &l = output[i];
     const auto button = l.source_quad;
     const auto p = SariaHud::ItemPose(buttons, button, pivot);
@@ -818,13 +846,14 @@ void TestLetters() {
               "item I reads R and item II L (custom_ui01's R of ZR, L of ZL), as high as a letter");
     }
   }
-  Require(Overlap(output[0].destination, output[2U + 2U].destination),
-          "fixture: I's icon reaches its label (it is what the label draws over)");
+  Require(Overlap(output[0].destination, output[first + 2U].destination) &&
+              Overlap(output[0].destination, output[2U + 2U * SariaHudButtons::kLetterOutlineDirections].destination),
+          "fixture: I's icon reaches its label and its outline (they are what draws over it)");
   // Without the TopScreen atlas: SariaUI's I and II cells.
   std::vector<UiPrimitive> plain;
-  Require(SariaHudButtons::AppendLetters(buttons, 1.0F, cursor, {}, plain) == 4U &&
-              plain[2].texture.semantic_name == cursor.semantic_name && Near(plain[2].uv.x, 64.5F / 128.0F) &&
-              Near(plain[2].uv.y, 32.5F / 128.0F),
+  Require(SariaHudButtons::AppendLetters(buttons, 1.0F, cursor, {}, plain) == 4U && plain.size() == 4U + outlines &&
+              plain[outlines + 2U].texture.semantic_name == cursor.semantic_name &&
+              Near(plain[outlines + 2U].uv.x, 64.5F / 128.0F) && Near(plain[outlines + 2U].uv.y, 32.5F / 128.0F),
           "no R/L art: SariaUI's own I and II letters");
   std::vector<UiPrimitive> none;
   Require(SariaHudButtons::AppendLetters(buttons, 0.0F, cursor, shoulders, none) == 0U,
@@ -846,7 +875,9 @@ void TestLetters() {
           "a sideways Joy-Con's half: B, X and Y bubbles only");
   std::vector<UiPrimitive> sideways;
   Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, shoulders, sideways) == 2U &&
-              sideways[0].source_quad == SariaHud::X && sideways[1].source_quad == SariaHud::Y,
+              sideways.size() == 2U * (SariaHudButtons::kLetterOutlineDirections + 1U) &&
+              sideways[sideways.size() - 2U].source_quad == SariaHud::X &&
+              sideways.back().source_quad == SariaHud::Y,
           "a sideways Joy-Con's half: X and Y letters only");
   // Single Screen's item I and II icons and counts go with their lanes.
   std::vector<UiPrimitive> lanes{Control(382, 44, 20), Control(390, 52, 6), Control(358, 68, 20),
