@@ -497,7 +497,7 @@ GUARDS = [
     Guard("split screen fill=tall/zoom: placed UI goes on the shrunk native canvas, the zoomed scene only in its shown band",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
           r'else if \(target\.Extent\.CanvasFactor < 1\.0F\) \{.*?'
-          r'if \(placement\.Canvas && !placement\.FillTarget\) \{\s+PlanPicaCanvasDraw\(PlanPicaCanvas\(target\.Extent.*?'
+          r'if \(placement\.Canvas && !placement\.FillTarget\) \{\s+const PicaCanvas canvas = PlanPicaCanvas\(target\.Extent.*?'
           r'PicaShownBandY\(target\.Extent\)',
           test="oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
     Guard("split screen probe: input=menu stops in gameplay (it walked into the pause menu's Save page and saved every 6 s)",
@@ -3918,6 +3918,13 @@ GUARDS = [
           r'request\.UserInterface && request\.Menu, !request\.Unlisted\);.*?'
           r'if \(worldOnSight\) \{\s+if \(listed\) RecordSceneImageLocked\(hash, native\);',
           test="oot3d_graphics_foundation_tests (UnlistedDrawsAreNotListedForTheScene)"),
+    # --- 11/30 (tallbars, after english.11): the letterbox bars partway into a tall half ---
+    Guard("split screen with fill=tall: the game's letterbox bars (Z-targeting, aiming, cutscenes) sat partway "
+          "into the half, on the 3DS canvas, with the extra tall view outside them (user, english.11): a "
+          "full-width quad from one end of the picture goes to the half's own edge at the canvas's scale",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'PlanPicaCanvasDraw\(PlanPicaCanvasAtEdge\(canvas, target\.Extent, ResolveTallEdgeBar\(draw, target\.Extent\)\),',
+          "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

@@ -449,6 +449,50 @@ inline void PlanPicaCanvasDraw(const PicaCanvas& canvas, float viewportX, float 
     scissor = {sx0, sy0, std::max(0, sx1 - sx0), std::max(0, sy1 - sy0)};
 }
 
+// Split screen's fill=tall: the game's letterbox bars (ShrinkWindow, drawn
+// by FUN_002EA9E0 first thing in Gameplay_Draw while Z-targeting, aiming
+// and in cutscenes): two solid quads across the whole 400 units, rows 0..N
+// and 240-N..240 of the 3DS picture, N growing from 0 as they slide in. The
+// half shows more picture above and below the canvas, so on the canvas they
+// sat partway in (user, english.11). Such a quad goes to the half's own edge
+// at the canvas's scale instead: the same thickness, the extra view between
+// the bars. Recognised by its projected geometry (NDC bounds, axis 0 the
+// presented vertical, -1 the target's X 0): across the whole presented width
+// and from one end of the presented height to at most its middle. Only
+// under tall (the target narrower than 5:3); zoom and letterbox keep it on
+// the canvas.
+enum class PicaEdgeBar : uint8_t { None, Start, End };
+
+[[nodiscard]] inline PicaEdgeBar ClassifyPicaTallEdgeBar(const PicaTargetExtent& extent,
+                                                         const std::array<float, 2>& ndcMin,
+                                                         const std::array<float, 2>& ndcMax) noexcept {
+    constexpr float kEdge = 1.0F - 1.0e-3F;
+    if (!extent.Wide || !(extent.WideFactor < 1.0F) || !(extent.CanvasFactor < 1.0F) ||
+        !(ndcMin[1] <= -kEdge) || !(ndcMax[1] >= kEdge) || !(ndcMax[0] > ndcMin[0]) ||
+        !(ndcMax[0] - ndcMin[0] <= 1.0F + 1.0e-3F)) {
+        return PicaEdgeBar::None;
+    }
+    const bool start = ndcMin[0] <= -kEdge;
+    const bool end = ndcMax[0] >= kEdge;
+    if (start == end) {
+        return PicaEdgeBar::None;
+    }
+    return start ? PicaEdgeBar::Start : PicaEdgeBar::End;
+}
+
+// The canvas moved along the presented vertical (X) to the target's edge a
+// bar touches (PlanPicaCanvasDraw then places the bar and clips it there).
+[[nodiscard]] inline PicaCanvas PlanPicaCanvasAtEdge(const PicaCanvas& canvas, const PicaTargetExtent& extent,
+                                                     PicaEdgeBar edge) noexcept {
+    if (edge == PicaEdgeBar::None) {
+        return canvas;
+    }
+    PicaCanvas moved = canvas;
+    moved.Area.X = edge == PicaEdgeBar::Start ? 0 : static_cast<int32_t>(extent.Width) - canvas.Area.Width;
+    moved.OffsetX = static_cast<float>(moved.Area.X);
+    return moved;
+}
+
 // The rows of a top-screen target's presented width (Y) its region shows:
 // all of them, except under split screen's fill=zoom, which shows the
 // middle CanvasFactor / WideFactor of them (the crop).

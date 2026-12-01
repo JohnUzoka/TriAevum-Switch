@@ -238,6 +238,26 @@ Oot3d::GlWidescreenDrawPlacement ResolveWidescreenPlacement(const GfxNativePicaD
     placement.SplitCorners = false;
     return placement;
 }
+
+// Split screen's fill=tall: a placed-UI draw over the whole guest viewport
+// that is one of the game's letterbox bars goes to the half's edge
+// (ClassifyPicaTallEdgeBar). Projects the vertices only under tall.
+PicaEdgeBar ResolveTallEdgeBar(const GfxNativePicaDrawView& draw, const PicaTargetExtent& extent) {
+    if (!(extent.WideFactor < 1.0F) ||
+        draw.VertexUniformBytes.size() < Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes ||
+        !(draw.ViewportX <= 0.0F && draw.ViewportY <= 0.0F &&
+          draw.ViewportX + draw.ViewportWidth >= static_cast<float>(draw.FramebufferWidth) &&
+          draw.ViewportY + draw.ViewportHeight >= static_cast<float>(draw.FramebufferHeight))) {
+        return PicaEdgeBar::None;
+    }
+    uint32_t booleanUniforms = 0U;
+    std::memcpy(&booleanUniforms, draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexBooleanMaskOffset,
+                sizeof(booleanUniforms));
+    const auto bounds = Renderer3ds::PicaDrawGeometryNdcBounds(
+        draw, booleanUniforms, draw.VertexUniformBytes.subspan(Oot3d::kPicaPackedVertexFloatOffset));
+    return bounds.has_value() ? ClassifyPicaTallEdgeBar(extent, bounds->Minimum, bounds->Maximum)
+                              : PicaEdgeBar::None;
+}
 } // namespace
 
 void GfxRenderingAPIDeko3d::InitPica() {
@@ -836,7 +856,8 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
             viewport = mSplitHudView->Viewport;
             scissor = mSplitHudView->Scissor;
         } else if (placement.Canvas && !placement.FillTarget) {
-            PlanPicaCanvasDraw(PlanPicaCanvas(target.Extent, draw.FramebufferWidth, draw.FramebufferHeight),
+            const PicaCanvas canvas = PlanPicaCanvas(target.Extent, draw.FramebufferWidth, draw.FramebufferHeight);
+            PlanPicaCanvasDraw(PlanPicaCanvasAtEdge(canvas, target.Extent, ResolveTallEdgeBar(draw, target.Extent)),
                                draw.ViewportX, draw.ViewportY, draw.ViewportWidth, draw.ViewportHeight,
                                draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
                                viewport, scissor);

@@ -8479,6 +8479,22 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     (`PlanPicaCanvas`/`PlanPicaCanvasDraw`, 640x384); SariaUI's HUD and pause pages have their
     own canvas per half ("Split screen's HUD at the half's scale" below). The HUD touch targets
     still map the centred 400x240 canvas.
+  - *The game's letterbox bars under tall (11/30, `tallbars`):* Z-targeting, aiming and
+    cutscenes draw two black quads (ShrinkWindow: `FUN_002EA9E0`, first thing in Gameplay_Draw,
+    through `0x002E74C0` -> `0x002D3F2C` into the renderer's slot-2 queue, drained by `0x004228CC`
+    from DrawViewPass at `0x0030048C`; rect rows 0..N and 240-N..240 by 400 units, N the
+    current ShrinkWindow value at `0x005495FC`, growing as they slide in). On the canvas they
+    sat partway into the half (rows 168..190 and 530..552 of 720 at N=14, user english.11),
+    with the extra tall view outside them. Now a placed-UI draw over the whole guest viewport
+    whose projected geometry spans the full width and runs from one end of the picture to at
+    most its middle (`ClassifyPicaTallEdgeBar`, NDC bounds through the draw's own transform,
+    `ResolveTallEdgeBar`) has its canvas moved to that end of the half (`PlanPicaCanvasAtEdge`):
+    rows 0..22.4 and 697.6..720 at N=14, the same thickness, the slide-in growing from the
+    half's edge. Tall only (the target narrower than 5:3); zoom, letterbox and full screen keep
+    the canvas. A draw whose transform the frontend can't type keeps the canvas (no change).
+    Test: `oot3d_deko3d_backend_tests` (TestSplitScreenFill). Console check: split screen,
+    tall, Z-target in Kokiri Forest on each half: the bars at the half's top and bottom edges,
+    the scene between, HUD unchanged.
 - **Save writes off the guest's thread (11/29).** `CtrSaveWriter`
   (`oot3d_native_a32_ctr_save_writer.h`, `NativeA32CtrHostConfig::AsyncSaveWrites`, on for the
   game and instance 2): a save file's Write/SetSize/Flush/Close, svcCloseHandle and
