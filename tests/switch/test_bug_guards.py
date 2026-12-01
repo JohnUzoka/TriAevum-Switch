@@ -3985,6 +3985,13 @@ GUARDS = [
     Guard("the loading Triforce in a split half takes the HUD's canvas units",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
           r'Oot3d::IsGlWideHudScaleView\(draw\.Composition\.SourcePc\)\s*\?\s*Oot3d::PlanSplitHudCanvas'),
+    # --- 12/01 (0.2.9): SariaUI is the default interface ---
+    Guard("0.2.9 (user): SariaUI is the default interface; every install is switched once (a later-release "
+          "default, not in the old zips, so legacy installs get it too) and Single Screen chosen afterwards "
+          "sticks through config/defaults_applied",
+          "tools/oot3d/native_game_runtime/oot3d_config_defaults.cpp",
+          r'\{"interface_saria", "", false\},',
+          "oot3d_config_defaults_tests (TestSariaInterfaceDefault, TestLegacyInstall)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

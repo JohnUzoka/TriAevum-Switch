@@ -42,8 +42,10 @@ dump and decrypt it. eShop copies (`.cia`) and other versions are not supported.
   and the memory to 1600 MHz (each also on its own row; off by default, more battery use); the clocks
   go back to normal when you turn it off, press HOME, sleep or exit. sys-clk still works and takes
   precedence.
-- **Defaults:** 60 fps interpolation (delete `switch/oot3dre/config/fps60` for 30 fps) and Master Quest
-  unlocked from the start (delete `switch/oot3dre/config/unlock_master_quest`).
+- **Defaults:** 60 fps interpolation (delete `switch/oot3dre/config/fps60` for 30 fps), Master Quest
+  unlocked from the start (delete `switch/oot3dre/config/unlock_master_quest`) and the SariaUI interface
+  (since 0.2.9, set once on every install; L3+R3 → HUD → Interface → Single Screen switches back, and
+  that choice is kept).
 - **Gameplay (L3+R3 → Game → Gameplay):** *Landing roll (N64)* (on by default) rolls after a run jump off a
   ledge as on N64; *Roll dash* (off by default) is Single Screen Experience's Roll Dash: keep A held after
   a roll and Link dashes. Its dash animations come with the HUD art download below; a game set up with an

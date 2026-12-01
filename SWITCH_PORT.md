@@ -977,7 +977,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **Tests:** `oot3d_config_defaults_tests` (fresh install, choices kept, unknown files, legacy installs, later
   default, failure, zip tree copied over an install). Console check: on a 0.2.x install with fps60 removed,
   extract the new zip over it: 30 FPS stays; the log shows `record=new legacy=1` once, then nothing at later starts;
-  on an empty SD the first start writes the 19 files and `defaults_applied`.
+  on an empty SD the first start writes the 19 files and `defaults_applied` (20 since 0.2.9: `interface_saria`,
+  the SariaUI default, also written once into older installs; see the SariaUI section).
 
 ### Update-available notice without opening the menu (user, 11/13)
 - **Seen:** "it shows in the debug menu but there is no popup if you don't open it": the launch update check
@@ -1557,6 +1558,16 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   gyro and settings stay, and each screen ported from SariaUI is drawn its way instead. The choice is
   a file read once at window setup (`oot3d_saria_interface.h`; the hooks are fixed then), so the
   panel says "Restart required". Game log line `interface: saria|single_screen`.
+- **Default since 0.2.9 (user, 12/01):** `interface_saria` (empty) is a compiled default in
+  `oot3d_config_defaults.cpp` with `InLegacyZip` false, so `SeedConfigDefaults` writes it once into
+  every install that has no record of it: new installs start in SariaUI and 0.2.8 or older installs
+  (record or legacy zip files) switch once; Single Screen chosen afterwards (file removed) stays,
+  since `config/defaults_applied` lists it. Seeding runs in `main` before the TopScreen import and
+  the window, so a first start already has SariaUI's hooks (no restart). Without the TopScreen pack
+  (custom_ui01 not downloaded yet, or declined) SariaUI still runs: the bridge leaves out the
+  custom_ui01 draws (`mTopScreenUiAtlasAvailable`), its HUD letters with them, and the Items slot bar
+  keeps I / II (`saria_pause: slot bar I / II (no custom_ui01)`). Test:
+  `oot3d_config_defaults_tests` (`TestSariaInterfaceDefault`, `TestLegacyInstall`).
 - **Ported so far, the title prompt** (`oot3d_saria_title.h`, from SariaUI's `title_hooks.h`):
   OmoteUraSelector queues PRESS START on render target 6, the lower screen, which this port never
   shows. After its `mov r1, #6` (0x002E7AA8) the hook sends only that sprite (the owner's +0x10C

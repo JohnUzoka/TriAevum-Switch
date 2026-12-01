@@ -16,7 +16,10 @@ namespace fs = std::filesystem;
 // config/ (from the reference install runs/p7b): deko3d renderer, 60 FPS
 // (legacy pacing), dynamic resolution at 3.00x handheld / 2.50x docked with
 // the linear upscaler, 4x anisotropic filter, the deko3d present thread and
-// mailbox, controller profile and the TopScreen layout. Sorted by name.
+// mailbox, controller profile and the TopScreen layout. Then the defaults
+// later releases added (InLegacyZip false, written once into every install,
+// old or new): interface_saria (0.2.9, SariaUI; oot3d_saria_interface.h).
+// Sorted by name.
 constexpr std::array kDefaults = std::to_array<ConfigDefault>({
     {"anisotropy", "1", true},
     {"deko3d_present_mailbox", "", true},
@@ -26,6 +29,7 @@ constexpr std::array kDefaults = std::to_array<ConfigDefault>({
     {"early_frame_slot", "1", true},
     {"fps60", "", true},
     {"fps60_mode", "legacy", true},
+    {"interface_saria", "", false},
     {"oot3d_controls.json", R"json({
   "schema": "oot3d_native_controls_v1",
   "profile": "controller",

@@ -3,8 +3,10 @@
 // are kept, unknown files are never touched, an install made from a zip that
 // shipped config/ is recognised, a default a later release adds is written
 // once, and copying the new zip's tree over an install leaves config/ as it
-// was. Plain main(); exits non-zero on failure.
+// was; SariaUI (interface_saria) is written once into new and old installs.
+// Plain main(); exits non-zero on failure.
 #include "oot3d_config_defaults.h"
+#include "oot3d_saria_interface.h"
 
 #include <algorithm>
 #include <array>
@@ -82,20 +84,21 @@ struct TempDir {
 };
 
 // The table is what releases 0.2.0 .. 0.2.6-test.2 shipped in config/ (19 files,
-// SHA-checked against the zips when it was written; here: names and shapes).
+// SHA-checked against the zips when it was written; here: names and shapes),
+// plus the defaults later releases added (interface_saria, 0.2.9).
 void TestTable() {
   const auto defaults = ConfigDefaults();
-  CHECK(defaults.size() == 19U);
+  CHECK(defaults.size() == 20U);
   const std::set<std::string> expected = {
       "anisotropy", "deko3d_present_mailbox", "deko3d_present_thread", "deko3d_swapchain_images",
-      "dynamic_resolution", "early_frame_slot", "fps60", "fps60_mode", "oot3d_controls.json", "pacer_vsync",
-      "parallel_presentation", "renderer", "resolution_scale", "resolution_scale_docked", "sharpen",
+      "dynamic_resolution", "early_frame_slot", "fps60", "fps60_mode", "interface_saria", "oot3d_controls.json",
+      "pacer_vsync", "parallel_presentation", "renderer", "resolution_scale", "resolution_scale_docked", "sharpen",
       "skip_bottom_screen", "topscreen_ui.json", "unlock_master_quest", "upscaler"};
   CHECK(AllNames(defaults) == expected);
   CHECK(std::is_sorted(defaults.begin(), defaults.end(),
                        [](const ConfigDefault &a, const ConfigDefault &b) { return a.Name < b.Name; }));
   for (const auto &entry : defaults) {
-    CHECK(entry.InLegacyZip);
+    CHECK(entry.InLegacyZip == (entry.Name != kSariaInterfaceConfigName));
     CHECK(entry.Name != kConfigDefaultsRecordName);
   }
   std::map<std::string_view, std::string_view> byName;
@@ -193,31 +196,35 @@ void TestUnknownAndExistingFilesUntouched() {
 }
 
 // An install set up from a 0.2.x zip (config/ from the zip, then the player's
-// changes), first started with this runtime: nothing is written back.
+// changes), first started with this runtime: nothing of the zip is written
+// back; only interface_saria (added later) is.
 void TestLegacyInstall() {
   TempDir root("oot3d_config_defaults_legacy");
   const fs::path config = root.Path / "config";
   for (const auto &entry : ConfigDefaults())
-    if (entry.Name != "fps60" && entry.Name != "dynamic_resolution") Write(config / entry.Name, entry.Contents);
+    if (entry.InLegacyZip && entry.Name != "fps60" && entry.Name != "dynamic_resolution")
+      Write(config / entry.Name, entry.Contents);
   Write(config / "renderer", "opengl");
   const auto before = Snapshot(config);
   const auto result = SeedConfigDefaults(config);
   CHECK(result.Errors.empty());
   CHECK(result.RecordCreated && result.LegacyInstall);
-  CHECK(result.Seeded.empty());
+  CHECK(result.Seeded == std::vector<std::string>{"interface_saria"});
   CHECK(!fs::exists(config / "fps60"));
   CHECK(!fs::exists(config / "dynamic_resolution"));
   CHECK(RecordNames(config) == AllNames(ConfigDefaults()));
   auto after = Snapshot(config);
   after.erase(std::string(kConfigDefaultsRecordName));
+  after.erase(std::string(kSariaInterfaceConfigName));
   CHECK(after == before);
-  CHECK(FormatConfigDefaultsLine(result) == "config defaults: seeded=none record=new legacy=1");
+  CHECK(FormatConfigDefaultsLine(result) == "config defaults: seeded=interface_saria record=new legacy=1");
 
   // Even one surviving zip file marks a legacy install.
   TempDir sparse("oot3d_config_defaults_legacy_sparse");
   Write(sparse.Path / "config" / "topscreen_ui.json", "{}\n");
   const auto sparseResult = SeedConfigDefaults(sparse.Path / "config");
-  CHECK(sparseResult.LegacyInstall && sparseResult.Seeded.empty());
+  CHECK(sparseResult.LegacyInstall &&
+        sparseResult.Seeded == std::vector<std::string>{"interface_saria"});
   CHECK(!fs::exists(sparse.Path / "config" / "renderer"));
 
   // Unknown files alone (grass, logs of a dev setup) are not a zip install.
@@ -227,6 +234,38 @@ void TestLegacyInstall() {
   CHECK(!otherResult.LegacyInstall);
   CHECK(otherResult.Seeded.size() == ConfigDefaults().size());
   CHECK(Read(other.Path / "config" / "grass") == "draw\n");
+}
+
+// SariaUI is the default interface (0.2.9, oot3d_saria_interface.h): a new
+// install starts in it, an install from before it switches once, and one
+// that went back to Single Screen (file removed) stays there.
+void TestSariaInterfaceDefault() {
+  TempDir fresh("oot3d_config_defaults_saria_fresh");
+  const fs::path config = fresh.Path / "config";
+  (void)SeedConfigDefaults(config);
+  CHECK(ReadSariaInterface(config));
+  CHECK(Read(config / kSariaInterfaceConfigName).empty());
+  CHECK(SaveSariaInterface(config, false)); // L3+R3 > HUD > Interface > Single Screen
+  for (int start = 0; start < 3; ++start) {
+    const auto result = SeedConfigDefaults(config);
+    CHECK(result.Seeded.empty() && result.Errors.empty());
+  }
+  CHECK(!ReadSariaInterface(config));
+
+  // 0.2.8 install (record without interface_saria): switched once.
+  TempDir old("oot3d_config_defaults_saria_old");
+  const fs::path oldConfig = old.Path / "config";
+  (void)SeedConfigDefaults(oldConfig);
+  fs::remove(oldConfig / kSariaInterfaceConfigName);
+  std::string record;
+  for (const auto &entry : ConfigDefaults())
+    if (entry.InLegacyZip) record.append(entry.Name).push_back('\n');
+  Write(oldConfig / kConfigDefaultsRecordName, record);
+  CHECK(SeedConfigDefaults(oldConfig).Seeded == std::vector<std::string>{"interface_saria"});
+  CHECK(ReadSariaInterface(oldConfig));
+  CHECK(SaveSariaInterface(oldConfig, false));
+  CHECK(SeedConfigDefaults(oldConfig).Seeded.empty());
+  CHECK(!ReadSariaInterface(oldConfig));
 }
 
 // A default a later release adds (not in the old zips): written once into an
@@ -315,6 +354,7 @@ int main() {
   TestPlayerChoicesKept();
   TestUnknownAndExistingFilesUntouched();
   TestLegacyInstall();
+  TestSariaInterfaceDefault();
   TestDefaultAddedLater();
   TestWriteFailure();
   TestZipCopiedOverInstall();
