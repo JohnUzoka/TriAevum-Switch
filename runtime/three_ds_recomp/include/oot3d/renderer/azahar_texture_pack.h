@@ -67,6 +67,9 @@ struct AzaharTextureRequest {
     // image (kept for the session, decoded ahead at the next start); its first
     // sights are counted apart (AzaharHudPackStatus::MenuOnSight*).
     bool Menu = false;
+    // A world texture not listed for the current scene (split screen: player
+    // 2's draws, whose scene is not player 1's; NoteScene follows player 1).
+    bool Unlisted = false;
     // The request's Azahar hashes when the caller knows them already (the
     // HUD's identity cache, oot3d_native_ui_texture_provider): not computed
     // again, and NativeRgba8 is not needed for the legacy one.
@@ -289,9 +292,10 @@ class AzaharTexturePackRuntime final {
     PollQueued(uint64_t nativeHash) const;
     // PollQueued that queues the decode again when the image was released
     // (ReleaseDecoded) or never queued; native size as in the request.
+    // `listed`: a world texture is listed for the scene (as !Unlisted).
     [[nodiscard]] AzaharTextureResolveResult
     PollOrQueue(uint64_t nativeHash, uint16_t nativeWidth, uint16_t nativeHeight, bool userInterface = false,
-                bool menu = false);
+                bool menu = false, bool listed = true);
     // Drops the decoded image of `nativeHash` from the cache once a renderer
     // holds it on the GPU; a later request decodes it again.
     void ReleaseDecoded(uint64_t nativeHash, uint64_t generation);

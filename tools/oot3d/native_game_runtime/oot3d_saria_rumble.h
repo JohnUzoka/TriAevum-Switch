@@ -35,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace Oot3dNativeGame {
 
@@ -357,22 +358,61 @@ private:
   int mCode = 0;
 };
 
+// The vibration devices of the console's own Joy-Cons and of player 1's
+// controllers (`controllers`, bit n: controller n + 1; the drop-in's choice,
+// SplitScreenJoin::PlayerOneRumbleControllers): each as a Pro Controller, a
+// Joy-Con pair (or one side of it in dual assignment) and a lone Joy-Con in
+// single assignment (one motor), whichever is connected answers. Never
+// another controller: player 2's does not shake with player 1's events.
+// Npad and Style are libnx's HidNpadIdType and HidNpadStyleTag values.
+struct VibrationDevice {
+  std::uint32_t Npad = 0U;
+  std::uint32_t Style = 0U;
+  int Motors = 0;
+  bool operator==(const VibrationDevice &) const = default;
+};
+inline constexpr std::uint32_t kVibrationNpadHandheld = 0x20U;
+inline constexpr std::uint32_t kVibrationStyleFullKey = 1U << 0U;
+inline constexpr std::uint32_t kVibrationStyleHandheld = 1U << 1U;
+inline constexpr std::uint32_t kVibrationStyleJoyDual = 1U << 2U;
+inline constexpr std::uint32_t kVibrationStyleJoyLeft = 1U << 3U;
+inline constexpr std::uint32_t kVibrationStyleJoyRight = 1U << 4U;
+inline std::vector<VibrationDevice> VibrationDevices(std::uint8_t controllers) {
+  std::vector<VibrationDevice> devices{{kVibrationNpadHandheld, kVibrationStyleHandheld, 2}};
+  for (std::uint32_t npad = 0U; npad < 8U; ++npad) {
+    if ((controllers & (1U << npad)) == 0U) continue;
+    devices.push_back({npad, kVibrationStyleFullKey, 2});
+    devices.push_back({npad, kVibrationStyleJoyDual, 2});
+    devices.push_back({npad, kVibrationStyleJoyLeft, 1});
+    devices.push_back({npad, kVibrationStyleJoyRight, 1});
+  }
+  return devices;
+}
+
 // The motors (oot3d_saria_rumble_output.cpp): libnx HID vibration on the
-// Switch (handheld Joy-Con, player 1's Pro Controller or Joy-Con pair), at
-// 160/320 Hz with SariaUI's amplitude; nothing elsewhere. Sends only changes.
+// Switch (VibrationDevices), at 160/320 Hz with SariaUI's amplitude; nothing
+// elsewhere. Sends only changes.
 class Output {
 public:
-  // `amplitude` 0..255. A line for the log when the motors were set up or
-  // refused (once), else empty.
-  std::string Present(int amplitude);
+  // `amplitude` 0..255 to player 1's `controllers` (as VibrationDevices); a
+  // change of controllers stops the previous ones' motors and sets up the
+  // new ones'. A line for the log when the motors were set up or refused,
+  // else empty.
+  std::string Present(int amplitude, std::uint8_t controllers);
   std::uint64_t Sends() const noexcept { return mSends; }
+  // The controllers the motors were last set up for.
+  std::uint8_t Controllers() const noexcept { return mControllers; }
 
 private:
+  struct Device {
+    std::array<std::uint32_t, 2> Handles{};
+    int Motors = 0;
+  };
   int mLast = -1;
   bool mInitialized = false;
-  unsigned mDevices = 0U;
+  std::uint8_t mControllers = 0U;
+  std::vector<Device> mDevices;
   std::uint64_t mSends = 0U;
-  std::array<std::uint32_t, 6> mHandles{};
 };
 
 } // namespace SariaRumble

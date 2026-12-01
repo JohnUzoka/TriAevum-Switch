@@ -1291,6 +1291,9 @@ private:
   // Player 1's controls read from their npad this frame (controllers=joycons,
   // or controller 1 offered to or played by player 2: the handheld).
   Oot3dNativeGame::NativeSwitchPadSample splitPlayerOnePad;
+  // The controllers player 1's rumble shakes (UpdateSplitScreenPads,
+  // SplitScreenJoin::PlayerOneRumbleControllers): controller 1 without drop-in.
+  std::uint8_t splitPlayerOneRumble = Oot3dNativeGame::SplitScreenJoin::PadBit(1U);
   // Player 2's controller this frame (UpdateSplitScreenPads).
   SplitScreenSeats::Buttons splitPlayerTwoButtons;
   Oot3dNativeGame::SplitScreenJoin::MenuOwner splitMenuOwner;

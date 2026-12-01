@@ -569,15 +569,15 @@ void PicaResources::UploadReadyReplacements() {
         }
         Texture& native = found->second;
         const auto polled = pack.PollOrQueue(native.PackHash, native.PackView.Width, native.PackView.Height,
-                                             native.PackMenu, native.PackMenu);
+                                             native.PackMenu, native.PackMenu, native.PackListed);
         if (polled.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && polled.Replacement != nullptr) {
             PicaTextureKey replacementKey = key;
             replacementKey.ContentHash ^= kReplacementKeySalt;
             const Renderer3ds::PicaTextureView view = native.PackView; // `native` may move on insert
             const bool menu = native.PackMenu;
             const Oot3d::PicaPredecodeKey content = native.Content;
-            if (UploadReplacement(view, replacementKey, *polled.Replacement, menu, native.MessageGlyphs, content) !=
-                0U) {
+            if (UploadReplacement(view, replacementKey, *polled.Replacement, menu, native.MessageGlyphs, content,
+                                  native.PackListed) != 0U) {
                 // The native texture is never drawn again.
                 Retire(mTextures.find(key)->second);
                 mTextures.erase(key);
@@ -880,7 +880,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         }
         mayMake = true;
         if (const DkResHandle handle =
-                UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U, {}))
+                UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U, {}, true))
             return handle;
     }
     if (mTexturePack) {
@@ -890,7 +890,8 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
                 replacement.LastUsedFrame = mFrame;
                 // Drawn in this scene with its image still on the GPU: the
                 // scene's list gets it too (the next visit decodes it ahead).
-                if (!replacement.PackMenu && replacement.SceneSerial != mSceneSerial) {
+                // Not player 2's draws (SetSceneListing): its scene is not this one.
+                if (!replacement.PackMenu && mSceneListing && replacement.SceneSerial != mSceneSerial) {
                     replacement.SceneSerial = mSceneSerial;
                     ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().NoteSceneImage(
                         replacement.PackHash, static_cast<uint16_t>(view.Width), static_cast<uint16_t>(view.Height));
@@ -915,6 +916,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     if (const auto found = mTextures.find(key); found != mTextures.end()) {
         Texture& native = found->second;
         native.LastUsedFrame = mFrame;
+        native.PackListed |= mSceneListing;
         const bool rebuild = ::Oot3d::Renderer::TexturePackEntryActionFor(false, native.PackEpoch, mPackEpoch,
                                                                           mTexturePack, native.PackUnindexed,
                                                                           mPackIndexReady) ==
@@ -1012,10 +1014,12 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
                 .NativeRgba8 = std::span<const uint8_t>(decoded->Mips[0]),
                 .UserInterface = menu,
                 .Menu = menu,
+                .Unlisted = !mSceneListing,
             });
             if (pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && pack.Replacement != nullptr) {
                 if (const DkResHandle handle =
-                        UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs, content)) {
+                        UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs, content,
+                                          mSceneListing)) {
                     mStats.MenuTexturesReady += menu ? 1U : 0U;
                     mScene.Ready += menu ? 0U : 1U;
                     return handle;
@@ -1032,6 +1036,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     texture.PackHash = pack.NativeHash;
     texture.PackPending = pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Pending ||
                           pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready;
+    texture.PackListed = mSceneListing;
     // No hash: the pack's index is being built (start, or a change in the Video tab). Polling would only
     // answer Missing once it is ready, so the texture is made again then (TexturePackEntryActionFor) and
     // counted as drawn native first at that resolve.
@@ -1094,7 +1099,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
 DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView& view, const PicaTextureKey& key,
                                              const ::Oot3d::Renderer::AzaharTextureReplacement& replacement,
                                              bool menu, uint8_t messageGlyphs,
-                                             const Oot3d::PicaPredecodeKey& content) {
+                                             const Oot3d::PicaPredecodeKey& content, bool listed) {
     const auto& rgba = replacement.Rgba8;
     const uint64_t baseBytes = static_cast<uint64_t>(replacement.Width) * replacement.Height * 4U;
     if (rgba == nullptr || rgba->size() < baseBytes || baseBytes > UINT32_MAX) {
@@ -1170,7 +1175,7 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
     texture.PackHash = replacement.NativeHash;
     texture.PackSource = {replacement.SourceWidth, replacement.SourceHeight};
     texture.PackMenu = menu;
-    texture.SceneSerial = mSceneSerial;
+    texture.SceneSerial = listed ? mSceneSerial : 0U;
     mTextureBytes += texture.Bytes;
     mReplacementBytesThisFrame += stagingBytes;
     mStats.TextureBytes = mTextureBytes;

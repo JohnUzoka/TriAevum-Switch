@@ -655,7 +655,7 @@ GUARDS = [
     Guard("drop-in: player 1's Pro Controller or pair on controller 2 (connected after a lone Joy-Con) could not "
           "play player 1 and was offered to player 2; player 1 reads the full controller used on the title",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'const auto controls = Join::ResolvePlayerOneControls\(splitOffer\.PlayerOne\(\), away, splitHandheld\);\s+'
+          r'const auto controls = Join::ResolvePlayerOneControls\(splitOffer\.PlayerOne\(\), away, splitHandheld\);.*?'
           r'if \(!splitSeats->PlayerOneReadsNpad\(controls\)\) return;\s+'
           r'splitPlayerOnePad = splitSeats->PlayerOnePad\(controls\.Controllers\);',
           test="oot3d_splitscreen_probe_tests (TestPlayerOneController)"),
@@ -3455,7 +3455,7 @@ GUARDS = [
           "11/13): the message atlas (parts.ctxb) is its own texture while relabelled, and its L/R cells are "
           "rewritten in the native and the texture pack image",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
-          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs, content\).*?'
+          r'UploadReplacement\(view, replacementKey, \*polled\.Replacement, menu, native\.MessageGlyphs, content,.*?'
           r'const PicaTextureKey key = MakePicaTextureKey\(view, contentHash \^ glyphSalt\);.*?'
           r'Oot3d::IsMessagePartsAtlas\(view\.NativeFormat, view\.Width, view\.Height, view\.NativeBytes\).*?'
           r'std::memcpy\(destination, bytes\.data\(\), copied\);\s+Oot3d::RewriteMessageShoulderGlyphs\(messageGlyphs, bytes,.*?'
@@ -3880,6 +3880,44 @@ GUARDS = [
           r'output\.push_back\(std::move\(outline\)\);\s*\}\s*\}\s*'
           r'for \(std::size_t n = 0; n < count; \+\+n\) output\.push_back\(std::move\(letters\[n\]\)\);',
           "oot3d_saria_hud_tests (TestLetters)"),
+    # --- 11/30 (smallfixes, english.11): rumble on player 2's controller; player 2's images in player 1's scene list ---
+    Guard("SariaUI rumble shook the handheld and controller 1 whatever player 1 played with: player 2 on "
+          "controller 1 felt player 1's hits, player 1's Pro Controller on 2 nothing; the motors follow player 1's "
+          "controller (chosen by use on the title) with the handheld, never player 2's",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitPlayerOneRumble = Join::PadBit\(1U\);\s+if \(splitSeats == nullptr\) return;.*?'
+          r'const auto controls = Join::ResolvePlayerOneControls\(splitOffer\.PlayerOne\(\), away, splitHandheld\);.*?'
+          r'splitPlayerOneRumble = Join::PlayerOneRumbleControllers\(controls\);',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneRumble)"),
+    Guard("rumble: the frame sends the amplitude to player 1's controllers' vibration devices",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaRumbleOutput\.Present\(sariaRumble\.Sample\(\), splitPlayerOneRumble\)',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneRumble)"),
+    Guard("rumble: a lone Joy-Con (single assignment) is a device of its own, one motor",
+          "tools/oot3d/native_game_runtime/oot3d_saria_rumble.h",
+          r'devices\.push_back\(\{npad, kVibrationStyleFullKey, 2\}\);\s+'
+          r'devices\.push_back\(\{npad, kVibrationStyleJoyDual, 2\}\);\s+'
+          r'devices\.push_back\(\{npad, kVibrationStyleJoyLeft, 1\}\);\s+'
+          r'devices\.push_back\(\{npad, kVibrationStyleJoyRight, 1\}\);',
+          test="oot3d_splitscreen_probe_tests (TestPlayerOneRumble)"),
+    Guard("texture pack scene lists: player 2's draws were listed for player 1's scene (NoteSceneImage, on "
+          "sight), so later visits decoded images that scene never uses; player 2's replay runs unlisted",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'api\.SetNativePicaSceneListing\(false\);.*?splitViewScheduler\.Execute\(.*?'
+          r'api\.SetNativePicaSceneListing\(true\);',
+          test="oot3d_graphics_foundation_tests (UnlistedDrawsAreNotListedForTheScene)"),
+    Guard("texture pack scene lists: the renderer lists nothing while unlisted (on sight, polled, GPU-resident)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'native\.PackMenu, native\.PackMenu, native\.PackListed\);.*?'
+          r'!replacement\.PackMenu && mSceneListing && replacement\.SceneSerial != mSceneSerial.*?'
+          r'native\.PackListed \|= mSceneListing;.*?\.Unlisted = !mSceneListing,.*?'
+          r'texture\.SceneSerial = listed \? mSceneSerial : 0U;',
+          test="oot3d_graphics_foundation_tests (UnlistedDrawsAreNotListedForTheScene)"),
+    Guard("texture pack scene lists: an unlisted request is not recorded for the scene",
+          "runtime/three_ds_recomp/src/fast/oot3d/azahar_texture_pack.cpp",
+          r'request\.UserInterface && request\.Menu, !request\.Unlisted\);.*?'
+          r'if \(worldOnSight\) \{\s+if \(listed\) RecordSceneImageLocked\(hash, native\);',
+          test="oot3d_graphics_foundation_tests (UnlistedDrawsAreNotListedForTheScene)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
