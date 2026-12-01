@@ -207,8 +207,14 @@ void NativeA32WindowSession::EnsureInterpolationPacing() {
       interpolationPacingOptions.DynamicResolutionSixty = liveSixty.Load();
     }
   }
+  // Split screen: Dynamic whatever the choice (oot3d_split_view_cadence.h);
+  // the choice again when player 2 leaves.
+  const auto sixtyMode = Oot3dNativeGame::SplitViewCadence::EffectiveResolutionSixty(
+      interpolationPacingOptions.DynamicResolutionSixty, splitRegionsSet);
+  const bool splitChanged = interpolationPacingConfigured && splitRegionsSet != dynamicResolutionSplit;
+  dynamicResolutionSplit = splitRegionsSet;
   if (interpolationPacingConfigured && rateHz == interpolationPacingRateHz &&
-      interpolationPacingOptions.DynamicResolutionSixty == dynamicResolutionSixtyMode) {
+      sixtyMode == dynamicResolutionSixtyMode) {
     // A backend reset (InitNativePica) forgets the namespace scale.
     if (interpolationPacing.ReducedAvailable() && !reducedViaDynamicScale &&
         api.PicaNamespaceResolutionScale(kReducedVisualRenderTargetNamespace) !=
@@ -219,12 +225,14 @@ void NativeA32WindowSession::EnsureInterpolationPacing() {
     }
     return;
   }
-  // First call, or a new rate (L3+R3 > Video > FPS applied at a frame
-  // boundary, or the PC's F1 menu): every governor starts over as at a start
-  // at this rate (oot3d_native_rate_pacing.h).
+  // First call, a new rate (L3+R3 > Video > FPS applied at a frame
+  // boundary, or the PC's F1 menu) or Resolution at 60 FPS (the menu, a split
+  // or its end): every governor starts over as at a start at this rate
+  // (oot3d_native_rate_pacing.h).
   const bool firstConfiguration = !interpolationPacingConfigured;
-  // The scale 60 FPS last ran at (a switch back to 60 begins there).
-  if (!firstConfiguration && dynamicResolutionActive)
+  // The scale 60 FPS last ran at (a switch back to 60 begins there); not
+  // split screen's.
+  if (!firstConfiguration && dynamicResolutionActive && !splitChanged)
     dynamicResolutionMemory.Leave(interpolationPacingRateHz, dynamicResolution);
   interpolationPacingConfigured = true;
   interpolationPacingRateHz = rateHz;
@@ -273,7 +281,7 @@ void NativeA32WindowSession::EnsureInterpolationPacing() {
   if (drsDeko3dTiming && backendScale.Supported) {
     const bool heldAtFullScale =
         !dynamicResolutionActive ||
-        options.DynamicResolutionSixty == Oot3dNativeGame::DynamicResolutionSixtyMode::Full;
+        sixtyMode == Oot3dNativeGame::DynamicResolutionSixtyMode::Full;
     pacing.BaseScale = backendScale.MaxScale;
     config.ReducedScale = Oot3dNativeGame::DynamicStepReducedScale(
         options.ReducedScaleText, backendScale.MaxScale, heldAtFullScale);
@@ -282,10 +290,11 @@ void NativeA32WindowSession::EnsureInterpolationPacing() {
   }
   const bool reducedAvailable = pacing.ReducedAvailable;
   const float baseScale = pacing.BaseScale;
-  pacing.ResolutionSixty = options.DynamicResolutionSixty;
-  dynamicResolutionSixtyMode = options.DynamicResolutionSixty;
+  pacing.ResolutionSixty = sixtyMode;
+  dynamicResolutionSixtyMode = sixtyMode;
+  // A split or its end begins at the top scale, as a start.
   pacing.ResolutionStartScale = dynamicResolutionMemory.StartScale(
-      rateHz, !firstConfiguration, pacing.Resolution);
+      rateHz, !firstConfiguration && !splitChanged, pacing.Resolution);
   backendScale.Requested = 0.0F;
   drsRenderBusyAverageMs = 0.0;
   // Presentation cadence (config/fps60_mode): legacy at any rate but 60.
@@ -1800,14 +1809,22 @@ bool NativeA32WindowSession::RunFrame() {
       if (splitView != nullptr) {
         const uint64_t frames = splitViewStats.Frames.load(std::memory_order_relaxed);
         const uint64_t repeats = splitViewStats.Repeats.load(std::memory_order_relaxed);
+        const uint64_t inBetweens = splitViewStats.InBetweens.load(std::memory_order_relaxed);
+        const uint64_t held = splitViewStats.InBetweensHeld.load(std::memory_order_relaxed);
         const uint64_t nanoseconds = splitViewStats.Nanoseconds.load(std::memory_order_relaxed);
+        // in_betweens: its fps60 in-between frames drawn; held: those that
+        // showed the step image again (oot3d_split_view_cadence.h).
         perf << " split_view: frames=" << (frames - splitViewPerfFrames)
+             << " in_betweens=" << (inBetweens - splitViewPerfInBetweens)
+             << " held=" << (held - splitViewPerfInBetweensHeld)
              << " repeats=" << (repeats - splitViewPerfRepeats) << " rt_ms="
              << (static_cast<double>(nanoseconds - splitViewPerfNanoseconds) / 1.0e6 / hostFrames)
              << " failures=" << splitViewStats.Failures.load(std::memory_order_relaxed)
              << " hud_failures=" << splitViewStats.HudFailures.load(std::memory_order_relaxed);
         splitViewPerfFrames = frames;
         splitViewPerfRepeats = repeats;
+        splitViewPerfInBetweens = inBetweens;
+        splitViewPerfInBetweensHeld = held;
         splitViewPerfNanoseconds = nanoseconds;
       }
       // Plan builds off the guest thread (deferred planning): ms per host
@@ -5196,6 +5213,10 @@ void NativeA32WindowSession::PinGpuCopyResources(const Oot3dNativeGame::Oot3dPic
   // Split screen: the second instance's copy versions share the store.
   pinnedCopyReferences.insert(pinnedCopyReferences.end(), splitViewCopyReferences.begin(),
                               splitViewCopyReferences.end());
+  if (splitViewPrevious)
+    Oot3dNativeGame::CollectOot3dPicaFrameCopyReferences(*splitViewPrevious, pinnedCopyReferences);
+  if (splitViewLatest)
+    Oot3dNativeGame::CollectOot3dPicaFrameCopyReferences(*splitViewLatest, pinnedCopyReferences);
   if (previousVisualFrame) {
     Oot3dNativeGame::CollectOot3dPicaFrameCopyReferences(
         *previousVisualFrame, pinnedCopyReferences);

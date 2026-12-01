@@ -61,6 +61,7 @@
 #include "oot3d_native_pcm_diagnostics.h"
 #include "oot3d_native_presentation_pacer.h"
 #include "oot3d_split_screen_join.h"
+#include "oot3d_split_view_cadence.h"
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_native_pica_composition.h"
@@ -360,6 +361,11 @@ private:
   void ApplySplitScreenRegions(uint32_t width, uint32_t height, bool halves,
                                std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> fills);
   void PresentSplitView();
+  // Render thread: player 2's frames in the delayed presentation at fps60
+  // (false: a replay failed), and forgetting its pairs.
+  bool PresentSplitViewDelayed(std::vector<Oot3dNativeGame::Oot3dPicaVisualFrame> &closed, bool menuHold,
+                               std::string *error);
+  void ForgetSplitViewPairs();
   // fill=tall: the scene presentation of a half's shape (the 3DS's
   // horizontal view, a taller frustum), for both games' frustum hooks.
   Fast::Oot3d::ScenePresentationPolicy SplitHalfPresentation();
@@ -863,10 +869,13 @@ private:
   // it again.
   bool reducedViaDynamicScale = false;
   std::optional<float> reducedStepScale;
-  // The Resolution at 60 FPS mode the pacing was configured with, and the
-  // last LiveDynamicResolutionSixty revision applied.
+  // The Resolution at 60 FPS mode the pacing was configured with (Dynamic
+  // while split, SplitViewCadence::EffectiveResolutionSixty), the split
+  // state it last saw, and the last LiveDynamicResolutionSixty revision
+  // applied.
   Oot3dNativeGame::DynamicResolutionSixtyMode dynamicResolutionSixtyMode =
       Oot3dNativeGame::DynamicResolutionSixtyMode::Dynamic;
+  bool dynamicResolutionSplit = false;
   uint64_t liveDynamicResolutionSixtyRevision = 0U;
   // The scale 60 FPS last ran at: a switch back to 60 begins there
   // (oot3d_native_rate_pacing.h; log16).
@@ -1212,10 +1221,25 @@ private:
   std::optional<Oot3dNativeGame::Oot3dPicaDisplayTransferSubmission> splitViewShown;
   std::vector<Fast::Renderer3ds::PicaTextureCopyReference> splitViewCopyReferences;
   Oot3dNativeGame::Oot3dPicaVisualFrameViewSample splitViewSample;
+  // fps60: player 2's picture in the delayed presentation as player 1's
+  // (oot3d_split_view_cadence.h; render thread): its last two frames, their
+  // prepared pair, the pair's continuity and whether its in-between frame
+  // is still to show.
+  std::optional<Oot3dNativeGame::Oot3dPicaVisualFrame> splitViewPrevious;
+  std::optional<Oot3dNativeGame::Oot3dPicaVisualFrame> splitViewLatest;
+  Oot3dNativeGame::Oot3dPicaPreparedVisualTransition splitViewTransition;
+  Oot3dNativeGame::Oot3dPicaVisualContinuityTracker splitViewContinuity;
+  bool splitViewTransitionOptionsSet = false;
+  bool splitViewInBetweenDue = false;
   // perf.txt split_view: (written by the render thread, read per window).
   struct SplitViewRenderStats {
     std::atomic<uint64_t> Frames{0U};
     std::atomic<uint64_t> Repeats{0U};
+    // Of the presents: in-between frames drawn, and in-between frames that
+    // showed the last picture again (player 1's drop or cadence, player 2's
+    // pause page).
+    std::atomic<uint64_t> InBetweens{0U};
+    std::atomic<uint64_t> InBetweensHeld{0U};
     std::atomic<uint64_t> Failures{0U};
     std::atomic<uint64_t> Nanoseconds{0U};
     std::atomic<uint64_t> HudFailures{0U};
@@ -1232,6 +1256,8 @@ private:
   } splitViewStats;
   uint64_t splitViewPerfFrames = 0U;
   uint64_t splitViewPerfRepeats = 0U;
+  uint64_t splitViewPerfInBetweens = 0U;
+  uint64_t splitViewPerfInBetweensHeld = 0U;
   uint64_t splitViewPerfNanoseconds = 0U;
   // fill= of mode=view: how both pictures fill their halves (letterbox,
   // tall, zoom); set before the instance starts, read by every thread after.

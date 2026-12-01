@@ -7,6 +7,7 @@
 #include "oot3d_native_headless_instance.h"
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_split_screen_join.h"
+#include "oot3d_split_view_cadence.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_splitscreen_probe.h"
 #include "oot3d_switch_sticks.h"
@@ -1346,6 +1347,55 @@ void TestToastLayout() {
             "a narrow window: shrunk to fit");
 }
 
+// Player 2's half at 60 FPS (oot3d_split_view_cadence.h): its game closes a
+// frame every other present (30 steps a second), as the english.9 logs show
+// (split_view frames=75 repeats=75 per 150 presents).
+void TestViewCadence() {
+    using namespace SplitViewCadence;
+    // One second of presents in steady play (every pair continuous); the
+    // session's bookkeeping of InBetweenDue.
+    const auto run = [](bool interpolation, bool hold, uint32_t everyN, uint32_t* pictures, uint32_t* inBetweens) {
+        bool due = false;
+        *pictures = 0U;
+        *inBetweens = 0U;
+        for (uint32_t present = 0U; present < 60U; ++present) {
+            Inputs in{.Interpolation = interpolation, .NewFrame = present % everyN == 0U};
+            if (in.NewFrame) {
+                in.ContinuousPair = true;
+            } else {
+                in.InBetweenDue = due;
+                in.Hold = hold;
+            }
+            const Show show = Resolve(in);
+            due = show == Show::Step;
+            *pictures += show == Show::Again ? 0U : 1U;
+            *inBetweens += show == Show::InBetween ? 1U : 0U;
+        }
+    };
+    uint32_t pictures = 0U, inBetweens = 0U;
+    run(false, false, 2U, &pictures, &inBetweens);
+    Require(pictures == 30U && inBetweens == 0U, "30 FPS: one picture a step (the english.9 30 beside 60)");
+    run(true, false, 2U, &pictures, &inBetweens);
+    Require(pictures == 60U && inBetweens == 30U, "60 FPS: a step and its in-between every two presents");
+    run(true, true, 2U, &pictures, &inBetweens);
+    Require(pictures == 30U && inBetweens == 0U, "held (player 1 dropped, its menu): the step image again");
+    run(true, false, 3U, &pictures, &inBetweens);
+    Require(pictures == 40U && inBetweens == 20U, "a slower game: one in-between per step, then the same picture");
+    Require(Resolve({.Interpolation = true, .NewFrame = true}) == Show::Direct,
+            "the first frame, or a pair not continuous (a scene change): the new frame as it is");
+    Require(Resolve({.Interpolation = false, .NewFrame = true, .ContinuousPair = true}) == Show::Direct,
+            "30 FPS: every frame as it is");
+    Require(Resolve({.Interpolation = true, .NewFrame = true, .ContinuousPair = true}) == Show::Step,
+            "a continuous pair: its previous frame (alpha 0)");
+    Require(Resolve({.Interpolation = true, .InBetweenDue = false}) == Show::Again,
+            "its in-between already shown: the same picture");
+    Require(EffectiveResolutionSixty(DynamicResolutionSixtyMode::Full, true) == DynamicResolutionSixtyMode::Dynamic &&
+                EffectiveResolutionSixty(DynamicResolutionSixtyMode::Full, false) == DynamicResolutionSixtyMode::Full &&
+                EffectiveResolutionSixty(DynamicResolutionSixtyMode::Dynamic, false) ==
+                    DynamicResolutionSixtyMode::Dynamic,
+            "split screen at 60 FPS: Dynamic; the choice again after the leave");
+}
+
 } // namespace
 
 int main() {
@@ -1373,6 +1423,7 @@ int main() {
     TestPlayerOneAcrossScenes();
     TestLayoutDip();
     TestToastLayout();
+    TestViewCadence();
     std::puts("oot3d_splitscreen_probe_tests: ok");
     return 0;
 }

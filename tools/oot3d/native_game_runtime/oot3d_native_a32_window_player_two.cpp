@@ -680,6 +680,12 @@ void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance&
         mFillScene.store(view.Scene, std::memory_order_relaxed);
         mFillSwitches.fetch_add(1U, std::memory_order_release);
     }
+    if (frameClosed) {
+        Oot3dNativeGame::TopScreenPauseDrawInputs pause;
+        mPausePageUp.store(Oot3dNativeGame::ReadTopScreenPauseDrawInputs(instance.Process().Memory(), &pause) &&
+                               pause.AnyPageGateActive,
+                           std::memory_order_relaxed);
+    }
     if (!mBridge.has_value()) return;
     // Where a slow one goes (the runner's slow refresh after=): one game log
     // line past kSlowHudMs.
