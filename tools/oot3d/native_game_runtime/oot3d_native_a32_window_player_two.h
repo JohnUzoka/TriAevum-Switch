@@ -48,13 +48,18 @@
 // whole run (from drop-in's first use) is SplitScreenSeats: the console's
 // controllers, read for the offer, the join and leave buttons and the
 // disconnects, and player 1's npad when SDL's pad 0 would mix controller 1
-// in (controller 1 offered to or played by player 2; pad=1, the test mode
-// for sys-autopilot's virtual controller, is that case once player 1 is in
-// gameplay). controllers=joycons: one Joy-Con per player, held sideways.
+// in (controller 1 a candidate, played by player 2 or a lone Joy-Con; pad=1,
+// the test mode for sys-autopilot's virtual controller, is that case once
+// player 1 is in gameplay). From the start the hold type is horizontal (put
+// back when the seats go). A lone Joy-Con (dual assignment, its other side
+// absent) is read sideways, and switched to single assignment once used
+// alone while it may join (SplitScreenJoin::LoneJoyCons; back to dual at its
+// disconnect, drop-in off and when the seats go): HOS then reports it as a
+// lone Joy-Con. controllers=joycons: one Joy-Con per player, held sideways.
 // From the start the Joy-Con pairs of controllers 1 and 2 are split (single
-// assignment, hold type horizontal) and joined again when the seats go;
-// player 1 reads controller 1 from its npad as well (PlayerOnePad), sideways
-// when it is a lone Joy-Con, instead of SDL's pad 0.
+// assignment) and joined again when the seats go; player 1 reads controller
+// 1 from its npad as well (PlayerOnePad), sideways when it is a lone
+// Joy-Con, instead of SDL's pad 0.
 //
 // The in-process LAN link (link=on, the default with mode=view): player 2's
 // LAN session (oot3d_lan_multiplayer.h) joins player 1's over
@@ -83,6 +88,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -105,6 +111,8 @@ class SplitScreenSeats {
         // joycon_test=left|right: player 2's controller read as a lone
         // Joy-Con of that side (sys-autopilot's Pro Controller).
         std::optional<Oot3dNativeGame::NativeJoyConSide> JoyConTest;
+        // Where a lone Joy-Con's assignment switches are logged.
+        std::function<void(const std::string&)> Log;
     };
     explicit SplitScreenSeats(Config config);
     ~SplitScreenSeats();
@@ -113,10 +121,16 @@ class SplitScreenSeats {
 
     // One host frame: which controllers are connected (looked at four times
     // a second; each frame for the `watched` ones, whose buttons are read).
-    Oot3dNativeGame::SplitScreenJoin::Pads Poll(double now, uint8_t watched);
+    // `offering` (nobody plays): a watched lone Joy-Con may be switched to
+    // single assignment (LoneJoyCons; controller 1 only with the console's
+    // own controls).
+    Oot3dNativeGame::SplitScreenJoin::Pads Poll(double now, uint8_t watched, bool offering);
+    // Drop-in off: the lone Joy-Cons switched go back to dual assignment.
+    void ReleaseJoyCons();
     // The join and leave buttons of controller `number` (1-8) as the last
     // Poll read them (none unless it was watched): A (sideways on a lone
-    // Joy-Con), and − (a lone right Joy-Con has only +).
+    // Joy-Con; none while it waits to be used alone), and − (a lone right
+    // Joy-Con has only +).
     struct Buttons {
         bool Join = false;
         bool Leave = false;
@@ -135,9 +149,14 @@ class SplitScreenSeats {
     [[nodiscard]] bool ReadSideways(uint32_t number) const noexcept;
     // Player 1's controls read from their npad (the session's pad override):
     // controller 1 with Joy-Cons (sideways when a lone Joy-Con), else the
-    // console's own controls (controller 1 is player 2's or offered).
-    [[nodiscard]] bool PlayerOneReadsNpad(bool handheldOnly) const noexcept { return mConfig.JoyCons || handheldOnly; }
-    [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad();
+    // console's own controls and `controls.Controllers` (player 1's
+    // controller when it is not controller 1, or none: controller 1 is kept
+    // from player 1; ResolvePlayerOneControls).
+    [[nodiscard]] bool PlayerOneReadsNpad(
+        const Oot3dNativeGame::SplitScreenJoin::PlayerOneControls& controls) const noexcept {
+        return mConfig.JoyCons || !controls.Sdl;
+    }
+    [[nodiscard]] Oot3dNativeGame::NativeSwitchPadSample PlayerOnePad(std::uint8_t controllers);
     [[nodiscard]] const Config& Settings() const noexcept { return mConfig; }
     // The panel's words for controller `number`: "Controller 2", "A Joy-Con
     // (held sideways)" for a lone one.
@@ -148,13 +167,19 @@ class SplitScreenSeats {
     // Controllers 1-8, made when first watched.
     std::array<std::unique_ptr<SplitScreenNpad>, 8> mPads;
     std::array<Buttons, 8> mButtons{};
-    // Player 1's npad (Joy-Cons: controller 1; else the handheld).
+    // Player 1's npad (Joy-Cons: controller 1; else the handheld with
+    // mPlayerOneControllers).
     std::unique_ptr<SplitScreenNpad> mPlayerOne;
+    std::uint8_t mPlayerOneControllers = 0U;
     // The last look at every controller's connection (Poll).
     Oot3dNativeGame::SplitScreenJoin::Pads mPadsSeen;
     double mLookedAt = -1.0;
-    // Joy-Cons: the hold type to put back.
+    // Lone Joy-Cons switched to single assignment.
+    Oot3dNativeGame::SplitScreenJoin::LoneJoyCons mLoneJoyCons;
+    // The hold type to put back.
     int mHoldTypeBefore = -1;
+    void Switch(uint32_t number, Oot3dNativeGame::SplitScreenJoin::Assignment change,
+                Oot3dNativeGame::SplitScreenJoin::JoySide side);
 };
 
 // Player 2's composition spans as its renderer sees them: its UI views only

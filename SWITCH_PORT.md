@@ -8732,7 +8732,8 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   alone, nothing of split screen visible or running; a second controller is offered the join
   with a small note; its A splits the screen live, its leave makes it whole again; the setting
   becomes Drop-in on/off (default on) and player 2's file, both live.
-  - *Which controller* (`SplitScreenJoin::Offer`, `oot3d_split_screen_join.h`): never player 1's.
+  - *Which controller* (`SplitScreenJoin::Offer`, `oot3d_split_screen_join.h`; superseded by
+    "One sideways Joy-Con for player 2; mixed controllers" below): never player 1's.
     Player 1 is SDL's pad 0 (the console's own controls and controller 1 together), so the
     console's controls are always player 1's, and controller 1 is when there are none (docked,
     tabletop) or when it gave any input before player 1 reached gameplay (whoever started the
@@ -8803,6 +8804,65 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     and the rejoin's reused port are unchanged. Test: `oot3d_lan_multiplayer_tests` (player 2
     linked as P2 reading none of a config folder player 1 reads, both connected through `Tick`,
     a second join after the leave, no settings file written).
+- **One sideways Joy-Con for player 2; mixed controllers (11/30, `lone-joycon`).** The user (a
+  Lite): one right Joy-Con held sideways as player 2 "wasn't working". Cause: the code switched a
+  Joy-Con to single assignment only with `controllers=joycons`; in the default dual assignment HOS
+  puts a Joy-Con without its partner on its own controller number with the pair's style
+  (`NpadJoyDual`, attribute `IsRightConnected` or `IsLeftConnected` alone), so `SplitScreenNpad`
+  read it upright: a right Joy-Con's stick was the camera (stick 1), stick 0 was zero, Link
+  could not move. SDL already makes the supported style set `NpadStandard` (JoyLeft/JoyRight
+  included) and the hold type horizontal at its init. HOS does not rotate a lone Joy-Con's
+  buttons or stick in either mode (libnx issue #206); `MapSidewaysJoyCon` does.
+  - *Reading (`SplitScreenNpad`):* a lone Joy-Con is read sideways whether HOS reports it as
+    `NpadJoyLeft/Right` (single) or as a one-sided `NpadJoyDual` in dual assignment
+    (`hidGetNpadJoyAssignment`, `padGetAttributes`): its join button is the sideways right-hand
+    one (the toast's glyph), the L3 layer its stick click, leave + held on a right one, the menu
+    stick click + its +/−.
+  - *Switching (`SplitScreenJoin::LoneJoyCons`, `SplitScreenSeats::Poll`):* a one-sided dual
+    number that may join (nobody plays; controller 1 only beside the console's own controls) is
+    switched to single assignment (`hidSetNpadJoyAssignmentModeSingle` with its own side, so it
+    stays on its number) on a fresh button press (a stick tilt is not one) after 1.5 s alone.
+    Not on connect: a pair connects one side a moment before the other, and switched at once it
+    would be two players; until then its other side connecting makes it the pair (one
+    controller, A, D-pad, R/L). While it waits its buttons join nothing; the switching press
+    joins when it is the join button. A switched number goes back to dual when its Joy-Con
+    disconnects (a pair connecting there later stays a pair), when drop-in is turned off and
+    when the seats go (game exit); nothing is merged (none was a pair). A lone side switched and
+    then its partner connecting: the partner lands on another number as a second lone Joy-Con.
+    The seats set the hold type horizontal from the start and put the previous one back.
+    `logs/splitscreen_probe.txt`: `controller N: a lone right Joy-Con used alone; single
+    assignment, held sideways (rc=0x0)`, `controller N: dual assignment again`.
+  - *Every connected controller may join (`Offer`):* before, only the first connected one was
+    offered (a Pro Controller on 1 and a Joy-Con on 2: the Joy-Con's press did nothing). Now each
+    candidate's join button is read and the first fresh press joins (`Offer::Joining`; the same
+    frame: the lowest number); the toast pictures the join button of the candidate that last
+    pressed anything, else the lowest one's. Once player 2 plays the others are not read (two
+    players) and controller 1, unless player 1's, stays away from player 1.
+  - *Player 1's controller (`Offer::PlayerOne`, `ResolvePlayerOneControls`):* the first full
+    controller (Pro Controller, a pair) pressed on the title or file select, whatever its number,
+    never offered; forgotten when it disconnects. A lone Joy-Con is player 1's only on a console
+    without its own controls and until a full controller is pressed there (single player on one
+    sideways Joy-Con is not built). Controller 1: SDL's pad 0 as before; another number: player 1
+    reads that npad and the console's own controls (the session's pad override); controller 1
+    kept from player 1 (a candidate, player 2's, a lone Joy-Con, the one that just left): the
+    console's own controls alone. Only while drop-in is on (the seats read the controllers).
+  - Tests: `oot3d_splitscreen_probe_tests` (TestLoneJoyCons: staggered pair, lone side after
+    1.5 s, held/stick presses, second lone Joy-Con, disconnect/reconnect, release; TestOfferMixes:
+    Pro 1 + Joy-Con 2 either first, same frame, held presses, menu, pair 1 + Joy-Con 3, the
+    loser not read and kept from player 1; TestPlayerOneController: Pro 2 + Joy-Con 1 on a Lite
+    and docked, pair 1 + Joy-Con 2, Lite + Joy-Con, docked Joy-Con then Pro; TestOffer,
+    TestLeftPad); guards in `test_bug_guards.py`. Not run on the console: sys-autopilot cannot
+    emulate a Joy-Con and `joycon_test` bypasses HID.
+  - *By hand (the user):* (1) Lite, one right Joy-Con: it is offered with the sideways glyph;
+    wait 2 s, press the sideways right-hand button (may take two presses), player 2 joins;
+    Link moves with the stick, SL/SR are L/R, stick click + buttons the shift layer, + held
+    leaves, stick click + + the menu; the log shows the single-assignment line. (2) A pair
+    connected (both sides within a second, no press in between): one controller, A joins, D-pad
+    and R/L work. (3) Pro Controller or pair used on the title + one Joy-Con: player 1 plays with
+    the Pro/pair whatever its number, the Joy-Con joins as player 2, the Pro's presses never
+    reach player 2. (4) Pro + Joy-Con both offered: either one's join press joins; the other is
+    then ignored. (5) Disconnect the switched Joy-Con and reconnect the pair: still one
+    controller. (6) Quit the game: the HOME menu's controller screen shows the Joy-Cons as before.
 - **Tall as the default fill (11/30, `oot3d_splitscreen_probe.h` `kSplitScreenZoomScenes`,
   `SplitScreenFillFollower`).** The user's decision after the tall survey
   (`~/workshop-OOT/runs/tall-survey/README-table.md`, 93 spots): `fill=tall` is the default, and

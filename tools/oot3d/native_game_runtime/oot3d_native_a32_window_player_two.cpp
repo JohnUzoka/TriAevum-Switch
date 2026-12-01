@@ -29,31 +29,45 @@ constexpr double kSlowHudMs = 20.0;
 } // namespace
 
 // One npad (or the handheld) read straight through libnx; nothing elsewhere.
-// A lone Joy-Con (single assignment), or any controller with the
-// joycon_test word, is read sideways (ReadSplitScreenPad).
+// A lone Joy-Con (single assignment, or dual with its other side absent),
+// or any controller with the joycon_test word, is read sideways
+// (ReadSplitScreenPad).
 struct SplitScreenNpad {
     // joycon_test: read as a lone Joy-Con of that side whatever it is.
     std::optional<Oot3dNativeGame::NativeJoyConSide> TestSide;
+    // Its controller number (1-8; 0: player 1's, the handheld with any).
+    uint32_t Number = 0U;
     // The last Read: the buttons as the controller reports them (upright),
-    // the side it was read sideways as (none: upright) and whether it is
-    // connected.
+    // the side it was read sideways as (none: upright), whether HID says it
+    // is a lone Joy-Con (not the test word), the side of one in dual
+    // assignment (LoneJoyCons switches it) and whether it is connected.
     uint64_t RawButtons = 0U;
     std::optional<Oot3dNativeGame::NativeJoyConSide> Side;
+    bool Lone = false;
+    Oot3dNativeGame::SplitScreenJoin::JoySide LoneDual = Oot3dNativeGame::SplitScreenJoin::JoySide::None;
     bool Connected = false;
     Oot3dNativeGame::NativeSidewaysJoyConState JoyCon;
 #if defined(__SWITCH__)
     PadState State{};
-    SplitScreenNpad(uint64_t idMask, std::optional<Oot3dNativeGame::NativeJoyConSide> testSide)
-        : TestSide(testSide) {
-        padInitializeWithMask(&State, idMask);
-    }
-#else
-    SplitScreenNpad(uint64_t, std::optional<Oot3dNativeGame::NativeJoyConSide> testSide) : TestSide(testSide) {}
 #endif
+    SplitScreenNpad(uint64_t idMask, std::optional<Oot3dNativeGame::NativeJoyConSide> testSide)
+        : TestSide(testSide),
+          // libnx: bit 0x20 the handheld.
+          Number(((idMask >> 0x20U) & 1U) == 0U && (idMask & 0xFFU) != 0U
+                     ? static_cast<uint32_t>(__builtin_ctzll(idMask & 0xFFU)) + 1U
+                     : 0U) {
+#if defined(__SWITCH__)
+        padInitializeWithMask(&State, idMask);
+#endif
+    }
     Oot3dNativeGame::NativeSwitchPadSample Read() {
+        using Oot3dNativeGame::NativeJoyConSide;
+        using Oot3dNativeGame::SplitScreenJoin::JoySide;
         Oot3dNativeGame::NativeSwitchPadSample sample;
-        std::optional<Oot3dNativeGame::NativeJoyConSide> side = TestSide;
+        std::optional<NativeJoyConSide> side = TestSide;
         RawButtons = 0U;
+        Lone = false;
+        LoneDual = JoySide::None;
         Connected = false;
 #if defined(__SWITCH__)
         padUpdate(&State);
@@ -71,8 +85,25 @@ struct SplitScreenNpad {
             sample.RightX = clamp(right.x);
             sample.RightY = clamp(right.y);
             const u32 style = padGetStyleSet(&State);
-            if (style == HidNpadStyleTag_NpadJoyLeft) side = Oot3dNativeGame::NativeJoyConSide::Left;
-            else if (style == HidNpadStyleTag_NpadJoyRight) side = Oot3dNativeGame::NativeJoyConSide::Right;
+            if (style == HidNpadStyleTag_NpadJoyLeft || style == HidNpadStyleTag_NpadJoyRight) {
+                Lone = true;
+                side = style == HidNpadStyleTag_NpadJoyLeft ? NativeJoyConSide::Left : NativeJoyConSide::Right;
+            } else if (Number != 0U && (style & HidNpadStyleTag_NpadJoyDual) != 0U &&
+                       hidGetNpadJoyAssignment(static_cast<HidNpadIdType>(HidNpadIdType_No1 + Number - 1U)) ==
+                           HidNpadJoyAssignmentMode_Dual) {
+                // A Joy-Con without its partner in dual assignment: the
+                // pair's style with one side connected. Its buttons and
+                // stick are where a lone one's are (upright bits, its own
+                // stick): read sideways already.
+                const u32 attributes = padGetAttributes(&State);
+                const bool leftSide = (attributes & HidNpadAttribute_IsLeftConnected) != 0U;
+                const bool rightSide = (attributes & HidNpadAttribute_IsRightConnected) != 0U;
+                if (leftSide != rightSide) {
+                    Lone = true;
+                    LoneDual = leftSide ? JoySide::Left : JoySide::Right;
+                    side = leftSide ? NativeJoyConSide::Left : NativeJoyConSide::Right;
+                }
+            }
         }
 #endif
         Side = side;
@@ -108,16 +139,20 @@ constexpr std::array<std::string_view, 14> kPlayerTwoHookSources{
 
 } // namespace
 
-SplitScreenSeats::SplitScreenSeats(Config config) : mConfig(config) {
+SplitScreenSeats::SplitScreenSeats(Config config) : mConfig(std::move(config)) {
+#if defined(__SWITCH__)
+    // Lone Joy-Cons are held sideways (SDL's init sets it too; put back when
+    // the seats go).
+    HidNpadJoyHoldType hold = HidNpadJoyHoldType_Vertical;
+    if (R_SUCCEEDED(hidGetNpadJoyHoldType(&hold))) mHoldTypeBefore = static_cast<int>(hold);
+    hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
+#endif
     if (mConfig.JoyCons) {
         mPlayerOne = std::make_unique<SplitScreenNpad>(kController1IdMask, std::nullopt);
 #if defined(__SWITCH__)
         // One Joy-Con per player: the pairs on controllers 1 and 2 become
         // lone Joy-Cons (the right one takes the next free number), held
         // sideways. Nothing happens to other controllers.
-        HidNpadJoyHoldType hold = HidNpadJoyHoldType_Vertical;
-        if (R_SUCCEEDED(hidGetNpadJoyHoldType(&hold))) mHoldTypeBefore = static_cast<int>(hold);
-        hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No1);
         hidSetNpadJoyAssignmentModeSingleByDefault(HidNpadIdType_No2);
 #endif
@@ -128,17 +163,60 @@ SplitScreenSeats::SplitScreenSeats(Config config) : mConfig(config) {
 
 SplitScreenSeats::~SplitScreenSeats() {
 #if defined(__SWITCH__)
-    if (!mConfig.JoyCons) return;
-    // The pairs joined again (as at the game's start: what the HOME menu and
-    // the next application expect).
-    hidSetNpadJoyAssignmentModeDual(HidNpadIdType_No1);
-    hidSetNpadJoyAssignmentModeDual(HidNpadIdType_No2);
-    hidMergeSingleJoyAsDualJoy(HidNpadIdType_No1, HidNpadIdType_No2);
+    // As at the game's start (what the HOME menu and the next application
+    // expect): the lone Joy-Cons switched back to dual (nothing to merge:
+    // none was a pair), with Joy-Cons the pairs joined again, the hold type.
+    // Not logged: the split log goes before the seats.
+    const uint8_t switched = mLoneJoyCons.Release();
+    for (uint32_t index = 0U; index < 8U; ++index) {
+        if (switched & (1U << index))
+            hidSetNpadJoyAssignmentModeDual(static_cast<HidNpadIdType>(HidNpadIdType_No1 + index));
+    }
+    if (mConfig.JoyCons) {
+        hidSetNpadJoyAssignmentModeDual(HidNpadIdType_No1);
+        hidSetNpadJoyAssignmentModeDual(HidNpadIdType_No2);
+        hidMergeSingleJoyAsDualJoy(HidNpadIdType_No1, HidNpadIdType_No2);
+    }
     if (mHoldTypeBefore >= 0) hidSetNpadJoyHoldType(static_cast<HidNpadJoyHoldType>(mHoldTypeBefore));
 #endif
 }
 
-Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_t watched) {
+void SplitScreenSeats::Switch(uint32_t number, Oot3dNativeGame::SplitScreenJoin::Assignment change,
+                              Oot3dNativeGame::SplitScreenJoin::JoySide side) {
+    using Oot3dNativeGame::SplitScreenJoin::Assignment;
+    using Oot3dNativeGame::SplitScreenJoin::JoySide;
+    if (change == Assignment::Keep) return;
+    unsigned rc = 0U;
+#if defined(__SWITCH__)
+    const auto id = static_cast<HidNpadIdType>(HidNpadIdType_No1 + number - 1U);
+    // Single: that side stays on this number (its other side is absent).
+    rc = change == Assignment::Single
+             ? hidSetNpadJoyAssignmentModeSingle(
+                   id, side == JoySide::Left ? HidNpadJoyDeviceType_Left : HidNpadJoyDeviceType_Right)
+             : hidSetNpadJoyAssignmentModeDual(id);
+#endif
+    if (!mConfig.Log) return;
+    char text[192];
+    if (change == Assignment::Single)
+        std::snprintf(text, sizeof(text),
+                      "splitscreen_probe: controller %u: a lone %s Joy-Con used alone; single assignment, held "
+                      "sideways (rc=0x%X)",
+                      number, side == JoySide::Left ? "left" : "right", rc);
+    else
+        std::snprintf(text, sizeof(text), "splitscreen_probe: controller %u: dual assignment again (rc=0x%X)", number,
+                      rc);
+    mConfig.Log(text);
+}
+
+void SplitScreenSeats::ReleaseJoyCons() {
+    const uint8_t switched = mLoneJoyCons.Release();
+    for (uint32_t index = 0U; index < 8U; ++index)
+        if (switched & (1U << index))
+            Switch(index + 1U, Oot3dNativeGame::SplitScreenJoin::Assignment::Dual,
+                   Oot3dNativeGame::SplitScreenJoin::JoySide::None);
+}
+
+Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_t watched, bool offering) {
 #if defined(__SWITCH__)
     // The connections: a style set per npad in HID's shared memory (no
     // service call), looked at four times a second.
@@ -152,15 +230,23 @@ Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_
         }
         mPadsSeen.Connected = connected;
     }
-#else
-    (void)now;
 #endif
     auto pads = mPadsSeen;
     pads.Pressed = 0U;
+    pads.Lone = 0U;
     mButtons = {};
     for (uint32_t index = 0U; index < 8U; ++index) {
         const auto bit = static_cast<uint8_t>(1U << index);
-        if (!(watched & bit)) continue;
+        const uint32_t number = index + 1U;
+        if (!(watched & bit)) {
+            // Not read now (another plays, or player 1's): its time alone
+            // starts again when it is; a switched one goes back to dual once
+            // it is gone.
+            Oot3dNativeGame::SplitScreenJoin::NpadLook look;
+            look.Connected = (mPadsSeen.Connected & bit) != 0U;
+            Switch(number, mLoneJoyCons.Step(number, now, look, false), Oot3dNativeGame::SplitScreenJoin::JoySide::None);
+            continue;
+        }
         auto &pad = mPads[index];
         // joycon_test: any controller that may be player 2's.
         if (pad == nullptr) pad = std::make_unique<SplitScreenNpad>(1ULL << index, mConfig.JoyConTest);
@@ -171,9 +257,21 @@ Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_
         else mPadsSeen.Connected &= static_cast<uint8_t>(~bit);
         pads.Connected = mPadsSeen.Connected;
         if (pad->RawButtons != 0U) pads.Pressed |= bit;
+        if (pad->Lone && !mConfig.JoyCons) pads.Lone |= bit;
+        // A lone side in dual assignment, used alone while it may join:
+        // single assignment (controller 1 only beside the console's own
+        // controls, else it is player 1's).
+        Oot3dNativeGame::SplitScreenJoin::NpadLook look;
+        look.Connected = pad->Connected;
+        look.LoneDual = pad->LoneDual;
+        look.Buttons = pad->RawButtons;
+        const bool may = offering && (index != 0U || mPadsSeen.Handheld);
+        Switch(number, mLoneJoyCons.Step(number, now, look, may), pad->LoneDual);
+        // Until then its buttons join nothing (its switching press does).
+        const bool pending = mLoneJoyCons.Pending(number);
         const auto seat = Oot3dNativeGame::ResolveSplitScreenSeatButtons(buttons.Pad, pad->Side.has_value());
-        buttons.Join = seat.Join;
-        buttons.Leave = seat.Leave;
+        buttons.Join = seat.Join && !pending;
+        buttons.Leave = seat.Leave && !pending;
     }
     return pads;
 }
@@ -182,7 +280,12 @@ SplitScreenSeats::Buttons SplitScreenSeats::Read(uint32_t number) const noexcept
     return number >= 1U && number <= 8U ? mButtons[number - 1U] : Buttons{};
 }
 
-Oot3dNativeGame::NativeSwitchPadSample SplitScreenSeats::PlayerOnePad() {
+Oot3dNativeGame::NativeSwitchPadSample SplitScreenSeats::PlayerOnePad(std::uint8_t controllers) {
+    // The handheld with player 1's controller (made again when it changes).
+    if (!mConfig.JoyCons && controllers != mPlayerOneControllers) {
+        mPlayerOneControllers = controllers;
+        mPlayerOne = std::make_unique<SplitScreenNpad>(kHandheldIdMask | controllers, std::nullopt);
+    }
     return mPlayerOne->Read();
 }
 

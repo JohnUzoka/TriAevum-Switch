@@ -200,16 +200,20 @@ void NativeA32WindowSession::UpdateSplitScreenPads() {
   splitPlayerOnePad = {};
   if (splitSeats == nullptr) return;
 #if defined(__SWITCH__)
-  // Controller 1 offered to player 2 (pad=1: once player 1 is in gameplay),
-  // theirs, or theirs that just left with − still held: player 1 reads the
-  // console's own controls alone, not SDL's pad 0 (controller 1 and the
-  // handheld together). Joy-Cons: player 1's own npad from the start.
+  // Player 1's controller when it is not controller 1 (the full controller
+  // used on the title: Offer::PlayerOne), with the console's own controls,
+  // from its npad. Else controller 1 a candidate (pad=1: once player 1 is in
+  // gameplay), player 2's, not player 1's while another plays
+  // (Offer::ControllerAway), theirs that just left with − still held, or a
+  // lone Joy-Con: player 1 reads the console's own controls alone, not SDL's
+  // pad 0 (controller 1 and the handheld together). Joy-Cons: player 1's own
+  // npad from the start.
   namespace Join = Oot3dNativeGame::SplitScreenJoin;
-  const uint32_t playerTwo = splitJoin.Current() != Join::Phase::Waiting ? splitPlayerTwoPad
-                             : splitOffer.Offered() != 0U                ? splitOffer.Offered()
-                                                                         : splitLeftPad.Number();
-  if (!splitSeats->PlayerOneReadsNpad(Join::PlayerOneHandheldOnly(playerTwo, splitHandheld))) return;
-  splitPlayerOnePad = splitSeats->PlayerOnePad();
+  std::uint8_t away = splitOffer.ControllerAway() | Join::PadBit(splitLeftPad.Number()) | splitLoneJoyCons;
+  if (splitJoin.Current() != Join::Phase::Waiting) away |= Join::PadBit(splitPlayerTwoPad);
+  const auto controls = Join::ResolvePlayerOneControls(splitOffer.PlayerOne(), away, splitHandheld);
+  if (!splitSeats->PlayerOneReadsNpad(controls)) return;
+  splitPlayerOnePad = splitSeats->PlayerOnePad(controls.Controllers);
   nativeControlPollingState.PadOverride = &splitPlayerOnePad;
 #endif
 }
@@ -315,11 +319,14 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   const auto before = splitJoin.Current();
   const bool waiting = before == Join::Phase::Waiting;
   if (!on && waiting) {
-    // Off, nobody plays: no controller is read, nothing offered; the
-    // layout back to full screen if a leave just ended.
+    // Off, nobody plays: no controller is read, nothing offered, the lone
+    // Joy-Cons back to dual assignment; the layout back to full screen if a
+    // leave just ended.
     splitLeftPad.Clear();
     splitPlayerTwoButtons = {};
-    if (splitOffer.Offered() != 0U) {
+    splitLoneJoyCons = 0U;
+    if (splitSeats != nullptr) splitSeats->ReleaseJoyCons();
+    if (splitOffer.Candidates() != 0U || splitOffer.ControllerAway() != 0U) {
       splitOffer.Clear();
       WriteSplitScreenLine("splitscreen_probe: drop-in off: nothing offered");
     }
@@ -330,39 +337,53 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
     SplitScreenSeats::Config seats;
     seats.JoyCons = splitOptions.Holding == Oot3dNativeGame::SplitScreenProbeOptions::Controllers::JoyCons;
     seats.JoyConTest = splitOptions.JoyConTest;
+    seats.Log = [this](const std::string &line) { WriteSplitScreenLine(line); };
     splitSeats = std::make_unique<SplitScreenSeats>(seats);
   }
-  // While nobody plays: the offer (its controller's buttons, and controller
-  // 1's while it may still be player 1's) and the one that just left; then
-  // player 2's controller.
+  // While nobody plays: every candidate's buttons (their join buttons),
+  // controller 1's while it may still be player 1's and the one that just
+  // left; then player 2's controller alone (the others are ignored).
   const bool inGameplay =
       waiting && Oot3dNativeGame::InNativeGameplay(Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory()));
-  const auto pads = splitSeats->Poll(now, waiting ? splitOffer.Watched(inGameplay) | Join::PadBit(splitLeftPad.Number())
-                                                  : Join::PadBit(splitPlayerTwoPad));
+  const auto pads = splitSeats->Poll(now,
+                                     waiting ? splitOffer.Watched(inGameplay) | Join::PadBit(splitLeftPad.Number())
+                                             : Join::PadBit(splitPlayerTwoPad),
+                                     waiting);
   splitHandheld = pads.Handheld;
+  splitLoneJoyCons = pads.Lone;
   // Player 2's controller this frame (its pad sample, shift layer and menu
   // chord), nothing while nobody plays.
   splitPlayerTwoButtons = waiting ? SplitScreenSeats::Buttons{} : splitSeats->Read(splitPlayerTwoPad);
-  uint32_t offered = 0U;
+  // While the settings menu is open its A and − are the menu's.
+  const bool menu = hostGuiVisible || Fast::Oot3d::DebugMenuOpen();
+  std::uint8_t candidates = 0U;
+  uint32_t joining = 0U;
   if (waiting) {
     splitLeftPad.Step(pads);
-    const uint32_t previous = splitOffer.Offered();
-    offered = splitOffer.Step(now, pads, inGameplay);
-    if (offered != previous) {
-      if (offered != 0U)
-        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: controller %u offered the join (toast)%s",
-                      offered, offered == 1U && pads.Handheld ? "; player 1 reads the handheld alone" : "");
+    const std::uint8_t previous = splitOffer.Candidates();
+    candidates = splitOffer.Step(now, pads, inGameplay);
+    if (candidates != previous) {
+      std::string numbers;
+      for (uint32_t number = 1U; number <= 8U; ++number)
+        if (candidates & Join::PadBit(number)) numbers += (numbers.empty() ? "" : ", ") + std::to_string(number);
+      if (candidates != 0U)
+        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: controllers %s may join (toast)%s",
+                      numbers.c_str(),
+                      (candidates & Join::PadBit(1U)) && pads.Handheld ? "; player 1 reads the handheld alone" : "");
       else
-        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: controller %u no longer offered", previous);
+        std::snprintf(text, sizeof(text), "splitscreen_probe: drop-in: no controller may join");
       WriteSplitScreenLine(text);
     }
+    // The first candidate whose join button is freshly pressed.
+    std::uint8_t joinHeld = 0U;
+    for (uint32_t number = 1U; number <= 8U; ++number)
+      if ((candidates & Join::PadBit(number)) && splitSeats->Read(number).Join) joinHeld |= Join::PadBit(number);
+    joining = splitOffer.Joining(candidates != 0U && !menu, joinHeld);
   }
   Join::Input in;
   in.Now = now;
-  // While the settings menu is open its A and − are the menu's.
-  const bool menu = hostGuiVisible || Fast::Oot3d::DebugMenuOpen();
-  in.Ready = offered != 0U && !menu;
-  in.JoinHeld = in.Ready && splitSeats->Read(offered).Join;
+  in.Ready = candidates != 0U && !menu;
+  in.JoinHeld = joining != 0U;
   in.LeaveHeld = !waiting && !menu && splitSeats->Read(splitPlayerTwoPad).Leave;
   in.Disconnected = !waiting && !(pads.Connected & Join::PadBit(splitPlayerTwoPad));
   in.Off = !on;
@@ -384,18 +405,19 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   const auto after = splitJoin.Current();
   splitJoinControl->Current.store(after, std::memory_order_release);
   if (action == Join::Action::Boot) {
-    // Player 2 plays with the controller that pressed A, on the file the
-    // menu says now.
-    splitPlayerTwoPad = offered;
+    // Player 2 plays with the controller that pressed its join button, on
+    // the file the menu says now; the other candidates are ignored until
+    // they leave.
+    splitPlayerTwoPad = joining;
     splitPlayerTwoGone = false;
-    splitOffer.Clear();
-    splitOptions.Pad = offered;
+    splitOffer.Joined(joining);
+    splitOptions.Pad = joining;
     splitOptions.PlayerTwoFile = splitJoinControl->PlayerTwoFile.load(std::memory_order_acquire);
     splitJoinStartedAt = in.Now;
     // The steady clock too: logs/spikes.txt's t= (player 1's frames around the join).
     std::snprintf(text, sizeof(text),
                   "splitscreen_probe: join %u: controller %u pressed A; the screen splits (clock %.3f)",
-                  splitJoin.Joins(), offered,
+                  splitJoin.Joins(), joining,
                   std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
     WriteSplitScreenLine(text);
     BootSplitScreenPlayerTwo();
@@ -525,7 +547,7 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     draw->AddRect(from, to, colour(150, 200, 185, toast * 0.45F), rounding, 0, 1.5F);
     text(t.TextSize, t.LabelX, t.TextY, Join::kToastLabel, 170, 215, 195, toast);
     text(t.TextSize, t.PressX, t.TextY, Join::kToastPress, 255, 255, 255, toast);
-    if (splitSeats != nullptr && splitSeats->ReadSideways(splitOffer.Offered())) {
+    if (splitSeats != nullptr && splitSeats->ReadSideways(splitOffer.Shown())) {
       // A sideways Joy-Con joins with its button at the right
       // (kSplitScreenJoinFace): its four buttons as a diamond on the light
       // face, that one filled (as the Switch pictures a sideways Joy-Con's).
