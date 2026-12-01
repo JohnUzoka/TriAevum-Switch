@@ -111,6 +111,8 @@ bool ReadTopScreenDpadPresentationState(NativeA32Memory &memory,
   for (std::size_t slot = 0; slot < result.Ammo.size(); ++slot)
     if (!memory.Read8(kSave + 0xA6 + slot, &result.Ammo[slot]))
       return false;
+  if (!memory.Read32(kSave + 0xB8, &result.Upgrades))
+    return false;
   const auto owns = [&](std::uint8_t item, bool *owned) {
     std::uint8_t slot = 0, stored = 0xFF;
     if (!memory.Read8(0x0053CC44U + item, &slot))
@@ -264,6 +266,27 @@ std::size_t AppendTopScreenDpadPresentation(
   return output.size() - start;
 }
 
+oot3d::ui::UiColor TopScreenAmmoCountColor(std::size_t slot, std::uint8_t ammo, std::uint32_t upgrades) noexcept {
+  if (ammo == 0U) return {100.0F / 255.0F, 100.0F / 255.0F, 100.0F / 255.0F, 1.0F};
+  // gUpgradeCapacities by level, each with its field (shift) in upgrades.
+  const auto capacity = [upgrades](unsigned shift, std::array<std::uint8_t, 4> levels) {
+    return levels[(upgrades >> shift) & 3U];
+  };
+  std::uint8_t full = 0U;
+  switch (slot) {
+  case 0: full = capacity(17U, {0, 10, 20, 30}); break;  // Deku Sticks
+  case 1: full = capacity(20U, {0, 20, 30, 40}); break;  // Deku Nuts
+  case 2: full = capacity(3U, {0, 20, 30, 40}); break;   // bombs (bomb bag)
+  case 3: full = capacity(0U, {0, 30, 40, 50}); break;   // bow (quiver)
+  case 6: full = capacity(14U, {0, 30, 40, 50}); break;  // slingshot (bullet bag)
+  case 8: full = 50U; break;                              // bombchus
+  case 14: full = 15U; break;                             // magic beans
+  default: break;
+  }
+  if (full != 0U && ammo == full) return {120.0F / 255.0F, 1.0F, 0.0F, 1.0F};
+  return {};
+}
+
 std::size_t AppendTopScreenDpadItemAmmo(
     const TopScreenUiConfig &config,
     const TopScreenDpadPresentationState &state,
@@ -291,12 +314,12 @@ std::size_t AppendTopScreenDpadItemAmmo(
         0x005D4A8CU, kSave + 0xA6U + slot, ammo,
         kCenterX[direction] + kAmmoOffsetX, kCenterY[direction] + kAmmoOffsetY,
         kAmmoScale, numberGlyphs, output);
-    // Grey when empty, as the native counters.
-    const float shade = ammo == 0U ? 100.0F / 255.0F : 1.0F;
-    const float opacity = std::clamp(alpha, 0.0F, 1.0F) * state.GroupAlpha *
-                          (state.ItemUsable[direction] ? 1.0F : kRefusedItemAlpha);
+    // The circles' colour rule: grey empty, green full, else white.
+    auto color = TopScreenAmmoCountColor(slot, ammo, state.Upgrades);
+    color.alpha = std::clamp(alpha, 0.0F, 1.0F) * state.GroupAlpha *
+                  (state.ItemUsable[direction] ? 1.0F : kRefusedItemAlpha);
     for (auto index = first; index < output.size(); ++index)
-      output[index].color = {shade, shade, shade, opacity};
+      output[index].color = color;
   }
   return output.size() - start;
 }

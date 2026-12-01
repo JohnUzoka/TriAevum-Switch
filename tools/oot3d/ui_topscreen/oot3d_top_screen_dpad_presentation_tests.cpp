@@ -244,6 +244,33 @@ void RunTopScreenDpadPresentationTests() {
                 std::abs(face[2].destination.x - ones.x) < 0.001F && std::abs(face[2].destination.y - ones.y) < 0.001F &&
                 std::abs(face[2].destination.height - ones.height) < 0.001F,
             "SariaUI's SL must be an item in a face button's circle, its ammo that circle's count");
+    // Its count coloured as the circles' (english.9: a full 20 nuts grey):
+    // green at the save's capacity, white below it, grey when empty.
+    const auto sideCount = [&](std::uint8_t ammo, std::uint32_t upgrades) {
+      adult.Ammo[1] = ammo, adult.Upgrades = upgrades;
+      std::vector<oot3d::ui::UiPrimitive> out;
+      AppendTopScreenShiftDpadSides(TopScreenShiftFlip{1.0F}, ammoConfig, adult, view, 1, items, page, glyphs, out,
+                                    TopScreenShiftSideSize::FaceItem);
+      std::vector<oot3d::ui::UiColor> colors;
+      for (const auto &p : out)
+        if (p.role == oot3d::ui::UiPrimitiveRole::AmmoCounter) colors.push_back(p.color);
+      return colors;
+    };
+    const auto green = [](const oot3d::ui::UiColor &c) { return c.red < 0.5F && c.green == 1.0F && c.blue == 0.0F; };
+    const auto white = [](const oot3d::ui::UiColor &c) { return c.red == 1.0F && c.green == 1.0F && c.blue == 1.0F; };
+    const auto full20 = sideCount(20U, 1U << 20U), full30 = sideCount(30U, 2U << 20U),
+               partial = sideCount(20U, 2U << 20U), empty = sideCount(0U, 2U << 20U);
+    require(full20.size() == 2U && green(full20[0]) && green(full20[1]) && full30.size() == 2U && green(full30[0]) &&
+                partial.size() == 2U && white(partial[0]) && white(partial[1]) && empty.size() == 1U &&
+                empty[0].red < 0.5F && empty[0].red == empty[0].green && empty[0].green == empty[0].blue &&
+                full20[0].alpha > 0.99F,
+            "SL/SR counts must be green at the save's capacity, white below it, grey when empty");
+    require(TopScreenAmmoCountColor(0U, 10U, 1U << 17U).blue == 0.0F &&
+                TopScreenAmmoCountColor(2U, 40U, 3U << 3U).blue == 0.0F &&
+                TopScreenAmmoCountColor(3U, 30U, 2U).blue == 1.0F &&
+                TopScreenAmmoCountColor(8U, 50U, 0U).blue == 0.0F,
+            "the count colour uses each item's own upgrade field");
+    adult.Ammo[1] = 5U, adult.Upgrades = 0U;
     adult.GroupAlpha = 1.0F;
   }
   std::cout << "TopScreen mapped D-pad presentation contracts passed\n";

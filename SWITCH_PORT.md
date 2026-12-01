@@ -1709,6 +1709,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     `oot3d_top_screen_mod_profile_tests` (D-pad sides: lit, FaceItem size and ammo),
     `oot3d_saria_hud_tests` (TestShiftSides: X-circle icon size, HD digits equal to X's count, full
     opacity, still no circle/letter overlap at full screen and both halves).
+  - **SL/SR and D-pad count colours (11/30, ammo-color)**: english.9's SL showed a full 20 Deku
+    Nuts grey (the D-pad's counts were only grey/white) while the circles' full counts are green.
+    `TopScreenAmmoCountColor` applies the game's rule (OoT's Interface_DrawAmmoCount): grey (100)
+    empty, green (120,255,0) at the capacity of the save's upgrade level (upgrades +0xB8: sticks,
+    nuts, bomb bag, quiver, bullet bag; bombchus 50, beans 15), else white. Tests:
+    `oot3d_top_screen_mod_profile_tests` (D-pad sides: full/partial/empty on SL).
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
