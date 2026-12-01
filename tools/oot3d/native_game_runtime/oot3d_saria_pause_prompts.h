@@ -9,13 +9,16 @@
 // font and Switch button glyphs. This header is the part tested on the host:
 // which prompts a page shows and where.
 //  - Items and Gear: a bottom row "<page buttons> Change tab", "A Choose",
-//    "B Return", "<I> - Equip to I", "<II> - Equip to II", the buttons
-//    SariaPauseMenuInput gives the pages (oot3d_saria_pause_buttons.h: by
-//    default "ZL / ZR Change tab", "R - Equip to I", "L - Equip to II";
-//    SariaUI's own "L / R", "ZL", "ZR" with Bumpers). The slots keep the
-//    slot bar's names (its art still reads I and II). A sideways Joy-Con's
-//    player sees its own buttons (SidewaysGlyphOf): by default "SL / SR
-//    Change tab", "<stick> + Y Equip to I", "<stick> + X Equip to II";
+//    "B Return", then the slots: named as on the HUD and the slot bar
+//    (oot3d_saria_pause_slot_letters.h) where those read R / L, one prompt
+//    "<I> / <II> - Equip to R / L" (ZR / ZL after Swap shoulders /
+//    triggers); else SariaUI's "<I> - Equip to I", "<II> - Equip to II".
+//    The buttons are those SariaPauseMenuInput gives the pages
+//    (oot3d_saria_pause_buttons.h: by default "ZL / ZR Change tab",
+//    "R / L - Equip to R / L"; SariaUI's own "L / R", "ZL", "ZR" with
+//    Bumpers). A sideways Joy-Con's player sees its own buttons
+//    (SidewaysGlyphOf) and the bar's I and II: by default "SL / SR Change
+//    tab", "<stick> + Y Equip to I", "<stick> + X Equip to II";
 //  - Map: "Move cursor" and "Return" stacked at the bottom right;
 //  - the save menu (its pause_prompts.h SavePrompts): "A Select" over
 //    "B Back" at the bottom right, "A OK" / "B Cancel" on its Options page,
@@ -138,6 +141,13 @@ constexpr std::string_view EquipText(bool second, bool dash) noexcept {
   constexpr std::array<std::string_view, 4> kTexts{"- Equip to I", "- Equip to II", "Equip to I", "Equip to II"};
   return kTexts[(dash ? 0U : 2U) + (second ? 1U : 0U)];
 }
+// The one equip prompt's text with the slots named as on the HUD: R and L,
+// ZR (I) and ZL (II) where `swapped`.
+constexpr std::string_view ShoulderEquipText(std::array<bool, 2> swapped) noexcept {
+  constexpr std::array<std::string_view, 4> kTexts{"- Equip to R / L", "- Equip to ZR / L", "- Equip to R / ZL",
+                                                   "- Equip to ZR / ZL"};
+  return kTexts[(swapped[0] ? 1U : 0U) + (swapped[1] ? 2U : 0U)];
+}
 
 // The prompts of `page` (empty for None) and where they go.
 struct Layout {
@@ -170,12 +180,20 @@ inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
       // Its own buttons as glyphs ("<stick> + Y Equip to I").
       l.Row[3] = {{{glyph(controls.EquipI), {}}}, EquipText(false, false)};
       l.Row[4] = {{{glyph(controls.EquipII), {}}}, EquipText(true, false)};
+      l.RowCount = kRowCount;
+    } else if (controls.ShoulderSlots) {
+      // The slots as the HUD and the slot bar name them ("R / L - Equip to
+      // R / L"), the buttons as text as SariaUI's row.
+      l.Row[3] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)},
+                    {Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}}},
+                  ShoulderEquipText(controls.SwappedSlots)};
+      l.RowCount = kRowCount - 1U;
     } else {
       // SariaUI's row: the slots' buttons as text ("R - Equip to I").
       l.Row[3] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipI, crossed)}, {}}}, EquipText(false, true)};
       l.Row[4] = {{{{Glyph::None, SwitchButtonLabel(controls.EquipII, crossed)}, {}}}, EquipText(true, true)};
+      l.RowCount = kRowCount;
     }
-    l.RowCount = kRowCount;
     break;
   case Page::Map:
     l.Column = kMapColumn, l.ColumnCount = static_cast<unsigned>(kMapColumn.size());

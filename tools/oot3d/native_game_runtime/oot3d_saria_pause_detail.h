@@ -9,6 +9,7 @@
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_pause_layout.h"
 #include "oot3d_saria_pause_shadow.h"
+#include "oot3d_saria_pause_slot_letters.h"
 #include "oot3d_saria_save.h"
 #include "recomp/a32_runtime.h"
 
@@ -98,7 +99,7 @@ struct SariaPauseCodeWord {
 // The EUR words the pages assume (SariaUI's PauseMenu and GearPanel
 // CodeMatches, translated with tools/oot3d/sariaui/usa_to_eur_map.py, and
 // the hooks' own blocks).
-inline constexpr std::array<SariaPauseCodeWord, 90> kSariaPauseCode{{
+inline constexpr std::array<SariaPauseCodeWord, 93> kSariaPauseCode{{
     {0x0030055CU, 0xEB0488DCU}, // route: bl 0x004228D4
     {0x00300560U, 0xE1A00005U},
     {0x00300564U, 0xE320F000U},
@@ -189,6 +190,9 @@ inline constexpr std::array<SariaPauseCodeWord, 90> kSariaPauseCode{{
     {0x00487CD8U, 0xE92D4010U},
     {0x0048B5D8U, 0xE92D4FF0U}, // the reveal loop
     {0x0048B5DCU, 0xE1A04000U},
+    {0x0046B90CU, 0x13A02004U}, // PauseItemsPage_Init: the slot letters' quad group
+    {0x0046B910U, 0x13A01008U}, // (type 8, 4 quads) at Items + 0x30
+    {0x0046B968U, 0xE5850030U},
 }};
 
 namespace SariaPauseGuest {
@@ -305,6 +309,54 @@ template <typename M> bool Owned(M &m, U32 mesh) {
     }
   }
   return OwnedItemCounter(m, mesh);
+}
+
+// The slot bar's letters (oot3d_saria_pause_slot_letters.h): native
+// 0x0046B554's type-8 quad group at Items + 0x30 (menu_cursor00; quads X,
+// Y, I, II), its model at +4, its helper (4 quads) at +8.
+inline constexpr U32 kSlotLetterGroup = kItems + 0x30U;
+inline constexpr unsigned kSlotLetterQuads = 4U, kSlotLetterI = 2U;
+template <typename M> std::optional<U32> SlotLetterModel(M &m) {
+  const U32 group = Read(m, kSlotLetterGroup).value_or(0U);
+  if (!Candidate(m, group, 0x10U) || !Is(m, group + 0xCU, kSlotLetterQuads)) return std::nullopt;
+  const U32 model = Read(m, group + 4U).value_or(0U), helper = Read(m, group + 8U).value_or(0U);
+  if (!IsModel(m, model) || !Pointer(helper, 0x1CU) || !Is(m, helper, kSlotLetterQuads)) return std::nullopt;
+  return model;
+}
+// What CopyPositions did to the letters' upload: with `Replace` (in), items
+// I and II's (quads 2, 3) were collapsed and their moved quads kept here,
+// bit i of `Found` set; `Mesh` the mesh they belong to.
+struct SlotLetterCapture {
+  bool Replace = false;
+  U32 Mesh = 0U;
+  unsigned Found = 0U;
+  std::array<std::array<float, 12>, 2> Quads{};
+};
+// The letters to draw over the slot bar now: the captured quads of the live
+// group's mesh through its model's matrix (page units), with their colours
+// and the model's alpha.
+template <typename M> std::optional<SariaSlotLetters::Letters> SlotLettersNow(M &m, const SlotLetterCapture &capture) {
+  const auto model = SlotLetterModel(m);
+  if (!model || capture.Found == 0U || !Is(m, *model + 4U, capture.Mesh)) return std::nullopt;
+  const U32 helper = Read(m, Read(m, kSlotLetterGroup).value_or(0U) + 8U).value_or(0U);
+  const U32 colors = Read(m, helper + 0x18U).value_or(0U);
+  std::array<float, 12> matrix{};
+  std::array<float, 1> alpha{};
+  if (!ReadFloats(m, *model + 0xCU, matrix) || !ReadFloats(m, *model + 0xFCU, alpha)) return std::nullopt;
+  SariaSlotLetters::Letters letters;
+  for (unsigned i = 0; i < 2U; ++i) {
+    if ((capture.Found & (1U << i)) == 0U) continue;
+    if (!ReadFloats(m, colors + (kSlotLetterI + i) * 64U, letters.Colors[i])) return std::nullopt;
+    for (unsigned c = 3; c < 16U; c += 4U) letters.Colors[i][c] *= std::clamp(alpha[0], 0.0F, 1.0F);
+    const auto &v = capture.Quads[i];
+    for (unsigned k = 0; k < 12U; k += 3U) {
+      letters.Quads[i][k] = matrix[0] * v[k] + matrix[1] * v[k + 1U] + matrix[2] * v[k + 2U] + matrix[3];
+      letters.Quads[i][k + 1U] = matrix[4] * v[k] + matrix[5] * v[k + 1U] + matrix[6] * v[k + 2U] + matrix[7];
+      letters.Quads[i][k + 2U] = 0.0F;
+    }
+    letters.Found |= 1U << i;
+  }
+  return letters;
 }
 
 // Native 0x0044281C publishes the five selectable floor rows here.
@@ -588,10 +640,11 @@ template <typename M> bool CopyDungeonMarkers(M &m, U32 mesh, U32 dst, U32 src, 
 // dungeon rows' growth: five floors, then boss key, compass and map).
 // Applied at the upload: the motion is the last routed frame's, the
 // deferred re-animation SariaUI does at its tick is not needed for that
-// one frame.
+// one frame. `letters` (with Replace): the slot bar's I and II are kept
+// there and collapsed, the HUD's R / L drawn in their place.
 template <typename M>
 bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes, const Motion &motion,
-                   const std::array<float, 8> &floorScale) {
+                   const std::array<float, 8> &floorScale, SlotLetterCapture *letters = nullptr) {
   if (bytes == 0U || bytes % 48U != 0U || bytes > 256U * 48U || !Pointer(src, bytes) || !Pointer(dst, bytes) ||
       !Owned(m, mesh))
     return false;
@@ -609,6 +662,9 @@ bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes,
   const bool dungeonCursor = DungeonCursorMesh(m, mesh);
   const U32 cursor = Read(m, kGear + 0x14U).value_or(0U);
   const bool gearCursor = gearPage && Pointer(cursor, 0x38U) && Is(m, cursor, mesh);
+  const auto letterModel = itemPage && letters != nullptr ? SlotLetterModel(m) : std::nullopt;
+  const bool letterMesh = letterModel && count == kSlotLetterQuads && Is(m, *letterModel + 4U, mesh);
+  if (letterMesh) letters->Mesh = mesh, letters->Found = 0U;
   for (unsigned q = 0; q < count; ++q) {
     auto &v = quads[q];
     if (WorldLocationQuad(m, mesh, q, count)) {
@@ -751,6 +807,11 @@ bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes,
       if (IsTab(part)) p = Move(p[0], p[1], Tabs, poses[Tabs]);
       const auto d = PartMotion(part, motion);
       v[i] = p[0] + d[0] / kScale, v[i + 1] = p[1] + d[1] / kScale;
+    }
+    if (letterMesh && letters->Replace && (q == kSlotLetterI || q == kSlotLetterI + 1U)) {
+      letters->Quads[q - kSlotLetterI] = v;
+      letters->Found |= 1U << (q - kSlotLetterI);
+      Collapse(v);
     }
     WriteQuad(m, dst + q * 48U, v);
   }

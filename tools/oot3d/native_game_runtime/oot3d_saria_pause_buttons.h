@@ -76,7 +76,22 @@ struct SariaPauseControls {
   // The player's controller is a sideways Joy-Con (NativeA32InputFrame::
   // NoDpad, as the HUD): the prompts name its own buttons.
   bool Sideways = false;
+  // The I/II slots read as items I and II on the HUD (the slot bar's R / L,
+  // oot3d_saria_pause_slot_letters.h): R and L, or ZR / ZL where
+  // `SwappedSlots` (SariaSwappedSlots).
+  bool ShoulderSlots = false;
+  std::array<bool, 2> SwappedSlots{};
 };
+
+// Items I and II's HUD names (SWITCH_PORT.md "Labels R/L", the HUD's
+// SetTopScreenSwappedItemLabels): R and L, ZR (I) where the game's ZR is on
+// the right shoulder button and ZL (II) where its ZL is on the left one
+// (Controls > "Swap shoulders / triggers"). `zl`, `zr`: their bindings.
+constexpr std::array<bool, 2> SariaSwappedSlots(ThreeDsRecomp::Input::GamepadButton zl,
+                                                ThreeDsRecomp::Input::GamepadButton zr) noexcept {
+  using Button = ThreeDsRecomp::Input::GamepadButton;
+  return {zr == Button::RightShoulder, zl == Button::LeftShoulder};
+}
 
 // `bindings`: the controller buttons of the game's L, R, ZL and ZR. The
 // game's ZR is slot I, its ZL slot II.

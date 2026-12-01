@@ -599,6 +599,12 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
             Oot3dNativeGame::kGamepadShouldersAreZlZr);
         // Its own controller: a sideways Joy-Con's prompts name its buttons.
         mSariaPauseControls.Sideways = frame.NoDpad;
+        // Its slot bar and help line name items I and II as a HUD does (R / L,
+        // ZR / ZL after the swap), not for a sideways Joy-Con.
+        mSariaPauseControls.ShoulderSlots = mSariaPause.HasSlotLetterArt() && !frame.NoDpad;
+        mSariaPauseControls.SwappedSlots =
+            Oot3dNativeGame::SariaSwappedSlots(gamepad(NativeControlAction::Zl), gamepad(NativeControlAction::Zr));
+        mSariaPause.SetSlotLetters(mSariaPauseControls.ShoulderSlots, mSariaPauseControls.SwappedSlots);
         if (const auto touchX = mSariaPauseMenuInput.Filter(process.Memory(), frame.Hid.Buttons,
                                                             !mSariaPause.CodeDiffers(), mSariaPauseControls.Remap)) {
             frame.Hid.TouchX = *touchX;

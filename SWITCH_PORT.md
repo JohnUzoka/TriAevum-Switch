@@ -1687,9 +1687,9 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     (the D-pad's left and right) in R's and L's places in the rail's order held sideways
     (`PlaceSariaShiftSides`; SL, the left shoulder, where item I was, SR where item II was, SL left of
     SR) at the lanes' size, turning in with the faces; before, they were
-    moved with Y and item I and sat behind X's and II's bubbles (int.2 e-11). Not changed: the
-    Items page's slot bar (I, X, Y, II) is the game's page art that SariaUI moves, not letters it
-    draws. Tests: `oot3d_saria_hud_tests` (TestLetters, TestShiftSides: no overlap with any circle
+    moved with Y and item I and sat behind X's and II's bubbles (int.2 e-11). The Items page's
+    slot bar reads R and L too since *Slot bar R/L* (below). Tests: `oot3d_saria_hud_tests`
+    (TestLetters, TestShiftSides: no overlap with any circle
     or letter and inside the canvas, full screen and 320x360 / 853x240 halves).
   - **Shift-layer items as native (11/30, hud-match)**: on a sideways Joy-Con's half (int.3
     h-02-L3) the bomb flipped into Y and the jar into X kept item I's and II's native frames, which
@@ -1848,11 +1848,29 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     maps them): "SL / SR Change tab", "<stick> + Y Equip to I", "<stick> + X Equip to II", the arrows
     "SR > Map" and "< SL Items" (Bumpers: stick + X / Y change tabs, SL and SR equip). A held button
     is drawn as the stick glyph, "+", then the button. The slots keep the slot bar's names I and II
-    (`EquipText`) while that bar is the game's I, X, Y, II art. **Deferred:** relabelling the slot
-    bar's I and II to R and L as the HUD's (*Letters, R/L*) needs a console capture of the Items
-    page's quads (which of them are the I and II letters) and a host draw of custom_ui01's R/L placed
-    in the pages' view (full screen and the split halves' `kSplitPauseCanvasUnits`); the help line
-    would then say "Equip to R / L". Tests: `oot3d_saria_pause_tests` (TestPrompts).
+    (`EquipText`): its R/L (below) are a full controller's. Tests: `oot3d_saria_pause_tests`
+    (TestPrompts).
+  - **Slot bar R/L (11/30, slotbarrl, for english.11)**: the Items page's slot bar showed the game's
+    I, X, Y, II while the HUD says R / L for items I / II. Those letters are not page art: native
+    PauseItemsPage_Init (0x0046B554) builds a type-8 quad group (0x002F2448, 4 quads from table
+    0x004D2630) at Items + 0x30 with menu_cursor00's cells: X (270,67) 11x11, Y (260,119) 11x11,
+    I (270,8) 13x13, II (270,192) 13x13 (found offline in the EUR code.bin; the 37-quad Items atlas
+    has no letters). CopyPositions moves them with the slot art. With the TopScreen pack's
+    custom_ui01 (the HUD's R/L art) and a controller that has R and L (not a sideways Joy-Con,
+    whose HUD draws neither), quads 2 and 3 are collapsed in their upload and their moved quads
+    kept; after the Items draw (0x0041EE78, an existing hook) a guest UI mesh
+    (`oot3d_saria_pause_slot_letters.h`) draws the HUD's cells there: custom_ui01's R of ZR and L of
+    ZL (the whole ZR / ZL after Controls > "Swap shoulders / triggers", the HUD's rule,
+    `SariaSwappedSlots`), each glyph (9 of its cell's 16 rows) as tall as the I or II glyph it
+    replaces, centred on it, through the group model's matrix, with its colours and alpha. Its
+    64x32 RGBA8 texture is cut at start from the pack's native 512x256 ETC1A4 custom_ui01 (the
+    ZR and ZL cells with 4 texels around; the HUD's HD atlas, a host texture, is not used), shared
+    with player 2. Being the page's own mesh it is placed by the page's view in full screen and
+    in split halves (`kSplitPauseCanvasUnits`) alike. The help line then names the slots the same
+    way in one prompt: "R / L - Equip to R / L" (Bumpers "ZL / ZR - Equip to R / L", swapped
+    "Equip to ZR / ZL"). Without custom_ui01 or on a sideways Joy-Con: I and II as before. Tests:
+    `oot3d_saria_pause_tests` (TestSlotLetters: collapse and capture, geometry, texture windows,
+    the draw's calls; TestPrompts), `oot3d_saria_hud_tests` (TestSlotBarCells: the HUD's cells).
   - **Kept:** Single Screen's `pause_quad_group_*` and `quest_auxiliary_*` patches (the quest page's
     heart pieces and counters stay on the page as drawn, which matches SariaUI's Gear shot). The
     dungeon floor stones are hidden behind the floor line since the maps' step (below).

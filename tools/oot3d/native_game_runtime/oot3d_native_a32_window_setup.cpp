@@ -266,6 +266,17 @@ void NativeA32WindowSession::Setup() {
     const Oot3dNativeGame::SariaSaveLoading::Pose pose{icon.X, icon.Y, icon.Scale};
     sariaPause.SetThrobber(throbber, pose);
     sariaDeath.SetThrobber(std::move(throbber), pose);
+    // The Items slot bar's R / L (oot3d_saria_pause_slot_letters.h): cut
+    // from the TopScreen pack's custom_ui01, the HUD letters' art; without
+    // it the bar keeps its I and II.
+    if (const auto *atlas = topScreenTextureOverridePackPointer != nullptr
+                                ? topScreenTextureOverridePack.FindProfileTexture(
+                                      Oot3dNativeGame::kTopScreen30UiAtlasSemantic)
+                                : nullptr)
+      sariaPause.SetSlotLetterArt(Oot3dNativeGame::SariaSlotLetters::MakeTexture(
+          atlas->NativePicaFormat, atlas->Width, atlas->Height, atlas->EncodedPayload));
+    Oot3dNativeGame::WriteGameLog(std::string("saria_pause: slot bar ") +
+                                  (sariaPause.HasSlotLetterArt() ? "R / L from custom_ui01" : "I / II (no custom_ui01)"));
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",

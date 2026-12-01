@@ -3011,6 +3011,13 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
     // A sideways Joy-Con's prompts name its own buttons, as its HUD leaves
     // out the D-pad and R/L.
     sariaPauseControls.Sideways = inputFrame.NoDpad;
+    // The slot bar and the help line name items I and II as the HUD does
+    // (R / L, ZR / ZL after the swap) with its art, not for a sideways
+    // Joy-Con (no R or L; its HUD draws neither).
+    sariaPauseControls.ShoulderSlots = sariaPause.HasSlotLetterArt() && !inputFrame.NoDpad;
+    sariaPauseControls.SwappedSlots =
+        Oot3dNativeGame::SariaSwappedSlots(gamepad(NativeControlAction::Zl), gamepad(NativeControlAction::Zr));
+    sariaPause.SetSlotLetters(sariaPauseControls.ShoulderSlots, sariaPauseControls.SwappedSlots);
     if (const auto touchX = sariaPauseMenuInput.Filter(process.Memory(), inputFrame.Hid.Buttons,
                                                        !sariaPause.CodeDiffers(), sariaPauseControls.Remap)) {
       inputFrame.Hid.TouchX = *touchX;
