@@ -1156,6 +1156,55 @@ static void TestSplitScreenFill() {
   const auto zoomScanout = PlanPicaScanout(240, 400, 1200, 3.0F, 640, 720, true);
   Require(zoomScanout.Viewport == PicaRect{-280, 0, 1200, 720} && zoomScanout.CoversWindow,
           "zoom: covers the half, cut at the sides");
+  // tall: the game's letterbox bars (14 of the 240 lines each, NDC axis 0
+  // from an edge; across the whole width) go to the half's own edges at the
+  // canvas's scale (22.4 of 720 rows, as on the canvas at 168..190.4), the
+  // extra view between them; anything else stays on the canvas.
+  {
+    const float thick = 2.0F * 14.0F / 240.0F;
+    const std::array<float, 2> topMin{-1.0F, -1.0F}, topMax{-1.0F + thick, 1.0F};
+    const std::array<float, 2> bottomMin{1.0F - thick, -1.0F}, bottomMax{1.0F, 1.0F};
+    Require(ClassifyPicaTallEdgeBar(tall, topMin, topMax) == PicaEdgeBar::Start &&
+                ClassifyPicaTallEdgeBar(tall, bottomMin, bottomMax) == PicaEdgeBar::End,
+            "tall: the two letterbox bars recognised");
+    const std::array<float, 2> sliver{-1.0F + 2.0F / 240.0F, 1.0F};
+    const std::array<float, 2> middle{0.0F, 1.0F};
+    Require(ClassifyPicaTallEdgeBar(tall, topMin, sliver) == PicaEdgeBar::Start &&
+                ClassifyPicaTallEdgeBar(tall, topMin, middle) == PicaEdgeBar::Start,
+            "tall: the bars while they slide in (1 line) and at their thickest (120)");
+    Require(ClassifyPicaTallEdgeBar(tall, {-1.0F, -1.0F}, {1.0F, 1.0F}) == PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(tall, {-1.0F, -1.0F}, {0.2F, 1.0F}) == PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(tall, {-0.5F, -1.0F}, {-0.3F, 1.0F}) == PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(tall, {-1.0F, -0.9F}, {-1.0F + thick, 1.0F}) == PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(tall, {-1.0F, -1.0F}, {-1.0F, 1.0F}) == PicaEdgeBar::None,
+            "tall: not a fade, more than half, a strip inside, part of the width or nothing");
+    Require(ClassifyPicaTallEdgeBar(zoom, topMin, topMax) == PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(PlanPicaTargetExtent(480, 400, 3.0F, 1.0F, 480, 400, 0.5F), topMin, topMax) ==
+                    PicaEdgeBar::None &&
+                ClassifyPicaTallEdgeBar(PlanPicaTargetExtent(480, 400, 3.0F, 16.0F / 15.0F, 480, 400, 0.5F), topMin,
+                                        topMax) == PicaEdgeBar::None,
+            "zoom, letterbox and a full screen's widescreen keep the bars on the canvas");
+    Require(PlanPicaCanvasAtEdge(tallCanvas, tall, PicaEdgeBar::None).Area == tallCanvas.Area,
+            "tall: other placed UI keeps the canvas");
+    const auto barRows = [&](PicaEdgeBar edge, const std::array<float, 2>& min, const std::array<float, 2>& max) {
+      PicaRect barViewport, barScissor;
+      PlanPicaCanvasDraw(PlanPicaCanvasAtEdge(tallCanvas, tall, edge), 0.0F, 0.0F, 480.0F, 400.0F, 3, 0, 0, 479, 399,
+                         barViewport, barScissor);
+      const auto row = [&](float ndc) { return barViewport.X + (ndc + 1.0F) * 0.5F * barViewport.Width; };
+      return std::array<float, 4>{row(min[0]), row(max[0]), static_cast<float>(barScissor.X),
+                                  static_cast<float>(barScissor.X + barScissor.Width)};
+    };
+    const auto top = barRows(PicaEdgeBar::Start, topMin, topMax);
+    const auto bottom = barRows(PicaEdgeBar::End, bottomMin, bottomMax);
+    const auto canvasTop = barRows(PicaEdgeBar::None, topMin, topMax);
+    Require(std::abs(canvasTop[0] - 168.0F) < 1e-3F && std::abs(canvasTop[1] - 190.4F) < 1e-3F,
+            "tall: on the canvas the top bar sat at rows 168..190.4 (the user's english.11 shot)");
+    Require(std::abs(top[0]) < 1e-3F && std::abs(top[1] - 22.4F) < 1e-3F && top[2] == 0.0F && top[3] >= top[1],
+            "tall: the top bar at the half's top, its thickness kept, not clipped");
+    Require(std::abs(bottom[0] - 697.6F) < 1e-3F && std::abs(bottom[1] - 720.0F) < 1e-3F &&
+                bottom[2] <= bottom[0] && bottom[3] == 720.0F,
+            "tall: the bottom bar at the half's bottom, its thickness kept, not clipped");
+  }
   // SariaUI's HUD view at the half's HUD scale (2 pixels a native unit:
   // 320 units across the band, 360 down the half), centred as the canvas;
   // its projection shows 1.5x as much down to reach the canvas's corners.
