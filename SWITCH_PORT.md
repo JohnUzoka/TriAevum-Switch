@@ -2074,6 +2074,23 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   5..7 write. SariaUI anchors it where the game's icon last was (its HUD site 5); here the icon's
   usual place. **Console:** not seen: it shows only while a save is written, which is never done
   on the user's files; host tests only (`oot3d_saria_pause_tests` TestThrobber).
+- **Loading Triforce on the HUD's wide view** (branch `triforceload`, 11/30): english.11 showed the
+  loading screen's Triforce half off the right edge (user screenshot 2026113022285500, full screen,
+  SariaUI). The game sets its upper icon at (368, 214), half 16 (0x0041A778 / 0x00416E7C ->
+  0x00301680), queues it in the renderer's upper UI queue 5 (0x0041F2A4), and DrawViewPass draws
+  that queue last (bl 0x004228D4 at 0x0030055C). That call was in no UI view, so the icon was
+  stretched with the scene (the screenshot's Triforce is 7% too wide: edge slope 0.614 against the
+  art's 0.571), and SariaUI's LoadingIcon pose (+25.8, +5, x0.87, plus the HUD scale and margins)
+  put its right part past x=400, the screen's edge when stretched. SariaUI draws it on its wide HUD
+  view, where up to 413.3 units show. Now (0x004228D4, 0x00300560) is a UI view
+  (`oot3d_native_pica_composition.cpp`) and its spans are a wide HUD view
+  (`kGlWideLoadingViewSourcePc` in `IsGlWideHudView`; in split screen on the HUD's scale,
+  `IsGlWideHudScaleView`): at native proportions with its right edge at ~410 of 413.3 units on a
+  full screen, beside the HUD in a split half. Single Screen: the icon is placed on the canvas
+  (native proportions) instead of stretched. SariaUI's and TopScreen's queue-5 routes call it
+  returning to 0x0030055C and are not matched. Hook: 0x004228D4, an existing block start (no
+  observed site). **Tests:** `oot3d_native_pica_composition_tests`, `oot3d_deko3d_backend_tests`
+  (loading icon), `gl_widescreen_menu_policy_tests` WideHudViewSpans.
 - **Game Over menu** (branch `saria-death`; `oot3d_saria_death.h`, from SariaUI's `death_menu.h`;
   the EUR `misc/eu/english/gameover_*.qly` and `gameover.qan` are byte-identical to the USA ones,
   so its pane, resource and animation numbers hold).

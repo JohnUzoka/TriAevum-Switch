@@ -1214,6 +1214,27 @@ static void TestSplitScreenFill() {
               !IsSplitPageCover(Fast::Oot3d::kGlWidePauseViewSourcePc, 0U, true, false) &&
               !IsSplitPageCover(Fast::Oot3d::kGlWideDeathViewSourcePc, 0U, true, false),
           "page cover: not the tint, a frame copy, the HUD view, Single Screen's pages or Game Over");
+  // The loading icon (upper UI queue 5, english.11's Triforce half off the
+  // right edge): on the HUD's wide view at the HUD's split scale, no page
+  // cover. SariaUI's pose puts its right edge near 410 units: stretched
+  // (clip y 1.05) it left the screen, on the wide view it shows (0.98).
+  Require(Fast::Oot3d::IsGlWideHudView(Fast::Oot3d::kGlWideLoadingViewSourcePc, 0U) &&
+              Fast::Oot3d::IsGlWideHudScaleView(Fast::Oot3d::kGlWideLoadingViewSourcePc) &&
+              Fast::Oot3d::IsGlWideHudScaleView(Fast::Oot3d::kGlWideHudViewSourcePc) &&
+              !Fast::Oot3d::IsGlWideHudScaleView(Fast::Oot3d::kGlWidePauseViewSourcePc) &&
+              !Fast::Oot3d::IsGlWideHudScaleView(Fast::Oot3d::kGlWideDeathViewSourcePc) &&
+              !Fast::Oot3d::IsGlWideHudView(0x004228E4U, 0U) &&
+              !IsSplitPageCover(Fast::Oot3d::kGlWideLoadingViewSourcePc, 0U, true, false),
+          "loading icon: the HUD's wide view and split scale, not a page cover");
+  {
+    std::array<float, 16> icon{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
+                               0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+    const auto clipX = [&](float x) { return icon[4] * x + icon[7]; };
+    const float stretched = clipX(410.0F);
+    Require(Fast::Oot3d::NarrowGlWideHudProjection(icon, (1280.0F / 720.0F) / (400.0F / 240.0F)) &&
+                stretched > 1.0F && clipX(410.0F) < 1.0F && clipX(413.0F) < 1.0F,
+            "loading icon: SariaUI's right edge on screen on the wide view, off it stretched");
+  }
   // The projection rows: row 0 (down) and row 1 (across) divided.
   std::array<float, 16> rows{0.0F, 2.0F / 240.0F, 0.0F, -1.0F, 2.0F / 400.0F, 0.0F, 0.0F, -1.0F,
                              0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};

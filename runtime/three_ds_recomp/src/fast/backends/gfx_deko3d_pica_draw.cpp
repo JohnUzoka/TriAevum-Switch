@@ -575,7 +575,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
             if (placement.Canvas && !placement.FillTarget) {
                 // The shown band in native units: the 400 across, 240 / CanvasFactor down.
                 const float units =
-                    draw.Composition.SourcePc == Oot3d::kGlWideHudViewSourcePc
+                    Oot3d::IsGlWideHudScaleView(draw.Composition.SourcePc)
                         ? Oot3d::PlanSplitHudCanvas(static_cast<float>(Oot3d::kNativeTopScreenLogicalWidth),
                                                     static_cast<float>(Oot3d::kNativeTopScreenLogicalHeight) /
                                                         target->Extent.CanvasFactor)
