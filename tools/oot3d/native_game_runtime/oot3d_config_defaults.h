@@ -40,7 +40,8 @@ struct ConfigDefault {
 };
 
 // The defaults a first install gets: the files release zips 0.2.0 .. 0.2.6-test.2
-// shipped in config/, byte for byte.
+// shipped in config/, byte for byte, and those later releases added
+// (interface_saria: SariaUI, 0.2.9).
 std::span<const ConfigDefault> ConfigDefaults() noexcept;
 
 inline constexpr std::string_view kConfigDefaultsRecordName = "defaults_applied";
