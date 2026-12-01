@@ -239,14 +239,12 @@ Oot3dNativeGame::SplitScreenJoin::Pads SplitScreenSeats::Poll(double now, uint8_
         const auto bit = static_cast<uint8_t>(1U << index);
         const uint32_t number = index + 1U;
         if (!(watched & bit)) {
-            // A switched lone Joy-Con not read now (another plays): back to
-            // dual once it is gone.
-            if (mLoneJoyCons.Switched() & bit) {
-                Oot3dNativeGame::SplitScreenJoin::NpadLook look;
-                look.Connected = (mPadsSeen.Connected & bit) != 0U;
-                Switch(number, mLoneJoyCons.Step(number, now, look, false),
-                       Oot3dNativeGame::SplitScreenJoin::JoySide::None);
-            }
+            // Not read now (another plays, or player 1's): its time alone
+            // starts again when it is; a switched one goes back to dual once
+            // it is gone.
+            Oot3dNativeGame::SplitScreenJoin::NpadLook look;
+            look.Connected = (mPadsSeen.Connected & bit) != 0U;
+            Switch(number, mLoneJoyCons.Step(number, now, look, false), Oot3dNativeGame::SplitScreenJoin::JoySide::None);
             continue;
         }
         auto &pad = mPads[index];
