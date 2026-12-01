@@ -455,9 +455,11 @@ struct GlWidescreenPresentedAxis {
 // song list, which it draws with PauseUi_Draw / the list draw in the upper
 // pass returning to kGlWidePauseViewReturnPc (the span's native value;
 // Single Screen's page draws return elsewhere and keep their placed canvas),
-// and its Game Over menu, drawn from the native upper draw
+// its Game Over menu, drawn from the native upper draw
 // kGlWideDeathViewSourcePc (Single Screen does not draw there under
-// SariaUI): they are stretched over the target like the scene (no Canvas)
+// SariaUI), and the upper UI queue 5 (kGlWideLoadingViewSourcePc, the
+// loading icon, which SariaUI's HUD layout moves past the 400 units too):
+// they are stretched over the target like the scene (no Canvas)
 // and their projection's row 1 (clip y) is divided by the widescreen factor,
 // so they keep their native proportions and centre while what lies past the
 // 400 units shows at the sides.
@@ -466,10 +468,16 @@ inline constexpr std::uint32_t kGlWidePauseViewSourcePc = 0x0041EC50U;
 inline constexpr std::uint32_t kGlWideSongsViewSourcePc = 0x0042676CU;
 inline constexpr std::uint32_t kGlWidePauseViewReturnPc = 0x00300560U;
 inline constexpr std::uint32_t kGlWideDeathViewSourcePc = 0x00427A3CU;
+inline constexpr std::uint32_t kGlWideLoadingViewSourcePc = 0x004228D4U;
 [[nodiscard]] constexpr bool IsGlWideHudView(std::uint32_t sourcePc, std::uint32_t nativeValue) noexcept {
     return sourcePc == kGlWideHudViewSourcePc || sourcePc == kGlWideDeathViewSourcePc ||
+           sourcePc == kGlWideLoadingViewSourcePc ||
            ((sourcePc == kGlWidePauseViewSourcePc || sourcePc == kGlWideSongsViewSourcePc) &&
             nativeValue == kGlWidePauseViewReturnPc);
+}
+// Split screen: the views on the HUD's scale (the rest take the pause's).
+[[nodiscard]] constexpr bool IsGlWideHudScaleView(std::uint32_t sourcePc) noexcept {
+    return sourcePc == kGlWideHudViewSourcePc || sourcePc == kGlWideLoadingViewSourcePc;
 }
 
 // Set by the game at window setup (the interface is fixed for a start).

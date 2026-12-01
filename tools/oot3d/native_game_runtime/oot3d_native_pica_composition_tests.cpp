@@ -1107,7 +1107,9 @@ int main() {
             std::pair{0x0042CB54U, 0x00300530U},
             std::pair{0x0042A278U, 0x0030053CU},
             std::pair{0x00427A3CU, 0x00300548U},
-            std::pair{0x0042CBCCU, 0x00300554U}}) {
+            std::pair{0x0042CBCCU, 0x00300554U},
+            // Upper UI queue 5 (the loading icon) from DrawViewPass.
+            std::pair{0x004228D4U, 0x00300560U}}) {
         tracker.Reset();
         memory.Write32(0x0054CC4CU, 0x14001000U);
         state.r[14] = returnPc;
@@ -1119,6 +1121,13 @@ int main() {
                     spans[0].Attribution.Layer == Oot3dNativeGame::Oot3dPicaCompositionLayer::Ui,
                 "pause backdrop/map/overlay lost UI command ownership");
     }
+    // Queue 5 called by SariaUI's or TopScreen's route (returning to the
+    // route's own pc 0x0030055C) opens no scope of its own.
+    tracker.Reset();
+    memory.Write32(0x0054CC4CU, 0x14001000U);
+    state.r[14] = 0x0030055CU;
+    tracker.ObserveBlockEntry(0x004228D4U, state, memory);
+    Require(tracker.Stats().UiScopeEntries == 0, "a routed queue-5 call opened a UI scope");
     tracker.Reset();
     memory.Write32(0x0054CC4CU, 0x14001000U);
     state.r[14] = 0x00300524U;

@@ -41,6 +41,14 @@ constexpr std::array kUiViews{
     // Screen-space overlay queue 4, consumed after DrawViewPass's UI projection.
     // Includes Hint primitives enqueued earlier by 0047087C/00483D10.
     std::pair{0x004228E4U, 0x00300524U},
+    // Upper-screen queue 5, DrawViewPass's last UI draw: the loading icon
+    // (its draw 0x0041F2A4 queues the upper icon here, the lower one in
+    // queue 6). Outside a UI scope it was stretched with the scene (the
+    // Triforce 7% wide, past the right edge at SariaUI's pose); as UI it is
+    // placed, and under SariaUI shown on the HUD's wide view
+    // (Fast::Oot3d::IsGlWideHudView). SariaUI's pause and songs routes call
+    // 0x004228D4 returning to 0x0030055C, which this does not match.
+    std::pair{0x004228D4U, 0x00300560U},
     // HintMovie_Init installs these two native UI dispatch callbacks in
     // GraphRenderer+7440/+7444. Only their exact invocation sites are UI.
     std::pair{0x00471F60U, 0x0030051CU},

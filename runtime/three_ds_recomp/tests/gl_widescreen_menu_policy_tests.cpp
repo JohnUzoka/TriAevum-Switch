@@ -253,14 +253,22 @@ TEST(GlWidescreenMenuPolicy, WideHudViewShowsPastTheNativeUnits) {
 }
 
 // The spans presented that way: the HUD draw, SariaUI's routed pause pages
-// (PauseUi_Draw returning to 0x00300560) and its Game Over menu (the native
-// upper draw 0x00427A3C); Single Screen's page draws keep their canvas.
+// (PauseUi_Draw returning to 0x00300560), its Game Over menu (the native
+// upper draw 0x00427A3C) and the upper UI queue 5 (the loading icon);
+// Single Screen's page draws keep their canvas. In split screen the HUD and
+// the loading icon take the HUD's scale.
 TEST(GlWidescreenMenuPolicy, WideHudViewSpans) {
     EXPECT_TRUE(IsGlWideHudView(kGlWideHudViewSourcePc, 0U));
     EXPECT_TRUE(IsGlWideHudView(kGlWidePauseViewSourcePc, kGlWidePauseViewReturnPc));
     EXPECT_TRUE(IsGlWideHudView(0x00427A3CU, 0U));
+    EXPECT_TRUE(IsGlWideHudView(0x004228D4U, 0U));
     EXPECT_FALSE(IsGlWideHudView(kGlWidePauseViewSourcePc, 0x00419830U));
     EXPECT_FALSE(IsGlWideHudView(0x0042CB54U, 0U));
+    EXPECT_FALSE(IsGlWideHudView(0x004228E4U, 0U));
+    EXPECT_TRUE(IsGlWideHudScaleView(kGlWideHudViewSourcePc));
+    EXPECT_TRUE(IsGlWideHudScaleView(kGlWideLoadingViewSourcePc));
+    EXPECT_FALSE(IsGlWideHudScaleView(kGlWidePauseViewSourcePc));
+    EXPECT_FALSE(IsGlWideHudScaleView(kGlWideDeathViewSourcePc));
 }
 
 TEST(GlWidescreenMenuPolicy, CompensatesWidenedPerspectiveUi) {

@@ -3968,6 +3968,23 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
           r'PlanPicaCanvasDraw\(PlanPicaCanvasAtEdge\(canvas, target\.Extent, ResolveTallEdgeBar\(draw, target\.Extent\)\),',
           "oot3d_deko3d_backend_tests (TestSplitScreenFill)"),
+    # --- 11/30 (english.11): the loading screen's Triforce half off the right edge ---
+    Guard("the loading Triforce sat half off the right edge (english.11, SariaUI, full screen): the upper "
+          "UI queue 5 it is drawn from (bl 0x004228D4 at 0x0030055C) was in no UI view and stretched with "
+          "the scene; it is a UI view returning to 0x00300560",
+          "tools/oot3d/native_game_runtime/oot3d_native_pica_composition.cpp",
+          r'kUiViews\{.*?std::pair\{0x004228D4U, 0x00300560U\}',
+          test="oot3d_native_pica_composition_tests"),
+    Guard("the loading Triforce: under SariaUI queue 5 is shown on the HUD's wide view, on the HUD's scale "
+          "in a split half",
+          "runtime/three_ds_recomp/include/fast/oot3d/gl_widescreen_menu_policy.h",
+          r'kGlWideLoadingViewSourcePc = 0x004228D4U;.*?IsGlWideHudView\(.*?'
+          r'sourcePc == kGlWideLoadingViewSourcePc \|\|.*?IsGlWideHudScaleView\(.*?'
+          r'sourcePc == kGlWideHudViewSourcePc \|\| sourcePc == kGlWideLoadingViewSourcePc;',
+          test="oot3d_deko3d_backend_tests (loading icon); gl_widescreen_menu_policy_tests (WideHudViewSpans)"),
+    Guard("the loading Triforce in a split half takes the HUD's canvas units",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'Oot3d::IsGlWideHudScaleView\(draw\.Composition\.SourcePc\)\s*\?\s*Oot3d::PlanSplitHudCanvas'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
