@@ -3787,6 +3787,14 @@ GUARDS = [
           r'PlaceSwitchPlanWorkerForSecondInstance\(true\);\s+struct PlanWorkerBack \{\s+'
           r'~PlanWorkerBack\(\) \{ PlaceSwitchPlanWorkerForSecondInstance\(false\); \}',
           "oot3d_switch_thread_layout_tests (TestSecondInstancePlan)"),
+    Guard("the drop-in toast 'Player 2: press (A) to join' was drawn at the top centre, over SariaUI's B "
+          "circle (english.9, after player 2 left): it sits at the bottom centre, above the rupee row, at most "
+          "32% of the width",
+          "tools/oot3d/native_game_runtime/oot3d_split_screen_join.h",
+          r'kToastMaxWidth = 0\.32F;\s*inline constexpr float kToastBottom = 206\.0F / 240\.0F;.*?'
+          r't\.Box\.Y = window\.Y \+ window\.Height \* kToastBottom - t\.Box\.Height;',
+          "oot3d_saria_hud_tests (TestJoinToastClearOfHud)",
+          forbid=r't\.Box\.Y = window\.Y \+ window\.Height \* 0\.04F;'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

@@ -538,7 +538,7 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     draw->AddText(font, size, ImVec2(cx - w * 0.5F, cy - size * 0.52F), ink, label.data(), label.data() + label.size());
   };
   if (toast > 0.003F) {
-    // "Player 2: press (A) to join" in a dark pill at the top, centred.
+    // "Player 2: press (A) to join" in a dark pill at the bottom, centred.
     const Join::Rect window{viewport->Pos.x, viewport->Pos.y, viewport->Size.x, viewport->Size.y};
     const auto t = Join::LayoutToast(window, width);
     const ImVec2 from(t.Box.X, t.Box.Y), to(t.Box.X + t.Box.Width, t.Box.Y + t.Box.Height);
