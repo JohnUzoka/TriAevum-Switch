@@ -16,6 +16,9 @@ struct TopScreenDpadPresentationState {
   // SaveContext items[0..23] and ammo[0..15], for the D-pad item buttons.
   std::array<std::uint8_t, 24> Inventory{};
   std::array<std::uint8_t, 16> Ammo{};
+  // SaveContext upgrades (+0xB8): each ammo item's capacity, for its count's
+  // colour (TopScreenAmmoCountColor).
+  std::uint32_t Upgrades = 0;
   // Per direction, from ReadTopScreenDpadItemUsability: false greys a D-pad
   // item button the rules refuse now.
   std::array<bool, 4> ItemUsable{true, true, true, true};
@@ -55,6 +58,11 @@ std::size_t AppendTopScreenDpadItemAmmo(
     const oot3d::ui::UiTextureIdentity &numberGlyphs,
     std::vector<oot3d::ui::UiPrimitive> &output,
     TopScreenDpadDraw draw = TopScreenDpadDraw::Whole);
+
+// The game's count colour (OoT's Interface_DrawAmmoCount, as the circles'
+// counts): grey when empty, green at the item's capacity (its upgrade level
+// in `upgrades`; bombchus 50, beans 15), else white. Ammo slot `slot`.
+oot3d::ui::UiColor TopScreenAmmoCountColor(std::size_t slot, std::uint8_t ammo, std::uint32_t upgrades) noexcept;
 
 // A sideways Joy-Con's shift layer (TopScreenShiftFlip): SL and SR are the
 // D-pad's left and right, so its icons (and their ammo) as the D-pad draws

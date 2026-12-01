@@ -3011,6 +3011,12 @@ GUARDS = [
           "tools/oot3d/ui_topscreen/oot3d_top_screen_dpad_presentation.cpp",
           r'auto lit = state;\s+lit\.GroupAlpha = 1\.0F;',
           "oot3d_top_screen_mod_profile_tests (D-pad sides)"),
+    Guard("SL/SR and D-pad item counts: a full count (english.9: 20 nuts) drew grey/white; coloured by the "
+          "circles' rule from the save's upgrades (grey empty, green at capacity, else white)",
+          "tools/oot3d/ui_topscreen/oot3d_top_screen_dpad_presentation.cpp",
+          r'auto color = TopScreenAmmoCountColor\(slot, ammo, state\.Upgrades\);',
+          "oot3d_top_screen_mod_profile_tests (D-pad sides)",
+          forbid=r'const float shade = ammo == 0U'),
     Guard("SariaUI HUD: SL/SR were small with the D-pad's native ammo digits; sized as an item in X's circle, "
           "their count a circle count in SariaUI's HD digits, at the face items' alpha",
           "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
