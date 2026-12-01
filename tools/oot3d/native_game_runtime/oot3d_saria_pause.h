@@ -34,8 +34,9 @@
 //    with SariaUI's own shadow texture); 0x0041EE68 the gameplay HUD's draw
 //    in the page pass (its site 11), skipped while routed, the Items tabs'
 //    shadows drawn there; 0x0041EE78 between the Items and Gear draws (its
-//    site 14 at 0x0041EE7C, both nops): the gear's green panels, then the
-//    Gear tabs' shadows, guest UI meshes;
+//    site 14 at 0x0041EE7C, both nops): the slot bar's R / L over its
+//    collapsed I / II (oot3d_saria_pause_slot_letters.h), the gear's green
+//    panels, then the Gear tabs' shadows, guest UI meshes;
 //  - 0x00425878, the item preview's fresh matrix (its site 4 one
 //    instruction later: the model is [r6+0xFC], the matrix r8);
 //  - 0x002ECB00 / 0x002ED124 the Items cursor's directions (its sites 6/7
@@ -85,6 +86,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -278,6 +280,24 @@ public:
   void ShareArt(const SariaPauseRuntime &from) {
     mThrobber.SetArt(from.mThrobber.Pixels(), from.mThrobber.ArtPose());
     mMaps.ShareWarm(from.mMaps);
+    mSlotLetterArt = from.mSlotLetterArt;
+  }
+  // The slot bar's R / L (oot3d_saria_pause_slot_letters.h): its texture,
+  // cut at start from the player's custom_ui01 (empty: none, the bar keeps
+  // its I and II).
+  void SetSlotLetterArt(std::vector<U32> texture) {
+    mSlotLetterArt = texture.size() == std::size_t(SariaSlotLetters::kWidth) * SariaSlotLetters::kHeight
+                         ? std::make_shared<const std::vector<U32>>(std::move(texture))
+                         : nullptr;
+  }
+  bool HasSlotLetterArt() const noexcept { return mSlotLetterArt != nullptr; }
+  // Whether items I and II read as on the HUD (`shoulders`: the player's
+  // controller has R and L) and which of them moved to ZR / ZL (Swap
+  // shoulders / triggers). Set on the game thread, read in its hooks.
+  void SetSlotLetters(bool shoulders, std::array<bool, 2> swapped) noexcept {
+    mSlotLetterNames.store(static_cast<std::uint8_t>((shoulders ? 1U : 0U) | (swapped[0] ? 2U : 0U) |
+                                                     (swapped[1] ? 4U : 0U)),
+                           std::memory_order_relaxed);
   }
 
   template <typename M> bool CodeMatches(M &m) {
@@ -388,6 +408,7 @@ public:
     if (pc == kSariaPauseHeaderPc) return Header(state, m, compiled);
     if (pc == kSariaPauseGearPanelPc && mTabShadow.Pending()) return mTabShadow.Resume(m, state);
     if (pc == kSariaPauseGearPanelPc && mGearPanel.Pending()) return GearPanelResume(state, m);
+    if (pc == kSariaPauseGearPanelPc && mSlotLetters.Pending()) return mSlotLetters.Resume(m, state);
     if (!Routable(m)) return std::nullopt;
     switch (pc) {
     case kSariaPausePositionsPc:
@@ -409,11 +430,12 @@ public:
           copied = SariaSave::CopySeams(m, mesh, slot->Destination, src, bytes);
         else
           copied = SariaSave::CopyColors(m, mesh, slot->Destination, src, bytes);
-      } else if (stream == Stream::Positions)
+      } else if (stream == Stream::Positions) {
+        mSlotCapture.Replace = SlotLettersShown();
         copied = CopyDungeonMarkers(m, mesh, slot->Destination, src, bytes) ||
                  CopyPositions(m, mLayout, mesh, slot->Destination, src, bytes, CurrentMotion(m),
-                               mMaps.FloorScales(mLayout));
-      else if (stream == Stream::Uvs)
+                               mMaps.FloorScales(mLayout), &mSlotCapture);
+      } else if (stream == Stream::Uvs)
         copied = CopyPanelUvs(m, mesh, slot->Destination, src, bytes) ||
                  CopySeams(m, mesh, slot->Destination, src, bytes);
       else
@@ -434,7 +456,10 @@ public:
         if (const auto first = BeginTabShadow(state, m, true, kSariaPauseHudDrawPc)) return first;
       return kSariaPauseHudSkipPc;
     case kSariaPauseGearPanelPc:
+      // After the Items and before the Gear draw: the slot bar's R / L, or
+      // the gear's panels and its tabs' shadows.
       if (!mDrawing || !compiled) return std::nullopt;
+      if (const auto first = SlotLettersBegin(state, m)) return first;
       if (const auto first = GearPanelBegin(state, m)) return first;
       return BeginTabShadow(state, m, false, kSariaPauseGearPanelPc);
     case kSariaPausePreviewPc:
@@ -529,6 +554,8 @@ public:
     mPanelShadow.Forget();
     mHeaderShadow.Forget();
     mTabShadow.Forget();
+    mSlotLetters.Forget();
+    mSlotCapture = {};
     mDescription = {};
     mQuitBackdrop.Forget();
     mThrobber.Forget();
@@ -763,6 +790,24 @@ private:
     return mTabShadow.Begin(m, state, returnPc, geometry, {}, Read(m, items ? kItems + 0x20U : kGear + 4U).value_or(0U));
   }
 
+  // oot3d_saria_pause_slot_letters.h: items I and II read as on the HUD.
+  bool SlotLettersShown() const noexcept {
+    return mSlotLetterArt != nullptr && (mSlotLetterNames.load(std::memory_order_relaxed) & 1U) != 0U;
+  }
+  // After the Items draw: the R / L (or ZR / ZL) where its I and II were
+  // collapsed, with the letters' material, in the page's units.
+  template <typename M> std::optional<U32> SlotLettersBegin(oot3d::recomp::a32::GuestState &state, M &m) {
+    using namespace SariaPauseDetail;
+    if (!SlotLettersShown() || !ItemPage(m)) return std::nullopt;
+    const auto letters = SlotLettersNow(m, mSlotCapture);
+    const auto model = SlotLetterModel(m);
+    if (!letters || !model) return std::nullopt;
+    const U32 names = mSlotLetterNames.load(std::memory_order_relaxed);
+    const auto geometry = SariaSlotLetters::MakeGeometry(*letters, {(names & 2U) != 0U, (names & 4U) != 0U});
+    if (geometry.Count == 0U) return std::nullopt;
+    return mSlotLetters.Begin(m, state, kSariaPauseGearPanelPc, geometry, *mSlotLetterArt, *model);
+  }
+
   // gear_panel.h: the two green panels in the gear atlas, coloured as the
   // gear's own background.
   template <typename M> std::optional<U32> GearPanelBegin(oot3d::recomp::a32::GuestState &state, M &m) {
@@ -923,6 +968,12 @@ private:
   SariaPausePanelShadowMesh mPanelShadow;
   SariaPauseHeaderShadowMesh mHeaderShadow;
   SariaPauseTabShadowMesh mTabShadow;
+  // The slot bar's R / L: its texture, the names in use (bit 0 shown, bits
+  // 1/2 item I/II on ZR/ZL), the letters' last upload and the mesh.
+  std::shared_ptr<const std::vector<U32>> mSlotLetterArt;
+  std::atomic<std::uint8_t> mSlotLetterNames{0U};
+  SariaPauseDetail::SlotLetterCapture mSlotCapture;
+  SariaSlotLetters::Mesh mSlotLetters;
   SariaPauseDescription mDescription;
   SariaMaps mMaps;
   std::array<std::uint32_t, 16> mTitleSaved{};

@@ -2980,13 +2980,50 @@ GUARDS = [
           "oot3d_saria_hud_tests (TestShiftSides)",
           forbid=r'MoveWithSariaAnchor\(side'),
     # --- 11/30: SariaUI pause help line; a sideways Joy-Con's own buttons (pause-labels) ---
-    Guard("SariaUI pause: the help line names the slots as the slot bar does (I and II; its R/L relabel is "
-          "deferred), with the buttons in use: 'R - Equip to I', 'L - Equip to II'",
+    Guard("SariaUI pause: the help line names the slots as the slot bar does, with the buttons in use: without "
+          "the HUD's R/L art (or on a sideways Joy-Con) 'R - Equip to I', 'L - Equip to II'",
           "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
           r'SwitchButtonLabel\(controls\.EquipI, crossed\)\}, \{\}\}\}, EquipText\(false, true\)\};\s+'
           r'l\.Row\[4\] = \{\{\{\{Glyph::None, SwitchButtonLabel\(controls\.EquipII, crossed\)\}, \{\}\}\}, EquipText\(true, true\)\};',
-          "oot3d_saria_pause_tests (TestPrompts)",
-          forbid=r'"-? ?Equip to (R|L|ZR|ZL)"'),
+          "oot3d_saria_pause_tests (TestPrompts)"),
+    # --- 11/30: the Items slot bar's I/II read R/L as on the HUD (slotbarrl) ---
+    Guard("SariaUI pause: the slot bar read I / X / Y / II while the HUD says R / L for items I / II; the help line "
+          "names the slots as the HUD: 'R / L - Equip to R / L' (ZR / ZL after Swap shoulders / triggers)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",
+          r'"- Equip to R / L", "- Equip to ZR / L", "- Equip to R / ZL",\s+"- Equip to ZR / ZL"\};.*?'
+          r'\} else if \(controls\.ShoulderSlots\) \{.*?'
+          r'ShoulderEquipText\(controls\.SwappedSlots\)\};\s+l\.RowCount = kRowCount - 1U;',
+          "oot3d_saria_pause_tests (TestPrompts)"),
+    Guard("SariaUI pause: the slot bar's I and II (native 0x0046B554's type-8 quad group at Items + 0x30, quads 2 "
+          "and 3) are collapsed in their upload and their moved quads kept for the R / L",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_detail.h",
+          r'inline constexpr U32 kSlotLetterGroup = kItems \+ 0x30U;.*?'
+          r'if \(letterMesh && letters->Replace && \(q == kSlotLetterI \|\| q == kSlotLetterI \+ 1U\)\) \{\s+'
+          r'letters->Quads\[q - kSlotLetterI\] = v;\s+letters->Found \|= 1U << \(q - kSlotLetterI\);\s+Collapse\(v\);',
+          "oot3d_saria_pause_tests (TestSlotLetters)"),
+    Guard("SariaUI pause: the slot bar's R / L drawn after the Items draw (0x0041EE78) from the captured upload",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'mSlotCapture\.Replace = SlotLettersShown\(\);.*?mMaps\.FloorScales\(mLayout\), &mSlotCapture\);.*?'
+          r'case kSariaPauseGearPanelPc:.*?if \(const auto first = SlotLettersBegin\(state, m\)\) return first;',
+          "oot3d_saria_pause_tests (TestSlotLetters)"),
+    Guard("SariaUI pause: the slot bar's R / L are the HUD's custom_ui01 cells (R of ZR, L of ZL; ZR / ZL swapped)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_slot_letters.h",
+          r'kR\{54\.625F, 231\.0F, 7\.75F, 16\.0F\}, kL\{253\.0F, 227\.0F, 6\.375F, 16\.0F\};\s+'
+          r'inline constexpr Cell kZr\{47\.0F, 231\.0F, 16\.0F, 16\.0F\}, kZl\{245\.0F, 227\.0F, 16\.0F, 16\.0F\};',
+          "oot3d_saria_hud_tests (TestSlotBarCells)"),
+    Guard("SariaUI pause: player 1's slot bar names follow its controller (no R/L on a sideways Joy-Con) and the "
+          "art loaded from custom_ui01",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'sariaPauseControls\.ShoulderSlots = sariaPause\.HasSlotLetterArt\(\) && !inputFrame\.NoDpad;.*?'
+          r'sariaPause\.SetSlotLetters\(sariaPauseControls\.ShoulderSlots, sariaPauseControls\.SwappedSlots\);'),
+    Guard("SariaUI pause: player 2's slot bar names follow its own controller",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSariaPauseControls\.ShoulderSlots = mSariaPause\.HasSlotLetterArt\(\) && !frame\.NoDpad;.*?'
+          r'mSariaPause\.SetSlotLetters\(mSariaPauseControls\.ShoulderSlots, mSariaPauseControls\.SwappedSlots\);'),
+    Guard("SariaUI pause: the slot bar's R / L texture cut from the TopScreen pack's custom_ui01 at start",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'sariaPause\.SetSlotLetterArt\(Oot3dNativeGame::SariaSlotLetters::MakeTexture\(\s+'
+          r'atlas->NativePicaFormat, atlas->Width, atlas->Height, atlas->EncodedPayload\)\);'),
     Guard("SariaUI pause: a sideways Joy-Con has no R/L/ZL/ZR; its prompts name SL/SR and stick click + Y/X "
           "(MapSidewaysJoyCon)",
           "tools/oot3d/native_game_runtime/oot3d_saria_pause_prompts.h",

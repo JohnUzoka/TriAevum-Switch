@@ -173,6 +173,183 @@ void TestItemsQuad() {
   Require(state.r[1] == 48U, "another mesh is left alone");
 }
 
+// Native 0x0046B554's slot letters: the type-8 quad group at Items + 0x30
+// (X, Y, I, II from table 0x004D2630) owning kLetterMesh, whose next upload
+// slot (two buffers, 16 vertices) is kLetterBuffer; its model's matrix the
+// identity, its alpha 0.5, its quads' colours white at alpha 0.5.
+constexpr std::uint32_t kGroup = 0x08450000U, kLetterModel = 0x08460000U, kLetterMesh = 0x08470000U;
+constexpr std::uint32_t kLetterDescriptor = 0x08471000U, kLetterBuffer = 0x08480000U, kLetterHelper = 0x08490000U;
+constexpr std::uint32_t kLetterColors = 0x084A0000U, kLetterSource = 0x084C0000U, kMaterial = 0x084D0000U;
+constexpr std::array<std::array<float, 4>, 4> kNativeLetters{{{270, 67, 11, 11}, {260, 119, 11, 11},
+                                                              {270, 8, 13, 13}, {270, 192, 13, 13}}};
+void AddLetterGroup(FakeMemory &m) {
+  m.Words[kItems + 0x30U] = kGroup;
+  m.Words[kGroup] = kLetterMesh;
+  m.Words[kGroup + 4U] = kLetterModel;
+  m.Words[kGroup + 8U] = kLetterHelper;
+  m.Words[kGroup + 0xCU] = 4U;
+  m.Words[kGroup + 0x10U] = 0U;
+  m.Words[kLetterModel] = SariaPauseGuest::kModelVtable;
+  m.Words[kLetterModel + 4U] = kLetterMesh;
+  const std::array<float, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kLetterModel + 0xCU + 4U * i, identity[i]);
+  m.PutFloat(kLetterModel + 0xFCU, 0.5F);
+  m.Words[kLetterModel + 0x1DCU] = kMaterial;
+  m.Words[kLetterModel + 0x1E0U] = 0U;
+  m.Words[kLetterHelper] = 4U;
+  m.Words[kLetterHelper + 0x18U] = kLetterColors;
+  for (std::uint32_t i = 0; i < 64U; ++i) m.PutFloat(kLetterColors + 4U * i, i % 4U == 3U ? 0.5F : 1.0F);
+  m.Words[kLetterMesh] = kLetterDescriptor;
+  m.Words[kLetterDescriptor + 0xCU] = 16U;
+  m.Words[kLetterDescriptor + 0x1CU] = 0U;
+  m.Words[kLetterMesh + 0x124U] = 0U;
+  m.Words[kLetterMesh + 0x128U] = 2U;
+  m.Words[kLetterMesh + 0x1A0U + 4U] = kLetterBuffer;
+  for (std::uint32_t i = 0; i < 48U; ++i) m.Words[kLetterBuffer + 4U * i] = 0U;
+  for (std::uint32_t q = 0; q < 4U; ++q) {
+    const auto r = kNativeLetters[q];
+    const std::array<float, 12> v{r[0], r[1], 0, r[0] + r[2], r[1], 0, r[0], r[1] + r[3], 0, r[0] + r[2], r[1] + r[3], 0};
+    for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kLetterSource + q * 48U + 4U * i, v[i]);
+  }
+}
+std::array<float, 12> BufferQuad(const FakeMemory &m, std::uint32_t q) {
+  std::array<float, 12> v{};
+  for (std::uint32_t i = 0; i < 12U; ++i) v[i] = m.Float(kLetterBuffer + q * 48U + 4U * i);
+  return v;
+}
+bool Collapsed(const std::array<float, 12> &v) {
+  for (unsigned i = 3; i < 12U; ++i)
+    if (v[i] != v[i % 3U]) return false;
+  return true;
+}
+
+// The slot bar's I and II read R and L (oot3d_saria_pause_slot_letters.h):
+// their quads collapsed in the letters' upload and kept, the HUD's art drawn
+// in their place after the Items draw; X and Y and other players untouched.
+void TestSlotLetters() {
+  using namespace SariaSlotLetters;
+  const auto layout = SariaPause::DefaultLayout();
+  // The texture: custom_ui01's ZR and ZL windows, row 0 the top.
+  Require(MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U - 4U)).empty() &&
+              MakeTexture(4U, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U)).empty(),
+          "only a 512x256 ETC1A4 custom_ui01");
+  // Opaque only the 4x4 block holding texel (54, 235), the R's top left.
+  std::vector<std::uint8_t> atlas(kAtlasWords * 4U, 0U);
+  const std::size_t block = (std::size_t(235U / 8U) * (kAtlasWidth / 8U) + 54U / 8U) * 64U + ((235U % 8U) / 4U * 2U + (54U % 8U) / 4U) * 16U;
+  for (unsigned i = 0; i < 8U; ++i) atlas[block + i] = 0xFFU;
+  const auto texture = MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, atlas);
+  Require(texture.size() == std::size_t(kWidth) * kHeight, "a 64x32 RGBA8 texture");
+  Require((texture[TiledOffset(54U - 43U, 235U - 227U)] & 0xFFU) == 0xFFU &&
+              (texture[TiledOffset(52U - 43U, 232U - 227U)] & 0xFFU) == 0xFFU &&
+              (texture[TiledOffset(56U - 43U, 235U - 227U)] & 0xFFU) == 0U &&
+              (texture[TiledOffset(54U - 43U, 240U - 227U)] & 0xFFU) == 0U && (texture[TiledOffset(32U, 0U)] & 0xFFU) == 0U,
+          "custom_ui01's texels at their place in the ZR window, nothing else");
+  for (unsigned slot = 0; slot < 2U; ++slot)
+    for (const bool swapped : {false, true}) {
+      const auto c = TextureCell(slot, swapped);
+      const float left = float(kWindows[slot].X);
+      Require(c.X >= left + 1.0F && c.X + c.Width <= left + float(kWindowSize) - 1.0F && c.Y >= 1.0F &&
+                  c.Y + c.Height <= float(kWindowSize) - 1.0F,
+              "each cell inside its window with a texel of its neighbours around");
+    }
+
+  // Their upload with the names shown: X and Y moved, I and II collapsed.
+  auto m = PauseMemory();
+  AddLetterGroup(m);
+  SariaPauseRuntime pause;
+  pause.SetSlotLetterArt(std::vector<std::uint32_t>(2048U, 0U));
+  Require(pause.HasSlotLetterArt(), "the art set");
+  pause.SetSlotLetters(true, {false, false});
+  oot3d::recomp::a32::GuestState state{};
+  state.r[0] = kLetterMesh, state.r[1] = 4U * 48U, state.r[2] = kLetterSource;
+  Require(!pause.Execute(kSariaPausePositionsPc, state, m, true) && state.r[1] == 0U, "the letters' upload is ours");
+  const auto motion = pause.CurrentMotion(m);
+  const auto moved = [&](unsigned q, float x, float y) {
+    const auto r = kNativeLetters[q];
+    const auto p = SariaPause::SlotPoint(x, y, SariaPause::Slot(r[1] + r[3] * 0.5F), layout);
+    return SariaPause::AnimatedMove(p[0], p[1], SariaPause::Slots, layout.Parts[SariaPause::Slots], motion);
+  };
+  for (unsigned q = 0; q < 2U; ++q) {
+    const auto v = BufferQuad(m, q);
+    const auto p = moved(q, kNativeLetters[q][0], kNativeLetters[q][1]);
+    Require(!Collapsed(v) && Near(v[0], p[0]) && Near(v[1], p[1]), "X and Y moved with the slot art");
+  }
+  Require(Collapsed(BufferQuad(m, 2U)) && Collapsed(BufferQuad(m, 3U)), "I and II collapsed");
+
+  // The same upload through the detail: the moved quads kept, then drawn
+  // as R and L, each glyph as tall as the letter it replaces.
+  SariaPauseDetail::SlotLetterCapture capture;
+  capture.Replace = true;
+  Require(SariaPauseDetail::CopyPositions(m, layout, kLetterMesh, kLetterBuffer, kLetterSource, 4U * 48U, motion,
+                                          std::array<float, 8>{1, 1, 1, 1, 1, 1, 1, 1}, &capture) &&
+              capture.Found == 3U && capture.Mesh == kLetterMesh,
+          "both kept");
+  m.PutFloat(kLetterModel + 0xCU + 12U, 5.0F); // the model's x translation
+  const auto letters = SariaPauseDetail::SlotLettersNow(m, capture);
+  Require(letters && letters->Found == 3U, "drawn from the live group");
+  const auto g = MakeGeometry(*letters, {false, false});
+  Require(g.Count == 2U, "R and L");
+  for (unsigned i = 0; i < 2U; ++i) {
+    const auto r = kNativeLetters[2U + i];
+    const auto a = moved(2U + i, r[0], r[1]), b = moved(2U + i, r[0] + r[2], r[1] + r[3]);
+    const float scale = (b[1] - a[1]) / kGlyphRows;
+    const Cell c = TextureCell(i, false);
+    const float width = c.Width * scale, x = (a[0] + b[0] - width) * 0.5F + 5.0F;
+    const float *p = &g.Positions[i * 12U];
+    Require(Near(p[0], x) && Near(p[1], a[1] - kGlyphTop * scale) && Near(p[9], x + width) &&
+                Near(p[10], a[1] - kGlyphTop * scale + 16.0F * scale),
+            "centred on the letter, its glyph rows over the letter's height, through the model's matrix");
+    Require(Near(p[1] + kGlyphTop * scale, a[1]) && Near(p[1] + (kGlyphTop + kGlyphRows) * scale, b[1]),
+            "the glyph's top and bottom on the letter's");
+    const float *uv = &g.Uvs[i * 8U];
+    Require(Near(uv[0], c.X / 64.0F) && Near(uv[1], 1.0F - c.Y / 32.0F) && Near(uv[6], (c.X + c.Width) / 64.0F) &&
+                Near(uv[7], 1.0F - (c.Y + c.Height) / 32.0F),
+            "its cell, v 1 at the texture's top row");
+    Require(Near(g.Colors[i * 16U + 3U], 0.25F) && Near(g.Colors[i * 16U], 1.0F), "the letter's colour and the model's alpha");
+  }
+  Require(Near(TextureCell(0, false).X, 54.625F - 43.0F) && Near(TextureCell(1, false).X, 32.0F + 253.0F - 241.0F) &&
+              Near(TextureCell(0, true).X, 4.0F) && Near(TextureCell(1, true).Width, 16.0F),
+          "R of ZR and L of ZL; the whole ZR / ZL after the swap");
+  const auto swapped = MakeGeometry(*letters, {true, false});
+  Require(Near(swapped.Uvs[0], 4.0F / 64.0F) && Near(swapped.Uvs[8], TextureCell(1, false).X / 64.0F),
+          "Swap shoulders / triggers: ZR for item I");
+
+  // Drawn after the Items draw, with the letters' material.
+  pause.ObserveTarget(0x400U, true);
+  oot3d::recomp::a32::ExecutionResult result{};
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  (void)pause.ExecuteRoute(m, state, &result, nullptr);
+  state.r[4] = 0x77U;
+  Require(pause.Execute(kSariaPauseGearPanelPc, state, m, true) == GuestUi::kLinearAllocate &&
+              state.r[14] == kSariaPauseGearPanelPc,
+          "its mesh between the Items and Gear draws");
+  state.r[0] = 0U;
+  Require(!pause.Execute(kSariaPauseGearPanelPc, state, m, true) && state.r[4] == 0x77U,
+          "a failed allocation ends it, the block runs with its registers");
+
+  // A sideways Joy-Con (or no custom_ui01): the bar's own I and II.
+  pause.SetSlotLetters(false, {false, false});
+  state.r[0] = kLetterMesh, state.r[1] = 4U * 48U, state.r[2] = kLetterSource;
+  (void)pause.Execute(kSariaPausePositionsPc, state, m, true);
+  Require(!Collapsed(BufferQuad(m, 2U)) && !Collapsed(BufferQuad(m, 3U)), "I and II stay");
+  Require(!pause.Execute(kSariaPauseGearPanelPc, state, m, true), "nothing drawn over them");
+  SariaPauseRuntime bare;
+  bare.SetSlotLetterArt({});
+  bare.SetSlotLetters(true, {false, false});
+  state.r[0] = kLetterMesh, state.r[1] = 4U * 48U, state.r[2] = kLetterSource;
+  (void)bare.Execute(kSariaPausePositionsPc, state, m, true);
+  Require(!bare.HasSlotLetterArt() && !Collapsed(BufferQuad(m, 2U)), "no art: I and II stay");
+  // Player 2 takes player 1's art.
+  SariaPauseRuntime two;
+  two.ShareArt(pause);
+  Require(two.HasSlotLetterArt(), "player 2 shares the texture");
+  // The HUD's swap rule.
+  using B = ThreeDsRecomp::Input::GamepadButton;
+  Require(SariaSwappedSlots(B::LeftTrigger, B::RightTrigger) == std::array{false, false} &&
+              SariaSwappedSlots(B::LeftShoulder, B::RightShoulder) == std::array{true, true},
+          "ZR / ZL where the game's ZR / ZL sit on the shoulder buttons");
+}
+
 void PutIdentityView(FakeMemory &m) {
   const std::array<float, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kView + 4U * i, identity[i]);
@@ -1082,6 +1259,30 @@ void TestPrompts() {
   const auto face = ResolveSariaPauseControls({B::X, B::Y, B::LeftTrigger, B::RightTrigger}, SariaPauseButtons::Triggers, true);
   Require(LayoutFor(Page::Items, face).Row[0].Buttons[0].Shape == Glyph::Round, "a face button's glyph");
 
+  // The slots named as on the HUD and the slot bar (its R / L art there):
+  // one prompt, the buttons as text.
+  auto named = triggers;
+  named.ShoulderSlots = true;
+  const auto shoulders = LayoutFor(Page::Items, named);
+  Require(shoulders.RowCount == kRowCount - 1U && shoulders.Row[3].Buttons[0].Shape == Glyph::None &&
+              shoulders.Row[3].Buttons[0].Label == "R" && shoulders.Row[3].Buttons[1].Label == "L" &&
+              shoulders.Row[3].Text == "- Equip to R / L" && shoulders.Row[2].Text == "Return",
+          "R / L - Equip to R / L");
+  auto namedBumpers = bumpers;
+  namedBumpers.ShoulderSlots = true;
+  const auto bumperNames = LayoutFor(Page::Gear, namedBumpers);
+  Require(bumperNames.Row[3].Buttons[0].Label == "ZL" && bumperNames.Row[3].Buttons[1].Label == "ZR" &&
+              bumperNames.Row[3].Text == "- Equip to R / L",
+          "Bumpers: ZL / ZR - Equip to R / L");
+  named.SwappedSlots = {true, true};
+  Require(LayoutFor(Page::Items, named).Row[3].Text == "- Equip to ZR / ZL" &&
+              ShoulderEquipText({true, false}) == "- Equip to ZR / L" &&
+              ShoulderEquipText({false, true}) == "- Equip to R / ZL",
+          "Swap shoulders / triggers: the slots read ZR / ZL as on the HUD");
+  auto namedSideways = triggers;
+  namedSideways.ShoulderSlots = namedSideways.Sideways = true;
+  Require(LayoutFor(Page::Items, namedSideways).Row[3].Text == "Equip to I", "a sideways Joy-Con keeps I / II");
+
   // A sideways Joy-Con (no R/L, no D-pad): its own buttons, never R or L.
   auto sideways = triggers;
   sideways.Sideways = true;
@@ -1529,6 +1730,7 @@ void TestDeathHooks() {
 int main() {
   TestRoute();
   TestItemsQuad();
+  TestSlotLetters();
   TestModelView();
   TestNavigationAndPanels();
   TestMenuInput();

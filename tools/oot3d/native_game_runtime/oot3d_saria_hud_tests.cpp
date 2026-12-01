@@ -5,7 +5,9 @@
 // all when the EUR code words differ.
 #include "oot3d_saria_hud.h"
 #include "oot3d_hud_entry_timing.h"
+#include "oot3d_saria_pause_slot_letters.h"
 #include "oot3d_top_screen_dpad_presentation.h"
+#include "oot3d_top_screen_mod_profile.h"
 #include "oot3d_split_screen_join.h"
 
 #include <chrono>
@@ -771,6 +773,21 @@ std::array<SariaHudButtons::ShoulderLabel, 2> Shoulders() {
            {atlas, {253.0F / 512.0F, 227.0F / 256.0F, 6.375F / 512.0F, 16.0F / 256.0F}, 6.375F / 16.0F}}};
 }
 
+// The pause slot bar's R / L (oot3d_saria_pause_slot_letters.h) are the
+// HUD's own cells of custom_ui01, the whole ZR / ZL after the swap.
+void TestSlotBarCells() {
+  for (const bool swapped : {false, true}) {
+    const auto labels = BuildTopScreenTouchLabelsGeometry(1.0F, swapped, swapped);
+    for (unsigned slot = 0; slot < 2U; ++slot) {
+      const auto cell = SariaSlotLetters::AtlasCell(slot, swapped);
+      const auto &q = labels.Quads[slot];
+      Require(cell.X == q.AtlasOrigin.X && cell.Y == q.AtlasOrigin.Y && cell.Width == q.AtlasSize.X &&
+                  cell.Height == q.AtlasSize.Y,
+              "the slot bar's R / L (ZR / ZL) are the HUD's cells");
+    }
+  }
+}
+
 // SariaUI's letters: host primitives above the item icons and ammo counts
 // (the console showed the bomb's fuse over I, the bottle's cork over II);
 // items I and II read R and L, the Switch shoulders they are on.
@@ -1340,6 +1357,7 @@ int main() {
   TestHudEntryTiming();
   TestStyle();
   TestLetters();
+  TestSlotBarCells();
   TestShiftSides();
   TestDigitsMadeAhead();
   TestStyledOnWorkers();
