@@ -9,7 +9,9 @@
 #include "oot3d_split_screen_join.h"
 #include "oot3d_saria_rumble.h"
 #include "oot3d_splitscreen_probe.h"
+#include "oot3d_switch_sticks.h"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -1065,6 +1067,149 @@ void TestLeftPad() {
     Require(left.Number() == 0U, "drop-in off: released");
 }
 
+// Player 1's scene changes are gameplay for the offer (StaysInNativeGameplay):
+// their frames between two scenes (no state, or a PlayState without its
+// scene) once took the offer back, so controller 1 reached player 1 there and
+// a press on the waiting controller (a tilt counts) made it player 1's for
+// good. The user's three set-ups and the pad=1 test mode, each through a door.
+void TestPlayerOneAcrossScenes() {
+    using namespace SplitScreenJoin;
+    const auto view = [](uint32_t mode, uint32_t state, uint8_t type, int16_t scene, bool valid = true) {
+        NativeHeadlessGuestView v;
+        v.GameMode = mode;
+        v.GameState = state;
+        v.GameStateType = type;
+        v.Scene = scene;
+        v.Valid = valid;
+        return v;
+    };
+    constexpr uint32_t kState = 0x0872C230U;
+    // As player 1's probe lines show them: the boot, the title's demo (mode
+    // 1), the file select (mode 2, then 0 once a file is chosen), its
+    // PlayState before its scene, Link's house; a door (no state, then the
+    // new PlayState before its scene), the forest; the title again.
+    const NativeHeadlessGuestView boot = view(0U, 0U, 0U, -1);
+    const NativeHeadlessGuestView demo = view(1U, kState, 3U, 107);
+    const NativeHeadlessGuestView files = view(2U, kState, 5U, -1);
+    const NativeHeadlessGuestView chosen = view(0U, kState, 5U, -1);
+    const NativeHeadlessGuestView loading = view(0U, kState, 3U, -1);
+    const NativeHeadlessGuestView house = view(0U, kState, 3U, 52);
+    const NativeHeadlessGuestView between = view(0U, 0U, 0U, -1);
+    const NativeHeadlessGuestView forest = view(0U, kState, 3U, 85);
+    const NativeHeadlessGuestView unread = view(0U, kState, 3U, 52, false);
+    Require(BetweenNativeScenes(loading) && BetweenNativeScenes(between) && !InNativeGameplay(loading) &&
+                !InNativeGameplay(between),
+            "a door's frames are not gameplay by the view alone");
+    bool in = false;
+    for (const auto& step : {boot, demo, files, chosen, loading})
+        Require(!(in = StaysInNativeGameplay(in, step)), "the boot, title, file select and the first load: not yet");
+    Require((in = StaysInNativeGameplay(in, house)), "Link's house: in gameplay");
+    for (const auto& step : {between, loading, unread, forest})
+        Require((in = StaysInNativeGameplay(in, step)), "a door, an unreadable view, the next scene: still in gameplay");
+    Require(!(in = StaysInNativeGameplay(in, demo)) && !StaysInNativeGameplay(in, loading),
+            "the title again: out, and its loads keep it out");
+
+    // Frames of a door for an Offer: each one's inGameplay from the latch.
+    const auto door = [&](Offer& offer, const Pads& pads, double now) {
+        bool latched = true;
+        for (const auto& step : {between, loading}) {
+            latched = StaysInNativeGameplay(latched, step);
+            offer.Step(now, pads, latched);
+            now += 0.016;
+        }
+        latched = StaysInNativeGameplay(latched, forest);
+        return offer.Step(now, pads, latched);
+    };
+
+    // (c) A Lite, a Pro Controller on 1 never used on the title: offered in
+    // gameplay; pressed (or tilted) during player 1's door, still offered,
+    // player 1 still on the handheld alone.
+    {
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        Require(offer.Step(0.1, pads, true) == PadBit(1U), "(c) the Pro is offered in gameplay");
+        Pads pressed = pads;
+        pressed.Pressed = PadBit(1U);
+        Require(door(offer, pressed, 0.2) == PadBit(1U) && offer.PlayerOne() == 0U,
+                "(c) pressed through player 1's door: still offered, never player 1's");
+        const auto controls = ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway(), pads.Handheld);
+        Require(!controls.Sdl && controls.Controllers == 0U, "(c) player 1 reads the handheld alone through the door");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "(c) the Pro joins after it");
+        // The view alone (before): the door's frames were the title's.
+        Offer raw;
+        raw.Step(0.0, pads, InNativeGameplay(house));
+        raw.Step(0.1, pressed, InNativeGameplay(between));
+        Require(raw.PlayerOne() == 1U && raw.Step(0.2, pads, InNativeGameplay(forest)) == 0U &&
+                    ResolvePlayerOneControls(raw.PlayerOne(), raw.ControllerAway(), pads.Handheld).Sdl,
+                "(c) by the view alone a press at the door made the Pro player 1's (SDL's pad 0), never offered");
+    }
+    // (a) A Lite, a lone Joy-Con on 1: never player 1's, a door included.
+    {
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(1U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        Require(offer.PlayerOne() == 0U && offer.Step(0.1, pads, true) == PadBit(1U), "(a) the Joy-Con is offered");
+        Require(door(offer, pads, 0.2) == PadBit(1U) && offer.PlayerOne() == 0U &&
+                    PlayerOneHandheldOnly(offer.ControllerAway() | pads.Lone, pads.Handheld),
+                "(a) through the door: offered, player 1 on the handheld alone");
+        offer.Joining(true, 0U);
+        Require(offer.Joining(true, PadBit(1U)) == 1U, "(a) it joins");
+        offer.Joined(1U);
+        Require(PlayerOneHandheldOnly(offer.ControllerAway() | PadBit(1U), pads.Handheld),
+                "(a) player 2 plays it: player 1 on the handheld alone");
+    }
+    // (b) A Lite, a Pro Controller on 2 used on the title (connected after a
+    // lone Joy-Con on 1): player 1's through the door, the Joy-Con offered.
+    {
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U) | PadBit(2U);
+        pads.Lone = PadBit(1U);
+        pads.Pressed = PadBit(2U);
+        Offer offer;
+        offer.Step(0.0, pads, false);
+        pads.Pressed = PadBit(1U) | PadBit(2U);
+        Require(offer.Step(0.1, pads, true) == PadBit(1U) && door(offer, pads, 0.2) == PadBit(1U) &&
+                    offer.PlayerOne() == 2U,
+                "(b) the Pro stays player 1's through the door, the Joy-Con offered");
+        const auto controls = ResolvePlayerOneControls(offer.PlayerOne(), offer.ControllerAway() | pads.Lone, true);
+        Require(!controls.Sdl && controls.Controllers == PadBit(2U), "(b) player 1 reads the handheld and the Pro's npad");
+        // That npad's sticks: the Pro's over the Lite's resting stick (the
+        // user's, game log 11/29), which libnx's merged npad had kept.
+        const std::array<SwitchSticks, 2> sticks{SwitchSticks{{-1021, -301}, {0, 0}},
+                                                 SwitchSticks{{0, 32767}, {-20000, 0}}};
+        const auto merged = MergeSwitchSticks(sticks).Sticks;
+        Require(merged.Left.Y == 32767 && merged.Right.X == -20000, "(b) the Pro's sticks move Link and the camera");
+    }
+    // pad=1 (sys-autopilot's controller 1): offered once player 1 plays,
+    // kept from player 1 through a door before the join and after it.
+    {
+        Pads pads;
+        pads.Handheld = true;
+        pads.Connected = PadBit(1U);
+        Offer test(1U);
+        test.Step(0.0, pads, false);
+        Require(test.Step(0.1, pads, true) == PadBit(1U), "pad=1: offered in gameplay");
+        Pads pressed = pads;
+        pressed.Pressed = PadBit(1U);
+        Require(door(test, pressed, 0.2) == PadBit(1U) && PlayerOneHandheldOnly(test.ControllerAway(), pads.Handheld),
+                "pad=1: through player 1's door controller 1 stays offered, player 1 on the handheld alone");
+        test.Joining(true, 0U);
+        Require(test.Joining(true, PadBit(1U)) == 1U, "pad=1: it joins");
+        test.Joined(1U);
+        Require(PlayerOneHandheldOnly(test.ControllerAway() | PadBit(1U), pads.Handheld),
+                "pad=1: player 2 plays it, player 1 on the handheld alone");
+    }
+}
+
 // The live layout change: a dip to black, the layout changed at its darkest.
 void TestLayoutDip() {
     using namespace SplitScreenJoin;
@@ -1137,6 +1282,7 @@ int main() {
     TestOfferMixes();
     TestLoneJoyCons();
     TestLeftPad();
+    TestPlayerOneAcrossScenes();
     TestLayoutDip();
     TestToastLayout();
     std::puts("oot3d_splitscreen_probe_tests: ok");
