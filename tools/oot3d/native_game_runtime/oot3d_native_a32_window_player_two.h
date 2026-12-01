@@ -41,7 +41,11 @@
 // offer, oot3d_split_screen_join.h Offer), read from its npad directly (SDL's
 // pad 0, player 1's, is controller 1 and the handheld together), with player
 // 1's bindings: left stick the circle pad, right stick the free camera; a
-// lone Joy-Con is read sideways (MapSidewaysJoyCon).
+// lone Joy-Con is read sideways (MapSidewaysJoyCon). Its gyro aim is that
+// controller's own six-axis sensor (SwitchPlayerTwoMotion, from the join
+// until it leaves), a lone Joy-Con's turned to the sideways hold, with
+// player 1's aim settings (source, sensitivity, inversion) but none of
+// player 1's calibration (that is player 1's controller's).
 //
 // Player 2 drops in (oot3d_split_screen_join.h): this object is made at each
 // join, with its instance, and goes when player 2 leaves. What lasts the
@@ -83,6 +87,7 @@
 #include "oot3d_saria_songs.h"
 #include "oot3d_split_screen_join.h"
 #include "oot3d_splitscreen_probe.h"
+#include "oot3d_switch_motion.h"
 #include "oot3d_top_screen_config.h"
 
 #include <array>
@@ -334,6 +339,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // on its thread from its own guest memory, sampled by the session on the
     // game thread for its controller (Runtime's lock).
     [[nodiscard]] Oot3dNativeGame::SariaRumble::Runtime& Rumble() noexcept { return mSariaRumble; }
+    // Player 2 leaves (the panel starts covering its game; game thread):
+    // its gyro sensor stops at its next input.
+    void Leaving() noexcept { mLeaving.store(true, std::memory_order_relaxed); }
 
   private:
     using Npad = SplitScreenNpad;
@@ -397,6 +405,11 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     Oot3dNativeGame::NativeAimProfileTransform mAim;
     Oot3dNativeGame::NativeRightStickProfileState mRightStick;
     ThreeDsRecomp::Input::VirtualMotionState mMotion;
+#if defined(__SWITCH__)
+    // Its controller's six-axis sensor (with its pad).
+    std::optional<Oot3dNativeGame::SwitchPlayerTwoMotion> mSixAxis;
+#endif
+    std::atomic<bool> mLeaving{false};
     // No input timeline: START's latch and routing only.
     Oot3dNativeGame::NativeA32InputTimeline mNoTimeline;
 

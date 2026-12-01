@@ -17,13 +17,20 @@
 //     one only once the chosen one has been disconnected for a while;
 //   - Handheld (the Switch Lite, or Joy-Cons attached to the console).
 // Player 1 comes first so a Pro Controller paired to a Lite wins over the
-// Lite's built-in sensor. A single sideways Joy-Con is not supported: the
-// frame of its processed six-axis state is undocumented.
+// Lite's built-in sensor. Player 1 never reads a lone sideways Joy-Con.
+//
+// Split screen: player 2's sensor is its own controller's alone
+// (SwitchPlayerTwoMotion, on its thread): a Pro Controller, a pair's
+// Joy-Con of aim.gyro_joycon, or a lone Joy-Con held sideways, its axes
+// turned to that hold (SwitchSixAxisHeldSideways). Player 1's never reads
+// player 2's controller (PlayerOneMotionDevices) and player 2's never
+// reads anything but its own npad (PlayerTwoSensorHandle).
 //
 // The conversion, the averaging and the game log's "motion:" line
 // (SwitchMotionLog) are pure and tested on the host
 // (oot3d_switch_motion_tests.cpp); only the libnx part is Switch-only.
 
+#include "oot3d_native_a32_input.h"
 #include "oot3d_native_control_config.h"
 #include "three_ds_input.h"
 
@@ -33,6 +40,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace Oot3dNativeGame {
 
@@ -58,6 +66,17 @@ struct SwitchSixAxisSample {
     const std::array<float, 3>& accelerationG,
     const std::array<float, 3>& angularVelocityRevolutionsPerSecond) noexcept;
 
+// A lone Joy-Con held sideways (split screen, MapSidewaysJoyCon): one of its
+// six-axis vectors as HID reports it (the Switch frame of the Joy-Con held
+// upright, as in a pair) in the frame of the sideways hold, so tilting it
+// reads as tilting a controller held that way. The turn of
+// MapSidewaysJoyCon's stick: the left Joy-Con a quarter counter-clockwise
+// (rail up, stick on the left), (x, y, z) -> (-y, x, z); the right one a
+// quarter clockwise (rail up, stick on the left), (x, y, z) -> (y, -x, z).
+// A proper rotation about Z, the same for both sensors.
+[[nodiscard]] std::array<float, 3> SwitchSixAxisHeldSideways(const std::array<float, 3>& upright,
+                                                             NativeJoyConSide side) noexcept;
+
 // Turns the six-axis LIFO (about 200 Hz, 17 entries) into one observation per
 // poll. The host polls once per presented frame and the guest consumes input
 // only on some polls, while its gyro ring repeats one value for every tick of
@@ -72,7 +91,9 @@ class SwitchMotionAccumulator {
   static constexpr std::uint64_t DefaultDeltaNanoseconds = 5'000'000;
 
   // Forgets every sample; the next Observe only takes the newest entry.
-  void Reset(std::uint64_t nowMicroseconds) noexcept;
+  // `sideways`: the sensor is a lone Joy-Con's, held that way (Take turns
+  // its axes, SwitchSixAxisHeldSideways).
+  void Reset(std::uint64_t nowMicroseconds, std::optional<NativeJoyConSide> sideways = std::nullopt) noexcept;
 
   // `newestFirst` is the LIFO as hidGetSixAxisSensorStates returns it.
   // Entries with a sampling number above the last one seen are added, oldest
@@ -100,13 +121,23 @@ class SwitchMotionAccumulator {
   std::uint64_t mLastSampleMicroseconds = 0;
   std::uint64_t mWindowMicroseconds = 0;
   ThreeDsRecomp::Input::MotionObservation mLast;
+  std::optional<NativeJoyConSide> mSideways;
 };
 
-// The sensor PollSwitchMotion reads (the order of preference above).
-enum class SwitchMotionSource : std::uint8_t { None, FullKey, JoyDualLeft, JoyDualRight, Handheld };
+// The sensor PollSwitchMotion reads (the order of preference above), and
+// player 2's (SelectPlayerTwoSensor): JoyLeft and JoyRight, a lone Joy-Con
+// in single assignment.
+enum class SwitchMotionSource : std::uint8_t { None, FullKey, JoyDualLeft, JoyDualRight, Handheld, JoyLeft, JoyRight };
 
-// none, fullkey, joy-dual-left, joy-dual-right, handheld.
+// none, fullkey, joy-dual-left, joy-dual-right, handheld, joy-left, joy-right.
 [[nodiscard]] const char *SwitchMotionSourceName(SwitchMotionSource source) noexcept;
+
+// aim.source reads the controller's motion (player 1's `wanted` beside
+// calibration, player 2's gyro on or off): automatic or a controller source.
+[[nodiscard]] constexpr bool AimUsesControllerMotion(NativeMotionSource source) noexcept {
+  return source == NativeMotionSource::Automatic || source == NativeMotionSource::ControllerGyroscope ||
+         source == NativeMotionSource::ControllerAccelerometer || source == NativeMotionSource::ControllerMotion;
+}
 
 // What HID reports for player 1 and handheld, as SwitchMotionSourceSelector
 // reads it: a connected device of each supported style; for a dual Joy-Con
@@ -148,6 +179,71 @@ class SwitchMotionSourceSelector {
   bool mAwaiting = false;
   std::uint64_t mAwaitingSinceMicroseconds = 0;
 };
+
+// libnx's HidNpadStyleTag bits and HidNpadIdType values the sensors use
+// (static_assert'ed against libnx on the Switch).
+inline constexpr std::uint32_t kSwitchNpadStyleFullKey = 1U << 0U;
+inline constexpr std::uint32_t kSwitchNpadStyleHandheld = 1U << 1U;
+inline constexpr std::uint32_t kSwitchNpadStyleJoyDual = 1U << 2U;
+inline constexpr std::uint32_t kSwitchNpadStyleJoyLeft = 1U << 3U;
+inline constexpr std::uint32_t kSwitchNpadStyleJoyRight = 1U << 4U;
+inline constexpr std::uint32_t kSwitchNpadIdNo1 = 0U;
+inline constexpr std::uint32_t kSwitchNpadIdHandheld = 0x20U;
+
+// Player 2's controller (split screen) as its npad reports it
+// (SplitScreenNpad): the styles HID gives a sensor for, which Joy-Cons of a
+// pair are connected, and the side it is read sideways as (a lone Joy-Con
+// in single assignment or alone in a pair's, or the joycon_test word).
+struct SwitchPlayerTwoDevice {
+  bool FullKey = false;
+  bool JoyDualLeft = false;
+  bool JoyDualRight = false;
+  bool JoyLeft = false;
+  bool JoyRight = false;
+  std::optional<NativeJoyConSide> Sideways;
+};
+
+struct SwitchPlayerTwoSensor {
+  SwitchMotionSource Source = SwitchMotionSource::None;
+  // Read sideways: its axes turned to that hold (SwitchSixAxisHeldSideways).
+  std::optional<NativeJoyConSide> Sideways;
+  bool operator==(const SwitchPlayerTwoSensor &) const = default;
+};
+
+// Player 2's sensor: a Pro Controller's; of a pair with both Joy-Cons the
+// one of aim.gyro_joycon (as player 1's); a lone Joy-Con's own (JoyLeft or
+// JoyRight, or the one side of a pair, read sideways at once as its buttons
+// are). The sensor is held as the controller is read (Sideways). Never the
+// handheld's: player 2 has no part of the console.
+[[nodiscard]] SwitchPlayerTwoSensor SelectPlayerTwoSensor(const SwitchPlayerTwoDevice &device,
+                                                          NativeGyroJoyCon joyCon) noexcept;
+
+// The hidGetSixAxisSensorHandles call for one sensor: npad id, style, how
+// many handles (a pair's style gives two: left, right) and which to use.
+struct SwitchSixAxisHandleRequest {
+  std::uint32_t NpadId = 0;
+  std::uint32_t Style = 0;
+  std::int32_t Count = 1;
+  std::int32_t Index = 0;
+  bool operator==(const SwitchSixAxisHandleRequest &) const = default;
+};
+
+// Player 2's sensor handle: on controller `number`'s npad (No1 + number - 1)
+// only; none for a number outside 1-8, None or the handheld.
+[[nodiscard]] std::optional<SwitchSixAxisHandleRequest> PlayerTwoSensorHandle(std::uint32_t number,
+                                                                            SwitchMotionSource source) noexcept;
+
+// The game log's lines for player 2's sensor (SwitchPlayerTwoMotion), at
+// the join and at each change:
+//   motion: player 2 sensor=<name> ready (controller N, held sideways left|right / upright)
+//   motion: player 2 sensor=<name> start failed rc=0x.. (controller N)
+//   motion: player 2 sensor=<name> stopped (<why>)
+//   motion: player 2 sensor=<name> restarted (its data stopped)
+//   motion: player 2 sensor=none (<why>)
+enum class SwitchPlayerTwoMotionEvent : std::uint8_t { Ready, StartFailed, Stopped, Restarted, None };
+[[nodiscard]] std::string SwitchPlayerTwoMotionLine(SwitchPlayerTwoMotionEvent event,
+                                                    const SwitchPlayerTwoSensor &sensor, std::uint32_t number,
+                                                    std::uint32_t result, const char *why);
 
 // One input poll as the game log's motion line counts it.
 struct SwitchMotionLogSample {
@@ -240,6 +336,50 @@ struct SwitchMotionPoll {
 // it after focus regain or resume and when its data stalls, and reads the
 // LIFO every call. `consume` mirrors the guest consuming this poll's input.
 [[nodiscard]] SwitchMotionPoll PollSwitchMotion(bool wanted, bool consume) noexcept;
+
+// Player 2's sensor (split screen), on its thread (SplitScreenPlayerTwo's
+// input): its own controller `number`'s, nothing else's. Made at the join;
+// Stop when player 2 leaves (the destructor stops it too). Read each refresh
+// starts the sensor SelectPlayerTwoSensor picks, stops and starts it when
+// the controller changes (a pair's side gone, a lone Joy-Con switched to
+// single assignment, a disconnect), stops it out of focus and while `off`,
+// and restarts it when its data stalls. One instance per player 2.
+class SwitchPlayerTwoMotion {
+ public:
+  explicit SwitchPlayerTwoMotion(std::uint32_t number) noexcept : mNumber(number) {}
+  ~SwitchPlayerTwoMotion();
+  SwitchPlayerTwoMotion(const SwitchPlayerTwoMotion &) = delete;
+  SwitchPlayerTwoMotion &operator=(const SwitchPlayerTwoMotion &) = delete;
+
+  struct Poll {
+    ThreeDsRecomp::Input::MotionObservation Motion;
+    // Another sensor (or a restart): the caller re-aligns its pose
+    // (VirtualMotionState::ResetSensor).
+    bool SensorChanged = false;
+    // For the game log (SwitchPlayerTwoMotionLine); empty unless something
+    // changed.
+    std::vector<std::string> Lines;
+  };
+  // `off`: why no sensor is wanted (aim.source, player 2 leaving), null
+  // when one is. `consume`: the guest consumes this read.
+  [[nodiscard]] Poll Read(const SwitchPlayerTwoSensor &sensor, const char *off, bool consume);
+  // Stops the sensor; its log line, if one was running.
+  [[nodiscard]] std::optional<std::string> Stop(const char *why);
+
+ private:
+  void Start(const SwitchPlayerTwoSensor &sensor, std::uint64_t now, std::vector<std::string> &lines);
+
+  std::uint32_t mNumber = 0;
+  SwitchPlayerTwoSensor mStarted;
+  // HidSixAxisSensorHandle::type_value, valid only with mHandleValid
+  // (libnx aborts on a handle of an invalid style index).
+  std::uint32_t mHandle = 0;
+  bool mHandleValid = false;
+  bool mHadData = false;
+  bool mAnnounced = false;
+  std::uint64_t mStartedMicroseconds = 0;
+  SwitchMotionAccumulator mAccumulator;
+};
 #endif
 
 } // namespace Oot3dNativeGame

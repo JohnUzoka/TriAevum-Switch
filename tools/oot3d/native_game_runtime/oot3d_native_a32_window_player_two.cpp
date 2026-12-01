@@ -49,6 +49,8 @@ struct SplitScreenNpad {
     Oot3dNativeGame::SplitScreenJoin::JoySide LoneDual = Oot3dNativeGame::SplitScreenJoin::JoySide::None;
     bool Connected = false;
     Oot3dNativeGame::NativeSidewaysJoyConState JoyCon;
+    // The last Read's motion sensors (player 2's gyro, SelectPlayerTwoSensor).
+    Oot3dNativeGame::SwitchPlayerTwoDevice Motion;
 #if defined(__SWITCH__)
     PadState State{};
     // Player 1's with a controller (the console's own controls and npad N
@@ -98,6 +100,7 @@ struct SplitScreenNpad {
         Lone = false;
         LoneDual = JoySide::None;
         Connected = false;
+        Motion = {};
 #if defined(__SWITCH__)
         padUpdate(&State);
         if (padIsConnected(&State)) {
@@ -122,6 +125,14 @@ struct SplitScreenNpad {
                 sample.RightY = merged.Right.Y;
             }
             const u32 style = padGetStyleSet(&State);
+            const u32 attributes = padGetAttributes(&State);
+            Motion.FullKey = (style & HidNpadStyleTag_NpadFullKey) != 0U;
+            if ((style & HidNpadStyleTag_NpadJoyDual) != 0U) {
+                Motion.JoyDualLeft = (attributes & HidNpadAttribute_IsLeftConnected) != 0U;
+                Motion.JoyDualRight = (attributes & HidNpadAttribute_IsRightConnected) != 0U;
+            }
+            Motion.JoyLeft = (style & HidNpadStyleTag_NpadJoyLeft) != 0U;
+            Motion.JoyRight = (style & HidNpadStyleTag_NpadJoyRight) != 0U;
             if (style == HidNpadStyleTag_NpadJoyLeft || style == HidNpadStyleTag_NpadJoyRight) {
                 Lone = true;
                 side = style == HidNpadStyleTag_NpadJoyLeft ? NativeJoyConSide::Left : NativeJoyConSide::Right;
@@ -132,7 +143,6 @@ struct SplitScreenNpad {
                 // pair's style with one side connected. Its buttons and
                 // stick are where a lone one's are (upright bits, its own
                 // stick): read sideways already.
-                const u32 attributes = padGetAttributes(&State);
                 const bool leftSide = (attributes & HidNpadAttribute_IsLeftConnected) != 0U;
                 const bool rightSide = (attributes & HidNpadAttribute_IsRightConnected) != 0U;
                 if (leftSide != rightSide) {
@@ -144,6 +154,7 @@ struct SplitScreenNpad {
         }
 #endif
         Side = side;
+        Motion.Sideways = side;
         return Oot3dNativeGame::ReadSplitScreenPad(sample, side, JoyCon);
     }
 };
@@ -352,7 +363,12 @@ bool SplitScreenSeats::ReadSideways(uint32_t number) const noexcept { return See
 SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
     : mConfig(std::move(config)),
       mSariaHud(mConfig.Saria.value_or(Oot3dNativeGame::SariaHud::Resolve())) {
-    if (mConfig.Pad) mPad = std::make_unique<Npad>(1ULL << (mConfig.PadNumber - 1U), mConfig.JoyConTest);
+    if (mConfig.Pad) {
+        mPad = std::make_unique<Npad>(1ULL << (mConfig.PadNumber - 1U), mConfig.JoyConTest);
+#if defined(__SWITCH__)
+        mSixAxis.emplace(mConfig.PadNumber);
+#endif
+    }
     if (mConfig.Saria.has_value()) {
         // Its pages: player 1's art, the item preview at the half's scale,
         // the page title only over the header on a tall/zoom half.
@@ -383,7 +399,14 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
     };
 }
 
-SplitScreenPlayerTwo::~SplitScreenPlayerTwo() = default;
+SplitScreenPlayerTwo::~SplitScreenPlayerTwo() {
+#if defined(__SWITCH__)
+    // Its instance's thread is over: the sensor, if still running, stops.
+    if (mSixAxis.has_value()) {
+        if (auto line = mSixAxis->Stop("player 2 left")) Oot3dNativeGame::WriteGameLog(std::move(*line));
+    }
+#endif
+}
 
 bool SplitScreenUiComposition::TakeCommandListCompositionSpans(
     uint32_t commandListAddress, uint32_t commandListSize,
@@ -577,9 +600,27 @@ void SplitScreenPlayerTwo::ApplyTopScreenSettings() {
 Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
     if (!PadLive()) return {};
     const auto pad = mPad->Read();
-    const auto config = mConfig.Controls != nullptr ? mConfig.Controls->Snapshot().Config
-                                                    : Oot3dNativeGame::NativeControlDefaults();
-    const auto host = Oot3dNativeGame::MapNativeSwitchPadHostInput(config, pad);
+    auto config = mConfig.Controls != nullptr ? mConfig.Controls->Snapshot().Config
+                                              : Oot3dNativeGame::NativeControlDefaults();
+    // Player 1's aim settings; its gyro calibration is player 1's
+    // controller's, not this one's.
+    config.GyroscopeBiasDegreesPerSecond = {};
+    auto host = Oot3dNativeGame::MapNativeSwitchPadHostInput(config, pad);
+#if defined(__SWITCH__)
+    // Its gyro: its own controller's sensor (never player 1's or the
+    // handheld's), while aim.source reads controller motion, until it leaves.
+    const char* off = mLeaving.load(std::memory_order_relaxed) ? "player 2 leaves"
+                      : !config.ControllerEnabled             ? "controller input off"
+                      : !Oot3dNativeGame::AimUsesControllerMotion(config.NativeAimSource)
+                          ? "aim.source without controller motion"
+                          : nullptr;
+    auto motion = mSixAxis->Read(Oot3dNativeGame::SelectPlayerTwoSensor(mPad->Motion, config.GyroJoyCon), off, true);
+    for (auto& line : motion.Lines) Oot3dNativeGame::WriteGameLog(std::move(line));
+    // Another sensor of the same controller: the pose re-aligned, the
+    // automatic aim's owner kept (as player 1's).
+    if (motion.SensorChanged) mMotion.ResetSensor();
+    host.ControllerMotion = motion.Motion;
+#endif
     auto frame = Oot3dNativeGame::MapNativeControlInput(config, host, mAim, &mRightStick, true, &mMotion);
     // A sideways Joy-Con's shift layer: the touchscreen's View and Ocarina.
     frame.ViewHeld = pad.View;

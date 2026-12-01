@@ -113,8 +113,9 @@ Performance and usability:
 - **On-console profile**: `logs/perf.txt` every 150 frames (ms per phase + Mesa counters).
 - **Gyro aiming**: the console's own six-axis sensor feeds the controller motion that devkitPro's
   SDL does not report (`oot3d_switch_motion.cpp`): player 1's Pro Controller, else the right Joy-Con
-  of a dual pair (left if only it is connected), else Handheld (the Switch Lite). A single sideways
-  Joy-Con is not supported. With `aim.source` `automatic` (the default) tilting the console aims
+  of a dual pair (left if only it is connected), else Handheld (the Switch Lite). Player 1 never
+  reads a single sideways Joy-Con; split screen's player 2 does (its own controller's sensor, below
+  "Player 2's gyro aim"). With `aim.source` `automatic` (the default) tilting the console aims
   in first person; `aim.invert_x`/`invert_y` and the gyro sensitivity apply as on PC, and
   "Calibrate controller motion" (L3+R3 menu, Controls) removes drift. The sensor is stopped out of
   focus and restarted on return (HOME, sleep) or when its data stalls.
@@ -9020,6 +9021,55 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - Tests: `oot3d_splitscreen_probe_tests` (TestTallFill: the list, the decision per fill, an
     existing file with and without `fill=`, two players' followers switching only at a new scene;
     TestOptions' default). Console: not yet (int.2).
+- **Player 2's gyro aim (12/01, `p2gyro`).** Player 2 aimed with its stick only: its input
+  (`SplitScreenPlayerTwo::ReadPad`) gave `MapNativeControlInput` a virtual motion state and no
+  motion, and the six-axis provider read player 1's npads (No1 and the handheld) alone.
+  - *Its sensor (`SwitchPlayerTwoMotion`, `oot3d_switch_motion.h`), on its thread:* made at the join
+    with player 2's controller number; each input picks the sensor from what `SplitScreenNpad`
+    read (`SelectPlayerTwoSensor`): a Pro Controller's (`NpadFullKey`), of a pair with both
+    Joy-Cons the one of `aim.gyro_joycon` (as player 1's), a lone Joy-Con's own (`NpadJoyLeft/Right`
+    in single assignment, or the one side of a pair's style in dual). Its handle is on player 2's
+    npad only (`PlayerTwoSensorHandle`: No1 + N - 1, never the handheld; libnx style indices 3, 5
+    with left 0 / right 1, 6, 7). Started at the first input of the join, stopped and started
+    again when the controller changes (a side gone, single assignment, a disconnect), stopped out
+    of focus, when `aim.source` reads no controller motion, when player 2 leaves (`Leaving` as
+    the panel starts covering its game, with its rumble) and with its object; restarted when its
+    data stalls (at most once a second), as player 1's.
+  - *Sideways (`SwitchSixAxisHeldSideways`):* HID reports a Joy-Con's six-axis in its upright
+    frame (as in a pair), so a lone one held sideways would aim a quarter turn off. Its vectors
+    are turned as `MapSidewaysJoyCon` turns its stick (rail up, stick on the left): left
+    `(x, y, z) -> (-y, x, z)`, right `(x, y, z) -> (y, -x, z)`, the same proper rotation for the
+    accelerometer and the gyroscope, before the 3DS conversion. The turn follows how the
+    controller is read (`joycon_test` included). Assumption to check by hand: HOS does not turn
+    a single-assignment Joy-Con's sensor for the horizontal hold either (it does not turn its
+    buttons or stick, libnx issue #206). If a lone Joy-Con aims a quarter turn off (pitching it up
+    aims sideways), HOS turned it already and the turn must then be dropped for `JoyLeft/JoyRight`
+    (`SelectPlayerTwoSensor`'s Sideways).
+  - *Settings:* player 1's `aim.source` (gyro on/off), sensitivity, `aim.invert_x`/`invert_y` and
+    `aim.gyro_joycon`; not player 1's calibration (the gyro bias measured on player 1's controller
+    would be wrong for another; player 2 has no calibration of its own). Automatic aim keeps its owner on a
+    sensor change (`VirtualMotionState::ResetSensor`), as player 1's.
+  - *Routing:* player 1's never reads player 2's controller (b2cdac2c: with controller 1 kept from
+    player 1, its sensor is the handheld's alone, `PlayerOneMotionDevices`); player 2's never reads
+    player 1's (its handle is on its own npad). With player 1 on a controller other than 1 (the
+    pad override) player 1's gyro stays the handheld's, as before.
+  - *Log:* `motion: player 2 sensor=<fullkey|joy-dual-left|joy-dual-right|joy-left|joy-right> ready
+    (controller N, held upright|sideways: left Joy-Con|sideways: right Joy-Con)` at the join and
+    each change; `... start failed rc=0x..`, `... stopped (<why>)`, `... restarted (its data
+    stopped)`, `motion: player 2 sensor=none (<why>)` (`SwitchPlayerTwoMotionLine`).
+  - Tests: `oot3d_switch_motion_tests` (TestSidewaysJoyCon: both sides against the hold's frame and
+    `MapSidewaysJoyCon`'s stick, one rotation for both sensors, aiming up/left as a Pro
+    Controller, the accumulator's turn; TestPlayerTwoSensor: each style and side, the handles on
+    player 2's npad only, player 1 on the handheld while controller 1 is player 2's;
+    TestPlayerTwoMotionLine); guards in `test_bug_guards.py`. Console: not run (sys-autopilot has no
+    six-axis sensor and cannot emulate a Joy-Con).
+  - *By hand (the user; split screen, `aim.source` automatic, slingshot or bow in first person):*
+    (1) one Joy-Con held sideways, a left one and a right one: pitching it up as a Pro Controller
+    (the rail edge rising) aims up, turning it left aims left; (2) a Pro
+    Controller or pair as player 2 aims upright; (3) tilting player 1's controls never moves
+    player 2's aim and the reverse (player 2 on controller 1 too); (4) `aim.invert_y` and the
+    sensitivity change both players; (5) leave and rejoin on another controller: `stopped (player
+    2 leaves)`, then a new `ready` line for the new controller.
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

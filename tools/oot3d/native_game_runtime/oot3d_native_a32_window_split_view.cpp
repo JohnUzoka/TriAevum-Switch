@@ -453,6 +453,8 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
       std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: player 2 leaves (%s)", splitJoin.Joins(),
                     kReasons[static_cast<size_t>(splitJoin.Reason())]);
       WriteSplitScreenLine(text);
+      // Its gyro sensor stops with its rumble (the panel covers its game).
+      if (splitPlayerTwo != nullptr) splitPlayerTwo->Leaving();
     } else if (after == Join::Phase::Waiting) {
       splitLeftPad.Left(splitPlayerTwoPad);
       splitPlayerTwoPad = 0U;
