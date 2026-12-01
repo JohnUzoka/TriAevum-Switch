@@ -583,6 +583,52 @@ template <typename M> bool CopyDungeonMarkers(M &m, U32 mesh, U32 dst, U32 src, 
   return true;
 }
 
+// The part of a quad with none of its own (CopyPositions' last case), by
+// its native bounds `b` (left, top, right, bottom) on the page shown.
+inline Part PagePart(const std::array<float, 4> &b, bool itemPage, bool gearPage, bool arrowChooser) {
+  const float cx = (b[0] + b[2]) * 0.5F, cy = (b[1] + b[3]) * 0.5F;
+  return arrowChooser                  ? Items
+         : itemPage && b[0] >= 256.0F ? Slots
+         : b[1] >= 198.0F             ? (cx < 64.0F ? Back : cx < 140.0F ? GearTab : cx < 198.0F ? MapTab : ItemsTab)
+         : gearPage ? (cy < 152.0F ? (cx < 160.0F ? GearLeft : GearRight) : (cx < 160.0F ? GearBottomLeft : GearBottomRight))
+                    : (itemPage ? Items : Map);
+}
+// Such a quad collapsed by its upload: off the screen, the grey rail behind
+// the three cards (not a fourth card) or a card the page hides.
+inline bool PageHidden(const std::array<float, 4> &b, Part part, bool itemPage, bool gearPage) {
+  const float minX = b[0], minY = b[1], maxX = b[2], maxY = b[3];
+  const bool rail = minY == 202.0F && maxY == 240.0F &&
+                    ((minX == 64.0F && maxX == 72.0F) || (minX == 72.0F && maxX == 248.0F) ||
+                     (minX == 248.0F && maxX == 256.0F));
+  return minX >= 320.0F || minY >= 240.0F || maxX <= 0.0F || maxY <= 0.0F || rail || !TabVisible(part, itemPage, gearPage);
+}
+// A point of `part` at its pose (a card then at the cards' pose) and the
+// slide.
+inline std::array<float, 2> PagePoint(float x, float y, Part part, const Layout &l, const Motion &motion) {
+  auto p = Move(x, y, part, l.Parts[part]);
+  if (IsTab(part)) p = Move(p[0], p[1], Tabs, l.Parts[Tabs]);
+  const auto d = PartMotion(part, motion);
+  return {p[0] + d[0] / kScale, p[1] + d[1] / kScale};
+}
+// A world map page quad (the map art, a cloud) as its upload on that page
+// leaves it (CopyPositions: no part of its own, no slide on the map page):
+// collapsed when hidden, else at the Map pose; the native one when the
+// layout is not applied.
+inline std::array<float, 12> WorldPageQuad(std::array<float, 12> v, const Layout &l) {
+  if (!Valid(l)) return v;
+  const auto b = Bounds(v);
+  const Part part = PagePart(b, false, false, false);
+  if (PageHidden(b, part, false, false)) {
+    Collapse(v);
+    return v;
+  }
+  for (unsigned i = 0; i < 12U; i += 3U) {
+    const auto p = PagePoint(v[i], v[i + 1], part, l, Motion{});
+    v[i] = p[0], v[i + 1] = p[1];
+  }
+  return v;
+}
+
 // The pages' parts moved in their fresh upload, then the shared slide's
 // `motion` (pause_menu.h CopyPositions and GrowFloor; `floorScale` the
 // dungeon rows' growth: five floors, then boss key, compass and map).
@@ -706,21 +752,10 @@ bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes,
         continue;
       }
     }
-    // The grey rail behind the three cards is not a fourth card.
-    const bool rail = minY == 202.0F && maxY == 240.0F &&
-                      ((minX == 64.0F && maxX == 72.0F) || (minX == 72.0F && maxX == 248.0F) ||
-                       (minX == 248.0F && maxX == 256.0F));
     const float cx = (minX + maxX) * 0.5F, cy = (minY + maxY) * 0.5F;
-    const Part part = arrowChooser                 ? Items
-                      : itemPage && minX >= 256.0F ? Slots
-                      : minY >= 198.0F             ? (cx < 64.0F ? Back : cx < 140.0F ? GearTab : cx < 198.0F ? MapTab : ItemsTab)
-                      : gearPage ? (cy < 152.0F ? (cx < 160.0F ? GearLeft : GearRight)
-                                                : (cx < 160.0F ? GearBottomLeft : GearBottomRight))
-                                 : (itemPage ? Items : Map);
-    const bool hidden = minX >= 320.0F || minY >= 240.0F || maxX <= 0.0F || maxY <= 0.0F || rail ||
-                        !TabVisible(part, itemPage, gearPage) || PressedTabQuad(m, mesh, q, count) ||
-                        (gearPage && GearBackground(m, mesh, q, count));
-    if (hidden) {
+    const Part part = PagePart(b, itemPage, gearPage, arrowChooser);
+    if (PageHidden(b, part, itemPage, gearPage) || PressedTabQuad(m, mesh, q, count) ||
+        (gearPage && GearBackground(m, mesh, q, count))) {
       Collapse(v);
       WriteQuad(m, dst + q * 48U, v);
       continue;
@@ -747,10 +782,8 @@ bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes,
           x += a[0] - center, y += center - a[0];
         }
       }
-      auto p = Move(x, y, part, poses[part]);
-      if (IsTab(part)) p = Move(p[0], p[1], Tabs, poses[Tabs]);
-      const auto d = PartMotion(part, motion);
-      v[i] = p[0] + d[0] / kScale, v[i + 1] = p[1] + d[1] / kScale;
+      const auto p = PagePoint(x, y, part, l, motion);
+      v[i] = p[0], v[i + 1] = p[1];
     }
     WriteQuad(m, dst + q * 48U, v);
   }

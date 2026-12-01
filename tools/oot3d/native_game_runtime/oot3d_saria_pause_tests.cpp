@@ -11,10 +11,15 @@
 #include "oot3d_saria_death.h"
 #include "oot3d_saria_pause_prompts.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <map>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -610,6 +615,248 @@ void TestPreparedArt() {
   art.Start(4, [] { return std::optional<int>{40}; });
   for (int i = 0; i < 200 && art.Find(4) == nullptr; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
   Require(art.Find(4) != nullptr && *art.Find(4) == 40, "a finished worker's found without waiting");
+  // A worker of another key still composing when the draw makes its own:
+  // its value never replaces the draw's (english.9).
+  art.Start(5, [] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    return std::optional<int>{50};
+  });
+  value = art.Get(6, [] { return std::optional<int>{60}; }, "test");
+  Require(value != nullptr && *value == 60, "the draw's own made while a worker composes another key");
+  for (int i = 0; i < 200 && !art.Startable(7); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  Require(art.Startable(7) && art.Find(6) != nullptr && *art.Find(6) == 60 && art.Find(5) == nullptr,
+          "the older worker's value is dropped, the draw's kept");
+}
+
+// The game log's lines from here on (the maps' holds and compositions).
+std::mutex gLogMutex;
+std::vector<std::string> gLog;
+void KeepLogLine(const std::string &line) {
+  const std::lock_guard<std::mutex> lock(gLogMutex);
+  gLog.push_back(line);
+}
+unsigned LogLines(const char *text) {
+  const std::lock_guard<std::mutex> lock(gLogMutex);
+  return unsigned(std::count_if(gLog.begin(), gLog.end(), [&](const std::string &l) { return l.find(text) != l.npos; }));
+}
+void ClearLog() {
+  const std::lock_guard<std::mutex> lock(gLogMutex);
+  gLog.clear();
+}
+
+// oot3d_saria_maps.h ObserveClouds `drawn` and Prefetch: the clouds composed
+// ahead (on another page) are those the world map's first draw shows, and
+// the page never composes them again while open. Until that draw the meshes
+// hold their constructors' geometry, every cloud out (english.8, int.2: the
+// first open composed them again and held the page 38-50 ms). The draw
+// parks the visited areas' clouds and both its uploads pass through the
+// pages' CopyPositions (the Map pose, the parked clouds collapsed): a
+// prediction without them never matched, and english.9 composed the draw's
+// and the prediction's in turn every ~150 ms while the page was open.
+void TestMapCloudsAhead() {
+  using SariaPauseGuest::kMap;
+  constexpr std::uint32_t kOwner = 0x08A00000U, kCloudMesh = 0x08A10000U, kCloudModel = 0x08A20000U,
+                          kHelper = 0x08A30000U, kDesc = 0x08A40000U, kLive = 0x08A50000U, kBase = 0x08A60000U,
+                          kOut = 0x08A70000U, kOffsets = 0x08A80000U, kTexture = 0x14B00000U,
+                          kMapModel = 0x08B00000U, kMapMesh = 0x08B10000U, kMapDesc = 0x08B20000U,
+                          kMapHelper = 0x08B30000U, kMapLive = 0x08B40000U, kMapBase = 0x08B50000U,
+                          kMapOffsets = 0x08B60000U, kMapOut = 0x08B70000U, kSave = 0x00587958U,
+                          kCaller = 0x00123450U;
+  // The EUR tables 0x004FAEC4 (each cloud's area), 0x004FAEA4 (its bit),
+  // 0x004D2448 and 0x004D24C8 (left edges and widths).
+  constexpr std::array<std::uint16_t, 16> kAreaOf{2, 8, 7, 4, 3, 14, 13, 12, 15, 11, 10, 6, 9, 0, 5, 1};
+  constexpr std::array<std::uint16_t, 16> kAreas{5, 0, 19, 14, 15, 1, 2, 16, 18, 3, 7, 8, 9, 12, 11, 6};
+  constexpr std::array<float, 16> kLeft{136, 175, 180, 146, 136, 0, 38, 51, 84, 264, 272, 225, 213, 239, 189, 96};
+  constexpr std::array<float, 16> kWidth{42, 38, 72, 48, 68, 80, 72, 68, 104, 56, 48, 48, 96, 40, 48, 160};
+  // Visited: the areas of clouds 0 (bit 19) and 6 (bit 12).
+  const std::uint32_t visited = (1U << 19) | (1U << 12);
+  const auto parked = [&](std::uint32_t q) { return (visited & (1U << kAreas[kAreaOf[q]])) != 0U; };
+  const auto putQuads = [](FakeMemory &m, std::uint32_t at, std::uint32_t q, const std::array<float, 12> &p) {
+    for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(at + q * 48U + 4U * i, p[i]);
+  };
+  // The pause on the Items page, the world controller built: its map (quad
+  // 0, 320x240, offset 4 down) and 16 clouds hold their constructors'
+  // geometry, each cloud at its left edge, out; both models at rest.
+  const auto make = [&] {
+    auto m = WorldMapMemory();
+    m.Words[kItems + 0x34U] = 2U;
+    for (const auto &word : kSariaMapsCloudDrawCode) m.Words[word.Address] = word.Word;
+    for (std::uint32_t i = 0; i < 8U; ++i) {
+      m.Words[0x004FAEC4U + 4U * i] = kAreaOf[2U * i] | (std::uint32_t(kAreaOf[2U * i + 1U]) << 16);
+      m.Words[0x004FAEA4U + 4U * i] = kAreas[2U * i] | (std::uint32_t(kAreas[2U * i + 1U]) << 16);
+    }
+    for (std::uint32_t i = 0; i < 20U; ++i) m.Words[0x0053CB24U + 4U * i] = 1U << i;
+    for (std::uint32_t q = 0; q < 16U; ++q) {
+      m.PutFloat(0x004D2448U + 4U * q, kLeft[q]);
+      m.PutFloat(0x004D24C8U + 4U * q, kWidth[q]);
+    }
+    m.Words[kSave + 0xF50U] = visited;
+    const std::array<float, 12> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kMapModel + 0xCU + 4U * i, identity[i]);
+    for (std::uint32_t i = 0; i < 12U; ++i) m.PutFloat(kCloudModel + 0xCU + 4U * i, identity[i]);
+    m.Words[kMap] = kMapMesh, m.Words[kMap + 4U] = kMapModel, m.Words[kMap + 0x10U] = kMapHelper;
+    m.Words[kMapModel] = SariaPauseGuest::kModelVtable, m.Words[kMapModel + 4U] = kMapMesh;
+    m.Words.try_emplace(kMapModel + 0x1E0U, 0U);
+    m.Words[kMapMesh] = kMapDesc, m.Words[kMapDesc + 12U] = 120U, m.Words[kMapMesh + 0x124U] = 0U;
+    m.Words[kMapMesh + 0x1A0U] = kMapLive;
+    m.Words[kMapHelper] = 30U, m.Words[kMapHelper + 0xCU] = kMapBase, m.Words[kMapHelper + 0x10U] = kMapOut;
+    m.Words[kMapHelper + 0x1CU] = kMapOffsets;
+    m.PutFloat(kMapOffsets, 0.0F), m.PutFloat(kMapOffsets + 4U, 4.0F);
+    for (std::uint32_t q = 0; q < 30U; ++q) {
+      const auto uv = q == 0U ? std::array<float, 8>{0, 1, 320.0F / 512, 1, 0, 16.0F / 256, 320.0F / 512, 16.0F / 256}
+                              : std::array<float, 8>{.8F, .9F, .9F, .9F, .8F, .8F, .9F, .8F};
+      for (std::uint32_t i = 0; i < 8U; ++i) m.PutFloat(kMapLive + 120U * 12U + q * 32U + 4U * i, uv[i]);
+      const auto p = q == 0U ? std::array<float, 12>{0, 0, 0, 320, 0, 0, 0, 240, 0, 320, 240, 0} : std::array<float, 12>{};
+      putQuads(m, kMapLive, q, p), putQuads(m, kMapBase, q, p), putQuads(m, kMapOut, q, p);
+    }
+    m.Words[kMap + 0x28U] = kOwner;
+    m.Words[kOwner] = kCloudMesh, m.Words[kOwner + 4U] = kCloudModel, m.Words[kOwner + 8U] = kHelper;
+    m.Words[kOwner + 0xCU] = 0U, m.Words[kOwner + 0x10U] = 0U;
+    m.Words[kHelper] = 16U, m.Words[kHelper + 0xCU] = kBase, m.Words[kHelper + 0x10U] = kOut;
+    m.Words[kHelper + 0x1CU] = kOffsets;
+    m.Words[kCloudModel] = SariaPauseGuest::kModelVtable, m.Words[kCloudModel + 4U] = kCloudMesh;
+    m.Words.try_emplace(kCloudModel + 0x1E0U, 0U);
+    m.Words[kCloudMesh] = kDesc, m.Words[kDesc + 12U] = 64U, m.Words[kDesc + 0x1CU] = 0x1E4U;
+    m.Words[kCloudMesh + 0x124U] = 0U, m.Words[kCloudMesh + 0x1A0U] = kLive, m.Words[kCloudMesh + 0x158U] = kTexture;
+    m.Words[kCloudMesh + 0x15CU] = 256U | (256U << 16), m.Words[kCloudMesh + 0x164U] = 13U;
+    for (std::uint32_t i = 0; i < 16384U; ++i) m.Words[kTexture + 4U * i] = i * 2654435761U;
+    for (std::uint32_t q = 0; q < 16U; ++q) {
+      const float x = kLeft[q], y = 10.0F + 8.0F * float(q);
+      const std::array<float, 12> p{x, y, 0, x + kWidth[q], y, 0, x, y + 30.0F, 0, x + kWidth[q], y + 30.0F, 0};
+      putQuads(m, kBase, q, p), putQuads(m, kOut, q, p), putQuads(m, kLive, q, p);
+      m.PutFloat(kOffsets + 8U * q, 0.0F), m.PutFloat(kOffsets + 8U * q + 4U, 0.0F);
+      const std::array<float, 8> uv{0, 1, 1, 1, 0, 0, 1, 0};
+      for (std::uint32_t i = 0; i < 8U; ++i) m.PutFloat(kLive + 64U * 12U + q * 32U + 4U * i, uv[i] * 0.25F + 0.0625F * float(q % 4U));
+      for (std::uint32_t i = 0; i < 16U; ++i) m.PutFloat(kLive + 64U * 20U + q * 64U + 4U * i, 1.0F);
+    }
+    return m;
+  };
+  // The Map page entered: the world draw (0x0042CEEC) writes the map quad's
+  // X, the cloud draw (0x002F0E08) each cloud's X and the visited areas'
+  // offsets (320 right), 0x002F9A1C adds the offsets, and each upload
+  // (0x0036759C) goes through the pages' hook with `upload` (the slide's
+  // motion is none on the map page whatever its other parts'). `hook`
+  // false: the native copy alone.
+  const auto drawWorld = [&](FakeMemory &m, bool mirrored, const SariaPause::Layout &upload, bool hook) {
+    m.Words[kItems + 0x34U] = 0U;
+    const float left = mirrored ? 320.0F : 0.0F, right = 320.0F - left;
+    std::array<float, 12> map{left, 0, 0, right, 0, 0, left, 240, 0, right, 240, 0};
+    putQuads(m, kMapBase, 0U, map);
+    for (std::uint32_t i = 0; i < 4U; ++i) map[3U * i + 1U] += 4.0F;
+    putQuads(m, kMapOut, 0U, map);
+    for (std::uint32_t q = 0; q < 16U; ++q) {
+      const float d = (160.0F - kLeft[q]) * 2.0F, park = parked(q) ? 320.0F : 0.0F;
+      const float x0 = mirrored ? kLeft[q] + d : kLeft[q], x1 = mirrored ? kLeft[q] + (d - kWidth[q]) : kLeft[q] + kWidth[q];
+      const float y = 10.0F + 8.0F * float(q);
+      putQuads(m, kBase, q, {x0, y, 0, x1, y, 0, x0, y + 30.0F, 0, x1, y + 30.0F, 0});
+      m.PutFloat(kOffsets + 8U * q, park);
+      putQuads(m, kOut, q, {x0 + park, y, 0, x1 + park, y, 0, x0 + park, y + 30.0F, 0, x1 + park, y + 30.0F, 0});
+    }
+    if (!hook) {
+      for (std::uint32_t i = 0; i < 16U * 12U; ++i) m.Words[kLive + 4U * i] = m.Words[kOut + 4U * i];
+      for (std::uint32_t i = 0; i < 30U * 12U; ++i) m.Words[kMapLive + 4U * i] = m.Words[kMapOut + 4U * i];
+      return;
+    }
+    const SariaPause::Motion motion{0.0F, 6.0F, 9.0F, 2.0F, 3.0F};
+    Require(SariaPauseDetail::CopyPositions(m, upload, kCloudMesh, kLive, kOut, 16U * 48U, motion, {}) &&
+                SariaPauseDetail::CopyPositions(m, upload, kMapMesh, kMapLive, kMapOut, 30U * 48U, motion, {}),
+            "the clouds' and the map's uploads go through the pages' hook");
+  };
+  const auto out = [](const SariaMapsDetail::CloudScene &s) {
+    return std::count_if(s.Quads.begin(), s.Quads.end(), [](const auto &q) { return q.P[3] > q.P[0]; });
+  };
+  const auto layout = SariaPause::DefaultLayout();
+
+  // The keys: the constructors' geometry, the prediction, the native copy
+  // alone (what english.9 predicted) and the drawn one.
+  auto m = make();
+  const auto ahead = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, true);
+  const auto stale = SariaMapsDetail::ObserveClouds(m, layout, kCloudModel, false);
+  Require(ahead && stale && out(*stale) == 16 && out(*ahead) == 14 && stale->Key != ahead->Key,
+          "before the page's draw the meshes show every cloud; the prediction parks the visited two");
+  auto native = make();
+  drawWorld(native, false, layout, false);
+  const auto unmoved = SariaMapsDetail::ObserveClouds(native, layout, kCloudModel, false);
+  auto drawn = make();
+  drawWorld(drawn, false, layout, true);
+  Require(drawn.Float(kLive + 48U) != native.Float(kLive + 48U), "the upload moves the clouds to the Map pose");
+  const auto shown = SariaMapsDetail::ObserveClouds(drawn, layout, kCloudModel, false);
+  Require(unmoved && shown && unmoved->Key != shown->Key,
+          "the Map pose changes the drawn key (english.9's prediction never matched)");
+  Require(shown->Key == ahead->Key && out(*shown) == 14 && !shown->Reflected, "the composition made ahead is the one drawn");
+  const auto again = SariaMapsDetail::ObserveClouds(drawn, layout, kCloudModel, true);
+  Require(again && again->Key == shown->Key, "after the draw the prediction is unchanged");
+  // A mirrored save (+0xE 1): the clouds' and the map's X mirrored by the draw.
+  auto mirrored = make();
+  mirrored.Words[kSave + 0xCU] |= 1U << 16;
+  const auto mirroredAhead = SariaMapsDetail::ObserveClouds(mirrored, layout, kCloudModel, true);
+  drawWorld(mirrored, true, layout, true);
+  const auto mirroredShown = SariaMapsDetail::ObserveClouds(mirrored, layout, kCloudModel, false);
+  Require(mirroredAhead && mirroredShown && mirroredShown->Reflected && mirroredAhead->Key == mirroredShown->Key,
+          "a mirrored save's map and clouds predicted");
+  auto otherCode = make();
+  otherCode.Words[0x002F0E6CU] = 0U;
+  Require(!SariaMapsDetail::ObserveClouds(otherCode, layout, kCloudModel, true) &&
+              SariaMapsDetail::ObserveClouds(otherCode, layout, kCloudModel, false),
+          "another cloud draw: nothing made ahead, the draw still composes its own");
+
+  // The pause, frame by frame: each routed frame's prefetch (Advance) and
+  // the clouds' draw on the Map page. Frames go on while `until` holds (at
+  // most ~20 s), then `more` frames.
+  GameLog().Attach(KeepLogLine);
+  oot3d::recomp::a32::GuestState state{};
+  const SariaMapsFrame routed{layout, true, true, 1.0F, {}};
+  const auto frames = [&](SariaMaps &maps, FakeMemory &mem, bool draw, const std::function<bool()> &until, int more) {
+    for (int i = 0; i < 2000 && (until() || more-- > 0); ++i) {
+      maps.Advance(mem, layout, 1.0F, true, false, 1.0F / 60.0F);
+      if (draw) {
+        maps.BeginFrame();
+        maps.BeginRoute();
+        state.r[0] = kCloudModel, state.r[14] = kCaller;
+        (void)maps.Execute(kSariaMapsModelDrawPc, state, mem, routed);
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  };
+  const auto composing = [] { return LogLines("clouds composed ahead") == 0U; };
+  const auto never = [] { return false; };
+  // english.11: made ahead on the Items page, its tint too; the Map page's
+  // first frame and every later one draw it.
+  {
+    ClearLog();
+    auto mem = make();
+    SariaMaps maps;
+    frames(maps, mem, false, composing, 30);
+    drawWorld(mem, false, layout, true);
+    frames(maps, mem, true, never, 30);
+    Require(LogLines("clouds composed ahead in") == 1U && LogLines("(14 of 16 out)") == 1U,
+            "the clouds composed ahead once, the visited two parked");
+    Require(LogLines("held the page") == 0U, "the first open draws the clouds made ahead: nothing held");
+  }
+  // A draw the prediction misses (its upload moved by a pose the prediction
+  // does not know), the page entered while the prediction composes: the
+  // draw composes its own once and keeps it, through a page change too
+  // (english.9: 263 holds in 39 s).
+  {
+    ClearLog();
+    auto mem = make();
+    auto other = layout;
+    other.Parts[SariaPause::Map].Y += 6.0F;
+    SariaMaps maps;
+    frames(maps, mem, false, never, 1);
+    drawWorld(mem, false, other, true);
+    const auto predicted = SariaMapsDetail::ObserveClouds(mem, layout, kCloudModel, true);
+    const auto missed = SariaMapsDetail::ObserveClouds(mem, layout, kCloudModel, false);
+    Require(predicted && missed && predicted->Key != missed->Key, "the draw's key is not the prediction's");
+    frames(maps, mem, true, composing, 30);
+    mem.Words[kItems + 0x34U] = 2U;
+    frames(maps, mem, false, never, 10);
+    mem.Words[kItems + 0x34U] = 0U;
+    frames(maps, mem, true, never, 10);
+    Require(LogLines("clouds composed ahead in") == 1U, "the prediction composed once");
+    Require(LogLines("clouds held the page") == 1U && LogLines("clouds tint held the page") == 1U,
+            "the draw composed its own once and kept it");
+  }
 }
 
 // pause_description.h: built and revealed in one update.
@@ -1297,6 +1544,7 @@ int main() {
   TestDescription();
   TestMaps();
   TestPreparedArt();
+  TestMapCloudsAhead();
   TestSaveMenu();
   TestThrobber();
   TestDeathLayout();

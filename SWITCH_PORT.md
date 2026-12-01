@@ -1919,6 +1919,35 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     the native art first (with a worker the draw did not wait for, the native map showed for ~0.5 s
     on a session's first open, smaps.6, user report). Each hold is logged (`saria_maps:`).
     Our own calls of the draw (meshes, held-back models) run natively (one flag per call).
+  - **Clouds made ahead (english.9, fixed for english.11):** every session's first world map open
+    logged `clouds composed ahead in 52-70 ms` and `clouds held the page 38-50 ms (waited for its
+    worker)`, then `clouds tint held the page 8-9 ms` (english.8, int.2, split-int): the clouds made
+    ahead at the pause's opening (170-460 ms, all 16 clouds) were not the ones drawn. The cloud
+    geometry is written only by the world draw (cloud draw 0x002F0E08, only once the page is
+    entered): X from its tables at 0x004D2448/0x004D24C8 (or 0x004D2488/0x004D2508 when the
+    controller's +0xC is set; mirrored about 160 when the save's +0xE is 1) and the clouds of visited
+    areas (save +0xF50, bits through 0x004FAEC4, 0x004FAEA4, 0x0053CB24) parked 320 to the right
+    through the helper's offsets (0x002F9A1C); it writes the map quad's X the same way (0x0042CEEC).
+    Before that draw the meshes hold the constructors' geometry, every cloud out. The prefetch reads
+    the geometry the next draw gives (`SariaMapsDetail::DrawnClouds`, `DrawnMap`, their code words
+    checked; another code makes nothing ahead and the draw composes as before).
+    english.9 (d12ccee5, reverted) predicted only the game's writes: both uploads (0x0036759C) pass
+    through the pages' position hook (`SariaPauseDetail::CopyPositions`), which moves the map and the
+    clouds to the Map pose (default scale 1.28) and collapses the parked clouds, so the predicted key
+    never matched the drawn one. The prefetch, running every routed frame, composed the prediction
+    again whenever the draw's was kept, and its worker's value replaced the draw's: `clouds held the
+    page 52 ms (made in the draw)`, `clouds tint held the page 8 ms`, `clouds composed ahead in 55 ms
+    (3 of 16 out)` every ~150 ms for as long as the page was open (263 times, 47 fps). Now the
+    prediction moves its quads as the hook does (`WorldPageQuad`; the hook and it share `PagePart`,
+    `PageHidden`, `PagePoint`; the slide moves nothing on the map page), the clouds are made ahead
+    once per predicted key (`mCloudAhead`), and a worker's value never replaces one the draw made
+    after the worker started (`Prepared`, `mJobStale`): should a prediction miss again, the page
+    composes its own once and keeps it. Console check: per session one `saria_maps: clouds composed
+    ahead in N ms (K of 16 out)`, K the unvisited clouds; on the first map open no `clouds held the
+    page` nor `clouds tint held the page` line, and none while the page stays open (60 fps there).
+    Test: `oot3d_saria_pause_tests` (TestMapCloudsAhead: the real upload hook, the prediction's key
+    against the drawn one, the frame-by-frame prefetch and draw converging to one composition, a
+    missed prediction composing once in the draw; TestPreparedArt: the older worker dropped).
   - **At the header hook 0x0041EECC:** before the header the dungeon's side blocks, the paper's top
     fade and top shadow, the floor line (the floor stones are hidden), the held-back controls and the
     stones' and paper's edge shadows; after the title the held-back models and the map prompts'
