@@ -34,9 +34,15 @@ ThreeDsRecomp::Input::MotionObservation ConvertSwitchSixAxis(
   return result;
 }
 
-void SwitchMotionAccumulator::Reset(std::uint64_t nowMicroseconds) noexcept {
+std::array<float, 3> SwitchSixAxisHeldSideways(const std::array<float, 3>& v, NativeJoyConSide side) noexcept {
+  if (side == NativeJoyConSide::Left) return {-v[1], v[0], v[2]};
+  return {v[1], -v[0], v[2]};
+}
+
+void SwitchMotionAccumulator::Reset(std::uint64_t nowMicroseconds, std::optional<NativeJoyConSide> sideways) noexcept {
   *this = {};
   mLastSampleMicroseconds = nowMicroseconds;
+  mSideways = sideways;
 }
 
 std::size_t SwitchMotionAccumulator::Observe(std::span<const SwitchSixAxisSample> newestFirst,
@@ -85,6 +91,10 @@ ThreeDsRecomp::Input::MotionObservation SwitchMotionAccumulator::Take(
       acceleration[axis] = static_cast<float>(mAccelerationSum[axis] / mSeconds);
       angularVelocity[axis] = static_cast<float>(mAngularVelocitySum[axis] / mSeconds);
     }
+    if (mSideways.has_value()) {
+      acceleration = SwitchSixAxisHeldSideways(acceleration, *mSideways);
+      angularVelocity = SwitchSixAxisHeldSideways(angularVelocity, *mSideways);
+    }
     mLast = ConvertSwitchSixAxis(acceleration, angularVelocity);
     mLast.AccelerometerTimestampMicroseconds = mWindowMicroseconds;
     mLast.GyroscopeTimestampMicroseconds = mWindowMicroseconds;
@@ -104,6 +114,8 @@ const char *SwitchMotionSourceName(SwitchMotionSource source) noexcept {
   case SwitchMotionSource::JoyDualLeft: return "joy-dual-left";
   case SwitchMotionSource::JoyDualRight: return "joy-dual-right";
   case SwitchMotionSource::Handheld: return "handheld";
+  case SwitchMotionSource::JoyLeft: return "joy-left";
+  case SwitchMotionSource::JoyRight: return "joy-right";
   }
   return "none";
 }
@@ -125,6 +137,73 @@ SwitchMotionSource SwitchMotionSourceSelector::Select(const SwitchMotionDevices 
     return left ? SwitchMotionSource::JoyDualRight : SwitchMotionSource::JoyDualLeft;
   if (devices.Handheld) return SwitchMotionSource::Handheld;
   return SwitchMotionSource::None;
+}
+
+SwitchPlayerTwoSensor SelectPlayerTwoSensor(const SwitchPlayerTwoDevice &device, NativeGyroJoyCon joyCon) noexcept {
+  SwitchPlayerTwoSensor sensor{SwitchMotionSource::None, device.Sideways};
+  if (device.FullKey) {
+    sensor.Source = SwitchMotionSource::FullKey;
+  } else if (device.JoyDualLeft && device.JoyDualRight) {
+    sensor.Source =
+        joyCon == NativeGyroJoyCon::Left ? SwitchMotionSource::JoyDualLeft : SwitchMotionSource::JoyDualRight;
+  } else if (device.JoyDualLeft) {
+    sensor.Source = SwitchMotionSource::JoyDualLeft;
+  } else if (device.JoyDualRight) {
+    sensor.Source = SwitchMotionSource::JoyDualRight;
+  } else if (device.JoyLeft) {
+    sensor.Source = SwitchMotionSource::JoyLeft;
+  } else if (device.JoyRight) {
+    sensor.Source = SwitchMotionSource::JoyRight;
+  }
+  if (sensor.Source == SwitchMotionSource::None) sensor.Sideways.reset();
+  return sensor;
+}
+
+std::optional<SwitchSixAxisHandleRequest> PlayerTwoSensorHandle(std::uint32_t number,
+                                                               SwitchMotionSource source) noexcept {
+  if (number < 1U || number > 8U) return std::nullopt;
+  const std::uint32_t id = kSwitchNpadIdNo1 + number - 1U;
+  switch (source) {
+  case SwitchMotionSource::FullKey: return SwitchSixAxisHandleRequest{id, kSwitchNpadStyleFullKey, 1, 0};
+  case SwitchMotionSource::JoyDualLeft: return SwitchSixAxisHandleRequest{id, kSwitchNpadStyleJoyDual, 2, 0};
+  case SwitchMotionSource::JoyDualRight: return SwitchSixAxisHandleRequest{id, kSwitchNpadStyleJoyDual, 2, 1};
+  case SwitchMotionSource::JoyLeft: return SwitchSixAxisHandleRequest{id, kSwitchNpadStyleJoyLeft, 1, 0};
+  case SwitchMotionSource::JoyRight: return SwitchSixAxisHandleRequest{id, kSwitchNpadStyleJoyRight, 1, 0};
+  case SwitchMotionSource::Handheld:
+  case SwitchMotionSource::None: break;
+  }
+  return std::nullopt;
+}
+
+std::string SwitchPlayerTwoMotionLine(SwitchPlayerTwoMotionEvent event, const SwitchPlayerTwoSensor &sensor,
+                                      std::uint32_t number, std::uint32_t result, const char *why) {
+  const char *name = SwitchMotionSourceName(sensor.Source);
+  const char *reason = why != nullptr ? why : "";
+  char text[192] = {};
+  switch (event) {
+  case SwitchPlayerTwoMotionEvent::Ready: {
+    const char *hold = !sensor.Sideways.has_value()               ? "upright"
+                       : *sensor.Sideways == NativeJoyConSide::Left ? "sideways: left Joy-Con"
+                                                                    : "sideways: right Joy-Con";
+    std::snprintf(text, sizeof(text), "motion: player 2 sensor=%s ready (controller %" PRIu32 ", held %s)", name,
+                  number, hold);
+    break;
+  }
+  case SwitchPlayerTwoMotionEvent::StartFailed:
+    std::snprintf(text, sizeof(text), "motion: player 2 sensor=%s start failed rc=0x%" PRIX32 " (controller %" PRIu32 ")",
+                  name, result, number);
+    break;
+  case SwitchPlayerTwoMotionEvent::Stopped:
+    std::snprintf(text, sizeof(text), "motion: player 2 sensor=%s stopped (%s)", name, reason);
+    break;
+  case SwitchPlayerTwoMotionEvent::Restarted:
+    std::snprintf(text, sizeof(text), "motion: player 2 sensor=%s restarted (its data stopped)", name);
+    break;
+  case SwitchPlayerTwoMotionEvent::None:
+    std::snprintf(text, sizeof(text), "motion: player 2 sensor=none (%s)", reason);
+    break;
+  }
+  return text;
 }
 
 std::optional<std::string> SwitchMotionLog::Observe(const SwitchMotionLogSample &sample,
@@ -182,6 +261,13 @@ std::optional<std::string> SwitchMotionLog::Observe(const SwitchMotionLogSample 
 namespace {
 
 using MotionSource = SwitchMotionSource;
+
+static_assert(kSwitchNpadStyleFullKey == HidNpadStyleTag_NpadFullKey &&
+              kSwitchNpadStyleHandheld == HidNpadStyleTag_NpadHandheld &&
+              kSwitchNpadStyleJoyDual == HidNpadStyleTag_NpadJoyDual &&
+              kSwitchNpadStyleJoyLeft == HidNpadStyleTag_NpadJoyLeft &&
+              kSwitchNpadStyleJoyRight == HidNpadStyleTag_NpadJoyRight);
+static_assert(kSwitchNpadIdNo1 == HidNpadIdType_No1 && kSwitchNpadIdHandheld == HidNpadIdType_Handheld);
 
 // Restart a sensor whose data stalled at most this often.
 constexpr std::uint64_t kRestartIntervalMicroseconds = 1'000'000;
@@ -265,6 +351,8 @@ HidSixAxisSensorHandle HandleFor(const SwitchMotionProvider& provider, MotionSou
   case MotionSource::JoyDualLeft: return provider.JoyDual[0];
   case MotionSource::JoyDualRight: return provider.JoyDual[1];
   case MotionSource::Handheld: return provider.Handheld;
+  case MotionSource::JoyLeft:
+  case MotionSource::JoyRight:
   case MotionSource::None: break;
   }
   return {};
@@ -284,6 +372,22 @@ void Start(SwitchMotionProvider& provider, MotionSource source, std::uint64_t no
   provider.Started = source;
   provider.StartedMicroseconds = now;
   provider.Accumulator.Reset(now);
+}
+
+// The sensor's LIFO into the accumulator; how many samples were new.
+std::size_t ObserveSixAxis(HidSixAxisSensorHandle handle, SwitchMotionAccumulator& accumulator, std::uint64_t now) {
+  HidSixAxisSensorState states[17];
+  const size_t count = hidGetSixAxisSensorStates(handle, states, sizeof(states) / sizeof(states[0]));
+  std::array<SwitchSixAxisSample, 17> samples{};
+  for (size_t index = 0; index < count && index < samples.size(); ++index) {
+    const auto& state = states[index];
+    samples[index] = {state.sampling_number,
+                      state.delta_time,
+                      {state.acceleration.x, state.acceleration.y, state.acceleration.z},
+                      {state.angular_velocity.x, state.angular_velocity.y, state.angular_velocity.z},
+                      (state.attributes & HidSixAxisSensorAttribute_IsConnected) != 0};
+  }
+  return accumulator.Observe(std::span(samples.data(), std::min(count, samples.size())), now);
 }
 
 } // namespace
@@ -317,19 +421,7 @@ SwitchMotionPoll PollSwitchMotion(bool wanted, bool consume) noexcept {
     return result;
   }
 
-  HidSixAxisSensorState states[17];
-  const size_t count = hidGetSixAxisSensorStates(HandleFor(provider, provider.Started), states,
-                                                 sizeof(states) / sizeof(states[0]));
-  std::array<SwitchSixAxisSample, 17> samples{};
-  for (size_t index = 0; index < count && index < samples.size(); ++index) {
-    const auto& state = states[index];
-    samples[index] = {state.sampling_number,
-                      state.delta_time,
-                      {state.acceleration.x, state.acceleration.y, state.acceleration.z},
-                      {state.angular_velocity.x, state.angular_velocity.y, state.angular_velocity.z},
-                      (state.attributes & HidSixAxisSensorAttribute_IsConnected) != 0};
-  }
-  result.SamplesAdded = provider.Accumulator.Observe(std::span(samples.data(), std::min(count, samples.size())), now);
+  result.SamplesAdded = ObserveSixAxis(HandleFor(provider, provider.Started), provider.Accumulator, now);
   result.Motion = provider.Accumulator.Take(consume, now);
   if (result.Motion.GyroscopeValid) provider.HadData = true;
   // Data that stopped arriving (a sensor that did not survive a mode change
@@ -346,6 +438,96 @@ SwitchMotionPoll PollSwitchMotion(bool wanted, bool consume) noexcept {
   }
   result.Running = provider.Started;
   result.StartResult = provider.StartResult;
+  return result;
+}
+
+SwitchPlayerTwoMotion::~SwitchPlayerTwoMotion() { static_cast<void>(Stop(nullptr)); }
+
+std::optional<std::string> SwitchPlayerTwoMotion::Stop(const char *why) {
+  const SwitchPlayerTwoSensor stopped = mStarted;
+  if (mHandleValid) {
+    HidSixAxisSensorHandle handle{};
+    handle.type_value = mHandle;
+    hidStopSixAxisSensor(handle);
+  }
+  mHandleValid = false;
+  mStarted = {};
+  mHadData = false;
+  if (stopped.Source == SwitchMotionSource::None) return std::nullopt;
+  return SwitchPlayerTwoMotionLine(SwitchPlayerTwoMotionEvent::Stopped, stopped, mNumber, 0, why);
+}
+
+// A handle libnx refuses (no such style) is not retried: the controller's
+// style has to change first. A refused start is retried by the stall check.
+void SwitchPlayerTwoMotion::Start(const SwitchPlayerTwoSensor &sensor, std::uint64_t now,
+                                  std::vector<std::string> &lines) {
+  mStarted = sensor;
+  mHadData = false;
+  mHandleValid = false;
+  mStartedMicroseconds = now;
+  mAccumulator.Reset(now, sensor.Sideways);
+  if (sensor.Source == SwitchMotionSource::None) return;
+  const auto request = PlayerTwoSensorHandle(mNumber, sensor.Source);
+  Result rc = MAKERESULT(Module_Libnx, LibnxError_BadInput);
+  HidSixAxisSensorHandle handles[2]{};
+  if (request.has_value())
+    rc = hidGetSixAxisSensorHandles(handles, request->Count, static_cast<HidNpadIdType>(request->NpadId),
+                                    static_cast<HidNpadStyleTag>(request->Style));
+  if (R_SUCCEEDED(rc)) {
+    mHandle = handles[request->Index].type_value;
+    mHandleValid = true;
+    rc = hidStartSixAxisSensor(handles[request->Index]);
+  }
+  lines.push_back(SwitchPlayerTwoMotionLine(
+      R_SUCCEEDED(rc) ? SwitchPlayerTwoMotionEvent::Ready : SwitchPlayerTwoMotionEvent::StartFailed, sensor, mNumber,
+      rc, nullptr));
+}
+
+SwitchPlayerTwoMotion::Poll SwitchPlayerTwoMotion::Read(const SwitchPlayerTwoSensor &sensor, const char *off,
+                                                        bool consume) {
+  Poll result;
+  const std::uint64_t now = NowMicroseconds();
+  // Out of focus (HOME menu, sleep, the controller applet) the sensor is
+  // stopped, as player 1's; it starts again on the first read back in focus.
+  const char *why = off != nullptr ? off
+                    : appletGetFocusState() == AppletFocusState_InFocus ? nullptr
+                                                                        : "out of focus";
+  const SwitchPlayerTwoSensor target = why == nullptr ? sensor : SwitchPlayerTwoSensor{};
+  if (target != mStarted) {
+    const char *stopWhy = why != nullptr                                  ? why
+                          : target.Source == SwitchMotionSource::None ? "its controller has no sensor now"
+                                                                      : "its controller changed";
+    if (auto line = Stop(stopWhy)) result.Lines.push_back(std::move(*line));
+    Start(target, now, result.Lines);
+    result.SensorChanged = true;
+  }
+  if (!mAnnounced) {
+    // The join's line: ready (above), or why there is none.
+    mAnnounced = true;
+    if (mStarted.Source == SwitchMotionSource::None)
+      result.Lines.push_back(SwitchPlayerTwoMotionLine(SwitchPlayerTwoMotionEvent::None, {}, mNumber, 0,
+                                                       why != nullptr ? why : "its controller has no sensor"));
+  }
+  if (!mHandleValid) return result;
+  HidSixAxisSensorHandle handle{};
+  handle.type_value = mHandle;
+  ObserveSixAxis(handle, mAccumulator, now);
+  result.Motion = mAccumulator.Take(consume, now);
+  if (result.Motion.GyroscopeValid) mHadData = true;
+  // Data that stopped arriving: started again, at most once a second. Only
+  // the first restart after real data re-aligns the pose and is logged.
+  if (mAccumulator.Stale(now) && now - mStartedMicroseconds > kRestartIntervalMicroseconds) {
+    hidStopSixAxisSensor(handle);
+    hidStartSixAxisSensor(handle);
+    mStartedMicroseconds = now;
+    mAccumulator.Reset(now, mStarted.Sideways);
+    if (mHadData) {
+      result.SensorChanged = true;
+      result.Lines.push_back(
+          SwitchPlayerTwoMotionLine(SwitchPlayerTwoMotionEvent::Restarted, mStarted, mNumber, 0, nullptr));
+    }
+    mHadData = false;
+  }
   return result;
 }
 #endif

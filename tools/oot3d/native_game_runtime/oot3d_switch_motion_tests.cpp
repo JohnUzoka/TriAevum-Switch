@@ -382,6 +382,221 @@ void TestSourceSelector() {
           "attaching the pair did not read handheld");
 }
 
+// A lone Joy-Con held sideways (split screen's player 2): rail up, stick on
+// the left. A vector of the hold's frame (+X right, +Y toward the rail, +Z
+// out of its face) as the Joy-Con's own upright frame reports it. Left: the
+// rail is its +X edge, the stick its +Y end; right: the rail is its -X edge,
+// the stick below the buttons (-Y).
+Vector LeftJoyConReports(const Vector& held) { return {held[1], -held[0], held[2]}; }
+Vector RightJoyConReports(const Vector& held) { return {-held[1], held[0], held[2]}; }
+
+void TestSidewaysJoyCon() {
+  using ThreeDsRecomp::Input::MotionSource;
+  const std::array<Vector, 5> held{{kFaceUp, kUpright, kTilted, {0.3F, -0.4F, 0.5F}, {-0.7F, 0.2F, -0.1F}}};
+  for (const auto& h : held) {
+    Require(Near(SwitchSixAxisHeldSideways(LeftJoyConReports(h), NativeJoyConSide::Left), h),
+            "a left Joy-Con held sideways did not read in the hold's frame");
+    Require(Near(SwitchSixAxisHeldSideways(RightJoyConReports(h), NativeJoyConSide::Right), h),
+            "a right Joy-Con held sideways did not read in the hold's frame");
+  }
+  // The two sides differ: the same report is a half turn apart.
+  const Vector report{1.0F, 0.0F, 0.0F};
+  Require(Near(SwitchSixAxisHeldSideways(report, NativeJoyConSide::Left), {0.0F, 1.0F, 0.0F}) &&
+              Near(SwitchSixAxisHeldSideways(report, NativeJoyConSide::Right), {0.0F, -1.0F, 0.0F}),
+          "left and right Joy-Cons were turned the same way");
+
+  // The turn of its stick (MapSidewaysJoyCon): pushing the stick toward the
+  // rail is up, as tilting toward the rail is.
+  for (const auto side : {NativeJoyConSide::Left, NativeJoyConSide::Right}) {
+    for (const auto& [x, y] : std::array<std::pair<std::int16_t, std::int16_t>, 4>{
+             {{20000, 0}, {0, 20000}, {-12000, 9000}, {7000, -15000}}}) {
+      NativeSwitchPadSample upright;
+      (side == NativeJoyConSide::Left ? upright.LeftX : upright.RightX) = x;
+      (side == NativeJoyConSide::Left ? upright.LeftY : upright.RightY) = y;
+      NativeSidewaysJoyConState state;
+      const auto stick = MapSidewaysJoyCon(upright, side, state);
+      const auto turned = SwitchSixAxisHeldSideways({static_cast<float>(x), static_cast<float>(y), 0.0F}, side);
+      Require(Near(turned, {static_cast<float>(stick.LeftX), static_cast<float>(stick.LeftY), 0.0F}),
+              "the six-axis turn is not the stick's turn");
+    }
+  }
+
+  // Each sensor turned by the same proper rotation: the guest's fusion sees
+  // gravity move with the gyro.
+  const std::array<Vector, 3> rates{{{0.2F, 0.0F, 0.0F}, {0.0F, -0.3F, 0.1F}, {0.05F, 0.4F, -0.2F}}};
+  for (const auto side : {NativeJoyConSide::Left, NativeJoyConSide::Right}) {
+    for (const auto& gravity : {kFaceUp, kUpright, kTilted}) {
+      for (const auto& w : rates) {
+        const auto a = SwitchSixAxisHeldSideways(gravity, side);
+        const auto r = SwitchSixAxisHeldSideways(w, side);
+        Require(Near(Cross(r, a), SwitchSixAxisHeldSideways(Cross(w, gravity), side)),
+                "the sideways turn is not one rotation for both sensors");
+      }
+    }
+  }
+
+  // Aiming: held sideways and tilted toward the rail (pitch up about the
+  // hold's +X), or turned left lying flat, aims as a Pro Controller does.
+  const Vector pitchUp{0.1F, 0.0F, 0.0F};
+  const Vector yawLeft{0.0F, 0.0F, 0.1F};
+  const float proUp =
+      Resolve(MotionSource::ControllerGyroscope, ConvertSwitchSixAxis(kUpright, pitchUp)).GyroscopeDegreesPerSecond[0];
+  const float proLeft =
+      Resolve(MotionSource::ControllerGyroscope, ConvertSwitchSixAxis(kFaceUp, yawLeft)).GyroscopeDegreesPerSecond[1];
+  for (const auto side : {NativeJoyConSide::Left, NativeJoyConSide::Right}) {
+    const auto reports = side == NativeJoyConSide::Left ? LeftJoyConReports : RightJoyConReports;
+    const auto up = ConvertSwitchSixAxis(SwitchSixAxisHeldSideways(reports(kUpright), side),
+                                         SwitchSixAxisHeldSideways(reports(pitchUp), side));
+    Require(Near(Resolve(MotionSource::ControllerGyroscope, up).GyroscopeDegreesPerSecond[0], proUp) && proUp < 0.0F,
+            "tilting a sideways Joy-Con up did not aim up");
+    const auto left = ConvertSwitchSixAxis(SwitchSixAxisHeldSideways(reports(kFaceUp), side),
+                                           SwitchSixAxisHeldSideways(reports(yawLeft), side));
+    Require(Near(Resolve(MotionSource::ControllerGyroscope, left).GyroscopeDegreesPerSecond[1], proLeft) &&
+                proLeft > 0.0F,
+            "turning a sideways Joy-Con left did not aim left");
+    // Read upright instead (no turn), the same tilt would have aimed sideways.
+    const auto unturned = ConvertSwitchSixAxis(reports(kUpright), reports(pitchUp));
+    Require(!Near(Resolve(MotionSource::ControllerGyroscope, unturned).GyroscopeDegreesPerSecond[0], proUp),
+            "the upright reading already matched the hold (the test proves nothing)");
+  }
+
+  // The accumulator turns its mean when reset for a sideways sensor, and
+  // only then.
+  for (const auto side : {NativeJoyConSide::Left, NativeJoyConSide::Right}) {
+    const auto reports = side == NativeJoyConSide::Left ? LeftJoyConReports : RightJoyConReports;
+    SwitchMotionAccumulator accumulator;
+    std::uint64_t now = 1'000'000;
+    accumulator.Reset(now, side);
+    std::vector<SwitchSixAxisSample> lifo{Sample(1, reports(pitchUp), 5'000'000, reports(kUpright))};
+    accumulator.Observe(lifo, now);
+    lifo.insert(lifo.begin(), Sample(2, reports(pitchUp), 5'000'000, reports(kUpright)));
+    accumulator.Observe(lifo, now += 5'000);
+    const auto taken = accumulator.Take(true, now);
+    const auto pro = ConvertSwitchSixAxis(kUpright, pitchUp);
+    Require(Near(taken.Accelerometer, pro.Accelerometer) &&
+                Near(taken.GyroscopeDegreesPerSecond, pro.GyroscopeDegreesPerSecond),
+            "the accumulator did not turn a sideways Joy-Con's samples");
+    accumulator.Reset(now);
+    lifo.insert(lifo.begin(), Sample(3, reports(pitchUp), 5'000'000, reports(kUpright)));
+    accumulator.Observe(lifo, now);
+    lifo.insert(lifo.begin(), Sample(4, reports(pitchUp), 5'000'000, reports(kUpright)));
+    accumulator.Observe(lifo, now += 5'000);
+    Require(Near(accumulator.Take(true, now).Accelerometer, ConvertSwitchSixAxis(reports(kUpright), {}).Accelerometer),
+            "a reset without a side still turned the samples");
+  }
+}
+
+// Player 2's sensor per controller style, and the npad its handle is on.
+void TestPlayerTwoSensor() {
+  constexpr auto kRight = NativeGyroJoyCon::Right;
+  constexpr auto kLeftChoice = NativeGyroJoyCon::Left;
+  constexpr auto kLeftSide = NativeJoyConSide::Left;
+  constexpr auto kRightSide = NativeJoyConSide::Right;
+  using Sensor = SwitchPlayerTwoSensor;
+  // Pro Controller: upright.
+  Require(SelectPlayerTwoSensor({.FullKey = true}, kRight) == Sensor{SwitchMotionSource::FullKey, std::nullopt},
+          "a Pro Controller's sensor was not read upright");
+  // A pair: aim.gyro_joycon's Joy-Con, upright, as player 1's.
+  Require(SelectPlayerTwoSensor({.JoyDualLeft = true, .JoyDualRight = true}, kRight) ==
+                  Sensor{SwitchMotionSource::JoyDualRight, std::nullopt} &&
+              SelectPlayerTwoSensor({.JoyDualLeft = true, .JoyDualRight = true}, kLeftChoice) ==
+                  Sensor{SwitchMotionSource::JoyDualLeft, std::nullopt},
+          "a pair did not follow aim.gyro_joycon");
+  // One side of a pair (dual assignment), read sideways: that Joy-Con at
+  // once, turned, whatever aim.gyro_joycon says.
+  Require(SelectPlayerTwoSensor({.JoyDualLeft = true, .Sideways = kLeftSide}, kRight) ==
+              Sensor{SwitchMotionSource::JoyDualLeft, kLeftSide},
+          "a lone left Joy-Con in dual assignment was not its own sensor, sideways");
+  Require(SelectPlayerTwoSensor({.JoyDualRight = true, .Sideways = kRightSide}, kLeftChoice) ==
+              Sensor{SwitchMotionSource::JoyDualRight, kRightSide},
+          "a lone right Joy-Con in dual assignment was not its own sensor, sideways");
+  // Single assignment.
+  Require(SelectPlayerTwoSensor({.JoyLeft = true, .Sideways = kLeftSide}, kRight) ==
+              Sensor{SwitchMotionSource::JoyLeft, kLeftSide},
+          "a lone left Joy-Con was not read sideways");
+  Require(SelectPlayerTwoSensor({.JoyRight = true, .Sideways = kRightSide}, kRight) ==
+              Sensor{SwitchMotionSource::JoyRight, kRightSide},
+          "a lone right Joy-Con was not read sideways");
+  // joycon_test: a Pro Controller read as a lone Joy-Con, held so.
+  Require(SelectPlayerTwoSensor({.FullKey = true, .Sideways = kLeftSide}, kRight) ==
+              Sensor{SwitchMotionSource::FullKey, kLeftSide},
+          "the joycon_test word did not hold the sensor sideways");
+  // Disconnected: none.
+  Require(SelectPlayerTwoSensor({.Sideways = kRightSide}, kRight) == Sensor{},
+          "a disconnected controller kept a sensor");
+
+  // Its handle: its own npad, never another's.
+  for (std::uint32_t number = 1U; number <= 8U; ++number) {
+    const std::uint32_t npad = kSwitchNpadIdNo1 + number - 1U;
+    Require(PlayerTwoSensorHandle(number, SwitchMotionSource::FullKey) ==
+                SwitchSixAxisHandleRequest{npad, kSwitchNpadStyleFullKey, 1, 0},
+            "a Pro Controller's handle is not on player 2's npad");
+    Require(PlayerTwoSensorHandle(number, SwitchMotionSource::JoyDualLeft) ==
+                    SwitchSixAxisHandleRequest{npad, kSwitchNpadStyleJoyDual, 2, 0} &&
+                PlayerTwoSensorHandle(number, SwitchMotionSource::JoyDualRight) ==
+                    SwitchSixAxisHandleRequest{npad, kSwitchNpadStyleJoyDual, 2, 1},
+            "a pair's handles are not on player 2's npad (left 0, right 1)");
+    Require(PlayerTwoSensorHandle(number, SwitchMotionSource::JoyLeft) ==
+                    SwitchSixAxisHandleRequest{npad, kSwitchNpadStyleJoyLeft, 1, 0} &&
+                PlayerTwoSensorHandle(number, SwitchMotionSource::JoyRight) ==
+                    SwitchSixAxisHandleRequest{npad, kSwitchNpadStyleJoyRight, 1, 0},
+            "a lone Joy-Con's handle is not on player 2's npad");
+    Require(!PlayerTwoSensorHandle(number, SwitchMotionSource::Handheld) &&
+                !PlayerTwoSensorHandle(number, SwitchMotionSource::None),
+            "player 2 got the handheld's sensor or one for nothing");
+    // Player 1 reads No1 and the handheld (SwitchMotionAvailableSource):
+    // player 2 on another controller never shares an npad with it; on
+    // controller 1, player 1 reads the handheld alone (the pad override).
+    if (number == 1U) {
+      const SwitchMotionDevices all{.FullKey = true, .JoyDualLeft = true, .JoyDualRight = true, .Handheld = true};
+      const auto playerOne = PlayerOneMotionDevices(all, true);
+      Require(!playerOne.FullKey && !playerOne.JoyDualLeft && !playerOne.JoyDualRight && playerOne.Handheld,
+              "player 1 still reads controller 1's sensors while it is player 2's");
+    } else {
+      Require(npad != kSwitchNpadIdNo1 && npad != kSwitchNpadIdHandheld, "player 2's npad is player 1's");
+    }
+  }
+  Require(!PlayerTwoSensorHandle(0U, SwitchMotionSource::FullKey) &&
+              !PlayerTwoSensorHandle(9U, SwitchMotionSource::FullKey),
+          "a controller number outside 1-8 got a handle");
+}
+
+void TestPlayerTwoMotionLine() {
+  using Event = SwitchPlayerTwoMotionEvent;
+  const SwitchPlayerTwoSensor right{SwitchMotionSource::JoyRight, NativeJoyConSide::Right};
+  const SwitchPlayerTwoSensor pro{SwitchMotionSource::FullKey, std::nullopt};
+  Require(SwitchPlayerTwoMotionLine(Event::Ready, right, 3U, 0U, nullptr) ==
+              "motion: player 2 sensor=joy-right ready (controller 3, held sideways: right Joy-Con)",
+          "the join's line for a lone right Joy-Con");
+  Require(SwitchPlayerTwoMotionLine(Event::Ready, {SwitchMotionSource::JoyDualLeft, NativeJoyConSide::Left}, 2U, 0U,
+                                    nullptr) ==
+              "motion: player 2 sensor=joy-dual-left ready (controller 2, held sideways: left Joy-Con)",
+          "the join's line for a lone left Joy-Con in dual assignment");
+  Require(SwitchPlayerTwoMotionLine(Event::Ready, pro, 2U, 0U, nullptr) ==
+              "motion: player 2 sensor=fullkey ready (controller 2, held upright)",
+          "the join's line for a Pro Controller");
+  Require(SwitchPlayerTwoMotionLine(Event::StartFailed, pro, 2U, 0x1759U, nullptr) ==
+              "motion: player 2 sensor=fullkey start failed rc=0x1759 (controller 2)",
+          "the failed start's line");
+  Require(SwitchPlayerTwoMotionLine(Event::Stopped, right, 3U, 0U, "player 2 leaves") ==
+              "motion: player 2 sensor=joy-right stopped (player 2 leaves)",
+          "the leave's line");
+  Require(SwitchPlayerTwoMotionLine(Event::Restarted, right, 3U, 0U, nullptr) ==
+              "motion: player 2 sensor=joy-right restarted (its data stopped)",
+          "the restart's line");
+  Require(SwitchPlayerTwoMotionLine(Event::None, {}, 3U, 0U, "aim.source without controller motion") ==
+              "motion: player 2 sensor=none (aim.source without controller motion)",
+          "the line without a sensor");
+  // aim.source: the gyro on or off for both players.
+  using ThreeDsRecomp::Input::MotionSource;
+  Require(AimUsesControllerMotion(MotionSource::Automatic) && AimUsesControllerMotion(MotionSource::ControllerGyroscope) &&
+              AimUsesControllerMotion(MotionSource::ControllerAccelerometer) &&
+              AimUsesControllerMotion(MotionSource::ControllerMotion) &&
+              !AimUsesControllerMotion(MotionSource::RightStick) && !AimUsesControllerMotion(MotionSource::Mouse) &&
+              !AimUsesControllerMotion(MotionSource::Disabled) && !AimUsesControllerMotion(MotionSource::DigitalLook),
+          "aim.source's controller-motion choices");
+}
+
 } // namespace
 
 int main() {
@@ -393,6 +608,9 @@ int main() {
   TestCalibrationSeesFreshSamples();
   TestMotionLog();
   TestSourceSelector();
+  TestSidewaysJoyCon();
+  TestPlayerTwoSensor();
+  TestPlayerTwoMotionLine();
   std::puts("oot3d_switch_motion_tests: ok");
   return 0;
 }

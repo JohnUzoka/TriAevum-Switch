@@ -3731,6 +3731,41 @@ GUARDS = [
           r'const auto availableMotion = SwitchMotionAvailableSource\(config\.GyroJoyCon, '
           r'pollingState\.PadOverride != nullptr\);',
           "oot3d_switch_motion_tests (TestSourceSelector)"),
+    # --- 12/01 (before 0.2.9): split screen's player 2 had no gyro aim (stick only) ---
+    Guard("split screen's player 2 aimed with the stick only (its input had no motion): its own controller's "
+          "six-axis sensor feeds its aim, picked from its npad's style, with player 1's aim settings and none of "
+          "player 1's calibration",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mSixAxis\.emplace\(mConfig\.PadNumber\);.*?'
+          r'config\.GyroscopeBiasDegreesPerSecond = \{\};.*?'
+          r'!Oot3dNativeGame::AimUsesControllerMotion\(config\.NativeAimSource\).*?'
+          r'mSixAxis->Read\(Oot3dNativeGame::SelectPlayerTwoSensor\(mPad->Motion, config\.GyroJoyCon\), off, true\);.*?'
+          r'host\.ControllerMotion = motion\.Motion;\s*#endif\s*'
+          r'auto frame = Oot3dNativeGame::MapNativeControlInput\(config, host, mAim, &mRightStick, true, &mMotion\);',
+          "oot3d_switch_motion_tests (TestPlayerTwoSensor)"),
+    Guard("player 2's gyro reads player 2's npad alone (never No1 for another controller, never the handheld), and "
+          "player 1's never reads player 2's (b2cdac2c's pad override rule kept)",
+          "tools/oot3d/native_game_runtime/oot3d_switch_motion.cpp",
+          r'const std::uint32_t id = kSwitchNpadIdNo1 \+ number - 1U;.*?'
+          r'case SwitchMotionSource::Handheld:\s+case SwitchMotionSource::None: break;.*?'
+          r'provider\.Available = provider\.Selector\.Select\(PlayerOneMotionDevices\(ReadDevices\(provider\), '
+          r'handheldOnly\).*?'
+          r'const auto request = PlayerTwoSensorHandle\(mNumber, sensor\.Source\);',
+          "oot3d_switch_motion_tests (TestPlayerTwoSensor)"),
+    Guard("a lone Joy-Con held sideways aimed a quarter turn off (its six-axis is its upright frame): its axes are "
+          "turned as MapSidewaysJoyCon turns its stick, left and right Joy-Cons opposite ways",
+          "tools/oot3d/native_game_runtime/oot3d_switch_motion.cpp",
+          r'if \(side == NativeJoyConSide::Left\) return \{-v\[1\], v\[0\], v\[2\]\};\s+'
+          r'return \{v\[1\], -v\[0\], v\[2\]\};.*?'
+          r'acceleration = SwitchSixAxisHeldSideways\(acceleration, \*mSideways\);\s+'
+          r'angularVelocity = SwitchSixAxisHeldSideways\(angularVelocity, \*mSideways\);.*?'
+          r'mAccumulator\.Reset\(now, sensor\.Sideways\);',
+          "oot3d_switch_motion_tests (TestSidewaysJoyCon)"),
+    Guard("player 2's gyro sensor stops when player 2 leaves (the panel covers its game) and with its object",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'"splitscreen_probe: join %u: player 2 leaves \(%s\)".*?'
+          r'if \(splitPlayerTwo != nullptr\) splitPlayerTwo->Leaving\(\);',
+          "oot3d_switch_motion_tests (TestPlayerTwoMotionLine)"),
     Guard("split screen showed \"P1\" on player 2's map and gear pages (int.2, 11/30): the LAN names are projected "
           "only in gameplay, not while the pause, save menu or Game Over menu is up",
           "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",

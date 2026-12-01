@@ -462,12 +462,8 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   SwitchMotionPoll switchMotion;
   bool motionWanted = false;
   if (!host.ControllerMotion.GyroscopeValid && !host.ControllerMotion.AccelerometerValid) {
-    const bool motionAim = config.NativeAimSource == NativeMotionSource::Automatic ||
-        config.NativeAimSource == NativeMotionSource::ControllerGyroscope ||
-        config.NativeAimSource == NativeMotionSource::ControllerAccelerometer ||
-        config.NativeAimSource == NativeMotionSource::ControllerMotion;
     motionWanted = config.ControllerEnabled && selectedController.InstanceId == 0 &&
-        (motionAim || controls.CalibrationStatus().Active);
+        (AimUsesControllerMotion(config.NativeAimSource) || controls.CalibrationStatus().Active);
     switchMotion = PollSwitchMotion(motionWanted, guestRefreshWillConsume || hostGuiVisible);
     // Same pad, another sensor (or restarted): keep the aim's owner, so the
     // new sensor aims at once after a gap without one (ResetSensor).
