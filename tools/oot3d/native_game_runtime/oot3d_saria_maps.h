@@ -107,6 +107,29 @@ inline constexpr std::array<SariaPauseCodeWord, 18> kSariaMapsCode{{
     {0x00459504U, 0xE1D600BCU},
     {0x004EBD6CU, 0x003F9680U},
 }};
+// The cloud draw 0x002F0E08 and the world draw's map quad (0x0042CEEC
+// on), whose geometry SariaMapsDetail::DrawnClouds and DrawnMap predict:
+// their tables and the save they read. Checked there (a mismatch only
+// stops the prediction; the page then composes its clouds in the draw).
+inline constexpr std::array<SariaPauseCodeWord, 17> kSariaMapsCloudDrawCode{{
+    {0x002F0E08U, 0xE92D43F0U}, // push {r4-r9, lr}
+    {0x002F0E6CU, 0xE5990F50U}, // ldr r0, [r9, #0xF50]: the visited areas
+    {0x002F0E88U, 0xE1100001U}, // tst r0, r1
+    {0x002F0E8CU, 0x0D8D8A4FU}, // vstreq s16 (0: out)
+    {0x002F0E90U, 0x1DCD8A4FU}, // vstrne s17 (320: parked)
+    {0x002F0F40U, 0xE5D9100EU}, // ldrb r1, [r9, #0xE]: mirrored
+    {0x002F1208U, 0x00587958U}, // the save
+    {0x002F120CU, 0x004FAEC4U}, // each cloud's area
+    {0x002F1210U, 0x0053CB24U}, // the areas' bits
+    {0x002F1214U, 0x43A00000U}, // 320.0
+    {0x002F121CU, 0x004D2448U}, // left edges (controller +0xC zero, else)
+    {0x002F1220U, 0x004D2488U},
+    {0x002F1224U, 0x004D24C8U}, // widths (likewise)
+    {0x002F1228U, 0x004D2508U},
+    {0x0042CF00U, 0xE5D5100EU}, // the map quad: ldrb r1, [r5, #0xE]
+    {0x0042D0D0U, 0x00587958U},
+    {0x0042D0D4U, 0x43A00000U},
+}};
 
 namespace SariaMapsDetail {
 using namespace SariaPauseDetail;
@@ -342,6 +365,8 @@ inline std::string MillisecondsSince(std::chrono::steady_clock::time_point start
 // desktop core (several times that on the Switch): made at its use the page
 // holds (a hitch); made on a worker the draw did not wait for, the native
 // map showed for ~0.5 s on a session's first open (smaps.6, user report).
+// A value made at its use is never replaced by a worker started before it
+// (another key): the draw would make its own again (english.9).
 template <class Key, class Value> class Prepared {
 public:
   // Whether Start would make `key`: not kept, no worker busy.
@@ -352,6 +377,7 @@ public:
   template <class F> void Start(Key key, F &&make) {
     mJobKey = std::move(key);
     mJob = std::async(std::launch::async, std::forward<F>(make));
+    mJobStale = false;
   }
   // The value kept for `key` (a finished worker's included), never waiting.
   const Value *Find(const Key &key) {
@@ -373,6 +399,7 @@ public:
       auto made = make();
       if (!made) return nullptr;
       mValue = std::move(*made), mKey = key;
+      mJobStale = mJob.valid();
     }
     WriteGameLog(std::string("saria_maps: ") + name + " held the page " + MillisecondsSince(start) + " ms (" +
                  (waited ? "waited for its worker" : "made in the draw") + ")");
@@ -385,11 +412,14 @@ private:
     if (mJob.valid() && mJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) Adopt();
   }
   void Adopt() {
-    if (auto made = mJob.get()) mValue = std::move(*made), mKey = mJobKey;
+    if (auto made = mJob.get(); made && !mJobStale) mValue = std::move(*made), mKey = mJobKey;
+    mJobStale = false;
   }
   std::future<std::optional<Value>> mJob;
   Key mJobKey{}, mKey{};
   std::optional<Value> mValue;
+  // The worker's value is dropped: the draw made its own since it started.
+  bool mJobStale = false;
 };
 // A composed artwork under a clock's tint (LightingCache::Apply).
 struct Tinted {
@@ -414,6 +444,201 @@ struct CloudScene {
   float Alpha = 0.0F, Z = 0.0F, FadeTop = 0.0F, Brightness = 1.0F;
   U32 Texture = 0U;
 };
+
+// The geometry the page's next draw gives the clouds and the map. The
+// world draw (only while the page is entered) has the cloud draw 0x002F0E08
+// write each cloud's X from its tables (mirrored about 160 when the save's
+// +0xE is 1) and park the clouds of the visited areas (the save's +0xF50
+// bits) 320 to the right, added by 0x002F9A1C; it writes the map quad's X
+// the same way. Until then the meshes keep their constructors' geometry,
+// every cloud out: clouds composed ahead from it were never shown and the
+// first open composed them again in the draw (held the page 38-50 ms on the
+// console, english.8 and int.2). Both uploads (0x0036759C) pass through the
+// pages' CopyPositions, which moves them to the Map pose and collapses the
+// parked clouds (WorldPageQuad): without it the prediction never matched
+// the drawn key (english.9).
+template <typename M> std::optional<std::uint16_t> ReadHalf(M &m, U32 address) {
+  const auto word = Read(m, address & ~3U);
+  if (!word) return std::nullopt;
+  return std::uint16_t(*word >> (8U * (address & 2U)));
+}
+template <typename M> std::optional<bool> MirroredSave(M &m) {
+  const auto word = Read(m, 0x00587958U + 0xCU);
+  if (!word) return std::nullopt;
+  return ((*word >> 16) & 0xFFU) == 1U;
+}
+// The 16 clouds' positions (TL, TR, BL, BR; X, Y, Z each) after the cloud
+// draw of `owner` (the world controller's +0x28) and their upload.
+template <typename M>
+std::optional<std::array<std::array<float, 12>, 16>> DrawnClouds(M &m, U32 owner, const SariaPause::Layout &l) {
+  for (const auto &word : kSariaMapsCloudDrawCode)
+    if (!Is(m, word.Address, word.Word)) return std::nullopt;
+  constexpr U32 kSave = 0x00587958U, kAreaOf = 0x004FAEC4U, kAreas = 0x004FAEA4U, kBits = 0x0053CB24U;
+  constexpr std::array<U32, 2> kLeft{0x004D2448U, 0x004D2488U}, kWidth{0x004D24C8U, 0x004D2508U};
+  const auto mirrored = MirroredSave(m);
+  const auto visited = Read(m, kSave + 0xF50U), variant = Read(m, owner + 0xCU);
+  const U32 base = Read(m, Read(m, owner + 8U).value_or(0U) + 0xCU).value_or(0U);
+  if (!mirrored || !visited || !variant) return std::nullopt;
+  std::array<std::array<float, 12>, 16> out{};
+  for (unsigned q = 0; q < 16U; ++q) {
+    auto &p = out[q];
+    const auto area = ReadHalf(m, kAreaOf + 2U * q);
+    const auto index = area ? ReadHalf(m, kAreas + 2U * *area) : std::nullopt;
+    const auto bit = index ? Read(m, kBits + 4U * *index) : std::nullopt;
+    const auto left = Read(m, kLeft[*variant != 0U] + 4U * q), width = Read(m, kWidth[*variant != 0U] + 4U * q);
+    if (!bit || !left || !width || !ReadFloats(m, base + 48U * q, p)) return std::nullopt;
+    const float x = std::bit_cast<float>(*left), w = std::bit_cast<float>(*width);
+    const float mirror = (160.0F - x) * 2.0F;
+    const float park = (*visited & *bit) != 0U ? 320.0F : 0.0F;
+    p[0] = p[6] = (*mirrored ? x + mirror : x) + park;
+    p[3] = p[9] = (*mirrored ? x + (mirror - w) : x + w) + park;
+    p = WorldPageQuad(p, l);
+  }
+  return out;
+}
+// The map quad (the world model's quad 0, `helper` its 30-quad helper)
+// after the world draw (X 0..320, mirrored 320..0, plus its offset) and its
+// upload.
+template <typename M> std::optional<std::array<float, 12>> DrawnMap(M &m, U32 helper, const SariaPause::Layout &l) {
+  const auto mirrored = MirroredSave(m);
+  std::array<float, 12> p{};
+  std::array<float, 2> offset{};
+  if (!mirrored || !ReadFloats(m, Read(m, helper + 0xCU).value_or(0U), p) ||
+      !ReadFloats(m, Read(m, helper + 0x1CU).value_or(0U), offset))
+    return std::nullopt;
+  for (unsigned i = 0; i < 4U; ++i) {
+    p[3U * i] = ((i & 1U) != 0U) == *mirrored ? 0.0F : 320.0F;
+    p[3U * i] += offset[0];
+    p[3U * i + 1U] += offset[1];
+  }
+  return WorldPageQuad(p, l);
+}
+
+// world_map_clouds.h Prepare: the cloud `model`'s sprites over the map,
+// their texture and the composition's key; nothing when the art is off or
+// the model is not the world controller's. `drawn`: the geometry the page's
+// next draw gives them (DrawnClouds, DrawnMap) instead of the meshes' own,
+// for the composition made ahead.
+template <typename M>
+std::optional<CloudScene> ObserveClouds(M &m, const SariaPause::Layout &l, U32 model, bool drawn) {
+  constexpr U32 quads = 16U, vertices = 64U;
+  const U32 owner = Read(m, kMap + 0x28U).value_or(0U);
+  if (!l.WorldMapOutline && !l.WorldMapTimeTint && l.MapDarkness == 0.0F && !l.WorldMapTopFade.Enabled)
+    return std::nullopt;
+  const U32 mesh = Read(m, model + 4U).value_or(0U), helper = Read(m, owner + 8U).value_or(0U);
+  if (!Pointer(mesh, 0x1B8U) || !Is(m, owner, mesh) || !Pointer(helper, 0x20U)) return std::nullopt;
+  const U32 desc = Read(m, mesh).value_or(0U), flags = Read(m, desc + 0x1CU).value_or(0U);
+  const U32 current = Read(m, mesh + 0x124U).value_or(2U);
+  if (!Is(m, helper, quads) || !Is(m, desc + 12U, vertices) || (flags & 0x80U) == 0U || (flags & 0x10U) != 0U ||
+      !Is(m, mesh + 0x15CU, 256U | (256U << 16)) || !Is(m, mesh + 0x164U, 13U) || current >= 2U)
+    return std::nullopt;
+  // Descriptor 0x004D2330 has flag 8: a constant colour, no colour stream.
+  const bool constantColor = (flags & 8U) != 0U;
+  const U32 live = Read(m, mesh + 0x1A0U + current * 4U).value_or(0U), texture = Read(m, mesh + 0x158U).value_or(0U);
+  if (!Pointer(live, vertices * (constantColor ? 20U : 36U)) || texture < GuestUi::kLinearHeapBase ||
+      texture > GuestUi::kLinearHeapEnd - 65536U)
+    return std::nullopt;
+  const U32 mapModel = Read(m, kMap + 4U).value_or(0U), mapMesh = Read(m, mapModel + 4U).value_or(0U);
+  const U32 mapDesc = Read(m, mapMesh).value_or(0U), mapCurrent = Read(m, mapMesh + 0x124U).value_or(2U);
+  const U32 mapHelper = Read(m, kMap + 0x10U).value_or(0U);
+  if (!Is(m, kMap, mapMesh) || !Is(m, mapModel, kModelVtable) || !Is(m, mapHelper, 30U) ||
+      !Is(m, mapDesc + 12U, 120U) || mapCurrent >= 2U)
+    return std::nullopt;
+  const U32 mapLive = Read(m, mapMesh + 0x1A0U + 4U * mapCurrent).value_or(0U);
+  std::array<float, 12> mapMatrix{}, cloudMatrix{};
+  if (!ReadFloats(m, mapModel + 0xCU, mapMatrix) || !ReadFloats(m, model + 0xCU, cloudMatrix)) return std::nullopt;
+  const float determinant = cloudMatrix[0] * cloudMatrix[5] - cloudMatrix[1] * cloudMatrix[4];
+  if (std::abs(determinant) < 1e-6F) return std::nullopt;
+  std::optional<std::array<std::array<float, 12>, 16>> clouds;
+  if (drawn && !(clouds = DrawnClouds(m, owner, l))) return std::nullopt;
+  CloudScene s;
+  s.Texture = texture;
+  auto &map = s.Map;
+  unsigned found = 0U;
+  for (unsigned q = 0; q < 30U; ++q) {
+    std::array<float, 8> uv{};
+    if (!ReadFloats(m, mapLive + 120U * 12U + q * 32U, uv)) return std::nullopt;
+    const auto c = UvCrop(uv, 512.0F, 256.0F);
+    if (!SariaMapArt::Valid(c)) continue;
+    if (++found != 1U) return std::nullopt;
+    std::array<float, 12> p{};
+    if (drawn && q == 0U) {
+      const auto quad = DrawnMap(m, mapHelper, l);
+      if (!quad) return std::nullopt;
+      p = *quad;
+    } else if (!ReadFloats(m, mapLive + q * 48U, p)) {
+      return std::nullopt;
+    }
+    // The map's bounds in the cloud model's own coordinates.
+    for (unsigned i = 0; i < 4U; ++i) {
+      const float x = mapMatrix[0] * p[3U * i] + mapMatrix[1] * p[3U * i + 1U] + mapMatrix[2] * p[3U * i + 2U] +
+                      mapMatrix[3] - cloudMatrix[3];
+      const float y = mapMatrix[4] * p[3U * i] + mapMatrix[5] * p[3U * i + 1U] + mapMatrix[6] * p[3U * i + 2U] +
+                      mapMatrix[7] - cloudMatrix[7];
+      p[3U * i] = (cloudMatrix[5] * x - cloudMatrix[1] * y) / determinant;
+      p[3U * i + 1U] = (cloudMatrix[0] * y - cloudMatrix[4] * x) / determinant;
+    }
+    const auto b = QuadRect(p);
+    map = {b[0], b[1], b[2], b[3]};
+    if (map.Right - map.Left < 1.0F || map.Bottom - map.Top < 1.0F) return std::nullopt;
+    const float u0 = std::min({uv[0], uv[2], uv[4], uv[6]}), u1 = std::max({uv[0], uv[2], uv[4], uv[6]});
+    const float v0 = std::min({uv[1], uv[3], uv[5], uv[7]}), v1 = std::max({uv[1], uv[3], uv[5], uv[7]});
+    bool normal = true, mirror = true;
+    for (unsigned i = 0; i < 4U; ++i) {
+      const float tx = (uv[2U * i] - u0) / (u1 - u0);
+      const bool vertical = std::abs(p[3U * i + 1U] - std::lerp(map.Top, map.Bottom, (v1 - uv[2U * i + 1U]) / (v1 - v0))) <= 0.05F;
+      normal &= vertical && std::abs(p[3U * i] - std::lerp(map.Left, map.Right, tx)) <= 0.05F;
+      mirror &= vertical && std::abs(p[3U * i] - std::lerp(map.Right, map.Left, tx)) <= 0.05F;
+    }
+    if (!normal && !mirror) return std::nullopt;
+    s.Reflected = !normal && mirror;
+    s.Crop = c;
+  }
+  if (found != 1U) return std::nullopt;
+  for (unsigned q = 0; q < quads; ++q) {
+    Quad v;
+    if (!ReadQuad(m, live, vertices, q, !constantColor, v)) return std::nullopt;
+    if (clouds) v.P = (*clouds)[q];
+    // Board quads are TL, TR, BL, BR; parked clouds stay absent.
+    if (std::abs(v.P[1] - v.P[4]) > 0.05F || std::abs(v.P[7] - v.P[10]) > 0.05F || std::abs(v.P[0] - v.P[6]) > 0.05F ||
+        std::abs(v.P[3] - v.P[9]) > 0.05F)
+      return std::nullopt;
+    if (v.P[3] <= v.P[0] || v.P[7] <= v.P[1] || v.P[3] <= map.Left || v.P[0] >= map.Right || v.P[7] <= map.Top ||
+        v.P[1] >= map.Bottom)
+      continue;
+    for (unsigned i = 0; i < 4U; ++i) {
+      s.Alpha = std::max(s.Alpha, std::clamp(v.Rgba[4U * i + 3U], 0.0F, 1.0F));
+      v.P[3U * i] = std::round((v.P[3U * i] - map.Left) / (map.Right - map.Left) * 4096.0F) / 4096.0F;
+      v.P[3U * i + 1U] = std::round((v.P[3U * i + 1U] - map.Top) / (map.Bottom - map.Top) * 4096.0F) / 4096.0F;
+    }
+    s.Z = v.P[2];
+    s.Quads[q] = {v.P, v.Uv, v.Rgba};
+  }
+  s.Brightness = SariaMapArt::MapBrightness(l.MapDarkness);
+  const auto &fade = l.WorldMapTopFade;
+  s.FadeTop = map.Top;
+  const auto pieces = SariaMapArt::WorldPieces(l);
+  if (!pieces.empty()) {
+    s.FadeTop = pieces[0].Top;
+    for (const auto &p : pieces) s.FadeTop = std::min(s.FadeTop, p.Top);
+  }
+  auto &key = s.Key;
+  key = {float(s.Crop.Left), float(s.Crop.Top), float(s.Crop.Right), float(s.Crop.Bottom), s.Brightness};
+  if (fade.Enabled) {
+    key.insert(key.end(), {map.Top, map.Bottom, s.FadeTop, fade.Opacity, fade.Height, fade.Y, fade.Softness});
+    key.insert(key.end(), fade.Color.begin(), fade.Color.end());
+  }
+  for (auto &q : s.Quads) {
+    for (unsigned i = 0; i < 4U; ++i) q.Rgba[4U * i + 3U] = s.Alpha > 0.0F ? q.Rgba[4U * i + 3U] / s.Alpha : 0.0F;
+    for (unsigned i = 0; i < 4U; ++i) key.insert(key.end(), {q.P[3U * i], q.P[3U * i + 1U]});
+    key.insert(key.end(), q.Uv.begin(), q.Uv.end());
+    key.insert(key.end(), q.Rgba.begin(), q.Rgba.end());
+  }
+  key.push_back(float(s.Reflected));
+  key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
+  PushKey(key, Fingerprint(m, texture, 16384U));
+  return s;
+}
 
 } // namespace SariaMapsDetail
 
@@ -879,7 +1104,7 @@ private:
   template <typename M> std::optional<U32> CloudsDraw(State &state, M &m, const SariaMapsFrame &f, U32 model) {
     using namespace SariaMapsDetail;
     const auto &l = f.Layout;
-    const auto scene = ObserveClouds(m, l, model);
+    const auto scene = ObserveClouds(m, l, model, false);
     if (!scene) return std::nullopt;
     const auto *lighting = mCloudLighting.Get(
         scene->Key,
@@ -901,120 +1126,6 @@ private:
     for (unsigned i = 0; i < 4U; ++i) image.Colors[4U * i + 3U] = scene->Alpha;
     image.Count = 1U;
     return StartImage(state, m, mClouds, Sequence::Clouds, image, **pixels, model);
-  }
-  // world_map_clouds.h Prepare: the cloud `model`'s sprites over the map,
-  // their texture and the composition's key; nothing when the art is off or
-  // the model is not the world controller's.
-  template <typename M>
-  static std::optional<SariaMapsDetail::CloudScene> ObserveClouds(M &m, const SariaPause::Layout &l, U32 model) {
-    using namespace SariaMapsDetail;
-    constexpr U32 quads = 16U, vertices = 64U;
-    const U32 owner = Read(m, kMap + 0x28U).value_or(0U);
-    if (!l.WorldMapOutline && !l.WorldMapTimeTint && l.MapDarkness == 0.0F && !l.WorldMapTopFade.Enabled)
-      return std::nullopt;
-    const U32 mesh = Read(m, model + 4U).value_or(0U), helper = Read(m, owner + 8U).value_or(0U);
-    if (!Pointer(mesh, 0x1B8U) || !Is(m, owner, mesh) || !Pointer(helper, 0x20U)) return std::nullopt;
-    const U32 desc = Read(m, mesh).value_or(0U), flags = Read(m, desc + 0x1CU).value_or(0U);
-    const U32 current = Read(m, mesh + 0x124U).value_or(2U);
-    if (!Is(m, helper, quads) || !Is(m, desc + 12U, vertices) || (flags & 0x80U) == 0U || (flags & 0x10U) != 0U ||
-        !Is(m, mesh + 0x15CU, 256U | (256U << 16)) || !Is(m, mesh + 0x164U, 13U) || current >= 2U)
-      return std::nullopt;
-    // Descriptor 0x004D2330 has flag 8: a constant colour, no colour stream.
-    const bool constantColor = (flags & 8U) != 0U;
-    const U32 live = Read(m, mesh + 0x1A0U + current * 4U).value_or(0U), texture = Read(m, mesh + 0x158U).value_or(0U);
-    if (!Pointer(live, vertices * (constantColor ? 20U : 36U)) || texture < GuestUi::kLinearHeapBase ||
-        texture > GuestUi::kLinearHeapEnd - 65536U)
-      return std::nullopt;
-    const U32 mapModel = Read(m, kMap + 4U).value_or(0U), mapMesh = Read(m, mapModel + 4U).value_or(0U);
-    const U32 mapDesc = Read(m, mapMesh).value_or(0U), mapCurrent = Read(m, mapMesh + 0x124U).value_or(2U);
-    if (!Is(m, kMap, mapMesh) || !Is(m, mapModel, kModelVtable) || !Is(m, Read(m, kMap + 0x10U).value_or(0U), 30U) ||
-        !Is(m, mapDesc + 12U, 120U) || mapCurrent >= 2U)
-      return std::nullopt;
-    const U32 mapLive = Read(m, mapMesh + 0x1A0U + 4U * mapCurrent).value_or(0U);
-    std::array<float, 12> mapMatrix{}, cloudMatrix{};
-    if (!ReadFloats(m, mapModel + 0xCU, mapMatrix) || !ReadFloats(m, model + 0xCU, cloudMatrix)) return std::nullopt;
-    const float determinant = cloudMatrix[0] * cloudMatrix[5] - cloudMatrix[1] * cloudMatrix[4];
-    if (std::abs(determinant) < 1e-6F) return std::nullopt;
-    CloudScene s;
-    s.Texture = texture;
-    auto &map = s.Map;
-    unsigned found = 0U;
-    for (unsigned q = 0; q < 30U; ++q) {
-      std::array<float, 8> uv{};
-      if (!ReadFloats(m, mapLive + 120U * 12U + q * 32U, uv)) return std::nullopt;
-      const auto c = UvCrop(uv, 512.0F, 256.0F);
-      if (!SariaMapArt::Valid(c)) continue;
-      if (++found != 1U) return std::nullopt;
-      std::array<float, 12> p{};
-      if (!ReadFloats(m, mapLive + q * 48U, p)) return std::nullopt;
-      // The map's bounds in the cloud model's own coordinates.
-      for (unsigned i = 0; i < 4U; ++i) {
-        const float x = mapMatrix[0] * p[3U * i] + mapMatrix[1] * p[3U * i + 1U] + mapMatrix[2] * p[3U * i + 2U] +
-                        mapMatrix[3] - cloudMatrix[3];
-        const float y = mapMatrix[4] * p[3U * i] + mapMatrix[5] * p[3U * i + 1U] + mapMatrix[6] * p[3U * i + 2U] +
-                        mapMatrix[7] - cloudMatrix[7];
-        p[3U * i] = (cloudMatrix[5] * x - cloudMatrix[1] * y) / determinant;
-        p[3U * i + 1U] = (cloudMatrix[0] * y - cloudMatrix[4] * x) / determinant;
-      }
-      const auto b = QuadRect(p);
-      map = {b[0], b[1], b[2], b[3]};
-      if (map.Right - map.Left < 1.0F || map.Bottom - map.Top < 1.0F) return std::nullopt;
-      const float u0 = std::min({uv[0], uv[2], uv[4], uv[6]}), u1 = std::max({uv[0], uv[2], uv[4], uv[6]});
-      const float v0 = std::min({uv[1], uv[3], uv[5], uv[7]}), v1 = std::max({uv[1], uv[3], uv[5], uv[7]});
-      bool normal = true, mirror = true;
-      for (unsigned i = 0; i < 4U; ++i) {
-        const float tx = (uv[2U * i] - u0) / (u1 - u0);
-        const bool vertical = std::abs(p[3U * i + 1U] - std::lerp(map.Top, map.Bottom, (v1 - uv[2U * i + 1U]) / (v1 - v0))) <= 0.05F;
-        normal &= vertical && std::abs(p[3U * i] - std::lerp(map.Left, map.Right, tx)) <= 0.05F;
-        mirror &= vertical && std::abs(p[3U * i] - std::lerp(map.Right, map.Left, tx)) <= 0.05F;
-      }
-      if (!normal && !mirror) return std::nullopt;
-      s.Reflected = !normal && mirror;
-      s.Crop = c;
-    }
-    if (found != 1U) return std::nullopt;
-    for (unsigned q = 0; q < quads; ++q) {
-      Quad v;
-      if (!ReadQuad(m, live, vertices, q, !constantColor, v)) return std::nullopt;
-      // Board quads are TL, TR, BL, BR; parked clouds stay absent.
-      if (std::abs(v.P[1] - v.P[4]) > 0.05F || std::abs(v.P[7] - v.P[10]) > 0.05F || std::abs(v.P[0] - v.P[6]) > 0.05F ||
-          std::abs(v.P[3] - v.P[9]) > 0.05F)
-        return std::nullopt;
-      if (v.P[3] <= v.P[0] || v.P[7] <= v.P[1] || v.P[3] <= map.Left || v.P[0] >= map.Right || v.P[7] <= map.Top ||
-          v.P[1] >= map.Bottom)
-        continue;
-      for (unsigned i = 0; i < 4U; ++i) {
-        s.Alpha = std::max(s.Alpha, std::clamp(v.Rgba[4U * i + 3U], 0.0F, 1.0F));
-        v.P[3U * i] = std::round((v.P[3U * i] - map.Left) / (map.Right - map.Left) * 4096.0F) / 4096.0F;
-        v.P[3U * i + 1U] = std::round((v.P[3U * i + 1U] - map.Top) / (map.Bottom - map.Top) * 4096.0F) / 4096.0F;
-      }
-      s.Z = v.P[2];
-      s.Quads[q] = {v.P, v.Uv, v.Rgba};
-    }
-    s.Brightness = SariaMapArt::MapBrightness(l.MapDarkness);
-    const auto &fade = l.WorldMapTopFade;
-    s.FadeTop = map.Top;
-    const auto pieces = SariaMapArt::WorldPieces(l);
-    if (!pieces.empty()) {
-      s.FadeTop = pieces[0].Top;
-      for (const auto &p : pieces) s.FadeTop = std::min(s.FadeTop, p.Top);
-    }
-    auto &key = s.Key;
-    key = {float(s.Crop.Left), float(s.Crop.Top), float(s.Crop.Right), float(s.Crop.Bottom), s.Brightness};
-    if (fade.Enabled) {
-      key.insert(key.end(), {map.Top, map.Bottom, s.FadeTop, fade.Opacity, fade.Height, fade.Y, fade.Softness});
-      key.insert(key.end(), fade.Color.begin(), fade.Color.end());
-    }
-    for (auto &q : s.Quads) {
-      for (unsigned i = 0; i < 4U; ++i) q.Rgba[4U * i + 3U] = s.Alpha > 0.0F ? q.Rgba[4U * i + 3U] / s.Alpha : 0.0F;
-      for (unsigned i = 0; i < 4U; ++i) key.insert(key.end(), {q.P[3U * i], q.P[3U * i + 1U]});
-      key.insert(key.end(), q.Uv.begin(), q.Uv.end());
-      key.insert(key.end(), q.Rgba.begin(), q.Rgba.end());
-    }
-    key.push_back(float(s.Reflected));
-    key.push_back(l.WorldMapOutline ? 1.0F : 0.0F);
-    PushKey(key, Fingerprint(m, texture, 16384U));
-    return s;
   }
   // The clouds' composition from their texture's words (host copies).
   static std::shared_ptr<const Lighting> ComposeClouds(const SariaMapsDetail::CloudScene &s, const std::vector<U32> &atlas,
@@ -1338,7 +1449,10 @@ private:
   // the world art, and the clouds once the world controller holds them,
   // made on worker threads while another page shows, so the map's first
   // frame finds them. The world art is the one shown last, else the files'
-  // (plain and mirrored until a draw tells which).
+  // (plain and mirrored until a draw tells which); the clouds are those the
+  // page's next draw shows (ObserveClouds' `drawn`), counted in the log,
+  // made once for each prediction: should the draw's differ, the page keeps
+  // its own (english.9 composed both in turn every ~150 ms, 47 fps).
   template <typename M> void Prefetch(M &m, const SariaPause::Layout &l) {
     using namespace SariaMapsDetail;
     const auto tint = TimeTint(m, l.WorldMapTimeTint);
@@ -1351,22 +1465,25 @@ private:
     }
     const U32 owner = Read(m, kMap + 0x28U).value_or(0U);
     if (!Pointer(owner, 0x10U)) return;
-    auto scene = ObserveClouds(m, l, Read(m, owner + 4U).value_or(0U));
+    auto scene = ObserveClouds(m, l, Read(m, owner + 4U).value_or(0U), true);
     if (!scene || scene->Alpha <= 0.0F) return;
     if (const auto *lighting = mCloudLighting.Find(scene->Key)) {
       const Tinted tinted{*lighting, tint};
       if (mCloudPixels.Startable(tinted)) mCloudPixels.Start(tinted, [tinted] { return ApplyTint(tinted); });
       return;
     }
-    if (!mCloudLighting.Startable(scene->Key)) return;
+    if (scene->Key == mCloudAhead || !mCloudLighting.Startable(scene->Key)) return;
     auto atlas = ReadWords(m, scene->Texture, 16384U);
     if (!atlas) return;
+    mCloudAhead = scene->Key;
     auto key = scene->Key;
     mCloudLighting.Start(std::move(key), [scene = std::move(*scene), atlas = std::move(*atlas), l]()
                                              -> std::optional<std::shared_ptr<const Lighting>> {
       const auto start = std::chrono::steady_clock::now();
+      const auto out = std::count_if(scene.Quads.begin(), scene.Quads.end(), [](const auto &q) { return q.P[3] > q.P[0]; });
       auto lighting = ComposeClouds(scene, atlas, l, kComposeWorkers);
-      WriteGameLog("saria_maps: clouds composed ahead in " + MillisecondsSince(start) + " ms");
+      WriteGameLog("saria_maps: clouds composed ahead in " + MillisecondsSince(start) + " ms (" + std::to_string(out) +
+                   " of 16 out)");
       return lighting;
     });
   }
@@ -1406,6 +1523,8 @@ private:
   std::shared_future<std::shared_ptr<const SariaMapArt::WarmArt>> mWarmJob;
   std::shared_ptr<const SariaMapArt::WarmArt> mWarm;
   SariaMapsDetail::LightingArt mWorldLighting, mCloudLighting;
+  // The clouds' key last made ahead (Prefetch: once per prediction).
+  std::vector<float> mCloudAhead;
   std::optional<bool> mWorldReflected;
   std::array<SariaMapsDetail::TintedArt, 2> mWorldPixels;
   SariaMapsDetail::TintedArt mCloudPixels;

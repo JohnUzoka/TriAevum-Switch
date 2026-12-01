@@ -3052,6 +3052,38 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_projection_policy.cpp",
           r'Oot3dNativeGame::IsSariaPauseHookPc\(pc\) \|\| Oot3dNativeGame::IsSariaMapsHookPc\(pc\)',
           "oot3d_saria_pause_tests (TestMaps)"),
+    Guard("SariaUI maps: the clouds made ahead are those the page's next draw shows (english.8/int.2: the "
+          "meshes keep their constructors' clouds until the world draw, so every first open composed them "
+          "again and held the page 38-50 ms; english.9: the prediction left out the uploads' Map pose and "
+          "never matched); the draw itself reads its live geometry",
+          "tools/oot3d/native_game_runtime/oot3d_saria_maps.h",
+          r'p = WorldPageQuad\(p, l\);.*?'
+          r'return WorldPageQuad\(p, l\);.*?'
+          r'if \(drawn && !\(clouds = DrawnClouds\(m, owner, l\)\)\) return std::nullopt;.*?'
+          r'if \(drawn && q == 0U\) \{\s+const auto quad = DrawnMap\(m, mapHelper, l\);.*?'
+          r'if \(clouds\) v\.P = \(\*clouds\)\[q\];.*?'
+          r'const auto scene = ObserveClouds\(m, l, model, false\);.*?'
+          r'auto scene = ObserveClouds\(m, l, Read\(m, owner \+ 4U\)\.value_or\(0U\), true\);',
+          "oot3d_saria_pause_tests (TestMapCloudsAhead)"),
+    Guard("SariaUI maps: the clouds' prediction moves them as the pages' upload hook does (english.9: the "
+          "upload's Map pose and collapsed parked clouds were missing, the keys never matched); one copy of "
+          "the part, hiding and pose rules serves both",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_detail.h",
+          r'inline std::array<float, 12> WorldPageQuad\(std::array<float, 12> v, const Layout &l\) \{.*?'
+          r'const Part part = PagePart\(b, false, false, false\);\s+if \(PageHidden\(b, part, false, false\)\).*?'
+          r'PagePoint\(v\[i\], v\[i \+ 1\], part, l, Motion\{\}\);.*?'
+          r'bool CopyPositions\(.*?const Part part = PagePart\(b, itemPage, gearPage, arrowChooser\);\s+'
+          r'if \(PageHidden\(b, part, itemPage, gearPage\).*?const auto p = PagePoint\(x, y, part, l, motion\);',
+          "oot3d_saria_pause_tests (TestMapCloudsAhead)"),
+    Guard("SariaUI maps: the world map page rebuilt its clouds every ~150 ms while open (english.9, 263 holds, "
+          "47 fps): the prefetch composed its key again and its worker replaced the draw's; the clouds are "
+          "made ahead once per prediction and a worker never replaces a value the draw made after it started",
+          "tools/oot3d/native_game_runtime/oot3d_saria_maps.h",
+          r'mJobStale = mJob\.valid\(\);.*?'
+          r'if \(auto made = mJob\.get\(\); made && !mJobStale\).*?'
+          r'if \(scene->Key == mCloudAhead \|\| !mCloudLighting\.Startable\(scene->Key\)\) return;.*?'
+          r'mCloudAhead = scene->Key;',
+          "oot3d_saria_pause_tests (TestPreparedArt, TestMapCloudsAhead)"),
     # --- 11/29: SariaUI song list (oot3d_saria_songs.h) and shop prompts (oot3d_saria_shops.h) ---
     Guard("SariaUI songs: the product title module must start a block at each song list and shop hook",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
