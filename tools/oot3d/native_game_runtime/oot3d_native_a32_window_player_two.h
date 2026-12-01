@@ -292,6 +292,10 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     [[nodiscard]] std::uint8_t ShiftFacesShown() const noexcept {
         return mShiftFaces.load(std::memory_order_relaxed);
     }
+    // A pause page owner of its game (Gear, Items, Map, System) was active
+    // at its last closed frame (any thread): its half's in-between frames
+    // show the step image, as player 1's menu (oot3d_split_view_cadence.h).
+    [[nodiscard]] bool PausePageUp() const noexcept { return mPausePageUp.load(std::memory_order_relaxed); }
 
     // Its HUD's renderer (null before its first frame), for the session to
     // release on the render thread once the instance's thread is over.
@@ -365,6 +369,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     std::atomic<bool> mZoomed{false};
     std::atomic<int> mFillScene{-1};
     std::atomic<std::uint32_t> mFillSwitches{0U};
+    std::atomic<bool> mPausePageUp{false};
     // Its PICA composition (player 1's tracker and hooks, TopScreen only):
     // the domain its command lists go out in (Unknown, Ui from its HUD
     // phase) and its UI spans for the renderer.

@@ -46,6 +46,7 @@
 
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
+#include "oot3d_top_screen_menu_cadence.h"
 
 #include <imgui.h>
 
@@ -480,6 +481,7 @@ bool NativeA32WindowSession::AdvanceSplitScreenClose() {
     renderStream.Submit([this, hudRenderer] {
       splitViewScheduler.Reset();
       splitViewShown.reset();
+      ForgetSplitViewPairs();
       splitViewCopyReferences.clear();
       splitHudGameplay.clear();
       splitHudOcarina.clear();
@@ -793,7 +795,16 @@ void NativeA32WindowSession::PresentSplitView() {
       hud = std::make_shared<SplitScreenPlayerTwo::Hud>(std::move(taken));
     }
   }
-  renderStream.Submit([&, frames, hud, gameplayCanvas, left, width, height,
+  // Its pause page up: its in-between frames show the step image, as player
+  // 1's menu at 60 FPS (oot3d_top_screen_menu_cadence.h).
+  const bool menuHold =
+      splitPlayerTwo != nullptr &&
+      Oot3dNativeGame::HoldTopScreenMenuInBetween(
+          {.TopScreenProfile = launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen,
+           .Interpolation = guestInterpolationEnabled,
+           .MenuInterpolation = interpolationPacingOptions.MenuInterpolation,
+           .PausePageActive = splitPlayerTwo->PausePageUp()});
+  renderStream.Submit([&, frames, hud, gameplayCanvas, left, width, height, menuHold,
                        serial = presentationFrameCount] {
     if (renderStream.ShutdownRequested()) return;
     const auto started = std::chrono::steady_clock::now();
@@ -833,28 +844,35 @@ void NativeA32WindowSession::PresentSplitView() {
     if (covered)
       api.SetNativePicaNewTextureCap(Join::kCoveredNewTexturesPerPresent, Join::kCoveredNewTextureNanoseconds);
     splitViewScheduler.BeginPresentation(serial);
-    const auto &closed = frames->Closed;
+    auto &closed = frames->Closed;
     if (!closed.empty()) splitViewCopyReferences = std::move(frames->CopyReferences);
     std::string error;
     bool executed = true;
-    // Every closed frame runs (a later one may sample an earlier one's
-    // copies); the newest is shown. No new frame: the last one again.
-    for (size_t index = 0U; executed && index < closed.size(); ++index) {
-      const auto &frame = closed[index];
-      if (!Oot3dNativeGame::ViewOot3dPicaVisualFrame(frame, splitViewSample)) continue;
-      PinGpuCopyResources(splitViewSample);
-      const bool show = index + 1U == closed.size();
-      executed = splitViewScheduler.Execute(
-          api, splitViewSample, kSplitViewRenderTargetNamespace,
-          Oot3dNativeGame::Oot3dPicaPresentationExecutionKind::CurrentFrame, show, &error);
-      if (executed && show) splitViewShown = frame.TopTransfer;
-      if (executed) splitViewStats.Frames.fetch_add(1U, std::memory_order_relaxed);
-    }
-    if (executed && closed.empty() && splitViewShown.has_value() &&
-        splitViewScheduler.HasSnapshot(*splitViewShown, kSplitViewRenderTargetNamespace)) {
-      executed = splitViewScheduler.PresentExisting(api, *splitViewShown,
-                                                    kSplitViewRenderTargetNamespace, &error);
-      if (executed) splitViewStats.Repeats.fetch_add(1U, std::memory_order_relaxed);
+    // fps60 (player 1's in-between frames, x2): its frames in the delayed
+    // presentation (oot3d_split_view_cadence.h).
+    if (visualInterpolationEnabled && visualSampleCadence.FixedSampleMultiplier() == 2U) {
+      executed = PresentSplitViewDelayed(closed, menuHold, &error);
+    } else {
+      if (splitViewLatest.has_value()) ForgetSplitViewPairs();
+      // Every closed frame runs (a later one may sample an earlier one's
+      // copies); the newest is shown. No new frame: the last one again.
+      for (size_t index = 0U; executed && index < closed.size(); ++index) {
+        const auto &frame = closed[index];
+        if (!Oot3dNativeGame::ViewOot3dPicaVisualFrame(frame, splitViewSample)) continue;
+        PinGpuCopyResources(splitViewSample);
+        const bool show = index + 1U == closed.size();
+        executed = splitViewScheduler.Execute(
+            api, splitViewSample, kSplitViewRenderTargetNamespace,
+            Oot3dNativeGame::Oot3dPicaPresentationExecutionKind::CurrentFrame, show, &error);
+        if (executed && show) splitViewShown = frame.TopTransfer;
+        if (executed) splitViewStats.Frames.fetch_add(1U, std::memory_order_relaxed);
+      }
+      if (executed && closed.empty() && splitViewShown.has_value() &&
+          splitViewScheduler.HasSnapshot(*splitViewShown, kSplitViewRenderTargetNamespace)) {
+        executed = splitViewScheduler.PresentExisting(api, *splitViewShown,
+                                                      kSplitViewRenderTargetNamespace, &error);
+        if (executed) splitViewStats.Repeats.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
     if (!executed) {
       // Player 1 goes on: the view starts over at its next frame (after a
@@ -863,6 +881,7 @@ void NativeA32WindowSession::PresentSplitView() {
         Oot3dNativeGame::WriteGameLog("splitscreen_probe: view replay failed: " + error);
       splitViewScheduler.Reset();
       splitViewShown.reset();
+      ForgetSplitViewPairs();
     }
     if (covered) api.SetNativePicaNewTextureCap(UINT32_MAX, UINT64_MAX);
     api.SetNativePicaDrawTiming(false);
@@ -941,6 +960,90 @@ void NativeA32WindowSession::PresentSplitView() {
       WriteSplitScreenLine(text);
     }
   });
+}
+
+void NativeA32WindowSession::ForgetSplitViewPairs() {
+  splitViewPrevious.reset();
+  splitViewLatest.reset();
+  splitViewTransition.Reset();
+  splitViewContinuity = {};
+  splitViewInBetweenDue = false;
+}
+
+// Render thread, fps60: one picture of player 2's game per present, as
+// player 1's delayed presentation shows its own. A new frame shows the pair's
+// previous frame (alpha 0); the next present without one shows the pair at
+// 1/2, or the last picture again where player 1's in-between frame would
+// (oot3d_split_view_cadence.h). Frames that closed together keep only the
+// newest pair; the older ones are never drawn, as player 1's superseded
+// frames in its presented namespace.
+bool NativeA32WindowSession::PresentSplitViewDelayed(std::vector<Oot3dNativeGame::Oot3dPicaVisualFrame> &closed,
+                                                     bool menuHold, std::string *error) {
+  namespace Cadence = Oot3dNativeGame::SplitViewCadence;
+  using Kind = Oot3dNativeGame::Oot3dPicaPresentationExecutionKind;
+  auto &api = *apiPointer;
+  Cadence::Inputs inputs{.Interpolation = true, .NewFrame = !closed.empty()};
+  if (inputs.NewFrame) {
+    for (auto &frame : closed) {
+      if (splitViewLatest.has_value()) splitViewPrevious = std::move(splitViewLatest);
+      splitViewLatest = std::move(frame);
+    }
+    if (!splitViewTransitionOptionsSet) {
+      // Player 1's sample rules (config/interp_exact_step, interp_carry_unmatched).
+      splitViewTransition.SetOptions(preparedVisualTransition.Options());
+      splitViewTransitionOptionsSet = true;
+    }
+    inputs.ContinuousPair = splitViewPrevious.has_value() &&
+                            splitViewTransition.Prepare(*splitViewPrevious, *splitViewLatest) &&
+                            splitViewContinuity.Accept(splitViewTransition.Stats());
+  } else {
+    inputs.InBetweenDue = splitViewInBetweenDue && splitViewTransition.Ready() &&
+                          splitViewPrevious.has_value() && splitViewLatest.has_value();
+    inputs.Hold = menuHold || cadenceGovernor.DropsInBetween() ||
+                  interpolationPacing.Level() == Oot3dNativeGame::InterpolatedSampleLevel::Dropped;
+  }
+  auto show = Cadence::Resolve(inputs);
+  const auto run = [&](Kind kind) {
+    PinGpuCopyResources(splitViewSample);
+    if (!splitViewScheduler.Execute(api, splitViewSample, kSplitViewRenderTargetNamespace, kind, true, error))
+      return false;
+    splitViewShown = splitViewSample.TopTransfer;
+    return true;
+  };
+  if (show == Cadence::Show::Step) {
+    if (splitViewTransition.Sample(*splitViewPrevious, *splitViewLatest, 0.0F, splitViewSample)) {
+      splitViewInBetweenDue = true;
+      splitViewStats.Frames.fetch_add(1U, std::memory_order_relaxed);
+      return run(Kind::InterpolatedFrame);
+    }
+    show = Cadence::Show::Direct;
+  }
+  if (show == Cadence::Show::Direct) {
+    splitViewTransition.Reset();
+    splitViewInBetweenDue = false;
+    if (!Oot3dNativeGame::ViewOot3dPicaVisualFrame(*splitViewLatest, splitViewSample)) return true;
+    splitViewStats.Frames.fetch_add(1U, std::memory_order_relaxed);
+    return run(Kind::CurrentFrame);
+  }
+  if (show == Cadence::Show::InBetween) {
+    splitViewInBetweenDue = false;
+    if (splitViewTransition.Sample(*splitViewPrevious, *splitViewLatest, Cadence::kInBetweenAlpha,
+                                   splitViewSample)) {
+      splitViewStats.InBetweens.fetch_add(1U, std::memory_order_relaxed);
+      return run(Kind::RepeatedFrame);
+    }
+  } else if (inputs.InBetweenDue) {
+    // Held: this pair's in-between frame is the step image again.
+    splitViewInBetweenDue = false;
+    splitViewStats.InBetweensHeld.fetch_add(1U, std::memory_order_relaxed);
+  }
+  if (!splitViewShown.has_value() ||
+      !splitViewScheduler.HasSnapshot(*splitViewShown, kSplitViewRenderTargetNamespace))
+    return true;
+  if (!splitViewScheduler.PresentExisting(api, *splitViewShown, kSplitViewRenderTargetNamespace, error))
+    return false;
+  splitViewStats.Repeats.fetch_add(1U, std::memory_order_relaxed);
+  return true;
 }
 
 } // namespace Oot3dA32Window

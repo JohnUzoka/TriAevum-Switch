@@ -2088,7 +2088,7 @@ GUARDS = [
     Guard("log16 (test.8): a 30 -> 60 switch restarted DRS at 3.00 (room 8: 16 and 23 in-between frames dropped)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'dynamicResolutionMemory\.Leave\(interpolationPacingRateHz, dynamicResolution\);.*?'
-          r'pacing\.ResolutionStartScale = dynamicResolutionMemory\.StartScale\(\s*rateHz, !firstConfiguration, pacing\.Resolution\);',
+          r'pacing\.ResolutionStartScale = dynamicResolutionMemory\.StartScale\(\s*rateHz, !firstConfiguration && !splitChanged, pacing\.Resolution\);',
           "oot3d_native_cadence_governor_tests (TestLiveRateSwitchKeepsSixtyScale)"),
     Guard("tour19 (pgo5n): vsync clock failed (vsync_rc=0x1272) and pacer_vsync was left without a source",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
@@ -4027,6 +4027,23 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_config_defaults.cpp",
           r'\{"interface_saria", "", false\},',
           "oot3d_config_defaults_tests (TestSariaInterfaceDefault, TestLegacyInstall)"),
+    # --- 12/01 (splitperf, 0.2.9): player 2's half at 30 FPS beside player 1's 60 ---
+    Guard("split screen at 60 FPS: player 2's half ran at 30 beside player 1's 60 (user, 0.2.9; english.9/int.2 "
+          "perf.txt split_view frames=75 repeats=75 per 150 presents, probe hz=60.0 frame_hz=30.0): its frames "
+          "were shown once and repeated, never interpolated; with player 1's in-between frames on they go "
+          "through the same delayed presentation (alpha 0, then 1/2)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'if \(visualInterpolationEnabled && visualSampleCadence\.FixedSampleMultiplier\(\) == 2U\) \{\s+'
+          r'executed = PresentSplitViewDelayed\(closed, menuHold, &error\);.*?'
+          r'splitViewTransition\.Sample\(\*splitViewPrevious, \*splitViewLatest, Cadence::kInBetweenAlpha,',
+          "oot3d_splitscreen_probe_tests (TestViewCadence)"),
+    Guard("split screen at 60 FPS takes Resolution at 60 FPS as Dynamic (both halves drawn every pair; a pair "
+          "that would not fit steps the scale down instead of dropping both halves' in-between frames); the "
+          "choice again when player 2 leaves",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'EffectiveResolutionSixty\(\s*interpolationPacingOptions\.DynamicResolutionSixty, splitRegionsSet\);.*?'
+          r'pacing\.ResolutionSixty = sixtyMode;',
+          "oot3d_splitscreen_probe_tests (TestViewCadence)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

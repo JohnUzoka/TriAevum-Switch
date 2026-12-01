@@ -9081,6 +9081,39 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     player 2's aim and the reverse (player 2 on controller 1 too); (4) `aim.invert_y` and the
     sensitivity change both players; (5) leave and rejoin on another controller: `stopped (player
     2 leaves)`, then a new `ready` line for the new controller.
+- **Player 2's half at 60 FPS (12/01, `splitperf`, `oot3d_split_view_cadence.h`).** The user (0.2.9):
+  player 2 runs at a lower FPS than player 1.
+  - *Cause, from the console logs (english.9, int.2):* player 2's game keeps its pace: its thread
+    runs 59.8-60.2 refreshes/s on core 1 (`late=0 skipped=0` outside loads; 50-74% of core 1, the
+    plan worker 10-11% more) and closes 30 frames/s (`frame_hz` 29.8-30.2, `dropped=0`), exactly
+    as player 1's game (30 steps/s). Player 1's half presents 60 pictures/s (fps60: each step's
+    frame and an interpolated in-between frame, `present_1=150`, `interp_dropped=0`); player 2's
+    showed each closed frame once and then the same picture (`split_view frames=75 repeats=75` in
+    every 150-present window): 30 beside 60. Neither the core, the priority, the plan worker, the
+    in-process link, the GPU (busy 7.3-11 ms of 16.7, `gpu_mhz=461`) nor the 60 Hz refresh
+    schedule limited it; the view had no in-between frames.
+  - *Fix:* with player 1's in-between frames on (fps60, x2), player 2's frames go through the
+    same delayed presentation (`PresentSplitViewDelayed`, render thread): a new frame shows the
+    pair's previous frame exactly (alpha 0), the next present the pair at 1/2, each a replay in
+    the view's namespace (its own `Oot3dPicaPreparedVisualTransition` and continuity tracker,
+    player 1's transition options); a pair that is not continuous (scene change, first frame)
+    shows the new frame as it is. The in-between frame shows the step image again where player
+    1's would (cadence locked at 30, governor at `dropped`) and while player 2's pause page is up
+    (`SplitScreenPlayerTwo::PausePageUp`, read after each closed frame on its thread, as
+    `ResolveTopScreenMenuHold`). Its two frames' copy versions are pinned with player 1's. At 30
+    FPS nothing changes. Player 2's picture is now one step behind its game, as player 1's.
+    perf.txt `split_view:` adds `in_betweens=` and `held=`.
+  - *Resolution while split:* each half is 640x720 at scale 3 (fill=tall, 1:1 on the screen;
+    half of player 1's full-screen pixels), both share the DRS scale. Split screen now takes
+    Resolution at 60 FPS as Dynamic (`EffectiveResolutionSixty`, `EnsureInterpolationPacing`):
+    under Full, a pair with both halves' in-between frames that would not fit would drop player
+    1's in-between frames (and so player 2's); Dynamic steps both halves' scale down instead (the
+    deko3d controller: down past 30.7 ms a pair, up when the next level fits 27.3) and upscales.
+    A split and its end begin at the top scale and leave the 60 FPS scale memory alone; Full
+    again when player 2 leaves. No setting.
+  - Tests: `oot3d_splitscreen_probe_tests` TestViewCadence (60 pictures/s from 30 frames, held,
+    discontinuities, the effective mode); guards "player 2's half ran at 30" and "split screen
+    ... Dynamic".
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
