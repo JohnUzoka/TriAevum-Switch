@@ -6,6 +6,7 @@
 #include "oot3d_saria_hud.h"
 #include "oot3d_hud_entry_timing.h"
 #include "oot3d_top_screen_dpad_presentation.h"
+#include "oot3d_split_screen_join.h"
 
 #include <chrono>
 #include <cstdio>
@@ -998,6 +999,119 @@ void TestShiftSides() {
   }
 }
 
+// The split-screen join toast (oot3d_split_screen_join.h LayoutToast) at
+// full screen, 1280x720, clear of every HUD element: SariaUI's (its resolved
+// layout and the native quads it places) and Single Screen's (its control
+// anchors and the native quads at their routing offsets), the minimap's
+// corner included. In 400x240 HUD units on the 16:9 canvas.
+struct HudBox {
+  const char *Name;
+  float Left, Top, Right, Bottom;
+};
+
+void TestJoinToastClearOfHud() {
+  namespace Join = SplitScreenJoin;
+  using namespace SariaHud;
+  const Join::Rect window{0.0F, 0.0F, 1280.0F, 720.0F};
+  const auto toastBox = [&](float perCharacter) {
+    const auto width = [=](std::string_view text, float size) {
+      return static_cast<float>(text.size()) * size * perCharacter;
+    };
+    const auto t = Join::LayoutToast(window, width);
+    // Pixels to HUD units (3 pixels a unit, the 400 units centred).
+    return HudBox{"toast", t.Box.X / 3.0F - kSariaHudWideMargin, t.Box.Y / 3.0F,
+                  (t.Box.X + t.Box.Width) / 3.0F - kSariaHudWideMargin, (t.Box.Y + t.Box.Height) / 3.0F};
+  };
+  const auto circle = [](const char *name, float x, float y, float diameter) {
+    const float r = diameter * 0.5F;
+    return HudBox{name, x - r, y - r, x + r, y + r};
+  };
+  // The A button, its "Check" word wider than its circle.
+  const auto action = [](const char *name, float x, float y, float scale) {
+    return HudBox{name, x - 30.0F * scale, y - 19.0F * scale, x + 30.0F * scale, y + 19.0F * scale};
+  };
+  std::vector<HudBox> saria, single;
+
+  // SariaUI: the resolved buttons, D-pad and the native quads it places.
+  const auto r = Resolve();
+  const auto &b = r.Buttons.Buttons[B].Placement;
+  saria.push_back(circle("SariaUI B", b.X, b.Y, BubbleWidth(B) * b.Scale));
+  const auto &a = r.Hud[AButton];
+  saria.push_back(action("SariaUI A", kActionAnchorX + a.X, kActionAnchorY + a.Y, a.Scale));
+  const auto pivot = ItemPivot(r.Buttons);
+  constexpr std::array<const char *, 4> kItemNames{"SariaUI X", "SariaUI Y", "SariaUI R (I)", "SariaUI L (II)"};
+  for (unsigned i = X; i < ButtonCount; ++i) {
+    const auto p = ItemPose(r.Buttons, i, pivot);
+    saria.push_back(circle(kItemNames[i - X], p.X, p.Y, BubbleWidth(i) * p.Scale));
+  }
+  const auto &g = r.Dpad.Group;
+  saria.push_back({"SariaUI D-pad", kDpadCenterX + g.X - kSariaDpadExtent * g.ScaleX,
+                   kDpadCenterY + g.Y - kSariaDpadExtent * g.ScaleY, kDpadCenterX + g.X + kSariaDpadExtent * g.ScaleX,
+                   kDpadCenterY + g.Y + kSariaDpadExtent * g.ScaleY});
+  auto m = HudMemory();
+  auto unstyled = r;
+  unstyled.Hud.Style = Style{};
+  unstyled.Hud.Style.HdNumbers = false;
+  SariaHudRuntime hud(unstyled);
+  SariaHudAtlases textures;
+  textures.HudAtlas.semantic_name = "hud";
+  textures.NumberGlyphs.semantic_name = "digits";
+  std::vector<UiPrimitive> output;
+  hud.AppendNativeHud(m, textures, false, 1.0F, output);
+  const auto *heart = Find(output, UiPrimitiveRole::Heart, 63U);
+  const auto *cap = Find(output, UiPrimitiveRole::MagicFrame, 59U);
+  const auto *rupee = Find(output, UiPrimitiveRole::RupeeIcon, 26U);
+  const auto *ones = Find(output, UiPrimitiveRole::CounterDigit, 0U);
+  Require(heart && cap && rupee && ones, "toast: the HUD's hearts, magic and rupees placed");
+  // Twenty hearts (two rows of ten), a double magic meter, three digits.
+  const auto &l = hud.Layout().Hud;
+  const float hs = TopPose(l[Hearts], Hearts).Scale, pitch = (10.0F + l.HeartSpacing) * hs;
+  const auto &hd = heart->destination, &cd = cap->destination, &rd = rupee->destination, &od = ones->destination;
+  saria.push_back({"SariaUI hearts", hd.x - hs, hd.y - hs, hd.x + 9.0F * pitch + 14.0F * hs, hd.y + 24.0F * hs});
+  saria.push_back({"SariaUI magic", cd.x, cd.y, cd.x + 128.0F * l[Magic].Scale, cd.y + 16.0F * l[Magic].Scale});
+  saria.push_back({"SariaUI rupees", rd.x, std::min(rd.y, od.y), od.x + od.width * 2.0F,
+                   std::max(rd.y + rd.height, od.y + od.height)});
+  saria.push_back({"SariaUI minimap", std::min(l[Minimap].X, l.OutsideMinimap.X), 120.0F, 400.0F + kSariaHudWideMargin,
+                   240.0F});
+
+  // Single Screen: its control anchors (before its HUD scale, the larger),
+  // the native A (either screen edge) and the native quads at their routing
+  // offsets (hearts (12,10), magic (12,36), rupees (12,212)).
+  const auto anchors = BuildSariaHudControlAnchors(r, 0.75F);
+  constexpr std::array<const char *, SariaHudControlCount> kAnchorNames{
+      "Single Screen X", "Single Screen Y", "Single Screen R (I)", "Single Screen L (II)", "Single Screen B",
+      "Single Screen D-pad", "Single Screen D-pad up", "Single Screen D-pad down", "Single Screen D-pad left",
+      "Single Screen D-pad right"};
+  for (unsigned i = 0; i < SariaHudControlCount; ++i)
+    single.push_back(circle(kAnchorNames[i], anchors[i].SourceX, anchors[i].SourceY, anchors[i].SourceSize));
+  single.push_back(action("Single Screen A", kActionAnchorX, kActionAnchorY, 1.0F));
+  single.push_back(action("Single Screen A (top)", kActionAnchorX, 240.0F - kActionAnchorY, 1.0F));
+  const auto native = [](Element e, float x, float y) {
+    const auto p = TopPose(Pose{}, e);
+    return std::array<float, 2>{x + p.X, y + p.Y};
+  };
+  const auto h = native(Hearts, 82.0F, 2.0F), mg = native(Magic, 78.0F, 28.0F), rp = native(Rupees, 2.0F, 111.0F);
+  single.push_back({"Single Screen hearts", h[0] - 1.0F, h[1] - 1.0F, h[0] + 104.0F, h[1] + 24.0F});
+  single.push_back({"Single Screen magic", mg[0], mg[1], mg[0] + 128.0F, mg[1] + 16.0F});
+  single.push_back({"Single Screen rupees", rp[0], rp[1] - 2.0F, rp[0] + 52.0F, rp[1] + 22.0F});
+  single.push_back({"Single Screen minimap", AuthoredLayout()[Minimap].X, 120.0F, 400.0F + kSariaHudWideMargin, 240.0F});
+
+  // A typical font's width and one wide enough to be held to kToastMaxWidth.
+  for (const float perCharacter : {0.5F, 3.0F}) {
+    const auto toast = toastBox(perCharacter);
+    Require(toast.Left > -kSariaHudWideMargin && toast.Right < 400.0F + kSariaHudWideMargin && toast.Top > 120.0F &&
+                toast.Bottom < 240.0F,
+            "toast: on screen, in the bottom half");
+    for (const auto *elements : {&saria, &single})
+      for (const auto &e : *elements)
+        if (toast.Left < e.Right && e.Left < toast.Right && toast.Top < e.Bottom && e.Top < toast.Bottom) {
+          std::fprintf(stderr, "toast (%.1f,%.1f)-(%.1f,%.1f) over %s (%.1f,%.1f)-(%.1f,%.1f)\n", toast.Left,
+                       toast.Top, toast.Right, toast.Bottom, e.Name, e.Left, e.Top, e.Right, e.Bottom);
+          Require(false, "toast: clear of the HUD");
+        }
+  }
+}
+
 // Rumble (oot3d_saria_rumble.h): cues computed at each event's block start.
 void TestRumble() {
   using namespace SariaRumble;
@@ -1198,6 +1312,7 @@ int main() {
   TestShiftSides();
   TestDigitsMadeAhead();
   TestStyledOnWorkers();
+  TestJoinToastClearOfHud();
   TestRumble();
   std::puts("oot3d_saria_hud_tests: ok");
   return 0;

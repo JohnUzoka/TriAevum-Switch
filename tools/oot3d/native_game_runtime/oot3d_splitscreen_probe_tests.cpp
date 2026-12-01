@@ -1004,15 +1004,15 @@ void TestLayoutDip() {
     Require(LayoutDip(true).Halves(), "headless/scripted: the halves from the start");
 }
 
-// The toast: a pill at the top, centred, its words and A glyph in order.
+// The toast: a pill at the bottom, centred, its words and A glyph in order.
 void TestToastLayout() {
     using namespace SplitScreenJoin;
     const auto width = [](std::string_view text, float size) { return static_cast<float>(text.size()) * size * 0.5F; };
     const Rect window{0.0F, 0.0F, 1280.0F, 720.0F};
     const auto t = LayoutToast(window, width);
-    Require(std::abs(t.Box.X + t.Box.Width * 0.5F - 640.0F) < 0.5F && t.Box.Y > 0.0F &&
-                t.Box.Y + t.Box.Height < 720.0F * 0.12F,
-            "centred at the top");
+    Require(std::abs(t.Box.X + t.Box.Width * 0.5F - 640.0F) < 0.5F && t.Box.Y > 720.0F * 0.75F &&
+                std::abs(t.Box.Y + t.Box.Height - 720.0F * kToastBottom) < 0.5F,
+            "centred at the bottom, above the rupee row");
     Require(t.Box.Width < 1280.0F * kToastMaxWidth && std::abs(t.TextSize - 720.0F * 0.032F) < 0.01F,
             "small: full size in 1280x720");
     Require(t.LabelX > t.Box.X && t.LabelX + width(kToastLabel, t.TextSize) < t.PressX &&

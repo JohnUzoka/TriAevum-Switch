@@ -3,7 +3,7 @@
 // Split screen drop-in (SWITCH_PORT.md "Split screen: drop-in join"). Player
 // 1 plays in full screen and nothing of split screen runs. When other
 // controllers are connected (Offer) and player 1 is in gameplay, a small
-// toast at the top of the screen says "Player 2: press (A) to join"; it
+// toast at the bottom of the screen says "Player 2: press (A) to join"; it
 // fades after a few seconds and comes back when one of them presses a button
 // or connects. The first whose join button is pressed (A; a lone Joy-Con's
 // sideways one, LoneJoyCons) splits the screen live (LayoutDip: a short dip
@@ -751,9 +751,12 @@ Layout LayoutPanel(const Rect& half, std::string_view hint, Measure&& width) {
     return l;
 }
 
-// The toast: a dark pill at the top of the screen, centred (SariaUI's HUD
-// holds all four corners: hearts and magic, the item buttons, rupees, the
-// minimap), "Player 2:" in the label colour, then "press (A) to join".
+// The toast: a dark pill at the bottom of the screen, centred, its bottom
+// edge above the rupee row (the HUD holds both top corners and the band
+// between them: hearts and magic, B and A, the item buttons; and both bottom
+// corners: rupees, the minimap), "Player 2:" in the label colour, then
+// "press (A) to join". oot3d_saria_hud_tests checks it against SariaUI's and
+// Single Screen's element rectangles.
 inline constexpr std::string_view kToastLabel = "Player 2:";
 inline constexpr std::string_view kToastPress = "press";
 
@@ -765,8 +768,12 @@ struct ToastLayout {
     float GlyphX = 0.0F, GlyphY = 0.0F, GlyphRadius = 0.0F;
 };
 
-// At most this much of the window's width.
-inline constexpr float kToastMaxWidth = 0.6F;
+// At most this much of the window's width: clear of the rupee counter and
+// the minimap's left edge. Its bottom edge, a fraction of the window's
+// height: 206 of the 240 HUD units, above the rupee row (Single Screen's
+// rupee icon at 212, SariaUI's at 217).
+inline constexpr float kToastMaxWidth = 0.32F;
+inline constexpr float kToastBottom = 206.0F / 240.0F;
 
 template <typename Measure>
 ToastLayout LayoutToast(const Rect& window, Measure&& width) {
@@ -785,7 +792,7 @@ ToastLayout LayoutToast(const Rect& window, Measure&& width) {
     t.Box.Width = line(size) + padding * 2.0F;
     t.Box.Height = size * 2.0F;
     t.Box.X = window.X + (window.Width - t.Box.Width) * 0.5F;
-    t.Box.Y = window.Y + window.Height * 0.04F;
+    t.Box.Y = window.Y + window.Height * kToastBottom - t.Box.Height;
     const float centreY = t.Box.Y + t.Box.Height * 0.5F;
     t.TextY = centreY - size * 0.55F;
     t.LabelX = t.Box.X + padding;

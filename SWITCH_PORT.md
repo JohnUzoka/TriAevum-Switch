@@ -8740,8 +8740,10 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     `pad=N` (test word) pins the offer; `pad=1` is the sys-autopilot test mode: its virtual
     controller (controller 1 on the Lite) plays player 1 through the title and file select and
     is offered once player 1 is in gameplay.
-  - *The toast:* "Player 2: press (A) to join" in a dark pill at the top centre (SariaUI's HUD
-    holds all four corners), our font, the round A glyph (`LayoutToast`); in 0.25 s, 5 s, out
+  - *The toast:* "Player 2: press (A) to join" in a dark pill at the bottom centre, its bottom
+    edge above the rupee row (206 of 240 HUD units) and at most 32% of the width: clear of every
+    HUD element, SariaUI's and Single Screen's, with or without the minimap (it was at the top
+    centre, over SariaUI's B, english.9), our font, the round A glyph (`LayoutToast`); in 0.25 s, 5 s, out
     0.6 s; shown again by any press of that controller and at each new offer (connect, after a
     leave); not over the settings menu. A on it joins whether shown or not (a fresh press).
   - *Live layout change* (`LayoutDip`): a 0.12 s dip to black, the layout changed at the
