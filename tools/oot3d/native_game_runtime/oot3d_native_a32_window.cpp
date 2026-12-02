@@ -227,6 +227,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   const auto text = Oot3dNativeGame::ReadSplitScreenConfig(gameConfig);
   std::vector<std::string> rejected;
   auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(text.value_or(std::string()), &rejected);
+  // Player 2's plans and the audio threads off its core 1 (config/offload_split).
+  options.Offload = offload.Split;
   std::string line = std::string("splitscreen_probe: split=") + (options.On ? "on" : "off") +
                      " minutes=" + std::to_string(options.Minutes) +
                      " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
@@ -248,7 +250,9 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           ? std::string(" joycon_test=left")
                           : std::string(" joycon_test=right")) +
                      (options.PlayerTwoFile == 0U ? " p2file=own"
-                                                  : " p2file=" + std::to_string(options.PlayerTwoFile));
+                                                  : " p2file=" + std::to_string(options.PlayerTwoFile)) +
+                     (options.LockThirty ? " lock30=on" : " lock30=off") +
+                     (options.Offload ? " offload_split=1" : " offload_split=0");
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
   splitStartLine = line;
@@ -256,6 +260,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   splitOptions = std::move(options);
   const bool view = splitOptions.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
   const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  // Steady 30 FPS while split (live from the menu, UpdateSplitLockThirty).
+  splitJoinControl->LockThirty.store(splitOptions.LockThirty, std::memory_order_release);
   if (view) {
     splitFill = splitOptions.Layout;
     splitPlayerOneFill = Oot3dNativeGame::SplitScreenFillFollower(splitFill);
@@ -373,12 +379,23 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   splitViewDeferredAtJoin = splitViewStats.DeferredDraws.load(std::memory_order_relaxed);
   splitViewStats.TexturesSettled.store(false, std::memory_order_relaxed);
   splitReveal.Reset();
+  // Player 2's draws captured and planned as player 1's (its config kill
+  // switches as read at setup), whether its own worker (offload_split) or
+  // its thread builds the plans and decodes their new textures.
+  Oot3dNativeGame::NativeGuestPicaViewOptions viewOptions;
+  if (submissionQueueStorage.has_value()) {
+    viewOptions.LeanCapture = submissionQueueStorage->LeanCapture();
+    viewOptions.VertexSnapshotFast = submissionQueueStorage->VertexSnapshotFast();
+    viewOptions.TextureSnapshotFast = submissionQueueStorage->TextureSnapshotFast();
+  }
+  viewOptions.ListWalkFast = picaFrontend.ListWalkFast();
+  viewOptions.PlanCanonicalIdentity = picaPlanBuilder.Options().CanonicalIdentity;
+  viewOptions.PlanInPlace = picaPlanBuilder.Options().InPlace;
+  viewOptions.PlanParallel = picaPlanBuilder.Parallel();
+  viewOptions.PredecodeTextures = picaPlanBuilder.PredecodeTexturesEnabled();
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
-      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory);
+      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory, viewOptions);
   splitView = splitScreenProbe->View();
-  // Player 2's new textures decoded on its thread, as player 1's plan
-  // worker decodes player 1's (its first draws come after its boot).
-  if (splitView != nullptr) splitView->SetPredecodeTextures(picaPlanBuilder.PredecodeTexturesEnabled());
   const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
   };

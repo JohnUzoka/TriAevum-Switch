@@ -46,6 +46,7 @@
 
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
+#include "oot3d_switch_performance.h"
 #include "oot3d_top_screen_menu_cadence.h"
 
 #include <imgui.h>
@@ -259,6 +260,9 @@ void NativeA32WindowSession::UpdateSplitScreenMenu() {
   // Both games stop while it is open; Exit game speaks for both players.
   if (splitScreenProbe != nullptr) splitScreenProbe->SetPaused(Fast::Oot3d::DebugMenuOpen());
   Fast::Oot3d::DebugMenuTwoPlayersFlag().store(splitScreenProbe != nullptr, std::memory_order_relaxed);
+  // Panels with a setting per player (Tunic colours) show the seat's.
+  Fast::Oot3d::DebugMenuPlayerTwoFlag().store(Fast::Oot3d::DebugMenuOpen() && seat == Join::MenuSeat::PlayerTwo,
+                                              std::memory_order_relaxed);
 }
 
 bool NativeA32WindowSession::SplitScreenMenuPauses() const {
@@ -413,6 +417,9 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   const auto action = splitJoin.Step(in);
   const auto after = splitJoin.Current();
   splitJoinControl->Current.store(after, std::memory_order_release);
+  // Performance mode's High clocks from the join until player 2 has left,
+  // handheld only (oot3d_switch_performance.h SplitScreenClocks).
+  Oot3dNativeGame::UpdateSplitScreenClocks(after != Join::Phase::Waiting);
   if (action == Join::Action::Boot) {
     // Player 2 plays with the controller that pressed its join button, on
     // the file the menu says now; the other candidates are ignored until
@@ -464,6 +471,29 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
     }
   }
   splitHalves = splitDip.Step(now, splitJoin.Halves());
+}
+
+void NativeA32WindowSession::UpdateSplitLockThirty() {
+  // Player 2 in: drop-in from the join until the closing is done (as the
+  // clocks, UpdateSplitScreenClocks); headless and scripted input while its
+  // instance runs.
+  const bool playerTwo = splitDropIn ? splitJoin.Current() != Oot3dNativeGame::SplitScreenJoin::Phase::Waiting
+                                     : splitScreenProbe != nullptr;
+  const bool joined = playerTwo != splitLockPlayerTwo;
+  splitLockPlayerTwo = playerTwo;
+  const bool lock = playerTwo && splitJoinControl->LockThirty.load(std::memory_order_acquire);
+  if (lock == splitLockThirty) return;
+  // EffectiveFrameRateMode presents 30 from the next frame boundary (RunFrame),
+  // the player's own choice again once it ends; neither is written.
+  splitLockThirty = lock;
+  if (lock) {
+    WriteSplitScreenLine(joined ? "split lock30: on (player 2 joined)" : "split lock30: on (turned on in the menu)");
+    return;
+  }
+  WriteSplitScreenLine("split lock30: off, back to " +
+                       Oot3dNativeGame::SplitLockThirtyModeName(ChosenFrameRateMode(),
+                                                                interpolationPacingOptions.Fps60Mode.Mode) +
+                       (joined ? " (player 2 left)" : " (turned off in the menu)"));
 }
 
 bool NativeA32WindowSession::AdvanceSplitScreenClose() {
@@ -849,10 +879,16 @@ void NativeA32WindowSession::PresentSplitView() {
     std::string error;
     bool executed = true;
     // fps60 (player 1's in-between frames, x2): its frames in the delayed
-    // presentation (oot3d_split_view_cadence.h).
-    if (visualInterpolationEnabled && visualSampleCadence.FixedSampleMultiplier() == 2U) {
+    // presentation (oot3d_split_view_cadence.h), which keeps the newest pair.
+    const bool delayed = visualInterpolationEnabled && visualSampleCadence.FixedSampleMultiplier() == 2U;
+    // config/offload_split: the plans of the frames drawn, taken from player
+    // 2's plan worker (core 2) or built here where it has not reached them.
+    for (size_t index = delayed && closed.size() > 2U ? closed.size() - 2U : 0U;
+         executed && index < closed.size(); ++index)
+      executed = Oot3dNativeGame::ResolveOot3dPicaDeferredVisualFrame(closed[index], &error);
+    if (executed && delayed) {
       executed = PresentSplitViewDelayed(closed, menuHold, &error);
-    } else {
+    } else if (executed) {
       if (splitViewLatest.has_value()) ForgetSplitViewPairs();
       // Every closed frame runs (a later one may sample an earlier one's
       // copies); the newest is shown. No new frame: the last one again.

@@ -122,6 +122,17 @@ struct ThreadRecord {
 std::mutex gRegistryMutex;
 std::array<ThreadRecord, 48> gRecords;
 thread_local ThreadRecord* tRecord = nullptr;
+// A second game instance runs (PlaceSwitchThreadsForSecondInstance): 0 no,
+// 1 yes, 2 yes with config/offload_split. Under gRegistryMutex.
+uint8_t gSecondInstance = 0U;
+
+// A thread's placement for `role` now. Under gRegistryMutex.
+SwitchThreadPlacement ResolvePlacementLocked(SwitchThreadRole role) {
+    return gSecondInstance == 0U
+               ? ResolveSwitchThreadPlacement(Layout().Layout, role, ApplicationCoreMask())
+               : ResolveSecondInstancePlacement(Layout().Layout, role, ApplicationCoreMask(),
+                                                gSecondInstance == 2U);
+}
 
 // CPU time of a thread in system ticks, on all cores.
 bool ReadThreadTicks(Handle thread, uint64_t* ticks) {
@@ -129,9 +140,9 @@ bool ReadThreadTicks(Handle thread, uint64_t* ticks) {
            R_SUCCEEDED(svcGetInfo(ticks, InfoType_ThreadTickCountDeprecated, thread, UINT64_MAX));
 }
 
-void RegisterCurrentThread(SwitchThreadRole role) {
+// Under gRegistryMutex.
+void RegisterCurrentThreadLocked(SwitchThreadRole role) {
     const Handle self = threadGetCurHandle();
-    std::lock_guard lock(gRegistryMutex);
     if (tRecord == nullptr) {
         for (auto& record : gRecords) {
             if (record.ThreadHandle == INVALID_HANDLE) {
@@ -171,9 +182,12 @@ void UnregisterCurrentThread() {
 }
 
 void ApplyPlacement(SwitchThreadRole role, int alternateCore) {
-    const SwitchThreadPlacement placement =
-        ResolveSwitchThreadPlacement(Layout().Layout, role, ApplicationCoreMask());
     const Handle self = threadGetCurHandle();
+    // Under the registry lock: a second instance starting or ending meanwhile
+    // (PlaceSwitchThreadsForSecondInstance) finds this thread registered with
+    // the placement it took.
+    std::lock_guard lock(gRegistryMutex);
+    const SwitchThreadPlacement placement = ResolvePlacementLocked(role);
     svcSetThreadPriority(self, placement.Priority);
     if (placement.IdealCore == -2) {
         if (alternateCore >= 0) {
@@ -182,7 +196,7 @@ void ApplyPlacement(SwitchThreadRole role, int alternateCore) {
     } else if (placement.IdealCore >= 0 && placement.CoreMask != 0U) {
         svcSetThreadCoreMask(self, placement.IdealCore, placement.CoreMask);
     }
-    RegisterCurrentThread(role);
+    RegisterCurrentThreadLocked(role);
 }
 
 struct Trampoline {
@@ -219,18 +233,17 @@ void NoteSwitchThreadCore() {
     }
 }
 
-void PlaceSwitchPlanWorkerForSecondInstance(bool running) {
-    const SwitchThreadPlacement placement =
-        running ? ResolveSecondInstancePlanPlacement(Layout().Layout, ApplicationCoreMask())
-                : ResolveSwitchThreadPlacement(Layout().Layout, SwitchThreadRole::PicaPlan,
-                                               ApplicationCoreMask());
-    if (placement.IdealCore < 0 || placement.CoreMask == 0U) {
-        return;
-    }
-    // Under the registry lock: the handle stays the worker's while it is set.
+void PlaceSwitchThreadsForSecondInstance(bool running, bool offload) {
+    // Under the registry lock: the handles stay their threads' while they are
+    // set, and a thread placing itself meanwhile sees the new state.
     std::lock_guard lock(gRegistryMutex);
+    gSecondInstance = running ? (offload ? 2U : 1U) : 0U;
     for (const auto& record : gRecords) {
-        if (record.ThreadHandle != INVALID_HANDLE && record.Role == SwitchThreadRole::PicaPlan) {
+        if (record.ThreadHandle == INVALID_HANDLE || !SwitchRoleMovesForSecondInstance(record.Role)) {
+            continue;
+        }
+        const SwitchThreadPlacement placement = ResolvePlacementLocked(record.Role);
+        if (placement.IdealCore >= 0 && placement.CoreMask != 0U) {
             svcSetThreadCoreMask(record.ThreadHandle, placement.IdealCore, placement.CoreMask);
         }
     }

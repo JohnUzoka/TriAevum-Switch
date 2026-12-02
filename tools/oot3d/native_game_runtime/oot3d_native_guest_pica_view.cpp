@@ -31,9 +31,19 @@ std::vector<Oot3dPicaPhysicalMemoryRegion> BuildOot3dPicaMemoryRegions(
     return regions;
 }
 
-NativeGuestPicaView::NativeGuestPicaView(uint64_t firstCompletionId)
-    : mFirstCompletionId(firstCompletionId) {
+NativeGuestPicaView::NativeGuestPicaView(uint64_t firstCompletionId,
+                                         const NativeGuestPicaViewOptions& options, bool planWorker)
+    : mOptions(options), mFirstCompletionId(firstCompletionId), mPlans(std::make_shared<PlanStage>()) {
     mFrontend.SetDiagnosticHistoryEnabled(false);
+    mFrontend.SetInPlaceDrawPackets(options.LeanCapture);
+    mFrontend.SetListWalkFast(options.ListWalkFast);
+    // Player 1's build options on whichever thread builds (its worker or,
+    // serially, the instance's thread: no cache mutex there); before Configure.
+    auto& builder = mPlans->Builder;
+    builder.SetBuildOptions(options.PlanCanonicalIdentity, options.PlanInPlace,
+                            planWorker && options.PlanParallel);
+    builder.SetPredecodeTextures(options.PredecodeTextures);
+    if (planWorker) builder.Configure(true, true, SwitchThreadRole::SplitPlan);
 }
 
 void NativeGuestPicaView::Attach(NativeA32Memory& memory,
@@ -52,6 +62,9 @@ void NativeGuestPicaView::Attach(NativeA32Memory& memory,
     queue.BindGuestWriteObservation(
         [&memory](uint32_t address, size_t size) { return memory.ObserveWrites(address, size); });
     if (mTexturePayloadTransform) queue.SetTexturePayloadTransform(mTexturePayloadTransform);
+    queue.SetLeanCapture(mOptions.LeanCapture);
+    queue.SetVertexSnapshotFast(mOptions.VertexSnapshotFast);
+    queue.SetTextureSnapshotFast(mOptions.TextureSnapshotFast);
     mFrontend.SetPacketSink(&queue);
 }
 
@@ -98,17 +111,35 @@ bool NativeGuestPicaView::Drain(NativeA32CtrHostServices& host, NativeA32Memory&
            transfers[transferIndex].AfterDrawSubmissionId <= mLastDrawId) {
         if (!submitTransfer(transfers[transferIndex++])) return false;
     }
+    // With the plan worker the submissions become a batch its worker builds
+    // (the drained vector comes back empty with a recycled batch's capacity);
+    // published when the pass ends, an error's included, so every
+    // placeholder already in a frame can be resolved.
+    auto& builder = mPlans->Builder;
+    std::shared_ptr<Oot3dPicaDeferredPlanBatch> batch;
+    if (builder.Deferred() && !mDrained.empty()) batch = builder.BeginBatch(mDrained);
+    struct PublishAtEnd {
+        Oot3dPicaDeferredPlanBuilder& Builder;
+        std::shared_ptr<Oot3dPicaDeferredPlanBatch>& Batch;
+        ~PublishAtEnd() { Builder.Publish(std::move(Batch)); }
+    } publish{builder, batch};
+    auto& draws = batch != nullptr ? batch->Submissions : mDrained;
     const auto planStart = std::chrono::steady_clock::now();
-    for (auto& draw : mDrained) {
+    for (size_t index = 0U; index < draws.size(); ++index) {
+        const auto& draw = draws[index];
         while (fillIndex < fills.size() && fills[fillIndex].BeforeDrawSubmissionId <= draw.Id) {
             if (!submitFill(fills[fillIndex++])) return false;
         }
-        Oot3dPicaVulkanDrawPlan plan;
-        if (!mPlanBuilder.Build(draw, plan, error)) return false;
-        // Its new textures decoded here, on the instance's thread, as
-        // player 1's plan worker does (SetPredecodeTextures).
-        mPlanBuilder.PredecodeTextures(plan);
-        mAccumulator.Append(std::move(plan));
+        if (batch != nullptr) {
+            builder.FillDeferredPlan(batch, index, mAccumulator.EmplaceDraw());
+        } else {
+            Oot3dPicaVulkanDrawPlan plan;
+            if (!builder.Build(draws[index], plan, error)) return false;
+            // Its new textures decoded here, on the instance's thread, as
+            // player 1's plan worker does (SetPredecodeTextures).
+            builder.PredecodeTextures(plan);
+            mAccumulator.Append(std::move(plan));
+        }
         while (completionIndex < completions.size() &&
                completions[completionIndex].AfterDrawSubmissionId == draw.Id) {
             if (!signal(completions[completionIndex++].Interrupt)) return false;
@@ -124,7 +155,7 @@ bool NativeGuestPicaView::Drain(NativeA32CtrHostServices& host, NativeA32Memory&
                                   std::chrono::steady_clock::now() - planStart)
                                   .count()),
         std::memory_order_relaxed);
-    mDraws.fetch_add(mDrained.size(), std::memory_order_relaxed);
+    mDraws.fetch_add(draws.size(), std::memory_order_relaxed);
     mDrained.clear();
     if (completionIndex != completions.size()) {
         SetError(error, "a PICA completion did not match a submitted draw");
@@ -176,17 +207,25 @@ void NativeGuestPicaView::CloseFrames(const NativeA32CtrHostServices& host) {
 }
 
 NativeGuestPicaView::Frames NativeGuestPicaView::TakeFrames() {
-    std::lock_guard lock(mFramesMutex);
-    return std::exchange(mFrames, {});
+    Frames frames;
+    {
+        std::lock_guard lock(mFramesMutex);
+        frames = std::exchange(mFrames, {});
+    }
+    if (mPlans->Builder.Deferred() && !frames.Closed.empty()) frames.Plans = mPlans;
+    return frames;
 }
 
 NativeGuestPicaView::Stats NativeGuestPicaView::ReadStats() const {
+    const auto plans = mPlans->Builder.Stats();
     return {mDraws.load(std::memory_order_relaxed),
             mDrainPasses.load(std::memory_order_relaxed),
             mFramesClosed.load(std::memory_order_relaxed),
             mFramesDropped.load(std::memory_order_relaxed),
             mTextureCopies.load(std::memory_order_relaxed),
-            static_cast<double>(mPlanNanoseconds.load(std::memory_order_relaxed)) / 1.0e6};
+            static_cast<double>(mPlanNanoseconds.load(std::memory_order_relaxed)) / 1.0e6,
+            plans.WorkerBuilds,
+            plans.ConsumerBuilds};
 }
 
 } // namespace Oot3dNativeGame

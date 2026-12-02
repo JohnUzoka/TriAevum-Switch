@@ -78,7 +78,12 @@ struct Fixture {
     W32(0x0050CD84U + 0x13AU * 0x20U + 0x14U, 0x0052EABCU);
     W16(0x0052EABCU, 0x13AU);
     W8(0x0052EABCU + 2U, 9U);
+    W32(0x0052EABCU + 4U, 0x30U); // always update, always draw
+    W16(0x0052EABCU + 8U, 1U); // gameplay_keep
     W32(0x0052EABCU + 0x0CU, 0x1A4U);
+    W32(0x0052EABCU + 0x10U, 0x0018EA04U);
+    W32(0x0052EABCU + 0x14U, 0x0018EA08U);
+    W32(0x0052EABCU + 0x18U, 0x001DE28CU);
     W32(0x0052EABCU + 0x1CU, 0x001DE288U);
     // Link: id 0, tunic 1, scale 0.01, his model and archive.
     W16(kPlayer, 0U);
@@ -178,6 +183,11 @@ struct Fixture {
     W16(actor, 0x13AU);
     W8(actor + 2U, 4U);
     W16(actor + 0x1CU, static_cast<std::uint16_t>(params));
+    // Its flags from the init data; Actor_Init's uncull zone.
+    W32(actor + 4U, R32(0x0052EABCU + 4U));
+    W32(actor + 0xFCU, B(1000.0F));
+    W32(actor + 0x100U, B(350.0F));
+    W32(actor + 0x104U, B(700.0F));
     W32(actor + 0x13CU, 0x001DE28CU);
     W32(actor + 0x140U, 0x001DE288U);
     // Its model context (Actor_Spawn allocates 0x234 bytes), past the instance.
@@ -236,8 +246,8 @@ struct Fixture {
     Require(std::fabs(F(state.vfp[0]) - expectX) < 1e-3F && F(state.vfp[1]) == 10.0F &&
                 std::fabs(F(state.vfp[2]) - expectZ) < 1e-3F,
             "Actor_Spawn position (s0-s2)");
-    Require(R8(0x0052EABCU + 2U) == 4U && R32(0x0052EABCU + 0x0CU) == 0x73CU,
-            "EnSda's init data was not patched to an NPC holding the skeleton");
+    Require(R8(0x0052EABCU + 2U) == 4U && R32(0x0052EABCU + 0x0CU) == 0x73CU && R32(0x0052EABCU + 4U) == 0x10U,
+            "EnSda's init data was not patched to a culled NPC holding the skeleton");
     const std::uint32_t actor = Spawn(R32(args + 8U));
     state = Returned(state, kLinkGhostPlayerUpdate, actor);
     // SkelAnime_InitLink(skel, zarInfo, play, cmbMan, actor+0x178, 0, 9, joints, 0).
@@ -249,6 +259,7 @@ struct Fixture {
                 R32(args + 16U) == 0U,
             "SkelAnime_InitLink registers or stack words");
     Require(R8(actor + 3U) == 0xFFU, "the ghost would despawn on a room change");
+    Require(Culled(actor), "the spawned ghost is drawn off screen or has the title's uncull zone");
     InitLink(actor + 0x1A4U);
     state = Returned(state, kLinkGhostPlayerUpdate, 0U);
     // MaterialAnimation_Init(matAnim, ZAR_GetCMABByIndex(zarInfo, 2)).
@@ -309,6 +320,13 @@ struct Fixture {
     }
     Unlink(actor);
     return freed;
+  }
+
+  // The ghost's culling: always updated, drawn only in view (no 0x20), and
+  // its uncull zone (forward, scale, downward).
+  bool Culled(std::uint32_t actor) {
+    return R32(actor + 4U) == 0x10U && F(R32(actor + 0xFCU)) == 20000.0F && F(R32(actor + 0x100U)) == 200.0F &&
+           F(R32(actor + 0x104U)) == 300.0F;
   }
 };
 
@@ -479,7 +497,7 @@ void TestEchoDelayDrawAndFree() {
           "the hooks still observe after the ghost went");
   const auto line = f.Runtime.TakeLogLine();
   Require(line.has_value() &&
-              line->find("link_ghost: echo=off remotes=0 ghosts=0 spawns=1 inits=1 draws=2 frees=1 kills=1 "
+              line->find("link_ghost: echo=off remotes=0 ghosts=0 spawns=1 inits=1 draws=2 shown=2 frees=1 kills=1 "
                          "adopted=0 failures=0 missed_frees=0 link_skeletons=0 zelda_free=2048 "
                          "system_free=2048") == 0U,
           "the log line");
@@ -555,6 +573,11 @@ void TestStateLoadAdoptAndKill() {
           "the wrong loaded actors were killed");
   Require(std::fabs(F(f.R32(zero + 0x28U)) - 9.0F) < 1e-3F, "the adopted ghost was not posed");
   Require(f.Draw(zero), "the adopted ghost did not draw");
+  // Saved before the ghosts culled (EnSda's 0x30 and the title's zone): the
+  // adopted ones cull from now on, other actors keep theirs.
+  Require(f.Culled(zero) && f.Culled(two), "an adopted ghost is still drawn off screen");
+  Require(f.R32(other + 4U) == 0x30U && F(f.R32(other + 0x100U)) == 350.0F && f.R32(duplicate + 4U) == 0x30U,
+          "an actor that is not an adopted ghost had its culling changed");
   // The killed ones (one adopted, one never) free their skeletons.
   Require(f.Destroy(duplicate) && f.Destroy(two) && !f.Destroy(other) && f.Runtime.Frees() == 2U,
           "the killed loaded ghosts were not freed");
@@ -573,6 +596,17 @@ void TestRefusalsAndMismatch() {
             "a foreign actor table was patched");
     Require(f.Runtime.TakeLogLine()->find(" last_failure=init_data") != std::string::npos,
             "the refusal is not in the log line");
+  }
+  {
+    // EnSda's flags are not the image's (nor the patch's): never spawn.
+    Fixture f;
+    f.W32(0x0052EABCU + 4U, 0x35U);
+    const std::array<LinkGhostRemote, 1> remotes{LinkGhostRemote{0U, PoseAt(f, 1U)}};
+    f.Runtime.SetRemotePoses(remotes);
+    f.Update(false);
+    Require(f.Runtime.Failures() == 1U && f.R32(0x0052EABCU + 4U) == 0x35U && f.R8(0x0052EABCU + 2U) == 9U &&
+                f.R32(0x0052EABCU + 0x0CU) == 0x1A4U,
+            "init data with foreign flags was patched");
   }
   {
     // Outside compiled code: no call.
@@ -597,6 +631,42 @@ void TestRefusalsAndMismatch() {
     f.Runtime.Reset();
     Require(!f.Runtime.Pending(), "the call survived a state load");
   }
+}
+
+// Split screen (logs42): EnSda's always-draw flag drew each player's ghost of
+// the other in every step, behind the camera too. The patch changes only the
+// init data's category, flags and size; a ghost the title culls skips
+// Actor_Draw (no draw hook), and its posed frames still count as shown.
+void TestCulling() {
+  Fixture f;
+  const std::array<LinkGhostRemote, 1> one{LinkGhostRemote{0U, PoseAt(f, 5U)}};
+  f.Runtime.SetRemotePoses(one);
+  const std::uint32_t ghost = f.Update(true, 0U, 5.0F);
+  Require(f.R16(0x0052EABCU) == 0x13AU && f.R16(0x0052EABCU + 8U) == 1U &&
+              f.R32(0x0052EABCU + 0x10U) == 0x0018EA04U && f.R32(0x0052EABCU + 0x14U) == 0x0018EA08U &&
+              f.R32(0x0052EABCU + 0x18U) == 0x001DE28CU && f.R32(0x0052EABCU + 0x1CU) == 0x001DE288U,
+          "the init data patch changed more than the category, flags and size");
+  // The in-view bit (0x40) is the title's: the pose writes leave the flags
+  // and the zone alone.
+  f.W32(ghost + 4U, f.R32(ghost + 4U) | 0x40U);
+  f.Update(false);
+  Require(f.R32(ghost + 4U) == 0x50U && F(f.R32(ghost + 0x100U)) == 200.0F, "a pose write touched the culling");
+  // Culled in that step (no Actor_Draw), drawn in the next.
+  f.Update(false);
+  Require(f.Runtime.Shown() == 2U && f.Runtime.Draws() == 0U, "the posed frames were not counted as shown");
+  Require(f.Draw(ghost) && f.Runtime.Draws() == 1U && f.Runtime.Shown() == 2U, "the ghost in view did not draw");
+  // A state saved after the patch (EnSda's init data already 0x10 and 0x73C)
+  // loads: the ghost is adopted and the next one spawns.
+  f.Runtime.Reset();
+  const std::array<LinkGhostRemote, 2> two{LinkGhostRemote{0U, PoseAt(f, 6U)}, LinkGhostRemote{1U, PoseAt(f, 6U)}};
+  f.Runtime.SetRemotePoses(two);
+  const std::uint32_t second = f.Update(true, 1U, 6.0F);
+  Require(f.Runtime.Failures() == 0U && f.Runtime.Adopted() == 1U && f.Runtime.GhostActor(0U) == ghost &&
+              f.Runtime.GhostActor(1U) == second,
+          "the patched init data was refused after a state load");
+  // Three posed frames (the adopted ghost's after the load), one drawn.
+  const auto line = f.Runtime.TakeLogLine();
+  Require(line && line->find(" draws=1 shown=3 ") != std::string::npos, "the log line lacks the shown frames");
 }
 
 // Console crash (NRO aa9632ae): with the echo on, the title demo (scene 0x6B,
@@ -969,6 +1039,7 @@ int main() {
   TestRemoteGates();
   TestStateLoadAdoptAndKill();
   TestRefusalsAndMismatch();
+  TestCulling();
   TestTitleDemoGate();
   TestSkeletonRefused();
   std::cout << "oot3d_link_ghost_tests passed\n";

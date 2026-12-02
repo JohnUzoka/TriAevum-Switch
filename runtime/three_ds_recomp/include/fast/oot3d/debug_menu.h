@@ -109,4 +109,11 @@ inline std::atomic<bool>& DebugMenuTwoPlayersFlag() noexcept {
     return twoPlayers;
 }
 
+// Split screen: player 2's menu chord opened the menu (SplitScreenJoin::
+// MenuOwner), so panels with a setting per player show player 2's.
+inline std::atomic<bool>& DebugMenuPlayerTwoFlag() noexcept {
+    static std::atomic<bool> playerTwo{false};
+    return playerTwo;
+}
+
 } // namespace Fast::Oot3d

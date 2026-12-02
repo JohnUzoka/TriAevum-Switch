@@ -1,22 +1,35 @@
 #include "oot3d_tunic_colors_panel.h"
 #include "oot3d_tunic_colors.h"
+#include "fast/oot3d/debug_menu.h"
 #include <imgui.h>
 #include <array>
 #include <string>
 namespace Oot3dNativeGame {
 namespace {
 
-// A combo row: the game's colour, then the palette, then a custom colour.
+// A combo row: the player's default (TunicColorDefaults: player 1's the
+// game's colour), for player 2 the game's colour, then the palette, then a
+// custom colour.
 constexpr int kChoiceDefault = 0;
-constexpr int kChoiceCustom = static_cast<int>(kTunicPresets.size()) + 1;
+constexpr int kChoiceGame = 1;
+constexpr int kChoiceFirstPreset = 2;
+constexpr int kChoiceCustom = kChoiceFirstPreset + static_cast<int>(kTunicPresets.size());
 // The custom colour's start: the game's colours, as the N64 had them.
 constexpr std::array<std::uint32_t, kTunicCount> kCustomStart{0x1E691BU, 0x641400U, 0x003C64U};
+constexpr std::array<const char *, kTunicCount> kGameColorNames{"green", "red", "blue"};
 
-int ChoiceOf(TunicColor color) {
-  if (!TunicColorCustom(color)) return kChoiceDefault;
+int ChoiceOf(TunicColor color, TunicColor unset) {
+  if (color == unset) return kChoiceDefault;
+  if (!TunicColorCustom(color)) return kChoiceGame;
   for (std::size_t preset = 0; preset < kTunicPresets.size(); ++preset)
-    if (kTunicPresets[preset].Rgb == TunicColorRgb(color)) return static_cast<int>(preset) + 1;
+    if (kTunicPresets[preset].Rgb == TunicColorRgb(color)) return static_cast<int>(preset) + kChoiceFirstPreset;
   return kChoiceCustom;
+}
+
+const char *PresetName(std::uint32_t rgb) {
+  for (const TunicPreset &preset : kTunicPresets)
+    if (preset.Rgb == rgb) return preset.Name;
+  return "custom";
 }
 
 // A colour square on the line (drawn, not a widget: the pad's navigation
@@ -34,54 +47,85 @@ void Swatch(std::uint32_t rgb) {
 class TunicColorsPanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
 public:
   explicit TunicColorsPanel(std::filesystem::path config) : mConfig(std::move(config)) {
-    const TunicColors colors = ReadTunicColors(mConfig);
-    for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
-      TunicColorSettings()[tunic].store(colors[tunic], std::memory_order_relaxed);
-      mChoices[tunic] = ChoiceOf(colors[tunic]);
-      mCustom[tunic] = TunicColorCustom(colors[tunic]) ? TunicColorRgb(colors[tunic]) : kCustomStart[tunic];
+    LoadTunicColorsConfig(mConfig);
+    for (const TunicPlayer player : {TunicPlayer::One, TunicPlayer::Two}) {
+      Edits &edits = mEdits[static_cast<std::size_t>(player)];
+      const TunicColors colors = LoadTunicColorSettings(player);
+      for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
+        edits.Choices[tunic] = ChoiceOf(colors[tunic], TunicColorDefaults(player)[tunic]);
+        edits.Custom[tunic] = TunicColorCustom(colors[tunic]) ? TunicColorRgb(colors[tunic]) : kCustomStart[tunic];
+      }
     }
   }
   const char *Label() const noexcept override { return "Tunic colours"; }
   const char *Group() const noexcept override { return Fast::Oot3d::kGameSettingsGroup; }
 
   void Draw() override {
+    // Split screen: the colours of the player whose chord opened the menu.
+    const TunicPlayer player =
+        TunicPanelPlayer(Fast::Oot3d::DebugMenuPlayerTwoFlag().load(std::memory_order_relaxed));
+    if (player == TunicPlayer::Two) ImGui::SeparatorText("Player 2's tunic");
+    ImGui::PushID(static_cast<int>(player));
     for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
       ImGui::PushID(static_cast<int>(tunic));
-      DrawTunic(tunic);
+      DrawTunic(player, tunic);
       ImGui::PopID();
     }
+    ImGui::PopID();
     ImGui::Separator();
     ImGui::TextWrapped("Adult Link's tunic in the colour chosen, at once; the belt and buckle keep theirs. "
                        "Child Link wears the Kokiri tunic's colour. In multiplayer the other players see your Link in your "
-                       "colours and you see theirs (players on a version without tunic colours show the game's).");
-    if (mError) ImGui::TextWrapped("Could not write config/%s.", kTunicColorsConfigName);
+                       "colours and you see theirs (players on a version without tunic colours show the game's). In "
+                       "split screen each player has their own (player 2's purple, orange and pink until changed): the "
+                       "menu opened with a player's chord shows theirs.");
+    if (mEdits[static_cast<std::size_t>(player)].Error)
+      ImGui::TextWrapped("Could not write config/%s.", TunicColorsConfigName(player));
   }
 
 private:
-  void DrawTunic(std::size_t tunic) {
-    const TunicColor color = TunicColorSettings()[tunic].load(std::memory_order_relaxed);
+  // A player's choices in the panel.
+  struct Edits {
+    std::array<int, kTunicCount> Choices{};
+    std::array<std::uint32_t, kTunicCount> Custom{};
+    bool Error = false;
+  };
+
+  void DrawTunic(TunicPlayer player, std::size_t tunic) {
+    Edits &edits = mEdits[static_cast<std::size_t>(player)];
+    const TunicColor color = TunicColorSettings(player)[tunic].load(std::memory_order_relaxed);
+    const TunicColor unset = TunicColorDefaults(player)[tunic];
     const std::string label = std::string(kTunicNames[tunic]) + " tunic";
-    const auto name = [](int choice) -> const char * {
-      if (choice == kChoiceDefault) return "Default (the game's)";
+    const auto name = [&](int choice) -> std::string {
+      if (choice == kChoiceDefault)
+        return TunicColorCustom(unset) ? std::string("Player 2 default (") + PresetName(TunicColorRgb(unset)) + ")"
+                                       : "Default (the game's)";
+      if (choice == kChoiceGame) return std::string("Game's (") + kGameColorNames[tunic] + ")";
       if (choice == kChoiceCustom) return "Custom";
-      return kTunicPresets[static_cast<std::size_t>(choice - 1)].Name;
+      return kTunicPresets[static_cast<std::size_t>(choice - kChoiceFirstPreset)].Name;
     };
-    int &choice = mChoices[tunic];
+    const auto colorOf = [&](int option) -> TunicColor {
+      if (option == kChoiceDefault) return unset;
+      if (option == kChoiceGame) return kTunicDefault;
+      if (option == kChoiceCustom) return MakeTunicColor(edits.Custom[tunic]);
+      return MakeTunicColor(kTunicPresets[static_cast<std::size_t>(option - kChoiceFirstPreset)].Rgb);
+    };
+    int &choice = edits.Choices[tunic];
     if (TunicColorCustom(color)) {
       Swatch(TunicColorRgb(color));
     }
-    if (ImGui::BeginCombo(label.c_str(), name(choice))) {
+    if (ImGui::BeginCombo(label.c_str(), name(choice).c_str())) {
       for (int option = kChoiceDefault; option <= kChoiceCustom; ++option) {
+        // The game's colour is a choice of its own only where it is not the
+        // default (player 2).
+        if (option == kChoiceGame && !TunicColorCustom(unset)) continue;
         const bool selected = option == choice;
-        if (option > kChoiceDefault && option < kChoiceCustom) {
-          Swatch(kTunicPresets[static_cast<std::size_t>(option - 1)].Rgb);
+        if (option != kChoiceCustom && TunicColorCustom(colorOf(option))) {
+          Swatch(TunicColorRgb(colorOf(option)));
         }
         ImGui::PushID(option);
-        if (ImGui::Selectable(name(option), selected) && !selected) {
+        if (ImGui::Selectable(name(option).c_str(), selected) && !selected) {
           choice = option;
-          Store(tunic, option == kChoiceDefault  ? kTunicDefault
-                       : option == kChoiceCustom ? MakeTunicColor(mCustom[tunic])
-                                                 : MakeTunicColor(kTunicPresets[static_cast<std::size_t>(option - 1)].Rgb));
+          edits.Error = !StoreTunicColor(mConfig, player, tunic, colorOf(option));
         }
         ImGui::PopID();
         if (selected) ImGui::SetItemDefaultFocus();
@@ -89,27 +133,21 @@ private:
       ImGui::EndCombo();
     }
     if (choice != kChoiceCustom) return;
-    std::array<int, 3> rgb{static_cast<int>(mCustom[tunic] >> 16U & 0xFFU),
-                           static_cast<int>(mCustom[tunic] >> 8U & 0xFFU), static_cast<int>(mCustom[tunic] & 0xFFU)};
+    std::uint32_t &custom = edits.Custom[tunic];
+    std::array<int, 3> rgb{static_cast<int>(custom >> 16U & 0xFFU), static_cast<int>(custom >> 8U & 0xFFU),
+                           static_cast<int>(custom & 0xFFU)};
     bool changed = false;
     static constexpr std::array<const char *, 3> kChannels{"Red", "Green", "Blue"};
     for (std::size_t channel = 0; channel < rgb.size(); ++channel)
       changed |= ImGui::SliderInt(kChannels[channel], &rgb[channel], 0, 255);
     if (!changed) return;
-    mCustom[tunic] = static_cast<std::uint32_t>(rgb[0]) << 16U | static_cast<std::uint32_t>(rgb[1]) << 8U |
-                     static_cast<std::uint32_t>(rgb[2]);
-    Store(tunic, MakeTunicColor(mCustom[tunic]));
-  }
-
-  void Store(std::size_t tunic, TunicColor color) {
-    TunicColorSettings()[tunic].store(color, std::memory_order_relaxed);
-    mError = !SaveTunicColors(mConfig, LoadTunicColorSettings());
+    custom = static_cast<std::uint32_t>(rgb[0]) << 16U | static_cast<std::uint32_t>(rgb[1]) << 8U |
+             static_cast<std::uint32_t>(rgb[2]);
+    edits.Error = !StoreTunicColor(mConfig, player, tunic, MakeTunicColor(custom));
   }
 
   std::filesystem::path mConfig;
-  std::array<int, kTunicCount> mChoices{};
-  std::array<std::uint32_t, kTunicCount> mCustom{};
-  bool mError = false;
+  std::array<Edits, kTunicPlayers> mEdits{};
 };
 
 } // namespace

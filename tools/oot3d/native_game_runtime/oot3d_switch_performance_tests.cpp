@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -338,19 +340,215 @@ void ApmReadbackSettles() {
 void PerfFields() {
   PerformanceStatus status;
   Require(Same(FormatPerformancePerfFields(status),
-               " req_cpu=0 req_gpu=0 req_mem=0 cpu_reapply=0 cpu_override=0 cpu_err=-"),
+               " req_cpu=0 req_gpu=0 req_mem=0 split_high=0 cpu_reapply=0 cpu_override=0 cpu_err=-"),
           "default fields");
   status.Requested = {true, true, true};
+  status.SplitHigh = true;
   status.CpuReapplies = 12U;
   status.CpuOverridden = true;
   status.CpuFailedStep = "clkrstSetClockRate";
   status.CpuResult = 0x1A3U;
-  Require(Same(FormatPerformancePerfFields(status),
-               " req_cpu=1 req_gpu=1 req_mem=1 cpu_reapply=12 cpu_override=1 cpu_err=clkrstSetClockRate:0x1A3"),
+  Require(Same(FormatPerformancePerfFields(status), " req_cpu=1 req_gpu=1 req_mem=1 split_high=1 cpu_reapply=12 "
+                                                    "cpu_override=1 cpu_err=clkrstSetClockRate:0x1A3"),
           "fields with an error");
   const PerformanceStatus host = ApplyPerformance({true, false, true});
   Require(host.Requested == PerformanceChoice{true, false, true} && !host.ApmAttempted && !host.CpuUnavailable,
           "off the Switch: no apm, no clkrst");
+}
+
+// Split screen's clocks (SplitScreenClocks) driving the same requests as
+// oot3d_switch_performance.cpp (ApplyPerformance and UpdateSplitScreenClocks)
+// against fakes: the handheld apm configuration in effect and the CPU clock
+// with its keeper.
+struct SplitConsole {
+  FakeClock Clock;
+  CpuClockKeeper Keeper;
+  SplitScreenClocks Split;
+  PerformanceChoice User;
+  PerformanceChoice Requested;
+  uint32_t Apm = kHandheldStandardConfiguration;
+  bool ApmRefused = false;
+  bool ApmAttempted = false;
+  unsigned ApmRequests = 0U;
+  std::vector<std::string> Lines;
+  uint64_t Now = 0U;
+
+  PerformanceBlocks Blocks() const { return {Keeper.Overridden(), Keeper.Unavailable(), ApmAttempted && ApmRefused}; }
+  // ApplyRequested: apm when GPU or memory changed (none for all Standard
+  // before any request), the keeper when CPU changed.
+  void Request(PerformanceChoice choice) {
+    const bool apmChanged = choice.Gpu != Requested.Gpu || choice.Memory != Requested.Memory;
+    if (apmChanged && (choice.Gpu || choice.Memory || ApmAttempted)) {
+      ApmAttempted = true;
+      ++ApmRequests;
+      if (!ApmRefused) Apm = HandheldConfiguration(choice.Gpu, choice.Memory, kHandheldStandardConfiguration);
+    }
+    if (choice.Cpu != Keeper.Wanted()) Clock.Carry(Keeper.Choose(choice.Cpu, Clock.Hz, Now));
+    Requested = choice;
+  }
+  // ApplyPerformance: the menu.
+  void Choose(PerformanceChoice user) {
+    User = user;
+    Request(Split.Requested(user, Blocks()));
+  }
+  // UpdateSplitScreenClocks: a frame of the split screen session.
+  void Frame(bool playerTwo, bool handheld = true) {
+    const SplitScreenClocks::Update update = Split.Step(playerTwo, handheld, User, Requested, Blocks());
+    if (update.Changed) Lines.push_back(update.Line);
+    if (update.Apply) Request(update.Requested);
+  }
+  bool LastLine(const char *expected) const { return !Lines.empty() && Same(Lines.back(), expected); }
+};
+
+constexpr PerformanceChoice kOn{true, true, true};
+
+void SplitFromOff() {
+  SplitConsole console;
+  console.Frame(false);
+  Require(console.Lines.empty() && console.ApmRequests == 0U && console.Clock.Sets == 0U,
+          "nobody joined: nothing requested, nothing logged");
+  console.Frame(true);
+  Require(console.LastLine("split clocks: high (player 2 joined)"), "join: the line");
+  Require(console.Requested == kOn && console.Clock.Hz == kCpuHighHz && console.Apm == 0x92220007U &&
+              console.Split.Raising(),
+          "join: CPU 1224, GPU 460.8, memory 1600");
+  console.Frame(true);
+  Require(console.Lines.size() == 1U && console.ApmRequests == 1U, "while split: nothing more");
+  console.Frame(false);
+  Require(console.LastLine("split clocks: restored (Off; player 2 left)"), "leave: the line");
+  Require(console.Requested == PerformanceChoice{} && console.Clock.Hz == kCpuStandardHz &&
+              console.Apm == kHandheldStandardConfiguration && !console.Keeper.Wanted() &&
+              !console.Split.Raising(),
+          "leave: Off again, 1020 and the handheld default back");
+}
+
+void SplitUserAlreadyHigh() {
+  SplitConsole console;
+  console.Choose(kOn);
+  const unsigned sets = console.Clock.Sets;
+  const unsigned requests = console.ApmRequests;
+  console.Frame(true);
+  Require(console.LastLine("split clocks: high (player 2 joined; Performance mode already On: nothing changed)"),
+          "On: the join line says nothing changed");
+  console.Frame(false);
+  Require(console.LastLine("split clocks: restored (On; player 2 left; nothing changed)"),
+          "On: the leave line says nothing changed");
+  Require(console.Clock.Sets == sets && console.ApmRequests == requests && console.Clock.Hz == kCpuHighHz &&
+              console.Apm == 0x92220007U && console.Keeper.Wanted(),
+          "On: no request at the join or the leave, nothing restored");
+}
+
+void SplitUserCustom() {
+  SplitConsole console;
+  console.Choose({false, true, false});
+  Require(console.Apm == 0x92220008U, "Custom: GPU High alone");
+  console.Frame(true);
+  Require(console.Requested == kOn && console.Clock.Hz == kCpuHighHz && console.Apm == 0x92220007U,
+          "Custom: raised to On");
+  console.Frame(false);
+  Require(console.LastLine("split clocks: restored (Custom: CPU Standard, GPU High, memory Standard; player 2 left)"),
+          "Custom: the leave line names the choice");
+  Require(console.Requested == PerformanceChoice{false, true, false} && console.Apm == 0x92220008U &&
+              console.Clock.Hz == kCpuStandardHz && !console.Keeper.Wanted(),
+          "Custom: exactly the choice again");
+
+  // The menu while split: the choice is kept, the raise stays.
+  console.Frame(true);
+  const unsigned requests = console.ApmRequests;
+  console.Choose({true, false, true});
+  Require(console.Requested == kOn && console.ApmRequests == requests, "menu while split: still On");
+  console.Frame(false);
+  Require(console.Requested == PerformanceChoice{true, false, true} && console.Apm == 0x00020001U &&
+              console.Clock.Hz == kCpuHighHz && console.Keeper.Wanted(),
+          "leave: the choice made while split");
+}
+
+void SplitDocked() {
+  SplitConsole console;
+  console.Frame(true, false);
+  Require(console.LastLine("split clocks: unchanged (player 2 joined; docked: Off)"), "docked join: the line");
+  Require(console.ApmRequests == 0U && console.Clock.Sets == 0U && !console.Split.Raising(),
+          "docked: the player's own clocks");
+  console.Frame(true, true);
+  Require(console.LastLine("split clocks: high (handheld)") && console.Requested == kOn &&
+              console.Clock.Hz == kCpuHighHz,
+          "undocked while split: raised");
+  // The dock change makes HOS apply its configuration (CPU 1020): the
+  // keeper sets 1224 again (wake/dock read-backs) while still handheld.
+  console.Keeper.HosEvent(1000U);
+  console.Clock.Hz = kCpuStandardHz;
+  console.Clock.Carry(console.Keeper.Check(console.Clock.Hz, 1250U));
+  Require(console.Clock.Hz == kCpuHighHz && !console.Keeper.Overridden(), "HOS's 1020 after a dock change: 1224 again");
+  console.Frame(true, false);
+  Require(console.LastLine("split clocks: restored (Off; docked)") && console.Requested == PerformanceChoice{} &&
+              console.Clock.Hz == kCpuStandardHz && console.Apm == kHandheldStandardConfiguration,
+          "docked while split: the player's Off again");
+  const size_t lines = console.Lines.size();
+  console.Frame(false, false);
+  Require(console.Lines.size() == lines && console.Requested == PerformanceChoice{}, "leave while docked: nothing");
+}
+
+void SplitLeaveInBackground() {
+  // HOME or sleep, then player 2 leaves (their controller's 10 s ran out)
+  // before the game is back in focus.
+  SplitConsole console;
+  console.Frame(true);
+  console.Clock.Carry(console.Keeper.Focus(false, 0U, 100U));
+  Require(console.Clock.Hz == kCpuStandardHz, "HOME: 1020 back (background)");
+  console.Frame(false);
+  Require(console.Clock.Hz == kCpuStandardHz && !console.Keeper.Wanted() &&
+              console.Apm == kHandheldStandardConfiguration,
+          "leave in the background: nothing owed on the CPU, the configuration back");
+  Require(console.Keeper.Focus(true, console.Clock.Hz, 200U) == Step{} && console.Keeper.Exit() == Step{},
+          "back in focus after the leave: no 1224, nothing to restore at exit");
+
+  // The other order: back in focus (1224 again), then the leave.
+  SplitConsole late;
+  late.Frame(true);
+  late.Clock.Carry(late.Keeper.Focus(false, 0U, 100U));
+  late.Clock.Carry(late.Keeper.Focus(true, late.Clock.Hz, 200U));
+  Require(late.Clock.Hz == kCpuHighHz, "in focus while split: 1224 again");
+  late.Frame(false);
+  Require(late.Clock.Hz == kCpuStandardHz && !late.Keeper.Wanted() && late.Keeper.Exit() == Step{},
+          "then the leave: 1020 back once");
+}
+
+void SplitOverriddenOrUnavailable() {
+  // sys-clk with a CPU target for this title: the keeper gives up during
+  // the split; the leave puts nothing back and later joins leave the CPU to it.
+  SplitConsole console;
+  console.Frame(true);
+  for (uint32_t check = 0U; check < CpuClockKeeper::kOverrideStreak; ++check) {
+    console.Clock.Hz = 1785000000U;
+    console.Clock.Carry(console.Keeper.Check(console.Clock.Hz, kOutsideGrace * (check + 2U)));
+  }
+  Require(console.Keeper.Overridden() && console.Clock.Hz == 1785000000U, "overridden while split");
+  console.Frame(false);
+  Require(console.Clock.Hz == 1785000000U && console.Apm == kHandheldStandardConfiguration,
+          "leave: sys-clk's rate stays, the configuration back");
+  const unsigned sets = console.Clock.Sets;
+  console.Frame(true);
+  Require(console.LastLine("split clocks: high (player 2 joined; CPU left to another tool (sys-clk?))"),
+          "next join: the line says why");
+  Require(console.Requested == PerformanceChoice{false, true, true} && console.Clock.Sets == sets &&
+              console.Keeper.Overridden() && console.Apm == 0x92220007U,
+          "next join: GPU and memory only, the override kept");
+  console.Frame(false);
+
+  // clkrst refused and apm refused: the next join requests neither.
+  SplitConsole refused;
+  refused.ApmRefused = true;
+  refused.Frame(true);
+  refused.Keeper.MarkUnavailable();
+  refused.Frame(false);
+  const unsigned requests = refused.ApmRequests;
+  refused.Frame(true);
+  Require(refused.LastLine("split clocks: high (player 2 joined; CPU High unavailable; GPU and memory unavailable)"),
+          "refused: the join line");
+  Require(refused.Requested == PerformanceChoice{} && refused.ApmRequests == requests && refused.Keeper.Unavailable(),
+          "refused: nothing requested again");
+  refused.Frame(false);
+  Require(refused.LastLine("split clocks: restored (Off; player 2 left; nothing changed)"), "refused: the leave line");
 }
 
 } // namespace
@@ -369,6 +567,12 @@ int main() {
   KeeperChosenOutOfFocus();
   PerfFields();
   ApmReadbackSettles();
+  SplitFromOff();
+  SplitUserAlreadyHigh();
+  SplitUserCustom();
+  SplitDocked();
+  SplitLeaveInBackground();
+  SplitOverriddenOrUnavailable();
   std::puts("switch performance: PASS");
   return 0;
 }

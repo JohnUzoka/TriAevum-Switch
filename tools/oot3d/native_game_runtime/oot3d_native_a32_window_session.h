@@ -162,6 +162,7 @@
 #include "oot3d_native_a32_window_shared.h"
 #include "oot3d_native_a32_window_player_two.h"
 #include "oot3d_native_a32_window_stats.h"
+#include "oot3d_remember_save_location.h"
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
 #include "oot3d_dev_tools_panel.h"
 #include "oot3d_dev_warp.h"
@@ -329,6 +330,11 @@ private:
   // screen or the halves, through the dip). `hostGuiVisible`: the settings
   // menu has the controllers.
   void UpdateSplitScreenJoin(bool hostGuiVisible);
+  // Steady 30 FPS while split (config/split_screen lock30=,
+  // oot3d_native_launch_frame_rate.h SplitLockThirtyFrameRateMode), once
+  // per host frame after the join: on from the join until player 2 has
+  // left while the setting is on; logs each change.
+  void UpdateSplitLockThirty();
   // Closing, one step per frame: instance 2's thread over, then the render
   // thread done with player 2's frames and HUD, then player 2 and the link
   // gone. True once done.
@@ -661,6 +667,11 @@ private:
   // window's on Vulkan, 5:3 widened by the GL/deko3d widescreen factor.
   float sceneAspect = 5.0F / 3.0F;
   Oot3dNativeGame::GameplayOptionsLog gameplayOptionsLog;
+  // Remember save location (oot3d_remember_save_location.h): its own warp
+  // runtime with no warp points, run at the developer warp's frame boundary,
+  // created the first time the option is on.
+  std::unique_ptr<Oot3dNativeGame::DevWarpGuest> saveLocationGuest;
+  std::optional<Oot3dNativeGame::RememberSaveLocationService> rememberSaveLocation;
   // Simple shadow (oot3d_simple_shadow.h): its hook, and the shadow of each
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).
   Oot3dNativeGame::SimpleShadowRuntime simpleShadow;
@@ -780,7 +791,14 @@ private:
   // liveFrameRateRevision is the last choice applied (game thread).
   std::optional<Fast::Oot3d::FrameRateMode> launchFrameRateMode;
   uint64_t liveFrameRateRevision = 0U;
+  // The player's FrameRate (the launch's, the menu's since, or the graphics
+  // settings'), and the one presented: 30 while split screen's lock holds.
+  Fast::Oot3d::FrameRateMode ChosenFrameRateMode() const;
   Fast::Oot3d::FrameRateMode EffectiveFrameRateMode() const;
+  // UpdateSplitLockThirty's state (game thread; perf.txt split_lock30=) and
+  // whether player 2 was in at its last frame (the log's reason).
+  bool splitLockThirty = false;
+  bool splitLockPlayerTwo = false;
   Fast::Renderer3ds::PicaFrameCompositionPolicy frameCompositionPolicy{};
   std::optional<Oot3dNativeGame::NativeRealtimeRefreshPacer> realtimePacerStorage;
   bool visualInterpolationEnabled{};

@@ -753,6 +753,79 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   verified fixed. Retest with the same settings for comparison, or try native lighting and
   a lower handheld render scale to lower GPU load.
 
+### Remember save location (Ship of Harkinian's option, 12/01)
+- **Asked:** a player coming from Ship of Harkinian, where *Remember Save Location* spawns a loaded file
+  at the entrance of the area it was saved in. OOT3D, like N64, spawns child Link in his house and adult
+  Link in the Temple of Time, except in dungeons.
+- **Setting:** L3+R3 > Game > Gameplay > *Remember save location* (`config/remember_save_location`,
+  present = on; off by default, as in SoH). Applies at the next file load.
+- **How:** the first gameplay frame after the file menu (SaveContext `gameMode` `+0x14E4` 2 → 0; a
+  game over or a void-out does not pass through it) reads the loaded file's saved entrance (`+0x00`)
+  and scene (`+0x7E`) from `savedata/saveNN.bin`, because the game has already replaced the entrance
+  in memory. The file is the one picked in the file menu (see *Which file was loaded* below).
+  SoH's rule (`z_sram.c`, `Sram_OpenSave`) decides: dungeons, boss rooms and Ganon's areas (scenes
+  `0x00..0x1A`, `0x4F`), the fairy fountain (`0x3C`), grottos (`0x3E`) and Link's house keep the game's
+  spawn; any other scene warps when code.bin's entrance table (`0x00543BB8`) leads the saved entrance
+  to the saved scene. The warp is the developer warp's scene-entrance request (`DevWarpRuntime`,
+  `respawnFlag` 0, `FUN_003348E8` trigger 20); age and time of day are unchanged. Product builds now
+  compile `oot3d_dev_warp.cpp` and `oot3d_dev_warp_process.cpp` without the F1 panel or warp points.
+- **Console (0.2.7 base, Mariko, EUR Rev 1):** two loads logged `matches no single save file`. The
+  mismatch log (first differing byte per file) showed the save count `+0x36` going from 0 in the file
+  to 1 in memory on load, and Z-targeting `+0x2D` is a setting, so both are left out of the identity.
+  Then `save00.bin entrance 0x013D scene 0x60 (table 0x60), spawned at 0x00BB: warp`: the file saved
+  on Death Mountain Trail loaded in Link's house and transitioned to Death Mountain Trail.
+- **Test:** `oot3d_remember_save_location_tests` (39 checks: SoH's scene rules, file matching and the
+  mismatch log, the setting file, and the runtime against a fake guest: one request of the saved
+  entrance after the file menu, none when off, none for a dungeon save).
+- **What the player sees:** two loads. The game's own spawn (Link's house, the Temple of Time) shows
+  for a moment, then the warp's transition fades to the saved entrance. The warp is requested on the
+  first gameplay frame after the file menu; the game's spawn has already loaded by then.
+- **Master Quest:** the game keeps the three Master Quest files in `save03.bin`..`save05.bin` (slots
+  3–5, see *Master Quest without beating the game*), so all six files are read; a Master Quest file
+  warps like the others.
+- **Split screen:** player 1 only. Player 2's game (`savedata-p2`) has no Remember save location
+  runtime: its file loads where the game puts it.
+- **Cost (12/01, PR #23 follow-up):** the window creates the runtime the first time the option is on
+  (`RememberSaveLocationService`); off, nothing is read from the guest each frame. On, it watches the
+  file menu from then on, so turning it on mid-game catches the next file load; turning it off drops
+  the runtimes, and a warp requested for a load in progress with them.
+- **Release:** a `TRIAEVUM_DEVELOPER_TOOLS=OFF` build reports `developer_tools` 0 in `--product-info`
+  (`TRIAEVUM_PRODUCT_DEVELOPER_TOOLS`) and compiles neither the F1 panel nor the
+  `TRIAEVUM_DEVELOPER_TOOLS` define. Its warp runtime has an empty path: no `developer-tools.json` is
+  read or written, and the `TRIAEVUM_DEV_WARP` stderr report is written only by a runtime with a path.
+- **Test (follow-up):** `oot3d_remember_save_location_tests` (49 checks: the 39 above, and the window's
+  gate: no guest read while off, on mid-game then a Master Quest slot's load warps, off mid-load
+  leaves no warp).
+- **Which file was loaded (12/02, 0.2.9 follow-up):** on the player's console, file 3 saved in Hyrule
+  Field kept Link's house: `the loaded file matches no single save file ... save00.bin matches,
+  save01.bin 0xBC mem 61 file 60, save02.bin matches`. `save00.bin` was an older save of the same
+  playthrough (entrance `0x0088`, scene `0x09`, adult, save count 116; `save02.bin`: `0x0185`, `0x51`,
+  child, 121): same name, inventory and quest bytes, 24 bytes apart. Copies like this are common, so
+  the identity bytes no longer decide alone. In order:
+  1. The slot picked in the file menu: SaveContext `fileNum` `+0x14DC` (0..2, OoT3D Randomizer
+     `z3D.h` `file_no`; the randomizer's ext save number is `fileBaseIndex + fileNum`, 3 more for a
+     Master Quest file, the digit of the `saveNN.bin` the game writes). `saveNN.bin` is that slot, or
+     slot + 3, whichever matches the identity bytes; both matching, the Master Quest byte `+0x0E`
+     picks.
+  2. The only file whose identity bytes match.
+  3. Among the matches, the one whose bytes differ least from the SaveContext, one alone closest.
+     Left out: what a load changes or can (`kSaveFileLoadChanges`: entrance, time of day, options and
+     motion bytes, save count, health, Navi timer, scene, checksum). The player's two files differ
+     outside those in age `+0x04`, adult equips `+0x64`/`+0x68`, current equips `+0x80..0x8A` and
+     `+0x13C0..0x13CC`.
+  4. The first match when every match was saved at the same entrance and scene.
+  Otherwise the spawn is kept, the log naming `fileNum` and each file's first differing identity
+  byte. The success line names the file and how it was found; the player's file 3 now logs
+  `remember save location: save02.bin entrance 0x0185 scene 0x51 (table 0x51), spawned at 0x00BB:
+  warp (the file picked: fileNum 2, 2 of 6 files match)`. The files are read from the game's own
+  `--save-data` folder (`sdmc:/switch/oot3dre/savedata`; on PC no longer a guess beside the config).
+- **Test (12/02):** `oot3d_remember_save_location_tests` (65 checks): the player's `save00.bin` and
+  `save02.bin` embedded (`oot3d_remember_save_location_user_saves.h`), each loaded with the load's
+  changes applied, found by its slot and, with no or a wrong slot, as the closest match; file 3's load
+  logs the line above and requests `0x0185`. Copies saved at one place take the first; copies saved
+  at different places with no slot keep the spawn; slot 1 is `save01.bin` or `save04.bin` by the
+  Master Quest byte. No console run of this change yet.
+
 ### Fish and Blue Fire purchases crash (#22, 11/20)
 - Four faults on build 56 in scenes `0x2F` and `0x30`, all at EUR `0x004C30C0`: the
   player talk action reaches the textbox-close branch and dereferences a null actor loaded
@@ -1566,7 +1639,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   since `config/defaults_applied` lists it. Seeding runs in `main` before the TopScreen import and
   the window, so a first start already has SariaUI's hooks (no restart). Without the TopScreen pack
   (custom_ui01 not downloaded yet, or declined) SariaUI still runs: the bridge leaves out the
-  custom_ui01 draws (`mTopScreenUiAtlasAvailable`), its HUD letters with them, and the Items slot bar
+  custom_ui01 draws (`mTopScreenUiAtlasAvailable`), items I and II keep the game's I / II letters
+  (`oot3d_saria_hud_buttons.h`), and the Items slot bar
   keeps I / II (`saria_pause: slot bar I / II (no custom_ui01)`). Test:
   `oot3d_config_defaults_tests` (`TestSariaInterfaceDefault`, `TestLegacyInstall`).
 - **Ported so far, the title prompt** (`oot3d_saria_title.h`, from SariaUI's `title_hooks.h`):
@@ -1735,6 +1809,30 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     empty, green (120,255,0) at the capacity of the save's upgrade level (upgrades +0xB8: sticks,
     nuts, bomb bag, quiver, bullet bag; bombchus 50, beans 15), else white. Tests:
     `oot3d_top_screen_mod_profile_tests` (D-pad sides: full/partial/empty on SL).
+  - **A's flip at 60 FPS, and its action word (12/02, abutton)**: user, last check before 0.2.9:
+    "there's a HUD issue when the A button swaps from Attack", then "the attack button becomes a
+    squished circle LOWER, below the HUD". The flip is the game's own (EUR 0x0042B1B8, A owner+0x54
+    counting 0-8 from the change at 0x0041DF8C): circle 38, 18, 0, 18 units tall, word 18, 12, 4, 12
+    (switching at step 3), then a widening pop (x ±2/±4/±2), about the circle's centre (368,214).
+    **Cause:** `MoveQuad` (as SariaUI's `Quads`) leaves a quad with zero height or width where the
+    game put it, so at step 2 the 0-tall circle stayed at the native (368,214), bottom right, while
+    steps 1 and 3 were on SariaUI's A. Its 30 FPS frame shows nothing (0 tall), but the 60 FPS
+    in-between frames on either side blend the circle's corners between SariaUI's A and (368,214):
+    a squashed circle about halfway down the screen, under the HUD. The capture (clips42, 30 FPS)
+    holds only game frames, where the squash is centred on A. **Fix:** only a point (an unused
+    sprite) is left; a line is routed with its element, so every flip step squashes about
+    SariaUI's A centre. Single Screen's transform routes every quad and never had this.
+    **Word:** the native word is a 64x18 cell of hud_all00 over the 38-unit circle; the 3DS has
+    nothing beside A, but under SariaUI it ran past the circle under B ("Attack" 108 px over a
+    70 px circle at 720p). It is now drawn at Single Screen's 0.68 (`SariaHud::kActionLabelScale`,
+    `ScaleQuad` about its own centre before the layout's transform), about the circle's width. The
+    circle is drawn while a word shows: its rim profile is the same with and without "Attack" (luma
+    93 inner shadow, about 140 rim on 115-130 of ice), only faint on light ice. Player 2's half goes
+    through the same hook (its own bridge). Tests: `oot3d_saria_hud_tests` (TestActionLabel: at
+    each of the 9 steps the circle is routed and its centre is SariaUI's A centre, not the native
+    one; the word at 0.68 of its size, centred, within 1.15 circle widths; a parked word not scaled).
+    Console check, SariaUI at 60 FPS: draw and sheathe the sword (Attack / Put Away / none). The
+    circle should squash and pop in place, never below the HUD, and the word should sit inside it.
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
@@ -2080,6 +2178,27 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     darkness: the scene fade's own pooled rectangle in pass 4 gets base + (1 - base) x its alpha, or
     before it exists one is queued (0x003339E8 with four floats in scratch below sp, returning to the
     entry, where the whole guest state is put back and the update runs).
+  - **No brown panel after Quit (12/02, quitbg):** user, before 0.2.9: "when I quit the game into
+    menu there's a small background in the corner of a black screen" (clips42 `2026120212174500`,
+    screenshot `2026120212192700`). For ~0.6 s after Quit, then black, a dim brown pause background
+    (Hylian crest, Triforce, vines) sat at x -130..640, y 172..748 of 1280x720. **Cause:** Quit
+    (save controller state 16, EUR 0x0043AAE4: game mode 1, fade trigger 20, type 2, then
+    0x002E9920 closes the menu) tears the save controller down (page 0) while the pause stays up, and
+    the routed page draw keeps running through the fade for the save backdrop (`BackdropActive` =
+    `Active` or `QuitTransition`). The brown background's collapse tested only `Active` (page 1-3),
+    so its native draw came back; with no save page, Items or Gear open, `MapPage` reads true and
+    `BackgroundPose` gave it the map page's left background (-128, 15.1, x1.0): the full 256x192-unit
+    panel at 0.8, left and down, under the 0.835 backdrop (dim). Same for Save > Quit (same state 16)
+    and for player 2 in split screen (its own pause runtime). Single Screen (code reading) has no
+    routed draw: it presents the lower screen's pages only while a page gate is set (Gear
+    0x00504484, Items 0x0050672C, Map 0x00506CE8, System 0x0050A530), all 0 after Quit, so the
+    lower screen (where the native 3DS keeps the brown background until the title [inferred]) is
+    not shown there either. **Fix:** the brown background is collapsed whenever the backdrop stands
+    (`BackdropActive`), Quit's fade included.
+    Tests: `oot3d_saria_pause_tests` TestSaveMenu (the routed draw in the quit transition, full
+    screen and split half, collapses the background); guard. Console check (SariaUI): pause > B >
+    Don't Save > Quit, and pause > B > Save > Quit (on a spare file): the screen darkens to black
+    with no panel, then the title.
   - **Prompts:** host UI as the pages': "A Select" over "B Back" at the bottom right, "A OK" /
     "B Cancel" on Options, fading with the box, none while the save is written.
   - **Hooks:** 2 `saria_save` gates (0x00300620, 0x003339E8), existing block starts (census 441); 13
@@ -2236,6 +2355,37 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   demo or cutscenes. Pose wire v2 is 988 bytes (joint rotations as s16 under a per-joint scale).
   L3+R3 > Game > Gameplay > "Echo ghost (test)" (`config/echo_ghost`) replays your own Link 60
   frames late beside you.
+- **Culling (12/02, ghost-cull):** split screen (logs42) drew each player's ghost of the other in
+  every step, behind the camera too: about 16-18 more draws and 2 ms more per step on player 1.
+  EnSda's init data (`0x0052EABC` +0x04) holds 0x30 in our image: always update (0x10) and
+  always draw (0x20); Actor_Spawn copies it to the actor (0x00373A20) and Actor_DrawAll
+  (0x00461904) draws an actor flagged 0x20 or 0x40, the in-view bit its culling test sets from
+  the projected position and the uncull zone (+0xFC forward, +0x100 scale, +0x104 downward;
+  Actor_Init 0x004A31E0 sets 1000, 350, 700). The patch now writes 0x10, and each spawned or
+  adopted ghost gets the zone 20000 / 200 / 300: never culled by distance (1000 would hide a
+  player 1350 units ahead), Link's reach kept inside the edges, culled when more than about 200
+  units behind the camera or past a side. The presented-width extension widens the test as for
+  every actor. No lighter in-view draw: Actor_Draw's only other pass after the callback is the
+  shadow (+0xC8), which the ghost never had (Actor_Init clears it, EnSda's init is empty), and
+  its draws are the mesh groups Link shows. The `link_ghost:` line gains `shown=` (steps a
+  ghost was posed to draw; `shown - draws` were culled). Tests: `oot3d_link_ghost_tests`
+  (Culling: init data patched only in category, flags and size; spawned and adopted ghosts'
+  flags and zone; foreign flags refused; a state saved after the patch loads).
+  **Console check.** Echo ghost (solo, `config/echo_ghost` or L3+R3 > Game > Gameplay): it
+  replays Link 60 game frames (2 s, about 360 units at a run) late, 60 units to his side, so with
+  the camera about 250-300 behind him it stays in view (within 200 of the frustum) while he
+  stands or runs: per step (x 150 / `interp: step_frames`) `offload: pica_capture_draws` and
+  `ms/frame: guest=` match the old build, `actors:` shows `En_Sda/npc:..x1`. To see it culled,
+  run straight ahead, stop and look ahead in first person: until it has walked to within about
+  200 of the camera (about 1 s) it is behind it and not drawn; the `link_ghost:` line (logged
+  when the echo is turned off) then has `draws` under `shown` by those steps. Split screen (the
+  case that pays): player 2 out of player 1's view (more than about 200 behind player 1's camera
+  or past a side) for a whole perf window, against a window with player 2 beside player 1:
+  player 1's draws per step (`pica_capture_draws` x 150 / `step_frames`) should differ by about
+  16-18 and its guest per step by about 2 ms (logs42: 103 draws per step before the ghost came,
+  118.5-120 with it),
+  `En_Sda` absent from player 1's `actors: top=` in the out-of-view window; the same holds the
+  other way round on player 2's lines.
 - **Test peer:** `oot3d_lan_peer_tool <host>` joins without the game, mirrors the host's poses
   (`--mirror DX`) and sends progress events (`--give SLOT:ITEM@T`, `--set OFFSET:BIT@T`).
 - **Console (11/28, sys-autopilot):** echo ghost follows Link in his house; hosting shows the
@@ -2351,6 +2501,43 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   textures, ETC1A4 alpha kept, child green cloth), `oot3d_link_ghost_tests` (allocation call,
   local and ghost lists, flags, refusal, state load, non-tunic archives untouched, the child's
   list of one and its two-frame undo).
+- **Split screen, player 2's own (12/02, p2tunic):** player 1 and player 2 wore the same colours
+  (player 2's game took `config/tunic_colors` too). Now each player has a file:
+  `config/tunic_colors` player 1's (and the only player's, unchanged), `config/tunic_colors_p2`
+  player 2's (same lines; no file = the game's colours, not player 1's). Both are read when the
+  panel is made at start (`LoadTunicColorsConfig`) into one setting per player
+  (`TunicColorSettings(TunicPlayer)`); player 2's game wears its own from its join and each change
+  at once (player 2's thread gives them to its ghost runtime each frame, the window player 1's).
+  The panel edits the colours of the player whose menu chord opened the menu (`MenuOwner`'s seat,
+  published as `Fast::Oot3d::DebugMenuPlayerTwoFlag`), with a "Player 2's tunic" heading for
+  player 2; a change (`StoreTunicColor`) writes that player's file only. The pose sent over the
+  link carries the colours of the game's own Link (`LinkGhostRuntime::LocalTunicColors`, no longer
+  the process-wide setting), so player 1's ghost of player 2 wears player 2's colours and the
+  other way round. Player 2 with `link=off` has no ghost runtime and wears the game's colours,
+  as before. Tests: `oot3d_tunic_colors_tests` (PlayerTwoConfig: the two files, loading, a change
+  for one player leaves the other's colours and file alone, the panel's player),
+  `oot3d_lan_multiplayer_tests` (SplitScreenTunicColors: over the in-process link, each game's
+  ghost of the other player in the other's colours, changes on either side, player 2's Kokiri
+  tunic not in player 1's Kokiri colour).
+- **Player 2's own default colours (user, 12/02, p2tunic-default):** "the second Link by default
+  a different colour tunic that is not blue or green or red". With no `config/tunic_colors_p2`,
+  or a tunic not listed (or not readable) in it, player 2 wears `kPlayerTwoDefaultTunicColors`:
+  Kokiri Purple `953080`, Goron Orange `E07940`, Zora Pink `FF90B3` (palette entries); player 1
+  (and the only player) keeps the game's (`TunicColorDefaults(TunicPlayer)`). `ParseTunicColors`
+  takes the player's defaults for unset tunics; `default` in the file stays the game's colour, so
+  player 2 choosing the game's colour writes `kokiri=default` (every tunic listed) and keeps it
+  after a restart; player 2's file is removed only when all three are player 2's defaults (player
+  1's when all three are the game's, as before). Panel, player 2 only: the first choice is
+  "Player 2 default (Purple)" / "(Orange)" / "(Pink)" with its swatch, then "Game's (green)" /
+  "(red)" / "(blue)" (`kChoiceGame`, skipped for player 1), then the palette and Custom; player
+  1's panel is unchanged. The colours are real colours in the settings, so the pose's `Color`
+  carries them and player 1's ghost of player 2 shows them; LAN between consoles is unaffected
+  (each console's player 1 sends its own). Player 2 with `link=off` still wears the game's (no
+  ghost runtime). Tests: `oot3d_tunic_colors_tests` (PlayerTwoDefaults: no file, unlisted and
+  unreadable tunics, explicit `default` across a reload, file removed only at player 2's
+  defaults, player 1 untouched), `oot3d_lan_multiplayer_tests` (SplitScreenTunicColors: with no
+  files player 1's ghost of player 2 in orange, pink and purple per tunic worn, then the game's
+  after player 2 picks it).
 
 ## How to build (Linux)
 
@@ -3641,8 +3828,8 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
 
 ### Clocks in each `perf.txt` window (2026-10-17)
 - Each `host_frames=` line gains `clocks: cpu_mhz= gpu_mhz= mem_mhz= clk_src= op_mode=
-  perf_mode= sysclk_profile= sysclk_enabled= sysclk_api= clk_ipc_us= req_cpu= req_gpu= req_mem=
-  cpu_reapply= cpu_override= cpu_err=` (the last six since 08/11: see "Performance mode")
+  perf_mode= sysclk_profile= sysclk_enabled= sysclk_api= clk_ipc_us= req_cpu= req_gpu= req_mem= split_high=
+  cpu_reapply= cpu_override= cpu_err=` (the last seven since 08/11 and 12/01: see "Performance mode")
   (`oot3d_switch_clocks.cpp`). Always compare measurements at the same clock; `perf.txt` now
   records which clock each window was measured at.
 - MHz source: sys-clk public IPC (`sys:clk`, command `GetCurrentContext`, the same one the
@@ -3959,7 +4146,8 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   `event=exit` before the host context (and its logger) goes; `event=atexit` is the safety net and
   is not in the file.
   `perf.txt`: with CPU High the `clocks:` MHz are the rates clkrst reports (`clk_src=clkrst`, also the
-  overlay's `clkrst`); every window adds `req_cpu= req_gpu= req_mem=` (the settings), `cpu_reapply=` (CPU
+  overlay's `clkrst`); every window adds `req_cpu= req_gpu= req_mem=` (the clocks requested: the settings, or
+  High while split screen raises them), `split_high=` (1 while it does, see below), `cpu_reapply=` (CPU
   requests after the first), `cpu_override=` and `cpu_err=<step>:0x<Result>` (`-` when none failed).
 - Effect: GPU High up to −33% on GPU-clock-bound work [estimate]: Forest Temple room 8 step frames
   14.9 ms → about 10-11.5 ms [estimate]; CPU High +20% CPU clock for the CPU-bound areas [estimate, not
@@ -3979,6 +4167,47 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   action=restore`; back in the game, `event=resume action=set_high`. Sleep and wake once: the console
   wakes and the overlay reads 1224 again. Performance mode Off: `CPU 1020  GPU 307  MEM 1331  stock`
   at once. Exit the game: the log's last `TRIAEVUM_PERF_CPU` line is `event=exit action=restore`.
+
+#### Performance mode while split (12/01, `SplitScreenClocks`; on, no setting)
+- **Why:** splitperf2 (both players outdoors in Kokiri Forest, standard clocks 1020 / 307 MHz): ~29 FPS, player
+  1's game thread 94-96% of core 0, player 2's 87% of core 1 at only 41 Hz. Split screen is CPU-bound.
+- **What:** from player 2's join (the session's `Join::Action::Boot`: the phase leaves `Waiting`) until they
+  have left (back to `Waiting`: instance 2 closed), and only **handheld**, the game requests Performance mode
+  On's clocks (CPU 1224, GPU 460.8, memory 1600). Docked runs GPU 768 / memory 1600 already and the CPU is
+  the player's: the player's own choice stays. Undocking while split raises them, docking gives the
+  player's choice back. Then the player's own choice again, exactly (Off, On or the Custom mix).
+- **Same code paths as the menu:** `ApplyPerformance` (the menu, the files at start) stores the player's
+  choice and requests `SplitScreenClocks::Requested` of it; `UpdateSplitScreenClocks(playerTwo)` (every
+  frame of the split session, game thread; returns at once unless `playerTwo` or the cached
+  `appletGetOperationMode` changed) runs `SplitScreenClocks::Step` and the same `ApplyRequested`: apm for GPU
+  and memory, `CpuClockKeeper` for the CPU with its NoSuspend focus handling, HOME/sleep restore,
+  dock/wake read-backs, exit restore and override detection. The menu's rows show the player's choice;
+  changed while split, it is kept for the leave (the raise stays). A menu line says "Split screen: High
+  clocks while player 2 plays".
+- **Rules:** the player's High parts are never touched: with Performance mode On nothing is requested at
+  the join and nothing restored at the leave. What the game found it cannot raise stays as it is: the CPU
+  once another tool (sys-clk?) overrode it (the keeper's `Overridden`, kept across joins: a split never
+  clears it, only the player choosing CPU High again) or clkrst refused (`Unavailable`), GPU and memory once
+  apm refused. Player 2 leaving during HOME or sleep: the keeper already put the earlier rate back, the
+  leave requests nothing more on the CPU, and back in focus nothing is set (the keeper no longer wants
+  High); left after the return, 1224 was set again and the leave restores it once.
+- **Log** (game log): `split clocks: high (player 2 joined)` (`(handheld)` after an undock while split;
+  suffixes `; Performance mode already On: nothing changed`, `; CPU left to another tool (sys-clk?)`,
+  `; CPU High unavailable`, `; GPU and memory unavailable`), `split clocks: restored (<choice>; player 2
+  left)` or `(<choice>; docked)` with `; nothing changed` when nothing was requested (`<choice>` = `Off`,
+  `On` or `Custom: CPU High, GPU Standard, memory High`), `split clocks: unchanged (player 2 joined; docked:
+  <choice>)`; then the usual `TRIAEVUM_PERF_APM` / `TRIAEVUM_PERF_CPU event=choose_high|choose_standard`
+  lines. `perf.txt`: `split_high=1` and `req_*=1` while raised.
+- **Cost:** the join and the leave run the apm and clkrst requests on the game thread (one request each, as a
+  menu change does), behind the join's and the leave's layout dip.
+- **Tests:** `oot3d_switch_performance_tests` `SplitFromOff`, `SplitUserAlreadyHigh`, `SplitUserCustom` (and
+  the menu while split), `SplitDocked` (docked join, undock and dock while split, HOS's dock read-back),
+  `SplitLeaveInBackground` (both orders), `SplitOverriddenOrUnavailable`; the `perf.txt` fields; guards
+  "split screen clocks".
+- **Console check (not run yet):** handheld, Performance mode Off, overlay on, both players in Kokiri Forest:
+  the overlay reads `CPU 1224  GPU 461  MEM 1600  clkrst` while split; the game log has `split clocks: high
+  (player 2 joined)`, then `split clocks: restored (Off; player 2 left)` and the overlay back at 1020 / 307 /
+  1331; FPS against splitperf2's ~29.
 
 ### Start-up lines in the game log (`oot3d_game_log.h`, 08/11, after test.14)
 - **What was lost (test.14, logs22 and 22a).** On the Switch the game log is spdlog's async logger
@@ -4197,6 +4426,35 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
 - To check on the console: switch back and forth in Kokiri Forest and in the first room of the Forest
   Temple: the picture changes rate within a frame, no speed-up or stutter of the game or the music;
   perf.txt windows after the switch show `decision_budget_ms` 33.3 (60) / 66.7 (30) and `rate_hz` 60/30.
+
+### Steady 30 FPS while split (`config/split_screen` `lock30=`, 12/02)
+- **Why (logs42, final session at 1224 MHz handheld):** at 60 FPS player 1's step plus its in-between
+  frame needs 34-37 ms (`game_pair_ms` 34.7, p90 37.9) of the 33.3 ms pair once player 2 plays (player
+  2's ghost Link adds ~16-18 draws a step, core 1 contention, the render core over its budget:
+  `rt_ms_step` + `rt_ms_full` 34-36 ms). Steps come late (`late_steps` 128-145 a window), the
+  in-between frames drop one here and one there and both halves show 31-35 FPS with pictures held 1, 2
+  or 3 refreshes (24-44 `cadence_switches` a window). The game still takes 30 steps a second.
+- **Now:** L3+R3 > Game > Split screen > "Steady 30 FPS while split" (on by default; the panel writes
+  `lock30=on|off` into `config/split_screen` beside `split=`/`p2file=`, live; no word: on). From
+  player 2's join until the closing is done (headless/scripted: while instance 2 runs), the session
+  presents as L3+R3 > Video > FPS = 30 does (`Original30`: every picture held two refreshes, no
+  in-between host frames or renders, player 2's half shows each of its frames once). The player's own
+  choice is never touched: `EffectiveFrameRateMode` = `SplitLockThirtyFrameRateMode(ChosenFrameRateMode,
+  …)` (`oot3d_native_launch_frame_rate.h`), so `launchFrameRateMode`, `config/fps60` and
+  `config/fps60_mode` stay as they were (an FPS change in the menu while split is kept and applied at the
+  leave), and the leave reconfigures the pacing at the player's rate and cadence mode (60 legacy, 60
+  adaptive, 30) through the live-rate path above. `enhanced60` (60 Hz simulation) is never locked.
+- **Expected (from the logs42 analysis, not yet measured):** player 1's game thread ~0.3-0.5 ms a step lighter (no
+  in-between host frames), the render core 1.2-2.5 ms a present lighter (no in-between renders), a flat
+  30 FPS with every picture held two refreshes instead of 31-35 with mixed holds. It does not make the
+  step itself cheaper (~31.7 ms, p90 above 33.3): occasional three-refresh holds remain in heavy spots.
+- **Logs:** `split lock30: on (player 2 joined)` and `split lock30: off, back to <60 FPS adaptive|60 FPS
+  legacy|30 FPS|…> (player 2 left)` (or `(turned on/off in the menu)`) in the game log and
+  `logs/splitscreen_probe.txt`; the start line shows `lock30=`; perf.txt `cadence:` has
+  `split_lock30=0|1` beside `rate_hz=` (30 while locked) and `lock=`.
+- Tests: `triaevum_presentation_clock_tests` (`TestSplitLockThirty`: alone, join, leave for 60 legacy, 60
+  adaptive and 30, setting on and off, a menu change while split, enhanced60), `oot3d_splitscreen_probe_tests`
+  (`lock30=` parse and the panel's text) and the `Steady 30 FPS while split` guards.
 
 ### HD texture packs: L3+R3 > Video (`config/texture_pack`, `config/texture_pack_scale`)
 - **HUD:** while HD textures are on, the HUD's textures (drawn by the UI renderer, not PICA) resolve
@@ -7221,6 +7479,40 @@ Guest replacements for the hottest loops of the game's CPU renderer, in the exis
   sampler and texture key as none); guards "the PICA LOD bias is applied once" (no `.lodBias =` in
   `gfx_deko3d_pica_resources.cpp`) and "the shader is where the PICA LOD bias is applied".
 
+### Texture filter: Linear or Nearest, `config/texture_filter` (12/02, issue #25)
+- **Request** (@akmal037, #25): L3+R3 > Video > "Texture filter", Linear (default, the current look) or
+  Nearest (sharp, blocky texels, especially with the original textures).
+- **Before:** each PICA texture's sampler follows its own config bits: `MakePicaSamplerKey` takes the
+  min/mag LINEAR/NEAREST and mip bits of the texture unit (`PicaTextureView::MinLinear`, `MagLinear`,
+  `MipLinear`), so the game's own NEAREST textures were already sampled nearest. Pack images
+  (`UploadReplacement`) use the native texture's key with the LOD range moved down. The handle of a
+  draw is (image slot, sampler slot), built at every `Prepare` in `PicaResources::TextureHandle`.
+- **Change** (`gfx_deko3d_texture_filter.h`, deko3d only; the GL backend is not used on the Switch):
+  each cached texture keeps its sampler key; under Nearest a world draw's game texture is bound with
+  a twin sampler, the same key with min and mag NEAREST (`FilteredPicaSamplerKey`), made at its
+  first such draw (`PicaResources::Handle`). Linear binds exactly the sampler it always did (no twin
+  is made, the descriptor count is unchanged). The mip filter stays the game's: a linear chain
+  becomes nearest-mipmap-linear, sharp texels with no visible band where the level changes; the
+  LOD range and wrap are unchanged, and the shader still applies the PICA LOD bias once.
+- **Not changed:** draws in the Ui domain or layer (HUD, pause pages, text boxes), the relocated
+  bottom screen (`RelocatedMenuDraw`, asked under Nearest), HUD images and SariaUI's substitutions
+  (`PackMenu`), textures over a rendered copy (`CopyReferences`: render targets), Shadow2D and the
+  lighting LUTs, and every sampler outside the PICA draws (scanout, upscaling, the simple shadow's
+  `mLinearClampSampler`, the TopScreen art and fonts in `gfx_deko3d_ui.cpp`).
+- **Live:** the Video tab publishes the choice and writes the file on the settings writer's thread
+  (`"nearest"`; Linear removes it); `PicaResources::BeginFrame` takes the published choice, so it
+  shows from the next frame. One `PicaResources` draws both halves of split screen: both follow it.
+  `deko3d.txt`: `resources: ... texture filter linear|nearest (config/texture_filter)` at start,
+  `resources: texture filter nearest (Video tab)` at a change; `samplers=` grows by the twins.
+- **Console check:** Kokiri Forest (ground, grass texture, house walls) and Link's face up close
+  (first person or a talk camera): Nearest shows square texels, Linear the smooth look; the HUD
+  hearts, rupee counter, buttons and the pause menu pages stay smooth under both. Toggle in place.
+- Tests: `oot3d_deko3d_backend_tests` (`TestTextureFilter`: the file, publish, the twin key for linear,
+  mag-only and PICA-nearest textures, which draws follow it, UI samplers untouched); guards "Texture
+  filter Linear binds the game's own sampler", "Texture filter leaves HUD draws and rendered copies",
+  "the renderer takes the Video tab's published texture filter", "Nearest clears only min/mag
+  linear" and "the Video tab publishes the texture filter".
+
 ### Top screen at one sample per presented line on deko3d: `config/deko3d_line_samples` (07/11)
 - **Waste** (GpuScout audit, Forest Temple room 8): the game renders its 240 presented lines
   twice (the 480 columns of its 480x400 top target) and its display transfer averages each pair.
@@ -7497,6 +7789,9 @@ on Switch; desktop: `TRIAEVUM_OFFLOAD=1` or `TRIAEVUM_OFFLOAD_<PART>=0/1`, off b
   (`CollectNativeActorInteractions`, up to 255 actors per category read from guest memory + one
   `unordered_set` per frame) is only done when the backend can use it: GL never reads the grass bridge
   (only Vulkan/NRI). On Switch the image doesn't change.
+- **`config/offload_split`** (12/01): split screen's player 2 (its game thread on core 1): its
+  plans and texture decode on a worker of their own on core 2, and the audio threads on core 2
+  while it plays ("Player 2's core 1 freed" under Split-screen probe).
 - No key: the DSP sample vector of each refresh is reused (no `malloc` per refresh).
 
 What did **not** leave core 0, and why:
@@ -8436,7 +8731,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   above the plan worker and below the audio threads, so the render thread keeps core 2 and the
   game core 0) at 60 Hz, catching up at most 4 refreshes. From its boot to its close the plan
   worker's mask is cores 1|2 (ideal 1, its priority 0x2E kept: below the render thread, which
-  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlanPlacement`): the
+  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlacement`): the
   instance's title's first frame (a 44-56 ms refresh on core 1) kept the worker off core 1 while
   player 1's render thread waited for a plan slot the worker had started (`plan_slot_wait_ms`
   0.18-0.38 per frame in the join's perf window, 27-56 ms in all), one 50-67 ms frame of player
@@ -9114,6 +9409,92 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - Tests: `oot3d_splitscreen_probe_tests` TestViewCadence (60 pictures/s from 30 frames, held,
     discontinuities, the effective mode); guards "player 2's half ran at 30" and "split screen
     ... Dynamic".
+- **Player 2's core 1 freed: `config/offload_split` (12/01, `splitcores`).** With both players
+  in Kokiri Forest (splitperf2, 0.2.9, standard clocks): ~29 fps, player 2's game thread at 41 Hz
+  (should be 60) with 87% of core 1, 22.9 ms per refresh, p95 44 ms; its window lines showed
+  `plan_ms` ~1040 per 5 s (~5 ms per refresh, 21% of core 1): the instance's thread built its
+  view's plans and decoded their new textures serially. The audio threads (0x2B, ~2.8%) preempted
+  it on core 1. Core 0 runs the game thread alone (every pthread goes through the
+  `pthread_create` wrap, SDL's included; nothing else has core 0 in its mask); core 3 is the
+  system's (hbloader's NPDM: cores 0-2).
+  - *Change* (`config/offload_split`, absent = on, `0` = the previous placement; desktop
+    `TRIAEVUM_OFFLOAD_SPLIT`): the view's plans are deferred placeholders built by a worker of
+    their own (`Oot3dPicaDeferredPlanBuilder` with role `split_plan`: core 2 only, 0x2E, below
+    the render thread and both games), which also decodes their new textures; the render
+    thread resolves the frames it draws (`ResolveOot3dPicaDeferredVisualFrame` in
+    `PresentSplitView`; at fps60 the newest pair) and builds what the worker has not reached.
+    The frames handed out keep the builder alive (`Frames::Plans`). From player 2's boot to its
+    close the audio threads run on core 2 at 0x2B (`ResolveSecondInstancePlacement`,
+    `PlaceSwitchThreadsForSecondInstance`; threads placed meanwhile take it too); player 1
+    alone is unchanged.
+
+    | Thread | Split before | Split now (`offload_split`) |
+    |---|---|---|
+    | Player 1's game | 0, 0x2C | same |
+    | Player 2's game (`guest_instance`) | 1, 0x2D; plans + decode inline | 1, 0x2D; capture only |
+    | Render thread | 2, 0x2D | same; resolves player 2's plans |
+    | Player 2's plan worker (`split_plan`) | — | 2, 0x2E |
+    | Player 1's plan worker | 1\|2 ideal 1, 0x2E | same |
+    | Host audio, SDL audio | 1, 0x2B | 2, 0x2B |
+    | Service threads (log, Mesa, loaders…) | 1\|2, 0x3B | same (time-sliced, never preempt) |
+  - *Expected* (from the logs, not measured): core 1 loses ~5 ms per refresh of plans and
+    decode and ~3% of audio: player 2 at ~16 ms of CPU per refresh instead of ~21, about
+    50-58 Hz instead of 41 (its frames ~25-29/s instead of 20.6). Core 2 takes it: render ~38%
+    + player 1's worker ~13% + player 2's ~21% + audio ~3% ≈ 75%; where its worker falls
+    behind, the render thread builds player 2's plans itself (`plan_render=`). Player 1 stays
+    bound by core 0 (~95%).
+  - *Measure:* both players in Kokiri Forest, 2-3 min each with `config/offload_split` absent
+    and `0`: perf.txt `fps`, `threads:` (`guest_instance_cpu=`, `split_plan_cpu=…@c0:c1:c2`,
+    `render_cpu=`, `plan_cpu=…@…`, `audio_cpu=`), `offload_split=`; splitscreen_probe.txt
+    windows (`hz=`, `guest_ms_avg/p95=`, `skipped=`, `view: frame_hz= plan_ms= plan_worker=
+    plan_render=`), slow refreshes' `cpu_ms=`, slow view presents, audio crackle, "view replay
+    failed" lines.
+  - Tests: `oot3d_switch_thread_layout_tests` (TestSplitPlan, TestSecondInstanceAudio,
+    TestSecondInstanceInvariants), `oot3d_native_offload_tests` (TestParser); guards "player 2's
+    game thread ran at 41 Hz", "player 2's frames reach the render thread holding deferred
+    placeholders", "the audio threads (0x2B) preempted player 2's game thread".
+- **Player 2's draws captured and planned as player 1's (12/01, `splitcpu`,
+  `NativeGuestPicaViewOptions`).** The user (0.2.10, Performance mode on) wants split screen faster.
+  - *Where player 2's thread goes (splitperf2 `base2`, standard clocks, both in Kokiri Forest):*
+    41 refreshes/s on core 1 (needs 60), 87% busy, `guest_ms_avg` 22.9. Every other refresh runs
+    a game frame: 39.6 ms (cpu 36.9) = input 0.15 + after 0.23 + dsp 1.41 (mix 0.33, 3.5 frames)
+    + vblank 32-38 (the guest, its captures and the plans). The view's `plan_ms` is 1040 per 5 s
+    window: 98 µs a draw, ~10 ms of each game frame on that thread. The view was built with every
+    default: the per-word list walk, copied draw packets and three-pass texture hashes, callback
+    snapshots, and the canonical identity hashed into every plan, while player 1's session runs
+    the console paths (`plan_identity=0 plan_in_place=1 list_walk_fast=1 ...`).
+  - *Change:* the session gives the view player 1's choices as read at its setup (config kill
+    switches included: `offload_capture`, `list_walk_fast`, `vertex_snapshot_fast`,
+    `texture_snapshot_fast`, `plan_full_identity`, `plan_copy_build`, `plan_one_lock`,
+    `no_texture_predecode`), at construction, before the instance's thread runs (frontend and
+    plan builder there, queue at Attach). With `offload_split` (merged with `splitcores`, int29)
+    the view's `split_plan` worker builds with those options, parallel with the render thread's
+    resolve as player 1's worker (`plan_one_lock`); without it the instance's thread builds them
+    serially (no cache mutex). Capture delta stays off for the view: its consumer is its own
+    thread, so the replay (`cap_materialize_us` 16-18 on the console) would be added, not moved.
+  - *Estimate per player 2 game frame* [INFERENCE from player 1's console fields at 1020 MHz, not
+    measured on player 2]: plans −3 to −5.5 ms (identity: −54% host bench, player 1's
+    `plan_us_draw` 90-110 → 64-78 on the console); list walk −0.8 ms (~47 K words: 44.5 → 27 ns a
+    word, logs20c/logs20f); vertex and texture snapshots and packets −0.5 to −0.7 ms (`cap_vertex_us`,
+    `cap_texture_us`, `cap_packet_us`, logs19/20c/base2); lean capture ~−0.2 ms (one 11 KiB copy
+    a draw). In all about −4.5 to −7 ms of the ~46 ms its two refreshes take, half that per
+    refresh on average.
+  - *Looked at and left (below 0.5 ms a refresh):* player 2's DSP mix (0.33 ms a refresh, output
+    dropped; the status the guest waits on comes from the same source ticks, so a status-only mix
+    would be a new audio path); its HUD and input steps (after 0.23, input 0.15); the in-process
+    link; the probe's slow-refresh lines (~20 a second, one snprintf each); moving each plan into
+    the accumulator (one 16 KiB copy a draw, ~0.2-0.4 ms a frame); player 1's split-only work
+    (`frame_start`, `input` per refresh as alone; `visual_present` 0.25-0.63 ms per host frame
+    against 0.02 alone, ~0.3 ms a refresh, cause not traced).
+  - *Console check:* `splitscreen_probe.txt` window lines `hz`, `guest_ms_avg`, `guest_ms_p95`,
+    `plan_ms` per window and `draws` (µs a draw = plan_ms × 1000 / draws; 98 before), the slow
+    refresh lines' `vblank`; perf.txt `guest_instance_cpu`, `fps`, `game_pair_ms`. The image of
+    player 2's half must be unchanged.
+  - Tests: `oot3d_splitscreen_probe_tests` TestViewOptions (each option applied, the same draws
+    through a legacy view and a console-path view); the paths' own exactness tests
+    (`oot3d_native_pica_list_walk_tests`, `oot3d_native_capture_delta_tests`,
+    `oot3d_native_pica_plan_build_tests`); guard "player 2's draws went through every legacy
+    capture and plan path".
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

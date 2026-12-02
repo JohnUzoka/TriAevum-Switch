@@ -362,7 +362,11 @@ enum class QuadFate : std::uint8_t { Moved, Untouched, Hidden };
 inline QuadFate MoveQuad(std::array<float, 12> &v, unsigned column, const QuadTransform &t) {
   const float minX = std::min({v[0], v[3], v[6], v[9]}), maxX = std::max({v[0], v[3], v[6], v[9]});
   const float minY = std::min({v[1], v[4], v[7], v[10]}), maxY = std::max({v[1], v[4], v[7], v[10]});
-  if (minX == maxX || minY == maxY) return QuadFate::Untouched;
+  // A point is an unused sprite. A line is routed: the game's A flip
+  // (0x0042B1B8 step 2) draws the circle 0 units tall, and left at its
+  // native place the 60 FPS in-between frames blended it from and back to
+  // there (SariaUI routes its empty magic fill for the same reason).
+  if (minX == maxX && minY == maxY) return QuadFate::Untouched;
   // Native hidden sprites are parked beyond their source screen.
   if (minX >= t.NativeWidth || minY >= 240.0F || maxX <= 0.0F || maxY <= 0.0F) return QuadFate::Hidden;
   const auto &p = t.Pose;
@@ -409,6 +413,25 @@ template <typename M> void HideQuads(M &m, U32 helper, unsigned first, unsigned 
     if (!ReadFloats(m, vertices + q * 48U, v)) continue;
     for (unsigned i = 1; i < 4U; ++i)
       for (unsigned c = 0; c < 2U; ++c) m.Write32(vertices + q * 48U + i * 12U + c * 4U, std::bit_cast<U32>(v[c]));
+  }
+}
+
+// Scales one fresh upload quad about its own centre (both axes). Parked
+// (hidden) and degenerate quads stay as they are.
+template <typename M> void ScaleQuad(M &m, U32 helper, unsigned quad, float factor) {
+  const auto total = Read(m, helper);
+  const U32 vertices = Read(m, helper + 0x10U).value_or(0U);
+  if (!total || *total > 256U || quad >= *total || !Pointer(vertices, *total * 48U)) return;
+  const U32 address = vertices + quad * 48U;
+  std::array<float, 12> v{};
+  if (!ReadFloats(m, address, v)) return;
+  const float minX = std::min({v[0], v[3], v[6], v[9]}), maxX = std::max({v[0], v[3], v[6], v[9]});
+  const float minY = std::min({v[1], v[4], v[7], v[10]}), maxY = std::max({v[1], v[4], v[7], v[10]});
+  if (!(maxX > minX) || minX >= 400.0F || minY >= 240.0F || maxX <= 0.0F || maxY <= 0.0F) return;
+  const float cx = (minX + maxX) * 0.5F, cy = (minY + maxY) * 0.5F;
+  for (unsigned i = 0; i < 12U; i += 3U) {
+    m.Write32(address + i * 4U, std::bit_cast<U32>(cx + (v[i] - cx) * factor));
+    m.Write32(address + (i + 1U) * 4U, std::bit_cast<U32>(cy + (v[i + 1] - cy) * factor));
   }
 }
 
@@ -844,6 +867,10 @@ public:
     // and horseback (5); cancel that before the layout's transform.
     const U32 mode = ActionMode(m);
     const bool raised = mode == 3U || mode == 5U;
+    // The action word (quad 1) fitted to the circle (kActionLabelScale);
+    // the game's flip (0x0042B1B8, owner+0x54 steps 1-3: the circle 18, 0,
+    // 18 of 38 units tall, the word 12, 4, 12 of 18) keeps its proportions.
+    ScaleQuad(m, helper, 1, kActionLabelScale);
     Quads(m, helper, 0, 2, {action, kActionAnchorX, kActionAnchorY, 400.0F, 0.0F, {0.0F, raised ? 35.0F * action.Scale : 0.0F}});
     if (UsesBLayout(m)) {
       const auto button = SpecialBButton(m, mLayout.Buttons);

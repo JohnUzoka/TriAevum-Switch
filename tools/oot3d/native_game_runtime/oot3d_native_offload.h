@@ -20,6 +20,11 @@
 //           write and file open leave the game thread; the line is the same).
 //  actors:  the actor walk for the grass collider bridge (read only by the
 //           Vulkan/NRI grass) is skipped on the GL backend.
+//  split:   split screen (core 1, player 2's game thread): player 2's plans
+//           and texture decode are built by a worker of their own on core 2
+//           (role split_plan) and resolved by the render thread, and the
+//           audio threads move to core 2 while player 2 plays
+//           (oot3d_switch_thread_layout.h, ResolveSecondInstancePlacement).
 
 #include <atomic>
 #include <chrono>
@@ -42,6 +47,7 @@ struct NativeOffloadOptions {
     bool Plan = false;
     bool Perf = false;
     bool Actors = false;
+    bool Split = false;
 };
 
 // "0" (first word) disables, anything else (also empty) enables.
@@ -84,6 +90,7 @@ inline NativeOffloadOptions ReadNativeOffloadOptions() {
     options.Plan = part("plan");
     options.Perf = part("perf");
     options.Actors = part("actors");
+    options.Split = part("split");
     return options;
 }
 

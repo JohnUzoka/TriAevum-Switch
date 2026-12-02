@@ -1148,6 +1148,7 @@ bool NativeA32WindowSession::RunFrame() {
   // never reaches player 1, whose pad follows it; then either player's menu
   // chord (both pads read).
   UpdateSplitScreenJoin(hostGuiVisible);
+  UpdateSplitLockThirty();
   UpdateSplitScreenPads();
   UpdateSplitScreenMenu();
   UpdateSplitHudLayout();
@@ -2162,9 +2163,12 @@ bool NativeA32WindowSession::RunFrame() {
         static constexpr std::array<const char *, 4> kBuckets{"1", "2", "3",
                                                               "4p"};
         // fps60_mode: the mode in effect (legacy at 30); rate_hz: the
-        // presentation rate at the end of the window (L3+R3 > Video > FPS).
+        // presentation rate at the end of the window (L3+R3 > Video > FPS);
+        // split_lock30: 1 while split screen presents at 30 whatever the
+        // player's FPS (config/split_screen lock30=, UpdateSplitLockThirty).
         perf << " cadence: fps60_mode=" << Oot3dNativeGame::Fps60ModeName(cadenceMode)
-             << " rate_hz=" << cadenceRateHz << " lock=" << (thirty ? 30 : 60);
+             << " rate_hz=" << cadenceRateHz << " lock=" << (thirty ? 30 : 60)
+             << " split_lock30=" << (splitLockThirty ? 1 : 0);
         for (size_t bucket = 0U; bucket < kBuckets.size(); ++bucket)
           perf << " present_" << kBuckets[bucket] << '='
                << delta(cadence.Intervals[bucket],
@@ -2412,6 +2416,7 @@ bool NativeA32WindowSession::RunFrame() {
              << " offload_plan=" << (offload.Plan ? 1 : 0)
              << " offload_perf=" << (perfWriter.has_value() ? 1 : 0)
              << " offload_actors=" << (offload.Actors ? 1 : 0)
+             << " offload_split=" << (offload.Split ? 1 : 0)
              << " pica_capture_ms="
              << static_cast<double>(capture.Nanoseconds - previousCapture.Nanoseconds) /
                     1.0e6 / hostFrames
@@ -3143,6 +3148,20 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
     if (devLab) UpdateDevLab(frameCount);
   }
 #endif
+  // Remember save location: after a file load, the same native transition
+  // request to the entrance the file was saved at. Nothing is read from the
+  // guest until the option is first turned on (RememberSaveLocationService).
+  // The files are this game's own (--save-data: sdmc:/switch/oot3dre/savedata
+  // on the Switch); player 2's game, in savedata-p2, has no runtime.
+  if (!rememberSaveLocation.has_value() &&
+      Oot3dNativeGame::RememberSaveLocationEnabled().load(std::memory_order_relaxed)) {
+    rememberSaveLocation.emplace(saveDataDirectory);
+    saveLocationGuest = Oot3dNativeGame::MakeDevWarpProcessGuest(process);
+  }
+  if (rememberSaveLocation.has_value())
+    if (auto line = rememberSaveLocation->Advance(*saveLocationGuest, sceneViewProbe.Stats().LastPlayStateAddress,
+                                                  frameCount))
+      Oot3dNativeGame::WriteGameLog(std::move(*line));
   refreshTickRemainder += kCtrArm11TicksPerSecond;
   nextVblankTick += refreshTickRemainder / kGuestDisplayRefreshRate;
   refreshTickRemainder %= kGuestDisplayRefreshRate;

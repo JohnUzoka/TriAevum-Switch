@@ -541,7 +541,7 @@ GUARDS = [
     Guard("split screen drop-in: controller 1 offered to or played by player 2 never moves player 1 (the join is "
           "decided before player 1's pad, which then reads the handheld alone)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitScreenPads\(\);',
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+(?:UpdateSplitLockThirty\(\);\s+)?UpdateSplitScreenPads\(\);',
           test="oot3d_splitscreen_probe_tests (TestOffer)"),
     # --- 11/30 (split screen, sideways Joy-Cons): shift layer, menu chord, shared menu ---
     Guard("split screen Joy-Con: L3 + its +/- opened the menu and also started player 2's leave hold (or pressed START)",
@@ -867,6 +867,30 @@ GUARDS = [
     Guard("p6w: the menu and perf.txt read the performance status without waiting on clock IPC",
           "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
           r'PerformanceStatus CurrentPerformanceStatus\(\) \{(?:(?!state\.Mutex|AccessClock).)*?return state\.Published;'),
+    # --- 12/01 (splitperf2: both players in Kokiri Forest ~29 FPS, game threads 87-96% at CPU 1020 MHz) ---
+    Guard("split screen: Performance mode's High clocks from the join until player 2 has left, every frame of the session",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitJoinControl->Current\.store\(after, std::memory_order_release\);\s+(?://[^\n]*\s+)*'
+          r'Oot3dNativeGame::UpdateSplitScreenClocks\(after != Join::Phase::Waiting\);',
+          test="oot3d_switch_performance_tests (SplitFromOff)"),
+    Guard("split screen clocks: handheld only, through the menu's apply path (keeper, apm, restore rules)",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
+          r'const bool handheld = appletGetOperationMode\(\) == AppletOperationMode_Handheld;.*?'
+          r'choices\.Split\.Step\(playerTwo, handheld, choices\.User, state\.Requested, Blocks\(state\)\);.*?'
+          r'if \(update\.Apply\) \{\s+ApplyRequested\(state, update\.Requested, choices\.Split\.Raising\(\)\);',
+          test="oot3d_switch_performance_tests (SplitDocked, SplitLeaveInBackground)"),
+    Guard("split screen clocks: the menu's choice is the player's own, given back exactly after the leave",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
+          r'choices\.User = choice;\s+'
+          r'return ApplyRequested\(state, choices\.Split\.Requested\(choice, Blocks\(state\)\), choices\.Split\.Raising\(\)\);',
+          test="oot3d_switch_performance_tests (SplitUserCustom)"),
+    Guard("split screen clocks: the player's High parts untouched (On: no request, nothing restored); what another "
+          "tool overrode or a service refused stays as it is",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.h",
+          r'const bool cpu = !blocks\.CpuOverridden && !blocks\.CpuUnavailable;\s+'
+          r'return \{user\.Cpu \|\| cpu, user\.Gpu \|\| !blocks\.ApmUnavailable, user\.Memory \|\| !blocks\.ApmUnavailable\};.*?'
+          r'update\.Apply = update\.Requested != requested;',
+          test="oot3d_switch_performance_tests (SplitUserAlreadyHigh, SplitOverriddenOrUnavailable)"),
     # --- test.15 logs23: TRIAEVUM_PERF_APM effective= was one request behind (read at once) ---
     Guard("test.15: the apm configuration in effect is read back on the follow-up thread, not at once on the game thread",
           "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
@@ -3003,6 +3027,28 @@ GUARDS = [
           r'PlaceSariaShiftSides\(shiftSides, ',
           "oot3d_saria_hud_tests (TestShiftSides)",
           forbid=r'MoveWithSariaAnchor\(side'),
+    # --- 12/02: SariaUI save menu > Quit showed the brown pause background at the lower left (quitbg) ---
+    Guard("SariaUI: after Quit (Save menu > Don't Save or Save > Quit) a dim brown pause background showed at the "
+          "screen's lower left over the blackout (user, 0.2.9): the routed draw that keeps the save backdrop "
+          "through the Quit fade hid the brown background only while the controller was up; it is hidden "
+          "while the backdrop stands (BackdropActive)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'if \(SariaSave::BackdropActive\(m\) && Is\(m, kUi \+ 0x10U, model\)\) return HideModel\(m, view\);',
+          "oot3d_saria_pause_tests (TestSaveMenu)",
+          forbid=r'if \(save && Is\(m, kUi \+ 0x10U, model\)\) return HideModel'),
+    # --- 12/02: SariaUI A action word over B, the flip's 0-tall circle left at its native place (abutton) ---
+    Guard("SariaUI HUD: A's action word (the native 64-unit cell over a 38-unit circle) ran past the circle under "
+          "B; it is drawn at Single Screen's 0.68 about its own centre before the layout's transform",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'ScaleQuad\(m, helper, 1, kActionLabelScale\);\s+'
+          r'Quads\(m, helper, 0, 2, \{action, kActionAnchorX, kActionAnchorY,',
+          "oot3d_saria_hud_tests (TestActionLabel)"),
+    Guard("SariaUI HUD: the game's A flip draws the circle 0 units tall (step 2); a line quad is routed, not left at "
+          "its native place for the 60 FPS in-between frames to blend toward",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'if \(minX == maxX && minY == maxY\) return QuadFate::Untouched;',
+          "oot3d_saria_hud_tests (TestActionLabel)",
+          forbid=r'if \(minX == maxX \|\| minY == maxY\) return QuadFate::Untouched;'),
     # --- 11/30: SariaUI pause help line; a sideways Joy-Con's own buttons (pause-labels) ---
     Guard("SariaUI pause: the help line names the slots as the slot bar does, with the buttons in use: without "
           "the HUD's R/L art (or on a sideways Joy-Con) 'R - Equip to I', 'L - Equip to II'",
@@ -3918,9 +3964,40 @@ GUARDS = [
           "while player 1's render thread waited for a plan slot it had started (plan_slot_wait_ms); from the "
           "instance's boot to its close the worker may also run on core 2",
           "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
-          r'PlaceSwitchPlanWorkerForSecondInstance\(true\);\s+struct PlanWorkerBack \{\s+'
-          r'~PlanWorkerBack\(\) \{ PlaceSwitchPlanWorkerForSecondInstance\(false\); \}',
+          r'PlaceSwitchThreadsForSecondInstance\(true, mOptions\.Offload\);\s+struct PlacementBack \{\s+'
+          r'~PlacementBack\(\) \{ PlaceSwitchThreadsForSecondInstance\(false, false\); \}',
           "oot3d_switch_thread_layout_tests (TestSecondInstancePlan)"),
+    Guard("split screen: player 2's game thread ran at 41 Hz on core 1 (87% CPU, both players in Kokiri Forest, "
+          "splitperf2) and built its plans and decoded its textures there (plan_ms ~5 ms per refresh, 21% of the "
+          "core): with config/offload_split its view's plans are deferred placeholders built by a worker of their "
+          "own on core 2 (role split_plan) and resolved by the render thread before it draws them",
+          "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
+          r'if \(planWorker\) builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);.*?'
+          r'if \(builder\.Deferred\(\) && !mDrained\.empty\(\)\) batch = builder\.BeginBatch\(mDrained\);.*?'
+          r'builder\.FillDeferredPlan\(batch, index, mAccumulator\.EmplaceDraw\(\)\);',
+          "oot3d_switch_thread_layout_tests (TestSplitPlan)"),
+    Guard("split screen with config/offload_split: player 2's plan worker would have built with the builder's "
+          "legacy defaults (canonical identity, copy build, one lock) after splitcpu gave the view player 1's "
+          "options (int29): its options are set before the worker starts",
+          "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
+          r'builder\.SetBuildOptions\(options\.PlanCanonicalIdentity, options\.PlanInPlace,\s+'
+          r'planWorker && options\.PlanParallel\);\s+'
+          r'builder\.SetPredecodeTextures\(options\.PredecodeTextures\);\s+'
+          r'if \(planWorker\) builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);',
+          "oot3d_splitscreen_probe_tests (TestViewOptions)"),
+    Guard("split screen with config/offload_split: player 2's frames reach the render thread holding deferred "
+          "placeholders (identity and decoded state only), which it resolves before they are viewed",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'executed = Oot3dNativeGame::ResolveOot3dPicaDeferredVisualFrame\(closed\[index\], &error\);\s+'
+          r'if \(executed && delayed\) \{\s+executed = PresentSplitViewDelayed\(',
+          "oot3d_switch_thread_layout_tests (TestSplitPlan)"),
+    Guard("split screen: the audio threads (0x2B) preempted player 2's game thread on core 1, which needs all of "
+          "it (splitperf2: 87% CPU at 41 Hz); with config/offload_split they run on core 2 while player 2 plays, "
+          "where the render thread is ~40% busy",
+          "tools/oot3d/native_game_runtime/oot3d_switch_thread_layout.h",
+          r'\} else if \(offload &&\s+\(role == SwitchThreadRole::HostAudio \|\| role == SwitchThreadRole::SdlAudio\)\) \{\s+'
+          r'placement\.IdealCore = 2;\s+placement\.CoreMask = 0x4U;',
+          "oot3d_switch_thread_layout_tests (TestSecondInstanceAudio)"),
     Guard("the drop-in toast 'Player 2: press (A) to join' was drawn at the top centre, over SariaUI's B "
           "circle (english.9, after player 2 left): it sits at the bottom centre, above the rupee row, at most "
           "32% of the width",
@@ -4033,8 +4110,8 @@ GUARDS = [
           "were shown once and repeated, never interpolated; with player 1's in-between frames on they go "
           "through the same delayed presentation (alpha 0, then 1/2)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'if \(visualInterpolationEnabled && visualSampleCadence\.FixedSampleMultiplier\(\) == 2U\) \{\s+'
-          r'executed = PresentSplitViewDelayed\(closed, menuHold, &error\);.*?'
+          r'const bool delayed = visualInterpolationEnabled && visualSampleCadence\.FixedSampleMultiplier\(\) == 2U;.*?'
+          r'if \(executed && delayed\) \{\s+executed = PresentSplitViewDelayed\(closed, menuHold, &error\);.*?'
           r'splitViewTransition\.Sample\(\*splitViewPrevious, \*splitViewLatest, Cadence::kInBetweenAlpha,',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
     Guard("split screen at 60 FPS takes Resolution at 60 FPS as Dynamic (both halves drawn every pair; a pair "
@@ -4044,6 +4121,175 @@ GUARDS = [
           r'EffectiveResolutionSixty\(\s*interpolationPacingOptions\.DynamicResolutionSixty, splitRegionsSet\);.*?'
           r'pacing\.ResolutionSixty = sixtyMode;',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
+    # --- 12/01 (splitcpu): player 2's game thread at 41 Hz, its draws on the legacy capture and plan paths ---
+    Guard("split screen view: player 2's draws went through every legacy capture and plan path (per-word list "
+          "walk, copied packets, callback snapshots, the canonical identity hashed into every plan: ~98 us of "
+          "plan per draw on its thread, splitperf2 probe plan_ms) while player 1's took the console's; the view "
+          "takes player 1's choices at its construction",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
+          r'viewOptions\.LeanCapture = submissionQueueStorage->LeanCapture\(\);.*?'
+          r'viewOptions\.ListWalkFast = picaFrontend\.ListWalkFast\(\);\s+'
+          r'viewOptions\.PlanCanonicalIdentity = picaPlanBuilder\.Options\(\)\.CanonicalIdentity;.*?'
+          r'saveDataDirectory, viewOptions\);',
+          "oot3d_splitscreen_probe_tests (TestViewOptions)"),
+    # --- 12/01 (PR #23 follow-up, 0.2.10): Remember save location's cost and release safety ---
+    Guard("Remember save location (PR #23) read the guest every frame with the option off: the window only "
+          "creates its service once the option is on, and the service reads nothing while off and drops its "
+          "runtimes (and a warp requested mid-load) when turned off",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'RememberSaveLocationService::Advance\(.*?'
+          r'if \(!RememberSaveLocationEnabled\(\)\.load\(std::memory_order_relaxed\)\) \{\s*'
+          r'mLoad\.reset\(\);\s*mWarp\.reset\(\);\s*return std::nullopt;\s*\}.*?'
+          r'mWarp->Advance\(guest, playState, guestFrame\);',
+          "oot3d_remember_save_location_tests (Gating)"),
+    Guard("Remember save location's per-frame call in the window is gated on the option",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(!rememberSaveLocation\.has_value\(\) &&\s*'
+          r'Oot3dNativeGame::RememberSaveLocationEnabled\(\)\.load\(std::memory_order_relaxed\)\)',
+          "oot3d_remember_save_location_tests (Gating)",
+          forbid=r'saveLocationWarp->Advance\('),
+    Guard("product builds compile the developer warp runtime for Remember save location (PR #23): the "
+          "runtime with an empty path reads no warp-point file and writes no TRIAEVUM_DEV_WARP log",
+          "tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp",
+          r'void DevWarpRuntime::Report\([^)]*\) \{.*?if \(mStorage\.empty\(\)\) return;.*?TRIAEVUM_DEV_WARP.*?'
+          r'void DevWarpRuntime::Load\(\) \{\s*if \(mStorage\.empty\(\)\) return;',
+          "oot3d_remember_save_location_tests"),
+    Guard("Remember save location's runtime is the empty-path one, and --product-info's developer_tools "
+          "comes from TRIAEVUM_DEVELOPER_TOOLS (0 when off), which alone adds the F1 panel and the define",
+          "CMake/oot3d/game.cmake",
+          r'set\(TRIAEVUM_PRODUCT_DEVELOPER_TOOLS 0\)\s*if\(TRIAEVUM_DEVELOPER_TOOLS\)\s*'
+          r'set\(TRIAEVUM_PRODUCT_DEVELOPER_TOOLS 1\)\s*endif\(\).*?'
+          r'if\(NOT TRIAEVUM_DEVELOPER_TOOLS\)\s*target_sources\(oot3d_native_game PRIVATE\s*'
+          r'tools/oot3d/native_game_runtime/oot3d_dev_warp\.cpp\s*'
+          r'tools/oot3d/native_game_runtime/oot3d_dev_warp_process\.cpp\)'),
+    Guard("Remember save location's warp runtime is constructed with an empty path",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'mWarp = std::make_unique<DevWarpRuntime>\(std::filesystem::path\{\}\);'),
+    # --- 12/02 (p2tunic, 0.2.9): split screen's players had the same tunic colours ---
+    Guard("in split screen player 2's Link wore player 1's tunic colours (config/tunic_colors): player 2's game "
+          "wears its own (config/tunic_colors_p2)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mGhosts->SetLocalTunicColors\(\s*'
+          r'Oot3dNativeGame::LoadTunicColorSettings\(Oot3dNativeGame::TunicPlayer::Two\)\);',
+          "oot3d_lan_multiplayer_tests (SplitScreenTunicColors)"),
+    Guard("the pose sent to the other players carries this game's Link's colours (in split screen that "
+          "player's), never the process-wide setting",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'local->Color = PoseTunicColor\(mGhosts->LocalTunicColors\(\), local->Tunic, local->Age\);',
+          "oot3d_lan_multiplayer_tests (SplitScreenTunicColors)",
+          forbid=r'LoadTunicColorSettings\('),
+    Guard("L3+R3 > Game > Tunic colours edits the colours of the player whose chord opened the menu",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp",
+          r'TunicPanelPlayer\(Fast::Oot3d::DebugMenuPlayerTwoFlag\(\)\.load\(std::memory_order_relaxed\)\).*?'
+          r'"Player 2\'s tunic".*?StoreTunicColor\(\s*mConfig, player, tunic,',
+          "oot3d_tunic_colors_tests (PlayerTwoConfig)"),
+    Guard("the menu's seat is published for panels with a setting per player",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'DebugMenuPlayerTwoFlag\(\)\.store\(Fast::Oot3d::DebugMenuOpen\(\) && seat == Join::MenuSeat::PlayerTwo,'),
+    # --- 12/02 (p2tunic-default): player 2's Link in the same green/red/blue as player 1's by default ---
+    Guard("player 2's Link wore the game's tunic colours like player 1's when config/tunic_colors_p2 was "
+          "absent: player 2's defaults are purple, orange and pink",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors.h",
+          r'kPlayerTwoDefaultTunicColors\{MakeTunicColor\(0x953080U\), MakeTunicColor\(0xE07940U\),\s*'
+          r'MakeTunicColor\(0xFF90B3U\)\};.*?'
+          r'return player == TunicPlayer::Two \? kPlayerTwoDefaultTunicColors : TunicColors\{\};',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults)"),
+    Guard("player 2's unset tunics take player 2's defaults; an explicit game's colour is kept (the file is "
+          "removed only at the player's defaults, else player 2's choice of green came back purple)",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp",
+          r'rgb \? MakeTunicColor\(\*rgb\) : value == "default" \? kTunicDefault : unset\[tunic\];.*?'
+          r'if \(!file\) return TunicColorDefaults\(player\);.*?'
+          r'ParseTunicColors\(text\.str\(\), TunicColorDefaults\(player\)\);.*?'
+          r'if \(colors == TunicColorDefaults\(player\)\) \{\s*std::filesystem::remove\(path, error\);',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults), oot3d_lan_multiplayer_tests (SplitScreenTunicColors)",
+          forbid=r'none_of\(colors\.begin\(\), colors\.end\(\), TunicColorCustom\)'),
+    Guard("the tunic panel names player 2's default and keeps the game's colour selectable for player 2",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp",
+          r'"Player 2 default \(".*?"Game\'s \(".*?'
+          r'if \(option == kChoiceGame && !TunicColorCustom\(unset\)\) continue;',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults)"),
+    # --- 12/02 (0.2.9 follow-up): Remember save location's loaded file ---
+    Guard("Remember save location kept Link's house for the player's file 3: an older copy of the same "
+          "playthrough had equal identity bytes. The file menu's slot (SaveContext fileNum +0x14DC, read "
+          "with the context) picks the file before the identity-only and closest-match fallbacks",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'const auto slot = Load<std::int32_t>\(saveContext, kSaveContextFileNum\);.*?'
+          r'if \(found\.Matches == 1\)\s*return pick\(first, LoadedSaveFileBasis::OnlyMatch\);.*?'
+          r'std::vector<std::uint8_t> context\(kSaveContextSize\);',
+          "oot3d_remember_save_location_tests (UserSaves, UserSavesWarp)"),
+    Guard("Remember save location reads the game's own --save-data folder",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'rememberSaveLocation\.emplace\(saveDataDirectory\);',
+          "oot3d_remember_save_location_tests"),
+    # --- 12/02 (logs42: split screen at 31-35 FPS, player 1's step + in-between pair 34-37 ms of 33.3) ---
+    Guard("split screen judders at 31-35 FPS at 60 (logs42): Steady 30 FPS while split presents 30 from the join "
+          "until player 2 has left, and the player's own FPS again after, through the live-rate path",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'FrameRateMode NativeA32WindowSession::EffectiveFrameRateMode\(\) const \{\s+'
+          r'return Oot3dNativeGame::SplitLockThirtyFrameRateMode\(ChosenFrameRateMode\(\), frameRateContract\.Mode,\s+'
+          r'splitLockThirty\);',
+          "triaevum_presentation_clock_tests (TestSplitLockThirty)"),
+    Guard("Steady 30 FPS while split: decided every frame right after the join",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitLockThirty\(\);',
+          "triaevum_presentation_clock_tests (TestSplitLockThirty)"),
+    Guard("Steady 30 FPS while split: the lock follows player 2 (the join to the closing's end) and the setting, "
+          "never by publishing or writing the player's FPS",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'void NativeA32WindowSession::UpdateSplitLockThirty\(\) \{.*?'
+          r'splitDropIn \? splitJoin\.Current\(\) != Oot3dNativeGame::SplitScreenJoin::Phase::Waiting.*?'
+          r'const bool lock = playerTwo && splitJoinControl->LockThirty\.load\(std::memory_order_acquire\);',
+          "oot3d_splitscreen_probe_tests (TestOptions lock30=)",
+          forbid=r'LiveFrameRate\(\)\.Publish|config/fps60\b|"fps60"'),
+    # --- 12/02 (ghost-cull): split screen drew each player's ghost of the other off screen too ---
+    Guard("EnSda's always-draw flag (0x20) drew the ghost behind the camera (about 16-18 draws and 2 ms per "
+          "step on player 1): the init data patch writes 0x10 (always update only)",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp",
+          r'Write32\(kLinkGhostInitData \+ 0x04U, kLinkGhostFlags\);',
+          "oot3d_link_ghost_tests (Culling)"),
+    Guard("each spawned or adopted ghost drops 0x20 and gets the ghost's uncull zone (no distance cull)",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp",
+          r'void LinkGhostRuntime::SetCulling\(std::uint32_t actor\) \{\s*'
+          r'Write32\(actor \+ kActorFlags, Read32\(actor \+ kActorFlags\) & ~kLinkGhostFlagDrawAlways\);.*?'
+          r'SetCulling\(at\);.*?'
+          r'throw std::runtime_error\("Link ghost cannot write the actor room"\);\s*'
+          r'(?://[^\n]*\n\s*)*SetCulling\(actor\);',
+          "oot3d_link_ghost_tests (Culling)"),
+    Guard("the ghost's flags and zone: EnSda's 0x30 less 0x20, forward far past any room's view",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.h",
+          r'kLinkGhostNativeFlags = 0x30U;.*?kLinkGhostFlagDrawAlways = 0x20U;.*?'
+          r'kLinkGhostCullForward = 20000\.0F;',
+          "oot3d_link_ghost_tests (Culling)"),
+    # --- 12/02 (issue #25, @akmal037): L3+R3 > Video > Texture filter, Linear (default) or Nearest
+    # (SWITCH_PORT.md "Texture filter: Linear or Nearest"). Linear must stay the game's own sampler.
+    Guard("Texture filter Linear binds the game's own sampler; Nearest a twin made at its first draw",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'DkResHandle PicaResources::Handle\(Texture& texture, bool filtered\) \{\s*'
+          r'if \(mTextureFilter == PicaTextureFilter::Linear \|\|\s*'
+          r'!PicaTextureFilterApplies\(!filtered, texture\.PackMenu, false\)\) \{\s*'
+          r'return dkMakeTextureHandle\(texture\.ImageSlot, texture\.SamplerSlot\);',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)",
+          forbid=r'return dkMakeTextureHandle\((?:found->second|replacement|native|inserted->second)\.ImageSlot, '
+                 r'(?:found->second|replacement|native|inserted->second)\.SamplerSlot\)'),
+    Guard("Texture filter leaves HUD draws and rendered copies on their filter, and applies live",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'TextureHandle\(mCopyView, menuDraw, false\);.*?'
+          r'PicaTextureFilterApplies\(filterMenuDraw, false, !texture\.CopyReferences\.empty\(\)\)',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("the renderer takes the Video tab's published texture filter at each frame start",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'if \(const auto filter = PublishedPicaTextureFilter\(\); filter && \*filter != mTextureFilter\) \{',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("Nearest clears only min/mag linear (the game's mip filter, wrap and LOD range kept)",
+          "runtime/three_ds_recomp/include/fast/backends/gfx_deko3d_texture_filter.h",
+          r'if \(filter == PicaTextureFilter::Nearest\) \{\s*key\.MinLinear = false;\s*key\.MagLinear = false;\s*\}\s*'
+          r'return key;',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("the Video tab publishes the texture filter and writes it on the settings writer's thread",
+          "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
+          r'Fast::Deko3d::PublishPicaTextureFilter\(mTextureFilter\);\s*'
+          r'Write\(Fast::Deko3d::kTextureFilterConfigName,',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

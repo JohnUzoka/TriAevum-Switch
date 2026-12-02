@@ -348,7 +348,10 @@ bool DevWarpRuntime::Apply(DevWarpGuest &guest, uint32_t playState, const Reques
 
 void DevWarpRuntime::Report(DevWarpGuest &guest, const char *event, uint64_t guestFrame) {
   // Developer log: what the warp observed, for checking it outside the menu.
+  // Only the developer tools' runtime (with a storage path) writes it; the
+  // product's Remember save location runtime (empty path) stays silent.
   // +0x10 is reported for the night state SoH also writes (N64 nightFlag).
+  if (mStorage.empty()) return;
   int16_t health = 0;
   int32_t nightWord = 0;
   int32_t respawnFlag = 0;

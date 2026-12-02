@@ -1434,6 +1434,22 @@ void TestSaveMenu() {
   m.Words[kRect] = SariaSave::kModelVtable;
   for (std::uint32_t at = 0x0FFFEFF0U; at < 0x0FFFF000U; at += 4U) m.Words[at] = 0U;
   Require(SariaSave::QuitTransition(m), "quitting");
+  // Its routed draw (the backdrop) keeps the brown background collapsed: with
+  // no save page, Items or Gear open, its pose was the map page's left
+  // background, a full-size panel at the lower left (user, 0.2.9).
+  m.Words[SariaPauseGuest::kMenuCounter] = 0U;
+  for (const bool half : {false, true}) {
+    pause.SetSplitHalf(half);
+    pause.ObserveTarget(0x400U, pause.Routable(m));
+    (void)pause.ExecuteRoute(m, state, &result, nullptr);
+    (void)pause.ExecuteRoute(m, state, &result, nullptr);
+    Require(pause.Drawing(), "the quit blackout's backdrop is drawn");
+    PutIdentityView(m);
+    Require(pause.TransformModelView(m, kView, kBackground) && m.Float(kView) == 0.0F && m.Float(kView + 20U) == 0.0F,
+            "no brown background in a corner after Quit");
+    pause.EndRoute();
+  }
+  pause.SetSplitHalf(false);
   state = {};
   state.r[0] = SariaSave::kQueue, state.r[13] = 0x0FFFF000U, state.r[7] = 77U;
   Require(pause.Execute(SariaSave::kQuitUpdatePc, state, m, true) == SariaSave::kFullscreenRect,

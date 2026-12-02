@@ -668,6 +668,9 @@ struct Control {
     // p2file= (live): 0 player 2's own files, N a copy of player 1's file N,
     // taken at each join.
     std::atomic<std::uint8_t> PlayerTwoFile{0U};
+    // lock30= (live): both halves at a steady 30 FPS while player 2 is in
+    // (oot3d_native_launch_frame_rate.h SplitLockThirtyFrameRateMode).
+    std::atomic<bool> LockThirty{true};
     std::atomic<Phase> Current{Phase::Waiting};
     std::atomic<bool> LeaveRequested{false};
 };

@@ -101,7 +101,8 @@ struct DevWarpScreenOptions {
 class DevWarpRuntime {
  public:
   // `storage` is the JSON file holding the warp points and the screen
-  // choices; an empty path keeps them for the session only.
+  // choices; an empty path keeps them for the session only, reads and writes
+  // no file and writes no TRIAEVUM_DEV_WARP log (Remember save location).
   explicit DevWarpRuntime(std::filesystem::path storage);
 
   // UI side.

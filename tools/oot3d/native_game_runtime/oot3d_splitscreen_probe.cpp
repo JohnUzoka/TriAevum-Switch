@@ -114,6 +114,10 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             else if (value == "1" || value == "2" || value == "3")
                 options.PlayerTwoFile = static_cast<uint8_t>(value[0] - '0');
             else accepted = false;
+        } else if (key == "lock30") {
+            if (value == "on") options.LockThirty = true;
+            else if (value == "off") options.LockThirty = false;
+            else accepted = false;
         } else {
             accepted = false;
         }
@@ -221,7 +225,8 @@ std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& co
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting) {
     std::string out = std::string("split=") + (setting.On ? "on" : "off") + " p2file=" +
                       (setting.PlayerTwoFile == 0U ? std::string("own")
-                                                   : std::to_string(setting.PlayerTwoFile));
+                                                   : std::to_string(setting.PlayerTwoFile)) +
+                      " lock30=" + (setting.LockThirty ? "on" : "off");
     size_t begin = 0U;
     while (begin < text.size()) {
         const size_t start = text.find_first_not_of(" \t\r\n", begin);
@@ -230,7 +235,7 @@ std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScree
         if (end == std::string_view::npos) end = text.size();
         const std::string_view word = text.substr(start, end - start);
         const std::string_view key = word.substr(0U, word.find('='));
-        if (key != "split" && key != "p2file") {
+        if (key != "split" && key != "p2file" && key != "lock30") {
             out += ' ';
             out += word;
         }

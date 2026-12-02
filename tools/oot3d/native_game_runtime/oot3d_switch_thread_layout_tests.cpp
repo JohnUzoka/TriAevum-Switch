@@ -170,26 +170,130 @@ void TestGuestInstance() {
             "second instance is named in the threads: summary");
 }
 
+constexpr SwitchThreadLayout kLayouts[] = {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
+                                           SwitchThreadLayout::Legacy};
+
+// A thread of `role` while a second instance runs (`offload`: config/offload_split).
+SwitchThreadPlacement Split(SwitchThreadLayout layout, SwitchThreadRole role, bool offload,
+                            uint32_t mask = kAllCores) {
+    return ResolveSecondInstancePlacement(layout, role, mask, offload);
+}
+
+bool Same(const SwitchThreadPlacement& left, const SwitchThreadPlacement& right) {
+    return left.Priority == right.Priority && left.IdealCore == right.IdealCore &&
+           left.CoreMask == right.CoreMask;
+}
+
 // While a second instance holds core 1, the plan worker may also take core
 // 2, still below the render thread there (which it never preempts) and with
 // its own priority; without core 2 in the process, its role's cores.
 void TestSecondInstancePlan() {
-    for (const auto layout : {SwitchThreadLayout::Fixed, SwitchThreadLayout::Float,
-                              SwitchThreadLayout::Legacy}) {
-        const auto plan = ResolveSecondInstancePlanPlacement(layout, kAllCores);
-        Require(plan.CoreMask == 0x6U && plan.IdealCore == 1,
-                "second instance: plan worker on cores 1|2, ideal 1");
-        Require(plan.Priority == Place(layout, SwitchThreadRole::PicaPlan).Priority &&
-                    plan.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
-                    plan.Priority > Place(layout, SwitchThreadRole::GuestInstance).Priority,
-                "second instance: plan worker keeps its priority, below render and the instance");
+    for (const auto layout : kLayouts) {
+        for (const bool offload : {false, true}) {
+            const auto plan = Split(layout, SwitchThreadRole::PicaPlan, offload);
+            Require(plan.CoreMask == 0x6U && plan.IdealCore == 1,
+                    "second instance: plan worker on cores 1|2, ideal 1");
+            Require(plan.Priority == Place(layout, SwitchThreadRole::PicaPlan).Priority &&
+                        plan.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
+                        plan.Priority > Place(layout, SwitchThreadRole::GuestInstance).Priority,
+                    "second instance: plan worker keeps its priority, below render and the instance");
+        }
     }
-    const auto withoutCore2 = ResolveSecondInstancePlanPlacement(SwitchThreadLayout::Fixed, 0x3U);
+    const auto withoutCore2 = Split(SwitchThreadLayout::Fixed, SwitchThreadRole::PicaPlan, true, 0x3U);
     Require(withoutCore2.CoreMask == 0x2U && withoutCore2.IdealCore == 1,
             "second instance without core 2: plan worker stays on core 1");
-    const auto withoutCore1 = ResolveSecondInstancePlanPlacement(SwitchThreadLayout::Fixed, 0x5U);
+    const auto withoutCore1 = Split(SwitchThreadLayout::Fixed, SwitchThreadRole::PicaPlan, true, 0x5U);
     Require(withoutCore1.CoreMask == 0U && withoutCore1.IdealCore == -1,
             "second instance without core 1: plan worker's affinity left alone");
+}
+
+// Player 2's plan worker (split_plan): core 2 only, away from player 2's game
+// thread on core 1, at the plan worker's priority: below the render thread
+// it shares core 2 with (never preempts it) and below both games, above the
+// time-sliced service threads. A second instance leaves it where it is.
+void TestSplitPlan() {
+    for (const auto layout : kLayouts) {
+        const auto worker = Place(layout, SwitchThreadRole::SplitPlan);
+        Require(worker.CoreMask == 0x4U && worker.IdealCore == 2, "split_plan: core 2 only");
+        Require(worker.Priority == kSwitchPicaPlanPriority &&
+                    worker.Priority > Place(layout, SwitchThreadRole::Render).Priority &&
+                    worker.Priority > Place(layout, SwitchThreadRole::Game).Priority &&
+                    worker.Priority > Place(layout, SwitchThreadRole::GuestInstance).Priority &&
+                    worker.Priority < kSwitchServicePriority,
+                "split_plan: below render and both games, above the service threads");
+        for (const bool offload : {false, true}) {
+            Require(Same(Split(layout, SwitchThreadRole::SplitPlan, offload), worker),
+                    "split_plan: its own placement while split");
+        }
+    }
+    const auto withoutCore2 = Place(SwitchThreadLayout::Fixed, SwitchThreadRole::SplitPlan, 0x3U);
+    Require(withoutCore2.CoreMask == 0U && withoutCore2.IdealCore == -1,
+            "split_plan without core 2: affinity left alone");
+    Require(std::string_view(SwitchThreadRoleName(SwitchThreadRole::SplitPlan)) == "split_plan",
+            "player 2's plan worker is named in the threads: summary");
+}
+
+// config/offload_split: while split the audio threads leave player 2's
+// core 1 for core 2 at their priority (above the render thread there, as
+// audio is above every thread on its core); without it, or without core 2 in
+// the process, their role's cores; legacy's SDL audio keeps its creation core.
+void TestSecondInstanceAudio() {
+    for (const auto layout : kLayouts) {
+        for (const auto role : {SwitchThreadRole::HostAudio, SwitchThreadRole::SdlAudio}) {
+            const auto alone = Place(layout, role);
+            Require(Same(Split(layout, role, false), alone),
+                    "without offload_split the audio threads keep their cores");
+            const auto moved = Split(layout, role, true);
+            if (alone.CoreMask == 0U) {
+                Require(Same(moved, alone), "legacy SDL audio: affinity left alone");
+                continue;
+            }
+            Require(moved.CoreMask == 0x4U && moved.IdealCore == 2 && moved.Priority == alone.Priority,
+                    "offload_split: audio on core 2 at its priority");
+            Require(moved.Priority < Place(layout, SwitchThreadRole::Render).Priority,
+                    "offload_split: audio still preempts the render thread");
+            Require(Same(Split(layout, role, true, 0x3U), Place(layout, role, 0x3U)),
+                    "offload_split without core 2: audio keeps its role's cores");
+        }
+    }
+}
+
+// Whatever a second instance moves: no thread but the game's on core 0;
+// on core 1 nothing but the audio threads (without offload_split) preempts
+// player 2's game thread; on core 2 nothing but the audio threads preempts
+// the render thread; the roles it does not move keep their placement.
+void TestSecondInstanceInvariants() {
+    for (const auto layout : kLayouts) {
+        const int render = Place(layout, SwitchThreadRole::Render).Priority;
+        const int instance = Place(layout, SwitchThreadRole::GuestInstance).Priority;
+        for (const bool offload : {false, true}) {
+            for (uint8_t index = 0U; index < static_cast<uint8_t>(SwitchThreadRole::Count); ++index) {
+                const auto role = static_cast<SwitchThreadRole>(index);
+                const auto split = Split(layout, role, offload);
+                const bool audio = role == SwitchThreadRole::HostAudio || role == SwitchThreadRole::SdlAudio;
+                if (!SwitchRoleMovesForSecondInstance(role)) {
+                    Require(Same(split, Place(layout, role)),
+                            "a role the second instance does not move keeps its placement");
+                }
+                Require(role == SwitchThreadRole::Game || (split.CoreMask & 0x1U) == 0U,
+                        "split: no thread but the game's on core 0");
+                Require(split.CoreMask == 0U || (split.CoreMask & (1U << split.IdealCore)) != 0U,
+                        "split: ideal core inside the mask");
+                if (role != SwitchThreadRole::GuestInstance && !audio && (split.CoreMask & 0x2U) != 0U) {
+                    Require(split.Priority >= instance,
+                            "split: nothing but audio preempts player 2's game thread on core 1");
+                }
+                if (role != SwitchThreadRole::Render && !audio && (split.CoreMask & 0x4U) != 0U) {
+                    Require(split.Priority > render,
+                            "split: nothing but audio preempts the render thread on core 2");
+                }
+                if (audio && offload && split.CoreMask != 0U) {
+                    Require((split.CoreMask & 0x2U) == 0U,
+                            "offload_split: the audio threads leave player 2's core 1");
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -202,6 +306,9 @@ int main() {
     TestGuestCore1();
     TestGuestInstance();
     TestSecondInstancePlan();
+    TestSplitPlan();
+    TestSecondInstanceAudio();
+    TestSecondInstanceInvariants();
     std::cout << "oot3d_switch_thread_layout_tests: ok\n";
     return 0;
 }

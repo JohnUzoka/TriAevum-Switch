@@ -176,8 +176,11 @@ bool PicaResources::Init(Device& device) {
         mTexturePack ? "on" : "off", mTexturePackSettings.Folder.c_str(), mTexturePackSettings.MaxScale,
         mMenuImages ? "on" : "off", mTexturePackSettings.ScenePreload ? "on" : "off", mTexturePackSettings.HoldMs,
         mTexturePackSettings.Reresolve ? "on" : "off");
-    Log("resources: %u image / %u sampler descriptors, texture budget %llu MiB", kMaxImages, kMaxSamplers,
-        static_cast<unsigned long long>(mBudgetBytes >> 20));
+    mTextureFilter = ReadPicaTextureFilter(kConfigDirectory);
+    Log("resources: %u image / %u sampler descriptors, texture budget %llu MiB, texture filter %s "
+        "(config/texture_filter)",
+        kMaxImages, kMaxSamplers, static_cast<unsigned long long>(mBudgetBytes >> 20),
+        PicaTextureFilterName(mTextureFilter));
     if (mTexturePack) {
         StartPackChange(true);
     }
@@ -519,6 +522,11 @@ void PicaResources::BeginFrame(uint64_t frame) {
     };
     auto partStart = std::chrono::steady_clock::now();
     ApplyTexturePackSettings();
+    // L3+R3 > Video > Texture filter: each draw picks its sampler (Handle), so the change shows this frame.
+    if (const auto filter = PublishedPicaTextureFilter(); filter && *filter != mTextureFilter) {
+        mTextureFilter = *filter;
+        Log("resources: texture filter %s (Video tab)", PicaTextureFilterName(mTextureFilter));
+    }
     if (mTexturePack && !mPackIndexReady) {
         // Asked until it is (one lock per frame meanwhile), then known until the next change.
         mPackIndexReady = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().IndexReady();
@@ -577,7 +585,7 @@ void PicaResources::UploadReadyReplacements() {
             const bool menu = native.PackMenu;
             const Oot3d::PicaPredecodeKey content = native.Content;
             if (UploadReplacement(view, replacementKey, *polled.Replacement, menu, native.MessageGlyphs, content,
-                                  native.PackListed) != 0U) {
+                                  native.PackListed, false) != 0U) {
                 // The native texture is never drawn again.
                 Retire(mTextures.find(key)->second);
                 mTextures.erase(key);
@@ -853,7 +861,19 @@ void PicaResources::Evict() {
     mStats.TextureBytes = mTextureBytes;
 }
 
-DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& view, bool menuDraw) {
+DkResHandle PicaResources::Handle(Texture& texture, bool filtered) {
+    if (mTextureFilter == PicaTextureFilter::Linear ||
+        !PicaTextureFilterApplies(!filtered, texture.PackMenu, false)) {
+        return dkMakeTextureHandle(texture.ImageSlot, texture.SamplerSlot);
+    }
+    // Its nearest twin, made once (sampler descriptors are shared by key).
+    if (texture.NearestSamplerSlot == kNoSamplerSlot) {
+        texture.NearestSamplerSlot = SamplerSlot(FilteredPicaSamplerKey(texture.Sampler, PicaTextureFilter::Nearest));
+    }
+    return dkMakeTextureHandle(texture.ImageSlot, texture.NearestSamplerSlot);
+}
+
+DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& view, bool menuDraw, bool filtered) {
     const DkResHandle fallback = dkMakeTextureHandle(kFallbackColorImage, kNearestSampler);
     const uint64_t contentHash = view.NativeContentHashAvailable ? view.NativeContentHash : HashBytes(view.NativeBytes);
     // The message atlas with its L/R icons relabelled is another texture (message_button_glyphs.h).
@@ -873,14 +893,14 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         substitutedKey.ContentHash ^= kSubstitutionKeySalt ^ substitution->Revision;
         if (const auto found = mTextures.find(substitutedKey); found != mTextures.end()) {
             found->second.LastUsedFrame = mFrame;
-            return dkMakeTextureHandle(found->second.ImageSlot, found->second.SamplerSlot);
+            return Handle(found->second, filtered);
         }
         if (!MayMakeTexture()) {
             return fallback;
         }
         mayMake = true;
         if (const DkResHandle handle =
-                UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U, {}, true))
+                UploadReplacement(view, substitutedKey, substitution->Replacement, true, 0U, {}, true, filtered))
             return handle;
     }
     if (mTexturePack) {
@@ -896,14 +916,14 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
                     ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().NoteSceneImage(
                         replacement.PackHash, static_cast<uint16_t>(view.Width), static_cast<uint16_t>(view.Height));
                 }
-                return dkMakeTextureHandle(replacement.ImageSlot, replacement.SamplerSlot);
+                return Handle(replacement, filtered);
             }
             // Made at an earlier size cap: resolved again below, or drawn
             // until a later frame has budget for it.
             if (!mPackRebuilds.Take()) {
                 mPackChange.Deferred += mPackChange.Active ? 1U : 0U;
                 found->second.LastUsedFrame = mFrame;
-                return dkMakeTextureHandle(found->second.ImageSlot, found->second.SamplerSlot);
+                return Handle(found->second, filtered);
             }
             if (mPackChange.Active) {
                 ++mPackChange.Released;
@@ -941,7 +961,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
             // Still decoding when it was made: UploadReadyReplacements polls
             // it at the next frame top, with the other finished pack images,
             // so a stream of them shares one barrier instead of one per draw.
-            return dkMakeTextureHandle(native.ImageSlot, native.SamplerSlot);
+            return Handle(native, filtered);
         }
     }
     if (!mayMake && !MayMakeTexture()) {
@@ -1019,7 +1039,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
             if (pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && pack.Replacement != nullptr) {
                 if (const DkResHandle handle =
                         UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs, content,
-                                          mSceneListing)) {
+                                          mSceneListing, filtered)) {
                     mStats.MenuTexturesReady += menu ? 1U : 0U;
                     mScene.Ready += menu ? 0U : 1U;
                     return handle;
@@ -1076,6 +1096,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         ++mStats.UnsupportedWraps;
     }
     texture.SamplerSlot = SamplerSlot(samplerKey);
+    texture.Sampler = samplerKey;
     // The view starts at GL_TEXTURE_BASE_LEVEL and ends at GL_TEXTURE_MAX_LEVEL.
     DkImageView imageView;
     dkImageViewDefaults(&imageView, &texture.Image);
@@ -1093,13 +1114,13 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     texture.Content = content;
     Oot3d::SharedPicaPredecodeCache().Hold(content);
     const auto inserted = mTextures.emplace(key, texture).first;
-    return dkMakeTextureHandle(inserted->second.ImageSlot, inserted->second.SamplerSlot);
+    return Handle(inserted->second, filtered);
 }
 
 DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView& view, const PicaTextureKey& key,
                                              const ::Oot3d::Renderer::AzaharTextureReplacement& replacement,
                                              bool menu, uint8_t messageGlyphs,
-                                             const Oot3d::PicaPredecodeKey& content, bool listed) {
+                                             const Oot3d::PicaPredecodeKey& content, bool listed, bool filtered) {
     const auto& rgba = replacement.Rgba8;
     const uint64_t baseBytes = static_cast<uint64_t>(replacement.Width) * replacement.Height * 4U;
     if (rgba == nullptr || rgba->size() < baseBytes || baseBytes > UINT32_MAX) {
@@ -1161,6 +1182,7 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
             view.MinMipLevel == 0U ? 0U : std::min<uint32_t>(view.MinMipLevel + extra, samplerKey.MaxLevel));
     }
     texture.SamplerSlot = SamplerSlot(samplerKey);
+    texture.Sampler = samplerKey;
     DkImageView imageView;
     dkImageViewDefaults(&imageView, &texture.Image);
     imageView.mipLevelOffset = samplerKey.MinLevel;
@@ -1203,7 +1225,7 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
         ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().ReleaseDecoded(replacement.NativeHash,
                                                                               replacement.Generation);
     }
-    return dkMakeTextureHandle(inserted->second.ImageSlot, inserted->second.SamplerSlot);
+    return Handle(inserted->second, filtered);
 }
 
 DkResHandle PicaResources::LightingLutHandle(const Renderer3ds::PicaLightingLutView& lut) {
@@ -1255,6 +1277,12 @@ bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, std::span<const u
     const bool menuDraw = draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Ui ||
                           draw.Composition.Layer == Renderer3ds::PicaCompositionLayer::Ui ||
                           (mTexturePack && mMenuImages && !draw.Textures.empty() && RelocatedMenuDraw(draw));
+    // Texture filter Nearest (gfx_deko3d_texture_filter.h): game textures of
+    // other draws only; the relocated bottom screen is asked about here only
+    // when Nearest is on and the pack's test above did not already ask.
+    const bool filterMenuDraw =
+        menuDraw || (mTextureFilter == PicaTextureFilter::Nearest && !(mTexturePack && mMenuImages) &&
+                     !draw.Textures.empty() && RelocatedMenuDraw(draw));
     for (const auto& texture : draw.Textures) {
         if (texture.Slot >= out.Textures.size()) {
             return fail("PICA texture slot is invalid");
@@ -1266,11 +1294,14 @@ bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, std::span<const u
                 out.Textures[texture.Slot] = dkMakeTextureHandle(kFallbackIntegerImage, kNearestSampler);
                 break;
             case PicaTextureUse::Color:
+                // A texture over a rendered copy is a render target's image: it keeps the game's filter.
                 if (!texture.CopyReferences.empty() && mCopies.Fill(texture, mCopyScratch, mCopyView)) {
                     ++mStats.CopiedTextures;
-                    out.Textures[texture.Slot] = TextureHandle(mCopyView, menuDraw);
+                    out.Textures[texture.Slot] = TextureHandle(mCopyView, menuDraw, false);
                 } else {
-                    out.Textures[texture.Slot] = TextureHandle(texture, menuDraw);
+                    out.Textures[texture.Slot] = TextureHandle(
+                        texture, menuDraw,
+                        PicaTextureFilterApplies(filterMenuDraw, false, !texture.CopyReferences.empty()));
                 }
                 break;
         }

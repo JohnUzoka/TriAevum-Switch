@@ -510,8 +510,11 @@ public:
       // header.
       if (mMaps.TransformModelView(m, view, model, mLayout)) return true;
       // The save menu's backdrop replaces the brown background (pause_header.h
-      // NativeDraw): its draw is collapsed to nothing.
-      if (save && Is(m, kUi + 0x10U, model)) return HideModel(m, view);
+      // NativeDraw): its draw is collapsed to nothing, through Quit's blackout
+      // too (QuitTransition: the controller is gone, so no save page, Items or
+      // Gear reads as open and BackgroundPose would take the map page's left
+      // background, a full-size panel at the screen's lower left).
+      if (SariaSave::BackdropActive(m) && Is(m, kUi + 0x10U, model)) return HideModel(m, view);
       Pose pose{};
       if (Is(m, kUi + 0x10U, model)) pose = BackgroundPose(m);
       Apply(m, view, {kScale * pose.X, kOffsetY + pose.Y, kScale * kScale * pose.Scale, kScale * pose.Scale, 160.0F, 120.0F});

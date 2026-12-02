@@ -635,7 +635,9 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
     // Its LAN session's step (as player 1's, between refreshes): the link's
     // traffic, shared progress and ghost poses; its ghosts' settings and log.
     if (mConfig.Lan != nullptr) {
-        mGhosts->SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings());
+        // Player 2's own tunic colours (config/tunic_colors_p2, live).
+        mGhosts->SetLocalTunicColors(
+            Oot3dNativeGame::LoadTunicColorSettings(Oot3dNativeGame::TunicPlayer::Two));
         if (auto line = mGhosts->TakeLogLine()) Oot3dNativeGame::WriteGameLog("player 2: " + *line);
         mConfig.Lan->Tick(instance.Process());
     }

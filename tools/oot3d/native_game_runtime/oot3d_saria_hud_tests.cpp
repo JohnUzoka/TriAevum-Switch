@@ -296,6 +296,57 @@ void TestActionGroup() {
           "horseback: A's mode raise is cancelled");
 }
 
+// A's action word through the game's flip (0x0042B1B8, owner+0x54 steps
+// 0-8): the circle is routed with the layout at every step, also at step 2
+// where the game draws it 0 units tall (left at its native place, the 60 FPS
+// in-between frames blended it there and back), and the word, 64 units wide
+// natively over a 38-unit circle, is drawn at kActionLabelScale about its
+// own centre, centred on the circle.
+void TestActionLabel() {
+  constexpr std::uint32_t helper = 0x08400000U, base = 0x08410000U, upload = base + 0x4000U;
+  // {circle dy, word dy, both dx} per step: 349..387 x 195..233 and
+  // 336..400 x 207..225, top += dy, bottom -= dy, left -= dx, right += dx.
+  constexpr std::array<std::array<float, 3>, 9> kSteps{{{0, 0, 0}, {10, 3, 0}, {19, 7, 0}, {10, 3, 0}, {0, 0, 0},
+                                                        {0, -1, 2}, {0, -2, 4}, {0, -1, 2}, {0, 0, 0}}};
+  for (std::size_t step = 0; step < kSteps.size(); ++step) {
+    const auto [ringDy, wordDy, dx] = kSteps[step];
+    auto m = ActionMemory(helper, base);
+    m.PutQuad(upload, 349 - dx, 195 + ringDy, 387 + dx, 233 - ringDy);
+    m.PutQuad(upload + 48U, 336 - dx, 207 + wordDy, 400 + dx, 225 - wordDy);
+    SariaHudRuntime hud;
+    const auto a = hud.Layout().Hud[SariaHud::AButton];
+    Require(hud.TransformActionGroup(m, true, false), "flip: the A atlas is SariaUI's");
+    const auto x = [&](float native) { return 368.0F + (native - 368.0F) * a.Scale + a.X; };
+    const auto y = [&](float native) { return 214.0F + (native - 214.0F) * a.Scale + a.Y; };
+    Require(Near(m.Float(upload), x(349 - dx)) && Near(m.Float(upload + 4U), y(195 + ringDy)) &&
+                Near(m.Float(upload + 36U), x(387 + dx)) && Near(m.Float(upload + 40U), y(233 - ringDy)),
+            "flip: the circle keeps the game's geometry at every step");
+    // The user (12/02): "the attack button becomes a squished circle LOWER,
+    // below the HUD": at step 2 the 0-tall circle stayed at the native
+    // (368,214), and 60 FPS in-between frames drew it halfway there.
+    const float cx = (m.Float(upload) + m.Float(upload + 36U)) * 0.5F;
+    const float cy = (m.Float(upload + 4U) + m.Float(upload + 40U)) * 0.5F;
+    Require(Near(cx, x(368.0F)) && Near(cy, y(214.0F)), "flip: the squashed circle stays on SariaUI's A centre");
+    Require(std::abs(cx - 368.0F) + std::abs(cy - 214.0F) > 1.0F, "fixture: SariaUI's A is not at the native centre");
+    const float wordWidth = (64.0F + 2.0F * dx) * SariaHud::kActionLabelScale * a.Scale;
+    const float wordHeight = (18.0F - 2.0F * wordDy) * SariaHud::kActionLabelScale * a.Scale;
+    const float left = m.Float(upload + 48U), top = m.Float(upload + 52U);
+    const float right = m.Float(upload + 48U + 36U), bottom = m.Float(upload + 48U + 40U);
+    Require(Near(right - left, wordWidth) && Near(bottom - top, wordHeight), "flip: the word at 0.68 of its size");
+    Require(Near((left + right) * 0.5F, x(368.0F)) && Near((top + bottom) * 0.5F, y(216.0F)),
+            "flip: the word stays on its native centre, the circle's column");
+    const float circleWidth = (38.0F + 2.0F * dx) * a.Scale;
+    Require(right - left <= circleWidth * 1.15F, "flip: the word's cell fits the circle (the 3DS's ran 1.68 wide)");
+  }
+  // A parked word (hidden) is not scaled: it collapses at the game's corner.
+  auto m = ActionMemory(helper, base);
+  m.PutQuad(upload + 48U, 500, 300, 564, 318);
+  SariaHudRuntime hud;
+  Require(hud.TransformActionGroup(m, true, false) && m.Float(upload + 48U) == 500.0F &&
+              m.Float(upload + 52U) == 300.0F,
+          "a parked word is not scaled");
+}
+
 void TestModelView() {
   constexpr std::uint32_t model = 0x08500000U, owner = 0x08510000U, sp = 0x0FFF0000U;
   auto m = CodeMemory();
@@ -1346,6 +1397,7 @@ int main() {
   TestNativeHud();
   TestKeysGate();
   TestActionGroup();
+  TestActionLabel();
   TestModelView();
   TestLoadingIcon();
   TestSplitHalf();
