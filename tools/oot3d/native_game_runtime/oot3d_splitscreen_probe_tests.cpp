@@ -13,6 +13,7 @@
 #include "oot3d_switch_sticks.h"
 
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -1396,6 +1398,113 @@ void TestViewCadence() {
             "split screen at 60 FPS: Dynamic; the choice again after the leave");
 }
 
+// Player 2's draws captured and planned as player 1's (NativeGuestPicaViewOptions):
+// the frontend's and the plan builder's options at construction, the queue's
+// at Attach, and the same draws through a view on every legacy path, one on
+// the console's paths and one on those with its plan worker (offload_split:
+// the worker builds with the same options, parallel with the render thread's
+// resolve only there). (The packets, snapshots and plans being the same is
+// the list-walk, capture-delta and plan-build tests' proof.)
+void TestViewOptions() {
+    constexpr uint32_t kLinear = 0x14000000U;
+    constexpr size_t kLinearBytes = 0x400000U;
+    NativeA32ProcessImageManifest manifest;
+    manifest.LinearHeapBaseAddress = kLinear;
+    manifest.LinearHeapSize = kLinearBytes;
+    // Two draws of one triangle: a vertex program of one END, one attribute
+    // from the linear heap, no textures (the capture test's steady state).
+    std::vector<uint32_t> list;
+    const auto put = [&](uint32_t id, uint32_t value, uint32_t mask = 0xFU) { Command(list, id, value, mask); };
+    put(0x117, 2U);
+    put(0x04F, 1U);
+    put(0x050, 0x03020100U);
+    put(0x2BD, 1U);
+    put(0x2BA, 0x7FFF0000U);
+    put(0x200, 0x04000000U);  // vertex arrays from physical 0x20000000 (the linear heap)
+    put(0x229, 0U);
+    put(0x2CB, 0U);
+    put(0x2CC, 0x88000000U);
+    put(0x2D5, 0U);
+    put(0x2D6, 0x88000000U);
+    for (uint32_t draw = 0U; draw < 2U; ++draw) {
+        put(0x040, 0U);
+        put(0x065, 0U);
+        put(0x100, 0U);
+        put(0x101, 0U);
+        put(0x116, 0U);
+        put(0x11D, 0x18000000U >> 3U);
+        put(0x11C, 0x18200000U >> 3U);
+        put(0x11E, (239U << 12U) | 400U | (1U << 24U));
+        put(0x113, 0xFU);
+        put(0x115, 3U);
+        put(0x041, 0x3F0000U);
+        put(0x080, 0U);
+        put(0x201, 0U);
+        put(0x202, 0U);
+        Command(list, 0x203U, 0x100000U + draw * 0x100U, 0xFU, {0U, (12U << 16U) | (1U << 28U)}, true);
+        put(0x2B9, 0U);
+        put(0x2BB, 0x76543210U);
+        put(0x228, 3U);
+        put(0x22A, 0U);
+        put(0x25E, 0U, 0x2U);
+        put(0x22E, 1U);
+    }
+    NativeA32CtrHostServices host;
+    const auto drawThrough = [&](const NativeGuestPicaViewOptions& options, bool console, bool worker) {
+        NativeA32Memory memory;
+        std::string error;
+        Require(memory.MapRegion({"linear", kLinear, kLinearBytes, true, false, {}}, &error), "linear heap mapped");
+        std::vector<uint8_t> vertices(0x1000U);
+        for (size_t index = 0; index < vertices.size(); ++index) vertices[index] = static_cast<uint8_t>(index * 7U);
+        Require(memory.WriteBytes(kLinear + 0x100000U, vertices), "vertices written");
+        NativeGuestPicaView view(1ULL << 40U, options, worker);
+        Require(view.Queue() == nullptr, "no queue before Attach");
+        Require(view.Frontend().ListWalkFast() == console && view.Frontend().InPlaceDrawPackets() == console,
+                "the frontend's walk and in-place packets from the options");
+        Require(view.PlanBuilder().Options().CanonicalIdentity == !console &&
+                    view.PlanBuilder().Options().InPlace == console && view.PlanBuilder().Parallel() == worker &&
+                    view.PlanBuilder().PredecodeTexturesEnabled() == console &&
+                    view.PlanBuilder().Deferred() == worker && view.PlanBuilder().WorkerEnabled() == worker,
+                "the plan builder's options from the options (its worker's, or serial builds)");
+        view.Attach(memory, manifest);
+        Require(view.Queue() != nullptr && view.Queue()->LeanCapture() == console &&
+                    view.Queue()->VertexSnapshotFast() == console && view.Queue()->TextureSnapshotFast() == console &&
+                    !view.Queue()->CaptureDelta(),
+                "the queue's capture paths from the options at Attach (never capture delta)");
+        Oot3dGspCommandPacket command{};
+        command.Control = kSubmitList;
+        command.Parameters[0] = kLinear + 0x10000U;
+        command.Parameters[1] = static_cast<uint32_t>(list.size() * 4U);
+        Require(view.Frontend().SubmitGspCommand(command, list, &error), error.c_str());
+        bool signaled = true;
+        Require(view.Drain(host, memory, &signaled, &error), error.c_str());
+        Require(!signaled, "no completion asked, none signaled");
+        if (worker) {
+            // The published batch goes to the view's worker, which builds both plans.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (view.ReadStats().WorkerBuilds < 2U && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            Require(view.ReadStats().WorkerBuilds == 2U, "the view's worker built both plans");
+        }
+        return view.ReadStats();
+    };
+    NativeGuestPicaViewOptions console;
+    console.LeanCapture = true;
+    console.ListWalkFast = true;
+    console.VertexSnapshotFast = true;
+    console.TextureSnapshotFast = true;
+    console.PlanCanonicalIdentity = false;
+    console.PlanInPlace = true;
+    console.PlanParallel = true;
+    console.PredecodeTextures = true;
+    const auto legacy = drawThrough({}, false, false);
+    const auto fast = drawThrough(console, true, false);
+    const auto offloaded = drawThrough(console, true, true);
+    Require(legacy.Draws == 2U && fast.Draws == 2U && offloaded.Draws == 2U && legacy.DrainPasses == 1U &&
+                fast.DrainPasses == 1U && offloaded.DrainPasses == 1U,
+            "every view captures and plans the same two draws in one drain");
+}
+
 } // namespace
 
 int main() {
@@ -1423,6 +1532,7 @@ int main() {
     TestPlayerOneAcrossScenes();
     TestLayoutDip();
     TestToastLayout();
+    TestViewOptions();
     TestViewCadence();
     std::puts("oot3d_splitscreen_probe_tests: ok");
     return 0;

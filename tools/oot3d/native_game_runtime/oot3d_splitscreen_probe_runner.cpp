@@ -118,12 +118,13 @@ SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
                                                NativeHeadlessInstanceConfig instance,
                                                AsyncLineWriter& log, uint32_t join,
                                                SplitScreenProbeClient* client,
-                                               std::filesystem::path playerOneSaves)
+                                               std::filesystem::path playerOneSaves,
+                                               const NativeGuestPicaViewOptions& viewOptions)
     : mOptions(std::move(options)), mJoin(join),
       mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
                 ? std::make_unique<NativeGuestPicaView>(
                       kViewFirstCompletionId + (static_cast<uint64_t>(join == 0U ? 0U : join - 1U) << kViewJoinShift),
-                      mOptions.Offload)
+                      viewOptions, mOptions.Offload)
                 : nullptr),
       mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
       mLog(log), mClient(client), mPlayerOneSaves(std::move(playerOneSaves)), mThread([this] {

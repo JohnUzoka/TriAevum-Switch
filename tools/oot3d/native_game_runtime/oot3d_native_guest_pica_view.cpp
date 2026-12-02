@@ -31,10 +31,19 @@ std::vector<Oot3dPicaPhysicalMemoryRegion> BuildOot3dPicaMemoryRegions(
     return regions;
 }
 
-NativeGuestPicaView::NativeGuestPicaView(uint64_t firstCompletionId, bool planWorker)
-    : mFirstCompletionId(firstCompletionId), mPlans(std::make_shared<PlanStage>()) {
+NativeGuestPicaView::NativeGuestPicaView(uint64_t firstCompletionId,
+                                         const NativeGuestPicaViewOptions& options, bool planWorker)
+    : mOptions(options), mFirstCompletionId(firstCompletionId), mPlans(std::make_shared<PlanStage>()) {
     mFrontend.SetDiagnosticHistoryEnabled(false);
-    if (planWorker) mPlans->Builder.Configure(true, true, SwitchThreadRole::SplitPlan);
+    mFrontend.SetInPlaceDrawPackets(options.LeanCapture);
+    mFrontend.SetListWalkFast(options.ListWalkFast);
+    // Player 1's build options on whichever thread builds (its worker or,
+    // serially, the instance's thread: no cache mutex there); before Configure.
+    auto& builder = mPlans->Builder;
+    builder.SetBuildOptions(options.PlanCanonicalIdentity, options.PlanInPlace,
+                            planWorker && options.PlanParallel);
+    builder.SetPredecodeTextures(options.PredecodeTextures);
+    if (planWorker) builder.Configure(true, true, SwitchThreadRole::SplitPlan);
 }
 
 void NativeGuestPicaView::Attach(NativeA32Memory& memory,
@@ -53,6 +62,9 @@ void NativeGuestPicaView::Attach(NativeA32Memory& memory,
     queue.BindGuestWriteObservation(
         [&memory](uint32_t address, size_t size) { return memory.ObserveWrites(address, size); });
     if (mTexturePayloadTransform) queue.SetTexturePayloadTransform(mTexturePayloadTransform);
+    queue.SetLeanCapture(mOptions.LeanCapture);
+    queue.SetVertexSnapshotFast(mOptions.VertexSnapshotFast);
+    queue.SetTextureSnapshotFast(mOptions.TextureSnapshotFast);
     mFrontend.SetPacketSink(&queue);
 }
 

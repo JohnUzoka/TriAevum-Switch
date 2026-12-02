@@ -3950,10 +3950,19 @@ GUARDS = [
           "core): with config/offload_split its view's plans are deferred placeholders built by a worker of their "
           "own on core 2 (role split_plan) and resolved by the render thread before it draws them",
           "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
-          r'if \(planWorker\) mPlans->Builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);.*?'
+          r'if \(planWorker\) builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);.*?'
           r'if \(builder\.Deferred\(\) && !mDrained\.empty\(\)\) batch = builder\.BeginBatch\(mDrained\);.*?'
           r'builder\.FillDeferredPlan\(batch, index, mAccumulator\.EmplaceDraw\(\)\);',
           "oot3d_switch_thread_layout_tests (TestSplitPlan)"),
+    Guard("split screen with config/offload_split: player 2's plan worker would have built with the builder's "
+          "legacy defaults (canonical identity, copy build, one lock) after splitcpu gave the view player 1's "
+          "options (int29): its options are set before the worker starts",
+          "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
+          r'builder\.SetBuildOptions\(options\.PlanCanonicalIdentity, options\.PlanInPlace,\s+'
+          r'planWorker && options\.PlanParallel\);\s+'
+          r'builder\.SetPredecodeTextures\(options\.PredecodeTextures\);\s+'
+          r'if \(planWorker\) builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);',
+          "oot3d_splitscreen_probe_tests (TestViewOptions)"),
     Guard("split screen with config/offload_split: player 2's frames reach the render thread holding deferred "
           "placeholders (identity and decoded state only), which it resolves before they are viewed",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
@@ -4090,6 +4099,17 @@ GUARDS = [
           r'EffectiveResolutionSixty\(\s*interpolationPacingOptions\.DynamicResolutionSixty, splitRegionsSet\);.*?'
           r'pacing\.ResolutionSixty = sixtyMode;',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
+    # --- 12/01 (splitcpu): player 2's game thread at 41 Hz, its draws on the legacy capture and plan paths ---
+    Guard("split screen view: player 2's draws went through every legacy capture and plan path (per-word list "
+          "walk, copied packets, callback snapshots, the canonical identity hashed into every plan: ~98 us of "
+          "plan per draw on its thread, splitperf2 probe plan_ms) while player 1's took the console's; the view "
+          "takes player 1's choices at its construction",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
+          r'viewOptions\.LeanCapture = submissionQueueStorage->LeanCapture\(\);.*?'
+          r'viewOptions\.ListWalkFast = picaFrontend\.ListWalkFast\(\);\s+'
+          r'viewOptions\.PlanCanonicalIdentity = picaPlanBuilder\.Options\(\)\.CanonicalIdentity;.*?'
+          r'saveDataDirectory, viewOptions\);',
+          "oot3d_splitscreen_probe_tests (TestViewOptions)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
