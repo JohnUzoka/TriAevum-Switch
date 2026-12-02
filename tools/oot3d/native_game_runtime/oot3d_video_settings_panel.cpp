@@ -6,6 +6,7 @@
 #include "oot3d_switch_performance.h"
 #include "oot3d_simple_shadow.h"
 #include "fast/backends/gfx_deko3d.h"
+#include "fast/backends/gfx_deko3d_texture_filter.h"
 #include "fast/backends/gfx_deko3d_lighting.h"
 #include "fast/oot3d/config_writer.h"
 #include "fast/oot3d/graphics_settings_runtime.h"
@@ -88,6 +89,7 @@ public:
     mDrawDistance = ReadActorDrawDistance(mConfig);
     LiveActorDrawDistance().store(mDrawDistance, std::memory_order_relaxed);
     LiveDrawDistanceNativeGroups().store(ReadDrawDistanceNativeGroups(mConfig), std::memory_order_relaxed);
+    mTextureFilter = Fast::Deko3d::ReadPicaTextureFilter(mConfig);
   }
   const char *Label() const noexcept override { return "Video"; }
   void Draw() override {
@@ -166,6 +168,7 @@ public:
       ImGui::TextWrapped("Could not write config/%s.", kPerfOverlayConfigName);
     DrawPerformance();
     DrawDrawDistance();
+    DrawTextureFilter();
     DrawTexturePack();
     DrawGrass();
     DrawSimpleShadow();
@@ -260,6 +263,30 @@ private:
                         "and bushes that grow around a tree appear with it. Far away they are only "
                         "drawn: they may stand still until Link comes near, as they would in "
                         "Original. Costs some CPU time in busy places.");
+  }
+
+  // config/texture_filter (gfx_deko3d_texture_filter.h, issue #25): applied
+  // at once (the renderer picks each draw's sampler from the published choice
+  // at its next frame, both halves of split screen).
+  void DrawTextureFilter() {
+    ImGui::Separator();
+    using Fast::Deko3d::PicaTextureFilter;
+    const char *const filters[] = {"Linear (default)", "Nearest (sharp pixels)"};
+    int filter = mTextureFilter == PicaTextureFilter::Nearest ? 1 : 0;
+    ImGui::BeginDisabled(!Fast::Deko3dRendererSelected());
+    if (ImGui::Combo("Texture filter", &filter, filters, 2)) {
+      mTextureFilter = filter == 1 ? PicaTextureFilter::Nearest : PicaTextureFilter::Linear;
+      Fast::Deko3d::PublishPicaTextureFilter(mTextureFilter);
+      Write(Fast::Deko3d::kTextureFilterConfigName, [config = mConfig, choice = mTextureFilter] {
+        return Fast::Deko3d::SavePicaTextureFilter(config, choice);
+      });
+    }
+    ImGui::EndDisabled();
+    if (Writer().Failed(Fast::Deko3d::kTextureFilterConfigName))
+      ImGui::TextWrapped("Could not write config/%s.", Fast::Deko3d::kTextureFilterConfigName);
+    ImGui::TextDisabled("Applies at once. Linear smooths the textures as the game does. Nearest draws the "
+                        "world's and characters' textures (HD textures too) as sharp, blocky pixels; the HUD, "
+                        "menus and text stay smooth. deko3d renderer only.");
   }
 
   // HD textures (config/texture_pack) and their size cap
@@ -475,6 +502,7 @@ private:
   PerformanceChoice mPerf;
   PerformanceStatus mPerfStatus;
   ActorDrawDistance mDrawDistance = kDefaultActorDrawDistance;
+  Fast::Deko3d::PicaTextureFilter mTextureFilter = Fast::Deko3d::PicaTextureFilter::Linear;
 };
 } // namespace
 std::shared_ptr<Fast::Oot3d::GraphicsSettingsPanelTab>

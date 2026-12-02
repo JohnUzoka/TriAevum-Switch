@@ -9,11 +9,14 @@
 #include "fast/oot3d/scene_presentation_policy.h"
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
+#include "fast/backends/gfx_deko3d_texture_filter.h"
 #include "fast/backends/gfx_deko3d_ui_plan.h"
 #include "fast/renderer3ds/pica_framebuffer_encode.h"
 
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <span>
 #include <string>
@@ -323,6 +326,93 @@ void TestSamplerAndTextureKeys() {
   view.Slot = 0;
   view.NativeType = 3;
   Require(ClassifyPicaTexture(view) == PicaTextureUse::Color, "type 3 in slot 0 = color");
+}
+
+// L3+R3 > Video > Texture filter (config/texture_filter, issue #25): Linear
+// keeps every sampler as the game asks; Nearest only clears min/mag linear of
+// game textures in world draws, keeping the mip filter, wrap and LOD range.
+void TestTextureFilter() {
+  using namespace Fast::Deko3d;
+  // The file: absent, empty or any other word = Linear; "nearest" = Nearest.
+  Require(ParsePicaTextureFilter(std::nullopt) == PicaTextureFilter::Linear, "absent: linear");
+  Require(ParsePicaTextureFilter("") == PicaTextureFilter::Linear, "empty: linear");
+  Require(ParsePicaTextureFilter("linear\n") == PicaTextureFilter::Linear, "linear");
+  Require(ParsePicaTextureFilter("nearest\n") == PicaTextureFilter::Nearest, "nearest");
+  Require(ParsePicaTextureFilter("  NEAREST \r\n") == PicaTextureFilter::Nearest, "nearest with case and blanks");
+  Require(ParsePicaTextureFilter("nearestx") == PicaTextureFilter::Linear &&
+              ParsePicaTextureFilter("near") == PicaTextureFilter::Linear &&
+              ParsePicaTextureFilter("1") == PicaTextureFilter::Linear,
+          "another word: linear");
+  const auto directory = std::filesystem::temp_directory_path() / "oot3d_texture_filter_test";
+  std::error_code error;
+  std::filesystem::remove_all(directory, error);
+  Require(ReadPicaTextureFilter(directory) == PicaTextureFilter::Linear, "no config directory: linear");
+  Require(SavePicaTextureFilter(directory, PicaTextureFilter::Nearest), "save nearest");
+  Require(ReadPicaTextureFilter(directory) == PicaTextureFilter::Nearest, "nearest read back");
+  {
+    std::ifstream file(directory / kTextureFilterConfigName);
+    std::string line;
+    std::getline(file, line);
+    Require(line == "nearest", "the file holds \"nearest\"");
+  }
+  Require(SavePicaTextureFilter(directory, PicaTextureFilter::Linear), "save linear");
+  Require(!std::filesystem::exists(directory / kTextureFilterConfigName), "linear removes the file (the default)");
+  Require(ReadPicaTextureFilter(directory) == PicaTextureFilter::Linear, "linear read back");
+  std::filesystem::remove_all(directory, error);
+  // The menu's choice, published to the renderer.
+  Require(!PublishedPicaTextureFilter().has_value(), "nothing published before the menu changes it");
+  PublishPicaTextureFilter(PicaTextureFilter::Nearest);
+  Require(PublishedPicaTextureFilter() == PicaTextureFilter::Nearest, "published nearest");
+  PublishPicaTextureFilter(PicaTextureFilter::Linear);
+  Require(PublishedPicaTextureFilter() == PicaTextureFilter::Linear, "published linear");
+
+  // The sampler of a linear, mipmapped, repeating world texture.
+  Fast::Renderer3ds::PicaTextureView view;
+  view.Width = 64;
+  view.Height = 64;
+  view.MinLinear = true;
+  view.MagLinear = true;
+  view.MipLinear = true;
+  view.MaxMipLevel = 6;
+  view.NativeWrapS = 2;
+  view.NativeWrapT = 3;
+  const PicaSamplerKey game = MakePicaSamplerKey(view, 7);
+  Require(FilteredPicaSamplerKey(game, PicaTextureFilter::Linear) == game, "Linear: the game's sampler exactly");
+  const PicaSamplerKey nearest = FilteredPicaSamplerKey(game, PicaTextureFilter::Nearest);
+  Require(!nearest.MinLinear && !nearest.MagLinear, "Nearest: nearest min and mag");
+  Require(nearest.Mip == PicaMipFilter::Linear, "Nearest keeps the game's mip filter (nearest-mipmap-linear)");
+  Require(nearest.WrapS == game.WrapS && nearest.WrapT == game.WrapT && nearest.MinLevel == game.MinLevel &&
+              nearest.MaxLevel == game.MaxLevel,
+          "Nearest keeps wrap and LOD range");
+  Require(PicaSamplerKeyHash{}(nearest) != PicaSamplerKeyHash{}(game), "its own sampler descriptor");
+  // A texture the game already samples nearest (PICA min/mag NEAREST bits).
+  auto picaNearest = view;
+  picaNearest.MinLinear = false;
+  picaNearest.MagLinear = false;
+  picaNearest.MipLinear = false;
+  const PicaSamplerKey picaKey = MakePicaSamplerKey(picaNearest, 7);
+  Require(!picaKey.MinLinear && !picaKey.MagLinear && picaKey.Mip == PicaMipFilter::Nearest,
+          "the PICA's nearest bits are honoured");
+  Require(FilteredPicaSamplerKey(picaKey, PicaTextureFilter::Linear) == picaKey &&
+              FilteredPicaSamplerKey(picaKey, PicaTextureFilter::Nearest) == picaKey,
+          "a PICA-nearest texture stays nearest under both choices (one sampler)");
+  // Mag-only linear (the game mixes them): Nearest clears it.
+  auto magOnly = view;
+  magOnly.MinLinear = false;
+  const PicaSamplerKey magKey = MakePicaSamplerKey(magOnly, 7);
+  Require(magKey.MagLinear && !FilteredPicaSamplerKey(magKey, PicaTextureFilter::Nearest).MagLinear,
+          "mag linear cleared");
+  // Which draws follow it: game textures of world draws only.
+  Require(PicaTextureFilterApplies(false, false, false), "a world draw's game texture follows it");
+  Require(!PicaTextureFilterApplies(true, false, false), "a HUD/menu draw keeps its filter");
+  Require(!PicaTextureFilterApplies(false, true, false), "a HUD image (or SariaUI substitution) keeps its filter");
+  Require(!PicaTextureFilterApplies(false, false, true), "a texture over a rendered copy keeps its filter");
+  // Samplers outside the PICA draws never pass through it: the UI plan's
+  // (TopScreen art, fonts) are unchanged.
+  const PicaSamplerKey ui = UiLegacySamplerKey(true, 0U, 0U);
+  Require(ui.MinLinear && ui.MagLinear, "UI samplers stay linear");
+  Require(FilteredPicaSamplerKey(PicaSamplerKey{}, PicaTextureFilter::Nearest) == PicaSamplerKey{},
+          "the fallback (nearest-clamp) sampler is its own nearest twin");
 }
 
 // Menu textures (pause pages, text boxes) resolve their pack image as a HUD
@@ -1326,6 +1416,7 @@ int main() {
   TestStageCacheResolvesOnce();
   TestSamplerAndTextureKeys();
   TestMenuArt();
+  TestTextureFilter();
   TestMipPlanAndSlots();
   TestTextureArena();
   TestNewTextureCap();

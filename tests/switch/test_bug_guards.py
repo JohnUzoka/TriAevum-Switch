@@ -4238,6 +4238,36 @@ GUARDS = [
           r'kLinkGhostNativeFlags = 0x30U;.*?kLinkGhostFlagDrawAlways = 0x20U;.*?'
           r'kLinkGhostCullForward = 20000\.0F;',
           "oot3d_link_ghost_tests (Culling)"),
+    # --- 12/02 (issue #25, @akmal037): L3+R3 > Video > Texture filter, Linear (default) or Nearest
+    # (SWITCH_PORT.md "Texture filter: Linear or Nearest"). Linear must stay the game's own sampler.
+    Guard("Texture filter Linear binds the game's own sampler; Nearest a twin made at its first draw",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'DkResHandle PicaResources::Handle\(Texture& texture, bool filtered\) \{\s*'
+          r'if \(mTextureFilter == PicaTextureFilter::Linear \|\|\s*'
+          r'!PicaTextureFilterApplies\(!filtered, texture\.PackMenu, false\)\) \{\s*'
+          r'return dkMakeTextureHandle\(texture\.ImageSlot, texture\.SamplerSlot\);',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)",
+          forbid=r'return dkMakeTextureHandle\((?:found->second|replacement|native|inserted->second)\.ImageSlot, '
+                 r'(?:found->second|replacement|native|inserted->second)\.SamplerSlot\)'),
+    Guard("Texture filter leaves HUD draws and rendered copies on their filter, and applies live",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'TextureHandle\(mCopyView, menuDraw, false\);.*?'
+          r'PicaTextureFilterApplies\(filterMenuDraw, false, !texture\.CopyReferences\.empty\(\)\)',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("the renderer takes the Video tab's published texture filter at each frame start",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
+          r'if \(const auto filter = PublishedPicaTextureFilter\(\); filter && \*filter != mTextureFilter\) \{',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("Nearest clears only min/mag linear (the game's mip filter, wrap and LOD range kept)",
+          "runtime/three_ds_recomp/include/fast/backends/gfx_deko3d_texture_filter.h",
+          r'if \(filter == PicaTextureFilter::Nearest\) \{\s*key\.MinLinear = false;\s*key\.MagLinear = false;\s*\}\s*'
+          r'return key;',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
+    Guard("the Video tab publishes the texture filter and writes it on the settings writer's thread",
+          "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
+          r'Fast::Deko3d::PublishPicaTextureFilter\(mTextureFilter\);\s*'
+          r'Write\(Fast::Deko3d::kTextureFilterConfigName,',
+          "oot3d_deko3d_backend_tests (TestTextureFilter)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

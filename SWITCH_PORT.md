@@ -7433,6 +7433,40 @@ Guest replacements for the hottest loops of the game's CPU renderer, in the exis
   sampler and texture key as none); guards "the PICA LOD bias is applied once" (no `.lodBias =` in
   `gfx_deko3d_pica_resources.cpp`) and "the shader is where the PICA LOD bias is applied".
 
+### Texture filter: Linear or Nearest, `config/texture_filter` (12/02, issue #25)
+- **Request** (@akmal037, #25): L3+R3 > Video > "Texture filter", Linear (default, the current look) or
+  Nearest (sharp, blocky texels, especially with the original textures).
+- **Before:** each PICA texture's sampler follows its own config bits: `MakePicaSamplerKey` takes the
+  min/mag LINEAR/NEAREST and mip bits of the texture unit (`PicaTextureView::MinLinear`, `MagLinear`,
+  `MipLinear`), so the game's own NEAREST textures were already sampled nearest. Pack images
+  (`UploadReplacement`) use the native texture's key with the LOD range moved down. The handle of a
+  draw is (image slot, sampler slot), built at every `Prepare` in `PicaResources::TextureHandle`.
+- **Change** (`gfx_deko3d_texture_filter.h`, deko3d only; the GL backend is not used on the Switch):
+  each cached texture keeps its sampler key; under Nearest a world draw's game texture is bound with
+  a twin sampler, the same key with min and mag NEAREST (`FilteredPicaSamplerKey`), made at its
+  first such draw (`PicaResources::Handle`). Linear binds exactly the sampler it always did (no twin
+  is made, the descriptor count is unchanged). The mip filter stays the game's: a linear chain
+  becomes nearest-mipmap-linear, sharp texels with no visible band where the level changes; the
+  LOD range and wrap are unchanged, and the shader still applies the PICA LOD bias once.
+- **Not changed:** draws in the Ui domain or layer (HUD, pause pages, text boxes), the relocated
+  bottom screen (`RelocatedMenuDraw`, asked under Nearest), HUD images and SariaUI's substitutions
+  (`PackMenu`), textures over a rendered copy (`CopyReferences`: render targets), Shadow2D and the
+  lighting LUTs, and every sampler outside the PICA draws (scanout, upscaling, the simple shadow's
+  `mLinearClampSampler`, the TopScreen art and fonts in `gfx_deko3d_ui.cpp`).
+- **Live:** the Video tab publishes the choice and writes the file on the settings writer's thread
+  (`"nearest"`; Linear removes it); `PicaResources::BeginFrame` takes the published choice, so it
+  shows from the next frame. One `PicaResources` draws both halves of split screen: both follow it.
+  `deko3d.txt`: `resources: ... texture filter linear|nearest (config/texture_filter)` at start,
+  `resources: texture filter nearest (Video tab)` at a change; `samplers=` grows by the twins.
+- **Console check:** Kokiri Forest (ground, grass texture, house walls) and Link's face up close
+  (first person or a talk camera): Nearest shows square texels, Linear the smooth look; the HUD
+  hearts, rupee counter, buttons and the pause menu pages stay smooth under both. Toggle in place.
+- Tests: `oot3d_deko3d_backend_tests` (`TestTextureFilter`: the file, publish, the twin key for linear,
+  mag-only and PICA-nearest textures, which draws follow it, UI samplers untouched); guards "Texture
+  filter Linear binds the game's own sampler", "Texture filter leaves HUD draws and rendered copies",
+  "the renderer takes the Video tab's published texture filter", "Nearest clears only min/mag
+  linear" and "the Video tab publishes the texture filter".
+
 ### Top screen at one sample per presented line on deko3d: `config/deko3d_line_samples` (07/11)
 - **Waste** (GpuScout audit, Forest Temple room 8): the game renders its 240 presented lines
   twice (the 480 columns of its 480x400 top target) and its display transfer averages each pair.
