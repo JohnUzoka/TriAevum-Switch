@@ -4143,6 +4143,19 @@ GUARDS = [
     Guard("Remember save location's warp runtime is constructed with an empty path",
           "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
           r'mWarp = std::make_unique<DevWarpRuntime>\(std::filesystem::path\{\}\);'),
+    # --- 12/02 (0.2.9 follow-up): Remember save location's loaded file ---
+    Guard("Remember save location kept Link's house for the player's file 3: an older copy of the same "
+          "playthrough had equal identity bytes. The file menu's slot (SaveContext fileNum +0x14DC, read "
+          "with the context) picks the file before the identity-only and closest-match fallbacks",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'const auto slot = Load<std::int32_t>\(saveContext, kSaveContextFileNum\);.*?'
+          r'if \(found\.Matches == 1\)\s*return pick\(first, LoadedSaveFileBasis::OnlyMatch\);.*?'
+          r'std::vector<std::uint8_t> context\(kSaveContextSize\);',
+          "oot3d_remember_save_location_tests (UserSaves, UserSavesWarp)"),
+    Guard("Remember save location reads the game's own --save-data folder",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'rememberSaveLocation\.emplace\(saveDataDirectory\);',
+          "oot3d_remember_save_location_tests"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

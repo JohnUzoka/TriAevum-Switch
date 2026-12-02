@@ -49,32 +49,120 @@ const char *ChoiceName(RememberSaveLocationChoice choice) {
   return "?";
 }
 
+const char *BasisName(LoadedSaveFileBasis basis) {
+  switch (basis) {
+  case LoadedSaveFileBasis::PickedSlot:
+    return "the file picked";
+  case LoadedSaveFileBasis::OnlyMatch:
+    return "the only match";
+  case LoadedSaveFileBasis::Closest:
+    return "the closest match";
+  case LoadedSaveFileBasis::SameLocation:
+    return "matches saved at the same place";
+  case LoadedSaveFileBasis::None:
+    break;
+  }
+  return "?";
+}
+
+bool IdentityMatches(std::span<const std::uint8_t> saveContext,
+                     const std::vector<std::uint8_t> &file) noexcept {
+  return file.size() >= kSaveFileSize &&
+         std::all_of(kSaveFileIdentity.begin(), kSaveFileIdentity.end(),
+                     [&](const auto &range) {
+                       return std::equal(saveContext.begin() + range.first,
+                                         saveContext.begin() + range.second,
+                                         file.begin() + range.first);
+                     });
+}
+
+// Bytes of the file that differ from the save context, outside the ones a
+// load changes.
+std::uint32_t DifferingBytes(std::span<const std::uint8_t> saveContext,
+                             const std::vector<std::uint8_t> &file) noexcept {
+  std::uint32_t count = 0;
+  std::uint32_t offset = 0;
+  const auto compareUpTo = [&](std::uint32_t end) {
+    for (; offset < end; ++offset)
+      count += saveContext[offset] != file[offset] ? 1U : 0U;
+  };
+  for (const auto &skip : kSaveFileLoadChanges) {
+    compareUpTo(skip.first);
+    offset = skip.second;
+  }
+  compareUpTo(kSaveFileSize);
+  return count;
+}
+
 } // namespace
 
-int MatchLoadedSaveFile(
-    std::span<const std::uint8_t> saveContext,
-    std::span<const std::vector<std::uint8_t>> files) noexcept {
+LoadedSaveFile
+FindLoadedSaveFile(std::span<const std::uint8_t> saveContext,
+                   std::span<const std::vector<std::uint8_t>> files) noexcept {
+  LoadedSaveFile found;
   if (saveContext.size() < kSaveFileSize)
-    return -1;
-  int match = -1;
-  for (size_t index = 0; index < files.size(); ++index) {
-    const auto &file = files[index];
-    if (file.size() < kSaveFileSize)
+    return found;
+  const auto matches = [&](std::size_t index) {
+    return index < files.size() && IdentityMatches(saveContext, files[index]);
+  };
+  int first = -1;
+  for (std::size_t index = 0; index < files.size(); ++index) {
+    if (!matches(index))
       continue;
-    const bool same =
-        std::all_of(kSaveFileIdentity.begin(), kSaveFileIdentity.end(),
-                    [&](const auto &range) {
-                      return std::equal(saveContext.begin() + range.first,
-                                        saveContext.begin() + range.second,
-                                        file.begin() + range.first);
-                    });
-    if (!same)
-      continue;
-    if (match >= 0)
-      return -1;
-    match = static_cast<int>(index);
+    if (first < 0)
+      first = static_cast<int>(index);
+    ++found.Matches;
   }
-  return match;
+  if (found.Matches == 0)
+    return found;
+  const auto pick = [&](int index, LoadedSaveFileBasis basis) {
+    found.Index = index;
+    found.Basis = basis;
+    return found;
+  };
+
+  if (saveContext.size() >= kSaveContextSize) {
+    const auto slot = Load<std::int32_t>(saveContext, kSaveContextFileNum);
+    if (slot >= 0 && slot < 3) {
+      const bool vanilla = matches(static_cast<std::size_t>(slot));
+      const bool master = matches(static_cast<std::size_t>(slot) + 3U);
+      if (vanilla && master)
+        return pick(saveContext[kSaveFileMasterQuest] != 0 ? slot + 3 : slot,
+                    LoadedSaveFileBasis::PickedSlot);
+      if (vanilla || master)
+        return pick(vanilla ? slot : slot + 3, LoadedSaveFileBasis::PickedSlot);
+    }
+  }
+  if (found.Matches == 1)
+    return pick(first, LoadedSaveFileBasis::OnlyMatch);
+
+  int closest = -1;
+  bool tied = false;
+  std::uint32_t fewest = 0;
+  for (std::size_t index = 0; index < files.size(); ++index) {
+    if (!matches(index))
+      continue;
+    const auto count = DifferingBytes(saveContext, files[index]);
+    if (closest < 0 || count < fewest) {
+      closest = static_cast<int>(index);
+      fewest = count;
+      tied = false;
+    } else if (count == fewest) {
+      tied = true;
+    }
+  }
+  if (!tied)
+    return pick(closest, LoadedSaveFileBasis::Closest);
+
+  const auto &reference = files[static_cast<std::size_t>(first)];
+  for (std::size_t index = 0; index < files.size(); ++index)
+    if (matches(index) &&
+        (Load<std::int32_t>(files[index], kSaveFileEntrance) !=
+             Load<std::int32_t>(reference, kSaveFileEntrance) ||
+         Load<std::uint16_t>(files[index], kSaveFileScene) !=
+             Load<std::uint16_t>(reference, kSaveFileScene)))
+      return found;
+  return pick(first, LoadedSaveFileBasis::SameLocation);
 }
 
 std::string
@@ -136,7 +224,7 @@ RememberSaveLocationRuntime::Advance(DevWarpGuest &guest,
   if (!RememberSaveLocationEnabled().load(std::memory_order_relaxed))
     return std::nullopt;
 
-  std::vector<std::uint8_t> context(kSaveFileSize);
+  std::vector<std::uint8_t> context(kSaveContextSize);
   if (!guest.Read(kSaveContext, context))
     return std::string("remember save location: cannot read the save context");
   std::vector<std::vector<std::uint8_t>> files;
@@ -145,17 +233,19 @@ RememberSaveLocationRuntime::Advance(DevWarpGuest &guest,
     std::snprintf(name, sizeof(name), "save%02d.bin", index);
     files.push_back(ReadSaveFile(mSaveData / name));
   }
-  const int file = MatchLoadedSaveFile(context, files);
-  char line[256];
-  if (file < 0) {
-    std::snprintf(
-        line, sizeof(line),
-        "remember save location: the loaded file matches no single save file "
-        "(game mode %d -> %d); spawn kept: ",
-        previous, mode);
+  const auto loaded = FindLoadedSaveFile(context, files);
+  const auto fileNum = Load<std::int32_t>(context, kSaveContextFileNum);
+  char line[320];
+  if (loaded.Index < 0) {
+    std::snprintf(line, sizeof(line),
+                  "remember save location: the loaded file (fileNum %d) "
+                  "matches no single save file (game mode %d -> %d); spawn "
+                  "kept: ",
+                  fileNum, previous, mode);
     return std::string(line) + DescribeSaveFileMismatch(context, files);
   }
 
+  const int file = loaded.Index;
   RememberSaveLocationInputs in;
   in.SavedEntrance = Load<std::int32_t>(files[file], kSaveFileEntrance);
   in.SavedScene = Load<std::uint16_t>(files[file], kSaveFileScene);
@@ -171,12 +261,13 @@ RememberSaveLocationRuntime::Advance(DevWarpGuest &guest,
   const auto choice = DecideRememberSaveLocation(in);
   std::snprintf(line, sizeof(line),
                 "remember save location: save%02d.bin entrance 0x%04X scene "
-                "0x%02X (table 0x%02X), "
-                "spawned at 0x%04X: %s",
+                "0x%02X (table 0x%02X), spawned at 0x%04X: %s (%s: fileNum "
+                "%d, %d of %d files match)",
                 file, static_cast<unsigned>(in.SavedEntrance),
                 static_cast<unsigned>(in.SavedScene),
                 static_cast<unsigned>(in.TableScene & 0xFF),
-                static_cast<unsigned>(in.CurrentEntrance), ChoiceName(choice));
+                static_cast<unsigned>(in.CurrentEntrance), ChoiceName(choice),
+                BasisName(loaded.Basis), fileNum, loaded.Matches, kSaveFiles);
   if (choice == RememberSaveLocationChoice::Warp) {
     DevWarpPoint point;
     point.EntranceId = in.SavedEntrance;

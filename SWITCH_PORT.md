@@ -762,7 +762,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **How:** the first gameplay frame after the file menu (SaveContext `gameMode` `+0x14E4` 2 → 0; a
   game over or a void-out does not pass through it) reads the loaded file's saved entrance (`+0x00`)
   and scene (`+0x7E`) from `savedata/saveNN.bin`, because the game has already replaced the entrance
-  in memory. The file is the one whose name, "ZELDAZ", inventory and quest bytes equal the SaveContext's.
+  in memory. The file is the one picked in the file menu (see *Which file was loaded* below).
   SoH's rule (`z_sram.c`, `Sram_OpenSave`) decides: dungeons, boss rooms and Ganon's areas (scenes
   `0x00..0x1A`, `0x4F`), the fairy fountain (`0x3C`), grottos (`0x3E`) and Link's house keep the game's
   spawn; any other scene warps when code.bin's entrance table (`0x00543BB8`) leads the saved entrance
@@ -782,8 +782,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   first gameplay frame after the file menu; the game's spawn has already loaded by then.
 - **Master Quest:** the game keeps the three Master Quest files in `save03.bin`..`save05.bin` (slots
   3–5, see *Master Quest without beating the game*), so all six files are read; a Master Quest file
-  warps like the others. A file whose identity bytes equal another file's (a copy) matches neither and
-  keeps the game's spawn.
+  warps like the others.
 - **Split screen:** player 1 only. Player 2's game (`savedata-p2`) has no Remember save location
   runtime: its file loads where the game puts it.
 - **Cost (12/01, PR #23 follow-up):** the window creates the runtime the first time the option is on
@@ -797,6 +796,35 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **Test (follow-up):** `oot3d_remember_save_location_tests` (49 checks: the 39 above, and the window's
   gate: no guest read while off, on mid-game then a Master Quest slot's load warps, off mid-load
   leaves no warp).
+- **Which file was loaded (12/02, 0.2.9 follow-up):** on the player's console, file 3 saved in Hyrule
+  Field kept Link's house: `the loaded file matches no single save file ... save00.bin matches,
+  save01.bin 0xBC mem 61 file 60, save02.bin matches`. `save00.bin` was an older save of the same
+  playthrough (entrance `0x0088`, scene `0x09`, adult, save count 116; `save02.bin`: `0x0185`, `0x51`,
+  child, 121): same name, inventory and quest bytes, 24 bytes apart. Copies like this are common, so
+  the identity bytes no longer decide alone. In order:
+  1. The slot picked in the file menu: SaveContext `fileNum` `+0x14DC` (0..2, OoT3D Randomizer
+     `z3D.h` `file_no`; the randomizer's ext save number is `fileBaseIndex + fileNum`, 3 more for a
+     Master Quest file, the digit of the `saveNN.bin` the game writes). `saveNN.bin` is that slot, or
+     slot + 3, whichever matches the identity bytes; both matching, the Master Quest byte `+0x0E`
+     picks.
+  2. The only file whose identity bytes match.
+  3. Among the matches, the one whose bytes differ least from the SaveContext, one alone closest.
+     Left out: what a load changes or can (`kSaveFileLoadChanges`: entrance, time of day, options and
+     motion bytes, save count, health, Navi timer, scene, checksum). The player's two files differ
+     outside those in age `+0x04`, adult equips `+0x64`/`+0x68`, current equips `+0x80..0x8A` and
+     `+0x13C0..0x13CC`.
+  4. The first match when every match was saved at the same entrance and scene.
+  Otherwise the spawn is kept, the log naming `fileNum` and each file's first differing identity
+  byte. The success line names the file and how it was found; the player's file 3 now logs
+  `remember save location: save02.bin entrance 0x0185 scene 0x51 (table 0x51), spawned at 0x00BB:
+  warp (the file picked: fileNum 2, 2 of 6 files match)`. The files are read from the game's own
+  `--save-data` folder (`sdmc:/switch/oot3dre/savedata`; on PC no longer a guess beside the config).
+- **Test (12/02):** `oot3d_remember_save_location_tests` (65 checks): the player's `save00.bin` and
+  `save02.bin` embedded (`oot3d_remember_save_location_user_saves.h`), each loaded with the load's
+  changes applied, found by its slot and, with no or a wrong slot, as the closest match; file 3's load
+  logs the line above and requests `0x0185`. Copies saved at one place take the first; copies saved
+  at different places with no slot keep the spawn; slot 1 is `save01.bin` or `save04.bin` by the
+  Master Quest byte. No console run of this change yet.
 
 ### Fish and Blue Fire purchases crash (#22, 11/20)
 - Four faults on build 56 in scenes `0x2F` and `0x30`, all at EUR `0x004C30C0`: the
