@@ -753,6 +753,31 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   verified fixed. Retest with the same settings for comparison, or try native lighting and
   a lower handheld render scale to lower GPU load.
 
+### Remember save location (Ship of Harkinian's option, 12/01)
+- **Asked:** a player coming from Ship of Harkinian, where *Remember Save Location* spawns a loaded file
+  at the entrance of the area it was saved in. OOT3D, like N64, spawns child Link in his house and adult
+  Link in the Temple of Time, except in dungeons.
+- **Setting:** L3+R3 > Game > Gameplay > *Remember save location* (`config/remember_save_location`,
+  present = on; off by default, as in SoH). Applies at the next file load.
+- **How:** the first gameplay frame after the file menu (SaveContext `gameMode` `+0x14E4` 2 → 0; a
+  game over or a void-out does not pass through it) reads the loaded file's saved entrance (`+0x00`)
+  and scene (`+0x7E`) from `savedata/saveNN.bin`, because the game has already replaced the entrance
+  in memory. The file is the one whose name, "ZELDAZ", inventory and quest bytes equal the SaveContext's.
+  SoH's rule (`z_sram.c`, `Sram_OpenSave`) decides: dungeons, boss rooms and Ganon's areas (scenes
+  `0x00..0x1A`, `0x4F`), the fairy fountain (`0x3C`), grottos (`0x3E`) and Link's house keep the game's
+  spawn; any other scene warps when code.bin's entrance table (`0x00543BB8`) leads the saved entrance
+  to the saved scene. The warp is the developer warp's scene-entrance request (`DevWarpRuntime`,
+  `respawnFlag` 0, `FUN_003348E8` trigger 20); age and time of day are unchanged. Product builds now
+  compile `oot3d_dev_warp.cpp` and `oot3d_dev_warp_process.cpp` without the F1 panel or warp points.
+- **Console (0.2.7 base, Mariko, EUR Rev 1):** two loads logged `matches no single save file`. The
+  mismatch log (first differing byte per file) showed the save count `+0x36` going from 0 in the file
+  to 1 in memory on load, and Z-targeting `+0x2D` is a setting, so both are left out of the identity.
+  Then `save00.bin entrance 0x013D scene 0x60 (table 0x60), spawned at 0x00BB: warp`: the file saved
+  on Death Mountain Trail loaded in Link's house and transitioned to Death Mountain Trail.
+- **Test:** `oot3d_remember_save_location_tests` (39 checks: SoH's scene rules, file matching and the
+  mismatch log, the setting file, and the runtime against a fake guest: one request of the saved
+  entrance after the file menu, none when off, none for a dungeon save).
+
 ### Fish and Blue Fire purchases crash (#22, 11/20)
 - Four faults on build 56 in scenes `0x2F` and `0x30`, all at EUR `0x004C30C0`: the
   player talk action reaches the textbox-close branch and dereferences a null actor loaded

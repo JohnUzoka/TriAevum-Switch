@@ -5,6 +5,7 @@
 #include "oot3d_link_ghost.h"
 #include "oot3d_n64_idle_animations.h"
 #include "oot3d_quick_put_away.h"
+#include "oot3d_remember_save_location.h"
 #include "oot3d_roll_dash.h"
 #include "oot3d_romfs_mods.h"
 #include <imgui.h>
@@ -22,6 +23,7 @@ public:
     MasterQuestUnmirrored().store(ReadMasterQuestUnmirrored(mConfig), std::memory_order_relaxed);
     EchoGhostEnabled().store(ReadEchoGhostEnabled(mConfig), std::memory_order_relaxed);
     ApplyMasterQuestUnmirrored();
+    RememberSaveLocationEnabled().store(ReadRememberSaveLocationEnabled(mConfig), std::memory_order_relaxed);
   }
   const char *Label() const noexcept override { return "Gameplay"; }
   const char *Group() const noexcept override { return Fast::Oot3d::kGameSettingsGroup; }
@@ -37,6 +39,17 @@ public:
                        "80 to 800 units rolls with no fall damage, as on N64.");
     if (mError)
       ImGui::TextWrapped("Could not write config/%s.", kLandingRollOffConfigName);
+    ImGui::Separator();
+    bool remember = RememberSaveLocationEnabled().load(std::memory_order_relaxed);
+    if (ImGui::Checkbox("Remember save location", &remember)) {
+      RememberSaveLocationEnabled().store(remember, std::memory_order_relaxed);
+      mRememberError = !SaveRememberSaveLocationEnabled(mConfig, remember);
+    }
+    ImGui::TextWrapped("Loading a file starts at the entrance of the area where it was saved, instead of "
+                       "Link's house or the Temple of Time. Dungeons, fairy fountains and grottos keep the "
+                       "game's own start (Ship of Harkinian's Remember Save Location).");
+    if (mRememberError)
+      ImGui::TextWrapped("Could not write config/%s.", kRememberSaveLocationConfigName);
     ImGui::Separator();
     static constexpr const char *kIdleLabels[] = {"N64 and 3DS, at random (default)", "3DS", "N64"};
     int idle = static_cast<int>(IdleAnimationsSetting().load(std::memory_order_relaxed));
@@ -135,6 +148,7 @@ private:
   std::filesystem::path mConfig;
   bool mDashAnimations = false;
   bool mError = false;
+  bool mRememberError = false;
   bool mIdleError = false;
   bool mDashError = false;
   bool mPutAwayError = false;

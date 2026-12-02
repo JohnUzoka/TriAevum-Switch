@@ -162,6 +162,7 @@
 #include "oot3d_native_a32_window_shared.h"
 #include "oot3d_native_a32_window_player_two.h"
 #include "oot3d_native_a32_window_stats.h"
+#include "oot3d_remember_save_location.h"
 #if defined(TRIAEVUM_DEVELOPER_TOOLS)
 #include "oot3d_dev_tools_panel.h"
 #include "oot3d_dev_warp.h"
@@ -661,6 +662,11 @@ private:
   // window's on Vulkan, 5:3 widened by the GL/deko3d widescreen factor.
   float sceneAspect = 5.0F / 3.0F;
   Oot3dNativeGame::GameplayOptionsLog gameplayOptionsLog;
+  // Remember save location (oot3d_remember_save_location.h): its own warp
+  // runtime with no warp points, run at the developer warp's frame boundary.
+  std::unique_ptr<Oot3dNativeGame::DevWarpRuntime> saveLocationWarp;
+  std::unique_ptr<Oot3dNativeGame::DevWarpGuest> saveLocationGuest;
+  std::optional<Oot3dNativeGame::RememberSaveLocationRuntime> rememberSaveLocation;
   // Simple shadow (oot3d_simple_shadow.h): its hook, and the shadow of each
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).
   Oot3dNativeGame::SimpleShadowRuntime simpleShadow;

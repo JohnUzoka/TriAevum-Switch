@@ -855,6 +855,26 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_graphics_settings_schedule.cpp)
     set_source_files_properties(tools/oot3d/native_game_runtime/oot3d_native_actor_interactions.cpp
         PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include")
+    # Remember save location (L3+R3 > Game > Gameplay): warps after a file load
+    # through the developer warp's runtime, without its menu or warp points.
+    target_sources(oot3d_native_game PRIVATE
+        tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp)
+    if(NOT TRIAEVUM_DEVELOPER_TOOLS)
+        target_sources(oot3d_native_game PRIVATE
+            tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp
+            tools/oot3d/native_game_runtime/oot3d_dev_warp_process.cpp)
+        set_source_files_properties(tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp
+            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include")
+    endif()
+    add_executable(oot3d_remember_save_location_tests EXCLUDE_FROM_ALL
+        tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp
+        tools/oot3d/native_game_runtime/oot3d_remember_save_location_tests.cpp
+        tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp)
+    target_include_directories(oot3d_remember_save_location_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/native_game_runtime"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include")
+    target_link_libraries(oot3d_remember_save_location_tests PRIVATE oot3d_native_game_runtime)
+    oot3d_target_defaults(oot3d_remember_save_location_tests FOLDER Tests)
     # Developer tools (F1 > Dev Tools: SoH's Debug Warp Screen and Warp
     # Points). Never in a public build: --product-info reports the capability
     # and the release workflow refuses a runtime that has it.
