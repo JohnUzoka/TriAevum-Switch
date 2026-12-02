@@ -1,11 +1,13 @@
 #pragma once
 
 #include "fast/oot3d/graphics_settings.h"
+#include "oot3d_native_cadence_governor.h"
 #include "oot3d_native_frame_rate.h"
 
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Oot3dNativeGame {
 
@@ -89,6 +91,47 @@ TakeLiveFrameRateMode(const LiveFrameRateChoice& choice, uint64_t& seenRevision,
     }
     return ResolveLaunchFrameRateMode(
         mode, choice.Fps60.load(std::memory_order_relaxed) ? 60U : 30U);
+}
+
+// Steady 30 FPS while split (L3+R3 > Game > Split screen, config/split_screen
+// lock30=, on by default; SWITCH_PORT.md "Steady 30 FPS while split"). At 60
+// FPS player 1's step and in-between frame need 34-37 ms of the 33.3 ms pair
+// once player 2 plays (logs42, final session at 1224 MHz): steps come late,
+// in-between frames drop one here and one there and both halves judder at
+// 31-35 FPS. From the join until player 2 has left, the session presents as
+// 30 FPS does (Original30: every picture holds two refreshes, no in-between
+// host frames or renders; player 2's half shows each of its frames once,
+// oot3d_split_view_cadence.h). The player's choice is never touched:
+// launchFrameRateMode (and config/fps60) keep it, a menu change meanwhile
+// included, and the leave presents it again with config/fps60_mode
+// (adaptive, strict60, legacy; oot3d_native_rate_pacing.h). A 60 Hz
+// simulation (enhanced60) is never locked: its steps need 60 pictures.
+[[nodiscard]] inline Fast::Oot3d::FrameRateMode
+SplitLockThirtyFrameRateMode(Fast::Oot3d::FrameRateMode chosen,
+                             GameplayTimingMode mode, bool locked) noexcept {
+    if (!locked || mode == GameplayTimingMode::Enhanced60) {
+        return chosen;
+    }
+    return Fast::Oot3d::FrameRateMode::Original30;
+}
+
+// The log's words for the presentation the player chose ("30 FPS", "60 FPS
+// adaptive", "60 FPS legacy", "60 FPS strict60", ...): `cadence`,
+// config/fps60_mode, means something at 60 only.
+[[nodiscard]] inline std::string
+SplitLockThirtyModeName(Fast::Oot3d::FrameRateMode chosen, Fps60Mode cadence) {
+    using Fast::Oot3d::FrameRateMode;
+    switch (chosen) {
+    case FrameRateMode::Original30:
+        return "30 FPS";
+    case FrameRateMode::Interpolated2x:
+        return "60 FPS " + std::string(Fps60ModeName(cadence));
+    case FrameRateMode::Interpolated3x:
+        return "90 FPS";
+    case FrameRateMode::Uncapped:
+        return "uncapped";
+    }
+    return "unknown";
 }
 
 } // namespace Oot3dNativeGame

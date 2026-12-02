@@ -19,14 +19,20 @@
 // text.
 //
 // The file's text, words separated by spaces (all optional; no file: the
-// defaults). The panel writes split= and p2file= (both live) and keeps every
-// other word (the hidden and test words below):
+// defaults). The panel writes split=, p2file= and lock30= (all live) and
+// keeps every other word (the hidden and test words below):
 //   split=on|off  drop-in split screen (default on); headless and scripted
 //                 input: player 2 starts with the game
 //   p2file=own|1|2|3  player 2's files: its own (savedata-p2, default), or a
 //                 copy of player 1's file N, made at each join in
 //                 savedata-p2-copy (as each of its three files; player 2
 //                 never writes player 1's saves)
+//   lock30=on|off  Steady 30 FPS while split (default on): from the join
+//                 until player 2 has left both halves present as 30 FPS
+//                 does, then the player's own FPS (config/fps60,
+//                 config/fps60_mode) again (oot3d_native_launch_frame_rate.h
+//                 SplitLockThirtyFrameRateMode); off: the player's FPS
+//                 while split too
 // Hidden words (kept, not in the panel): fill=, link=, controllers=.
 // Test words (sys-autopilot sessions, measurements):
 //   minutes=N     stop after N minutes (default 0 = until the game exits)
@@ -129,6 +135,8 @@ struct SplitScreenProbeOptions {
     bool On = true;
     // p2file=: 0 = player 2's own files, 1-3 = a copy of player 1's file N.
     uint8_t PlayerTwoFile = 0U;
+    // lock30=: both halves at a steady 30 FPS while player 2 is in.
+    bool LockThirty = true;
     uint32_t Minutes = 0U;
     Cores HostCores = Cores::Core1;
     Input Script = Input::Pad;
@@ -232,8 +240,8 @@ inline constexpr const char* kSplitScreenFileCopyFolder = "savedata-p2-copy";
 // or nothing when there is none.
 std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& configDirectory);
 
-// `text` with the panel's words (split=, p2file=) set from `setting`; every
-// other word kept as it is.
+// `text` with the panel's words (split=, p2file=, lock30=) set from
+// `setting`; every other word kept as it is.
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting);
 
 // p2file=N: player 1's file N (savedata/save0{N-1}.bin) copied as each of

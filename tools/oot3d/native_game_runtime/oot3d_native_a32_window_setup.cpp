@@ -2377,12 +2377,17 @@ bool NativeA32WindowSession::WidescreenMenuCornersActive() {
   return Fast::Oot3d::GlWidescreenFactor(window.GetWidth(), window.GetHeight()) > 1.0F;
 }
 
-Fast::Oot3d::FrameRateMode NativeA32WindowSession::EffectiveFrameRateMode() const {
+Fast::Oot3d::FrameRateMode NativeA32WindowSession::ChosenFrameRateMode() const {
   return launchFrameRateMode.has_value()
              ? *launchFrameRateMode
              : Fast::Oot3d::GraphicsSettingsRuntime::Instance()
                    .Snapshot()
                    .FrameRate;
+}
+
+Fast::Oot3d::FrameRateMode NativeA32WindowSession::EffectiveFrameRateMode() const {
+  return Oot3dNativeGame::SplitLockThirtyFrameRateMode(ChosenFrameRateMode(), frameRateContract.Mode,
+                                                       splitLockThirty);
 }
 
 Fast::Renderer3ds::PicaFrameCompositionPolicy NativeA32WindowSession::ResolveFrameCompositionPolicy(const Fast::Oot3d::PresentationPacingPolicy& pacing) {

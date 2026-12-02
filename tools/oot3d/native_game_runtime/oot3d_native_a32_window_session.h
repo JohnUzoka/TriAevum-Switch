@@ -330,6 +330,11 @@ private:
   // screen or the halves, through the dip). `hostGuiVisible`: the settings
   // menu has the controllers.
   void UpdateSplitScreenJoin(bool hostGuiVisible);
+  // Steady 30 FPS while split (config/split_screen lock30=,
+  // oot3d_native_launch_frame_rate.h SplitLockThirtyFrameRateMode), once
+  // per host frame after the join: on from the join until player 2 has
+  // left while the setting is on; logs each change.
+  void UpdateSplitLockThirty();
   // Closing, one step per frame: instance 2's thread over, then the render
   // thread done with player 2's frames and HUD, then player 2 and the link
   // gone. True once done.
@@ -786,7 +791,14 @@ private:
   // liveFrameRateRevision is the last choice applied (game thread).
   std::optional<Fast::Oot3d::FrameRateMode> launchFrameRateMode;
   uint64_t liveFrameRateRevision = 0U;
+  // The player's FrameRate (the launch's, the menu's since, or the graphics
+  // settings'), and the one presented: 30 while split screen's lock holds.
+  Fast::Oot3d::FrameRateMode ChosenFrameRateMode() const;
   Fast::Oot3d::FrameRateMode EffectiveFrameRateMode() const;
+  // UpdateSplitLockThirty's state (game thread; perf.txt split_lock30=) and
+  // whether player 2 was in at its last frame (the log's reason).
+  bool splitLockThirty = false;
+  bool splitLockPlayerTwo = false;
   Fast::Renderer3ds::PicaFrameCompositionPolicy frameCompositionPolicy{};
   std::optional<Oot3dNativeGame::NativeRealtimeRefreshPacer> realtimePacerStorage;
   bool visualInterpolationEnabled{};

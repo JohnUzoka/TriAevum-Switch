@@ -1,15 +1,18 @@
 #include "oot3d_native_frame_rate.h"
 #include "oot3d_native_launch_frame_rate.h"
 #include "oot3d_native_presentation_pacer.h"
+#include "oot3d_native_rate_pacing.h"
 #include "fast/oot3d/presentation_pacing_policy.h"
 
 #include "a32_runtime.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <thread>
 
 namespace {
@@ -66,6 +69,169 @@ void ExpectNear(double actual, double expected, const char* role) {
     if (std::abs(actual - expected) > 1.0e-12) {
         throw std::runtime_error(role);
     }
+}
+
+// The render thread's governors for what the session presents
+// (EnsureInterpolationPacing): reconfigured only when the rate changes.
+struct SplitLockRig {
+    Oot3dNativeGame::InterpolationPacingGovernor Pacing;
+    Oot3dNativeGame::DynamicResolutionController Drs;
+    Oot3dNativeGame::NativeCadenceGovernor Cadence;
+    uint32_t RateHz = 0U;
+    bool Interpolation = false;
+    uint32_t Configurations = 0U;
+    double Now = 0.0;
+
+    void Present(Fast::Oot3d::FrameRateMode mode,
+                 Oot3dNativeGame::Fps60Mode cadence) {
+        const auto policy = Fast::Oot3d::ResolvePresentationPacingPolicy(mode);
+        if (policy.TargetRateHz == RateHz) {
+            return;
+        }
+        RateHz = policy.TargetRateHz;
+        Interpolation = policy.Composition.InterpolationEnabled();
+        Oot3dNativeGame::RatePacingConfig config;
+        config.Resolution.MaxScale = 3.0F;
+        config.Resolution.MinScale = 2.25F;
+        config.Cadence.Mode = cadence;
+        Oot3dNativeGame::ConfigureRatePacing(RateHz, config, Pacing, Drs, Cadence);
+        ++Configurations;
+    }
+
+    // A second of the game's 30 steps on time: at 60 each step and its
+    // in-between frame one display refresh (16.7 ms) apart, at 30 each step
+    // two. The new pictures that stayed 1, 2, 3 and 4+ display refreshes
+    // (the governor counts in periods of its rate: one at 30 is two).
+    std::array<uint64_t, 4> Run() {
+        const auto before = Cadence.Stats().Holds;
+        for (int step = 0; step < 30; ++step) {
+            Cadence.ObserveGameFrame(20.0, 18.0, Interpolation ? 1U : 2U, true);
+            Cadence.ObservePresent(Oot3dNativeGame::PresentedPicture::Step, Now, 0.0);
+            if (Interpolation) {
+                Now += 1.0 / 60.0;
+                Cadence.ObserveGameFrame(2.0, 1.0, 1U, false);
+                Cadence.ObservePresent(Oot3dNativeGame::PresentedPicture::InBetween, Now, 0.0);
+                Now += 1.0 / 60.0;
+            } else {
+                Now += 1.0 / 30.0;
+            }
+        }
+        const auto& after = Cadence.Stats().Holds;
+        const size_t perPeriod = 60U / RateHz;
+        std::array<uint64_t, 4> refreshes{};
+        for (size_t periods = 1U; periods <= after.size(); ++periods)
+            refreshes[std::min<size_t>(periods * perPeriod, 4U) - 1U] +=
+                after[periods - 1U] - before[periods - 1U];
+        return refreshes;
+    }
+};
+
+// Every new picture of the second held `refreshes` display refreshes.
+bool SteadyHolds(const std::array<uint64_t, 4>& holds, size_t refreshes) {
+    for (size_t index = 0U; index < holds.size(); ++index)
+        if ((index + 1U == refreshes) != (holds[index] != 0U))
+            return false;
+    return holds[refreshes - 1U] >= 60U / refreshes - 1U;
+}
+
+// Steady 30 FPS while split (SplitLockThirtyFrameRateMode, the session's
+// EffectiveFrameRateMode): player 2's join presents at 30 with every picture
+// held two refreshes; the leave presents the player's own choice again (60
+// legacy, 60 adaptive, 30) with its cadence mode; the setting off changes
+// nothing. The player's choice is never published or replaced.
+void TestSplitLockThirty() {
+    using Fast::Oot3d::FrameRateMode;
+    using Oot3dNativeGame::Fps60Mode;
+    using Oot3dNativeGame::GameplayTimingMode;
+    constexpr auto kTiming = GameplayTimingMode::Native30Interpolated;
+    struct Choice {
+        bool Fps60;
+        Fps60Mode Cadence;
+        const char* Name;
+    };
+    const Choice choices[] = {{true, Fps60Mode::Legacy, "60 FPS legacy"},
+                              {true, Fps60Mode::Adaptive, "60 FPS adaptive"},
+                              {false, Fps60Mode::Adaptive, "30 FPS"}};
+    const auto require = [](bool condition, const char* what) {
+        if (!condition) {
+            throw std::runtime_error(std::string("split lock30: ") + what);
+        }
+    };
+    for (const bool setting : {true, false}) {
+        for (const Choice& choice : choices) {
+            // config/fps60 at the launch, the menu's choices since.
+            Oot3dNativeGame::LiveFrameRateChoice menu;
+            uint64_t seen = 0U;
+            FrameRateMode chosen =
+                *Oot3dNativeGame::ResolveLaunchFrameRateMode(kTiming, choice.Fps60 ? 60U : 30U);
+            const uint32_t chosenRate = choice.Fps60 ? 60U : 30U;
+            const Fps60Mode chosenCadence = choice.Fps60 ? choice.Cadence : Fps60Mode::Legacy;
+            SplitLockRig rig;
+            const auto present = [&](bool playerTwo) {
+                if (const auto live = Oot3dNativeGame::TakeLiveFrameRateMode(menu, seen, kTiming)) {
+                    chosen = *live;
+                }
+                const auto shown = Oot3dNativeGame::SplitLockThirtyFrameRateMode(
+                    chosen, kTiming, setting && playerTwo);
+                rig.Present(shown, choice.Cadence);
+                return shown;
+            };
+            const auto requireChoice = [&](const char* what) {
+                require(rig.RateHz == chosenRate && rig.Cadence.Config().Mode == chosenCadence &&
+                            rig.Interpolation == choice.Fps60,
+                        what);
+                require(SteadyHolds(rig.Run(), choice.Fps60 ? 1U : 2U), what);
+            };
+            // Alone.
+            require(present(false) == chosen, "alone: the player's choice");
+            requireChoice("alone: the player's rate and cadence");
+            const uint64_t revision = menu.Revision.load();
+            // Player 2 joins and plays.
+            const auto joined = present(true);
+            if (setting) {
+                require(joined == FrameRateMode::Original30 && rig.RateHz == 30U &&
+                            !rig.Interpolation &&
+                            rig.Cadence.Config().Mode == Fps60Mode::Legacy &&
+                            SteadyHolds(rig.Run(), 2U) &&
+                            rig.Cadence.Stats().LateSteps == 0U,
+                        "joined: every picture held two refreshes, no in-between frames");
+            } else {
+                require(joined == chosen, "setting off: the player's choice while split");
+                requireChoice("setting off: unchanged while split");
+            }
+            // Player 2 leaves: the player's own choice, exactly.
+            require(present(false) == chosen, "left: the player's choice again");
+            requireChoice("left: the player's rate and cadence again");
+            require(rig.Configurations == (setting && choice.Fps60 ? 3U : 1U),
+                    "a reconfiguration only where the rate changes");
+            require(menu.Revision.load() == revision && chosen ==
+                        *Oot3dNativeGame::ResolveLaunchFrameRateMode(kTiming, chosenRate),
+                    "the player's choice never replaced");
+            require(Oot3dNativeGame::SplitLockThirtyModeName(chosen, choice.Cadence) == choice.Name,
+                    "the log names the mode restored");
+
+            // A menu change while split: still 30 while the lock holds, the
+            // new choice at the leave.
+            (void)present(true);
+            menu.Publish(!choice.Fps60);
+            const auto changed = present(true);
+            require(chosen == *Oot3dNativeGame::ResolveLaunchFrameRateMode(
+                                  kTiming, choice.Fps60 ? 30U : 60U) &&
+                        (setting ? changed == FrameRateMode::Original30 : changed == chosen),
+                    "a menu change while split waits for the leave");
+            require(present(false) == chosen &&
+                        rig.RateHz == (choice.Fps60 ? 30U : 60U),
+                    "the leave presents the menu's new choice");
+        }
+    }
+    // A 60 Hz simulation needs its 60 pictures: never locked.
+    require(Oot3dNativeGame::SplitLockThirtyFrameRateMode(
+                FrameRateMode::Interpolated2x, GameplayTimingMode::Enhanced60, true) ==
+                FrameRateMode::Interpolated2x,
+            "enhanced60 is never locked");
+    require(Oot3dNativeGame::SplitLockThirtyFrameRateMode(
+                FrameRateMode::Original30, kTiming, true) == FrameRateMode::Original30,
+            "30 stays 30");
 }
 
 } // namespace
@@ -792,6 +958,7 @@ void RunNativeFrameRateTests() {
             throw std::runtime_error("live frame rate interpolated a 30-only launch");
         }
     }
+    TestSplitLockThirty();
     // The guest refresh clock across the switch (game thread): one clock of
     // 60 refreshes a second at both rates, never more than two refreshes in
     // a host frame and none owed from the old rate (no catch-up burst).

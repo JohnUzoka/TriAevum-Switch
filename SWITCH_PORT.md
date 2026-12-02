@@ -4303,6 +4303,35 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   Temple: the picture changes rate within a frame, no speed-up or stutter of the game or the music;
   perf.txt windows after the switch show `decision_budget_ms` 33.3 (60) / 66.7 (30) and `rate_hz` 60/30.
 
+### Steady 30 FPS while split (`config/split_screen` `lock30=`, 12/02)
+- **Why (logs42, final session at 1224 MHz handheld):** at 60 FPS player 1's step plus its in-between
+  frame needs 34-37 ms (`game_pair_ms` 34.7, p90 37.9) of the 33.3 ms pair once player 2 plays (player
+  2's ghost Link adds ~16-18 draws a step, core 1 contention, the render core over its budget:
+  `rt_ms_step` + `rt_ms_full` 34-36 ms). Steps come late (`late_steps` 128-145 a window), the
+  in-between frames drop one here and one there and both halves show 31-35 FPS with pictures held 1, 2
+  or 3 refreshes (24-44 `cadence_switches` a window). The game still takes 30 steps a second.
+- **Now:** L3+R3 > Game > Split screen > "Steady 30 FPS while split" (on by default; the panel writes
+  `lock30=on|off` into `config/split_screen` beside `split=`/`p2file=`, live; no word: on). From
+  player 2's join until the closing is done (headless/scripted: while instance 2 runs), the session
+  presents as L3+R3 > Video > FPS = 30 does (`Original30`: every picture held two refreshes, no
+  in-between host frames or renders, player 2's half shows each of its frames once). The player's own
+  choice is never touched: `EffectiveFrameRateMode` = `SplitLockThirtyFrameRateMode(ChosenFrameRateMode,
+  …)` (`oot3d_native_launch_frame_rate.h`), so `launchFrameRateMode`, `config/fps60` and
+  `config/fps60_mode` stay as they were (an FPS change in the menu while split is kept and applied at the
+  leave), and the leave reconfigures the pacing at the player's rate and cadence mode (60 legacy, 60
+  adaptive, 30) through the live-rate path above. `enhanced60` (60 Hz simulation) is never locked.
+- **Expected (from the logs42 analysis, not yet measured):** player 1's game thread ~0.3-0.5 ms a step lighter (no
+  in-between host frames), the render core 1.2-2.5 ms a present lighter (no in-between renders), a flat
+  30 FPS with every picture held two refreshes instead of 31-35 with mixed holds. It does not make the
+  step itself cheaper (~31.7 ms, p90 above 33.3): occasional three-refresh holds remain in heavy spots.
+- **Logs:** `split lock30: on (player 2 joined)` and `split lock30: off, back to <60 FPS adaptive|60 FPS
+  legacy|30 FPS|…> (player 2 left)` (or `(turned on/off in the menu)`) in the game log and
+  `logs/splitscreen_probe.txt`; the start line shows `lock30=`; perf.txt `cadence:` has
+  `split_lock30=0|1` beside `rate_hz=` (30 while locked) and `lock=`.
+- Tests: `triaevum_presentation_clock_tests` (`TestSplitLockThirty`: alone, join, leave for 60 legacy, 60
+  adaptive and 30, setting on and off, a menu change while split, enhanced60), `oot3d_splitscreen_probe_tests`
+  (`lock30=` parse and the panel's text) and the `Steady 30 FPS while split` guards.
+
 ### HD texture packs: L3+R3 > Video (`config/texture_pack`, `config/texture_pack_scale`)
 - **HUD:** while HD textures are on, the HUD's textures (drawn by the UI renderer, not PICA) resolve
   the pack too, with the same hash, as `AzaharTextureRequest::UserInterface` requests: reduced to 3x

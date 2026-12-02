@@ -182,6 +182,13 @@ void TestOptions() {
                 !ParseSplitScreenProbeOptions("split=on split=off").On,
             "split=on|off, p2file=own|1|2|3");
     rejected.clear();
+    Require(defaults.LockThirty && ParseSplitScreenProbeOptions("split=on p2file=own").LockThirty &&
+                ParseSplitScreenProbeOptions("lock30=on", &rejected).LockThirty &&
+                !ParseSplitScreenProbeOptions("lock30=off", &rejected).LockThirty && rejected.empty() &&
+                ParseSplitScreenProbeOptions("lock30=0", &rejected).LockThirty && rejected.size() == 1U &&
+                rejected[0] == "lock30=0",
+            "lock30=on|off: on by default and in a file without it");
+    rejected.clear();
     Require(!defaults.JoyConTest.has_value() &&
                 ParseSplitScreenProbeOptions("joycon_test=left", &rejected).JoyConTest == NativeJoyConSide::Left &&
                 ParseSplitScreenProbeOptions("joycon_test=right", &rejected).JoyConTest == NativeJoyConSide::Right &&
@@ -190,24 +197,27 @@ void TestOptions() {
             "joycon_test=left|right (test word)");
 }
 
-// The panel's words (split=, p2file=) replace theirs; the hidden words
-// (fill=, link=, controllers=) and the test words stay as they are.
+// The panel's words (split=, p2file=, lock30=) replace theirs; the hidden
+// words (fill=, link=, controllers=) and the test words stay as they are.
 void TestSettingText() {
     SplitScreenProbeOptions setting;
-    Require(UpdateSplitScreenSettingText("", setting) == "split=on p2file=own\n", "the panel's words from nothing");
+    Require(UpdateSplitScreenSettingText("", setting) == "split=on p2file=own lock30=on\n",
+            "the panel's words from nothing");
     setting.On = false;
     setting.PlayerTwoFile = 2U;
+    setting.LockThirty = false;
     // Not the panel's: written as the file has them.
     setting.Layout = SplitScreenProbeOptions::Fill::Letterbox;
     setting.Link = true;
     const std::string text = UpdateSplitScreenSettingText(
-        "minutes=0 mode=view fill=tall input=menu split=on\tpriority=0x2F link=off controllers=joycons\n", setting);
-    Require(text == "split=off p2file=2 minutes=0 mode=view fill=tall input=menu priority=0x2F link=off "
+        "minutes=0 mode=view fill=tall input=menu split=on\tpriority=0x2F link=off lock30=on controllers=joycons\n",
+        setting);
+    Require(text == "split=off p2file=2 lock30=off minutes=0 mode=view fill=tall input=menu priority=0x2F link=off "
                     "controllers=joycons\n",
             "hidden and test words kept, the panel's replaced");
     std::vector<std::string> rejected;
     const auto parsed = ParseSplitScreenProbeOptions(text, &rejected);
-    Require(rejected.empty() && !parsed.On && parsed.PlayerTwoFile == 2U &&
+    Require(rejected.empty() && !parsed.On && parsed.PlayerTwoFile == 2U && !parsed.LockThirty &&
                 parsed.Layout == SplitScreenProbeOptions::Fill::Tall && !parsed.Link &&
                 parsed.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
                 parsed.Script == SplitScreenProbeOptions::Input::Menu && parsed.Priority == 0x2FU,

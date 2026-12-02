@@ -15,6 +15,12 @@
 // the cumulative counters of perf.txt carry on), so no estimate, lock or
 // interval measured at the old rate leaks into the new one.
 //
+// Split screen's Steady 30 FPS (config/split_screen lock30=,
+// oot3d_native_launch_frame_rate.h SplitLockThirtyFrameRateMode) takes the
+// same path: the join presents at 30 (legacy cadence, a 66.7 ms pair) and
+// the leave reconfigures at the player's own rate with their
+// config/fps60_mode again, as a start at it would.
+//
 // One exception (log16, 07/11): dynamic resolution. A start at 60 begins at
 // MaxScale and steps down as the pairs come in; after a switch from 30 into
 // Forest Temple room 8 (14-21 ms a step frame at 2.25, 26 at 3.00) that
