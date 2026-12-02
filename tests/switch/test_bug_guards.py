@@ -4143,6 +4143,27 @@ GUARDS = [
     Guard("Remember save location's warp runtime is constructed with an empty path",
           "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
           r'mWarp = std::make_unique<DevWarpRuntime>\(std::filesystem::path\{\}\);'),
+    # --- 12/02 (p2tunic, 0.2.9): split screen's players had the same tunic colours ---
+    Guard("in split screen player 2's Link wore player 1's tunic colours (config/tunic_colors): player 2's game "
+          "wears its own (config/tunic_colors_p2)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
+          r'mGhosts->SetLocalTunicColors\(\s*'
+          r'Oot3dNativeGame::LoadTunicColorSettings\(Oot3dNativeGame::TunicPlayer::Two\)\);',
+          "oot3d_lan_multiplayer_tests (SplitScreenTunicColors)"),
+    Guard("the pose sent to the other players carries this game's Link's colours (in split screen that "
+          "player's), never the process-wide setting",
+          "tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp",
+          r'local->Color = PoseTunicColor\(mGhosts->LocalTunicColors\(\), local->Tunic, local->Age\);',
+          "oot3d_lan_multiplayer_tests (SplitScreenTunicColors)",
+          forbid=r'LoadTunicColorSettings\('),
+    Guard("L3+R3 > Game > Tunic colours edits the colours of the player whose chord opened the menu",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp",
+          r'TunicPanelPlayer\(Fast::Oot3d::DebugMenuPlayerTwoFlag\(\)\.load\(std::memory_order_relaxed\)\).*?'
+          r'"Player 2\'s tunic".*?StoreTunicColor\(\s*mConfig, player, tunic,',
+          "oot3d_tunic_colors_tests (PlayerTwoConfig)"),
+    Guard("the menu's seat is published for panels with a setting per player",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'DebugMenuPlayerTwoFlag\(\)\.store\(Fast::Oot3d::DebugMenuOpen\(\) && seat == Join::MenuSeat::PlayerTwo,'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

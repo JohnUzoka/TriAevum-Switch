@@ -2,11 +2,15 @@
 // 1's session (its Wi-Fi settings read from config/) links to player 2's
 // CreateLinked one over the in-process link, which reads none of them; the
 // two connect through Tick, player 2 stays linked, and a second join after
-// player 2 left connects again. Neither side writes a settings file.
+// player 2 left connects again. Neither side writes a settings file. Over
+// that link each game's ghost of the other player wears the other player's
+// tunic colours (split screen: one setting per player).
 
 #include "oot3d_lan_multiplayer.h"
 #include "oot3d_lan_socket.h"
+#include "oot3d_link_ghost.h"
 #include "oot3d_native_a32_process.h"
+#include "oot3d_tunic_colors.h"
 
 #include <bit>
 #include <chrono>
@@ -16,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -172,11 +177,111 @@ void TestTagCamera() {
   Require(!ReadLanTagCamera(memory), "outside gameplay: no names");
 }
 
+// A game in gameplay whose adult Link wears `tunic` (what CaptureLinkGhostPose
+// reads), so its session sends his pose.
+void MapGameplay(NativeA32Memory &memory, std::uint8_t tunic) {
+  constexpr std::uint32_t kPlay = 0x08000000U, kPlayer = 0x08100000U;
+  std::string error;
+  Require(memory.MapRegion({"globals", 0x00504000U, 0x1000U, true, false, {}}, &error) &&
+              memory.MapRegion({"save", 0x00587000U, 0x2000U, true, false, {}}, &error) &&
+              memory.MapRegion({"play", kPlay, 0x10000U, true, false, {}}, &error) &&
+              memory.MapRegion({"player", kPlayer, 0x3000U, true, false, {}}, &error),
+          "a gameplay guest");
+  Require(memory.Write32(kNativeGameStatePointer, kPlay) &&
+              memory.Write8(kPlay + kNativeGameStateTypeOffset, kNativeGameStatePlay) &&
+              memory.Write32(kPlay + kLinkGhostPlayPlayer, kPlayer) && memory.Write8(kPlayer + 0x1A4U, tunic) &&
+              memory.Write8(kPlayer + 0x2C8U, 1U) && memory.Write32(kPlayer + 0x2CCU, kPlayer + 0x2D8U),
+          "Link in gameplay");
+}
+
+// The colour of the other player's pose this game's ghost was last given.
+std::optional<TunicColor> GhostColor(const LinkGhostRuntime &ghosts) {
+  for (const LinkGhostRemote &remote : ghosts.RemotePoses())
+    if (remote.Pose) return remote.Pose->Color;
+  return std::nullopt;
+}
+
+// Split screen (the in-process link): each game's Link wears that player's
+// tunic colours (TunicColorSettings of player 1 and player 2, as the window
+// and player 2's thread give them to their ghost runtimes each frame), so
+// each game's ghost of the other player shows the other player's colours;
+// a change for one player reaches the other game's ghost of them only.
+void TestSplitScreenTunicColors() {
+  std::error_code error;
+  const auto config = std::filesystem::temp_directory_path() /
+                      ("oot3d_lan_multiplayer_tests_tunic_" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  std::filesystem::create_directories(config, error);
+  Require(!error, "a config folder");
+
+  const oot3d::recomp::a32::Registry registry{};
+  NoServices services;
+  NativeA32Process processOne(registry, services, NativeA32GuestWindowClaim::Leave);
+  NativeA32Process processTwo(registry, services, NativeA32GuestWindowClaim::Leave);
+  MapGameplay(processOne.Memory(), 0U); // player 1 in the Kokiri tunic
+  MapGameplay(processTwo.Memory(), 1U); // player 2 in the Goron tunic
+  LinkGhostRuntime ghostsOne(processOne.Memory());
+  LinkGhostRuntime ghostsTwo(processTwo.Memory());
+
+  constexpr TunicColor kPurple = MakeTunicColor(0x953080U), kOrange = MakeTunicColor(0xE07940U),
+                       kTeal = MakeTunicColor(0x30D0B0U);
+  for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
+    TunicColorSettings(TunicPlayer::One)[tunic].store(tunic == 0U ? kPurple : kTunicDefault);
+    TunicColorSettings(TunicPlayer::Two)[tunic].store(tunic == 1U ? kOrange : kTunicDefault);
+  }
+
+  LanMultiplayer one(config);
+  one.AttachGhosts(&ghostsOne);
+  auto two = Join(one);
+  two->AttachGhosts(&ghostsTwo);
+  // Frames until each game's ghost of the other player is in `ofTwo` (player
+  // 1's ghost of player 2) and `ofOne` (player 2's ghost of player 1).
+  const auto tickUntil = [&](std::optional<TunicColor> ofTwo, std::optional<TunicColor> ofOne) {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(3)) {
+      ghostsOne.SetLocalTunicColors(LoadTunicColorSettings(TunicPlayer::One));
+      one.Tick(processOne);
+      ghostsTwo.SetLocalTunicColors(LoadTunicColorSettings(TunicPlayer::Two));
+      two->Tick(processTwo);
+      if (GhostColor(ghostsOne) == ofTwo && GhostColor(ghostsTwo) == ofOne) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+  };
+  Require(tickUntil(kOrange, kPurple),
+          "player 1's ghost of player 2 in player 2's Goron colour, player 2's ghost of player 1 in player 1's "
+          "Kokiri colour");
+
+  // Player 2 changes the Goron tunic: only player 1's ghost of player 2.
+  TunicColorSettings(TunicPlayer::Two)[1].store(kTeal);
+  Require(tickUntil(kTeal, kPurple), "player 2's change reaches player 1's ghost of player 2 only");
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{kPurple, kTunicDefault, kTunicDefault},
+          "player 1's colours unchanged");
+
+  // Player 1 back to the game's Kokiri colour: player 2's ghost of player 1
+  // wears the game's (0), player 2's colour stays.
+  TunicColorSettings(TunicPlayer::One)[0].store(kTunicDefault);
+  Require(tickUntil(kTeal, kTunicDefault), "player 1's change reaches player 2's ghost of player 1 only");
+
+  // Player 2 in the Kokiri tunic, which player 2 left the game's: not
+  // player 1's Kokiri colour.
+  TunicColorSettings(TunicPlayer::One)[0].store(kPurple);
+  Require(processTwo.Memory().Write8(0x08100000U + 0x1A4U, 0U), "player 2 changes tunic");
+  Require(tickUntil(kTunicDefault, kPurple), "player 2's Kokiri tunic in player 2's (game's) colour, not player 1's");
+
+  two.reset();
+  one.Unlink();
+  for (TunicPlayer player : {TunicPlayer::One, TunicPlayer::Two})
+    for (auto &color : TunicColorSettings(player)) color.store(kTunicDefault);
+  std::filesystem::remove_all(config, error);
+}
+
 } // namespace
 
 int main() {
   TestSplitScreenJoin();
   TestTagCamera();
+  TestSplitScreenTunicColors();
   std::printf("oot3d_lan_multiplayer_tests: ok\n");
   return 0;
 }

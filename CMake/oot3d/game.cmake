@@ -300,8 +300,9 @@ add_executable(oot3d_link_ghost_tests EXCLUDE_FROM_ALL
 target_link_libraries(oot3d_link_ghost_tests PRIVATE oot3d_native_a32_process)
 oot3d_target_defaults(oot3d_link_ghost_tests FOLDER Tests)
 
-# Tunic colours (oot3d_tunic_colors.h): the config file, the ETC1 block codec
-# and the recolouring of the tunic palette, on synthetic textures.
+# Tunic colours (oot3d_tunic_colors.h): the config files (player 1's and
+# player 2's, the panel's player), the ETC1 block codec and the recolouring
+# of the tunic palette, on synthetic textures.
 add_executable(oot3d_tunic_colors_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp
     tools/oot3d/native_game_runtime/oot3d_tunic_colors_tests.cpp
@@ -344,7 +345,8 @@ oot3d_target_defaults(oot3d_lan_session_tests FOLDER Tests)
 
 # LAN multiplayer (oot3d_lan_multiplayer.h) at split screen's join: player
 # 1's session links to player 2's, which reads no Wi-Fi settings (no SD card
-# access on the game thread at the join); both connect, a rejoin too.
+# access on the game thread at the join); both connect, a rejoin too; each
+# game's ghost of the other player in that player's tunic colours.
 add_executable(oot3d_lan_multiplayer_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp

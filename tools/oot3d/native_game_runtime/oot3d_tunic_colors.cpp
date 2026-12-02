@@ -149,24 +149,38 @@ std::string FormatTunicColors(const TunicColors &colors) {
   return text;
 }
 
-TunicColors ReadTunicColors(const std::filesystem::path &config) {
-  std::ifstream file(config / kTunicColorsConfigName);
+TunicColors ReadTunicColors(const std::filesystem::path &config, TunicPlayer player) {
+  std::ifstream file(config / TunicColorsConfigName(player));
   if (!file) return {};
   std::ostringstream text;
   text << file.rdbuf();
   return ParseTunicColors(text.str());
 }
 
-bool SaveTunicColors(const std::filesystem::path &config, const TunicColors &colors) {
+bool SaveTunicColors(const std::filesystem::path &config, TunicPlayer player, const TunicColors &colors) {
+  const std::filesystem::path path = config / TunicColorsConfigName(player);
   std::error_code error;
   if (std::none_of(colors.begin(), colors.end(), TunicColorCustom)) {
-    std::filesystem::remove(config / kTunicColorsConfigName, error);
+    std::filesystem::remove(path, error);
     return !error;
   }
   std::filesystem::create_directories(config, error);
-  std::ofstream file(config / kTunicColorsConfigName, std::ios::trunc);
+  std::ofstream file(path, std::ios::trunc);
   file << FormatTunicColors(colors);
   return static_cast<bool>(file);
+}
+
+void LoadTunicColorsConfig(const std::filesystem::path &config) {
+  for (const TunicPlayer player : {TunicPlayer::One, TunicPlayer::Two}) {
+    const TunicColors colors = ReadTunicColors(config, player);
+    for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic)
+      TunicColorSettings(player)[tunic].store(colors[tunic], std::memory_order_relaxed);
+  }
+}
+
+bool StoreTunicColor(const std::filesystem::path &config, TunicPlayer player, std::size_t tunic, TunicColor color) {
+  TunicColorSettings(player)[tunic].store(color, std::memory_order_relaxed);
+  return SaveTunicColors(config, player, LoadTunicColorSettings(player));
 }
 
 Etc1Texels DecodeEtc1Block(std::uint64_t block) noexcept {
