@@ -2473,6 +2473,25 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   `oot3d_lan_multiplayer_tests` (SplitScreenTunicColors: over the in-process link, each game's
   ghost of the other player in the other's colours, changes on either side, player 2's Kokiri
   tunic not in player 1's Kokiri colour).
+- **Player 2's own default colours (user, 12/02, p2tunic-default):** "the second Link by default
+  a different colour tunic that is not blue or green or red". With no `config/tunic_colors_p2`,
+  or a tunic not listed (or not readable) in it, player 2 wears `kPlayerTwoDefaultTunicColors`:
+  Kokiri Purple `953080`, Goron Orange `E07940`, Zora Pink `FF90B3` (palette entries); player 1
+  (and the only player) keeps the game's (`TunicColorDefaults(TunicPlayer)`). `ParseTunicColors`
+  takes the player's defaults for unset tunics; `default` in the file stays the game's colour, so
+  player 2 choosing the game's colour writes `kokiri=default` (every tunic listed) and keeps it
+  after a restart; player 2's file is removed only when all three are player 2's defaults (player
+  1's when all three are the game's, as before). Panel, player 2 only: the first choice is
+  "Player 2 default (Purple)" / "(Orange)" / "(Pink)" with its swatch, then "Game's (green)" /
+  "(red)" / "(blue)" (`kChoiceGame`, skipped for player 1), then the palette and Custom; player
+  1's panel is unchanged. The colours are real colours in the settings, so the pose's `Color`
+  carries them and player 1's ghost of player 2 shows them; LAN between consoles is unaffected
+  (each console's player 1 sends its own). Player 2 with `link=off` still wears the game's (no
+  ghost runtime). Tests: `oot3d_tunic_colors_tests` (PlayerTwoDefaults: no file, unlisted and
+  unreadable tunics, explicit `default` across a reload, file removed only at player 2's
+  defaults, player 1 untouched), `oot3d_lan_multiplayer_tests` (SplitScreenTunicColors: with no
+  files player 1's ghost of player 2 in orange, pink and purple per tunic worn, then the game's
+  after player 2 picks it).
 
 ## How to build (Linux)
 

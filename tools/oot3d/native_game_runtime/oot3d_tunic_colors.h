@@ -1,8 +1,9 @@
 #pragma once
 
 // L3+R3 > Game > Tunic colours (config/tunic_colors; no file = the game's
-// colours): a colour for each of Link's tunics, for the local Link and, over
-// LAN multiplayer, each player's ghost in that player's colours.
+// colours, for player 2 kPlayerTwoDefaultTunicColors): a colour for each of
+// Link's tunics, for the local Link and, over LAN multiplayer, each player's
+// ghost in that player's colours.
 //
 // The game draws the adult tunic from a texture palette: Link's material
 // animation link_body.cmab (ZAR_GetCMABByIndex(zarInfo, 2)) holds three
@@ -87,9 +88,8 @@ inline constexpr std::array<TunicPreset, 20> kTunicPresets{{
 
 // Split screen: each player has colours of their own. Player 1's (and the
 // only player's) are config/tunic_colors, player 2's config/tunic_colors_p2
-// (same lines; no file = the game's colours), worn by player 2's game from
-// its join; the panel edits the colours of the player whose menu chord
-// opened the menu.
+// (same lines), worn by player 2's game from its join; the panel edits the
+// colours of the player whose menu chord opened the menu.
 enum class TunicPlayer : std::uint8_t { One, Two };
 inline constexpr std::size_t kTunicPlayers = 2U;
 inline constexpr std::array<const char *, kTunicPlayers> kTunicColorsConfigNames{"tunic_colors", "tunic_colors_p2"};
@@ -100,6 +100,14 @@ constexpr const char *TunicColorsConfigName(TunicPlayer player) noexcept {
 // menu (Fast::Oot3d::DebugMenuPlayerTwoFlag), player 1's otherwise.
 constexpr TunicPlayer TunicPanelPlayer(bool openedByPlayerTwo) noexcept {
   return openedByPlayerTwo ? TunicPlayer::Two : TunicPlayer::One;
+}
+// Player 2's colours where the file sets none (no file, a tunic not listed or
+// not readable): purple, orange and pink (palette entries), so the two Links
+// never look alike by default. Player 1's are the game's.
+inline constexpr TunicColors kPlayerTwoDefaultTunicColors{MakeTunicColor(0x953080U), MakeTunicColor(0xE07940U),
+                                                          MakeTunicColor(0xFF90B3U)};
+constexpr TunicColors TunicColorDefaults(TunicPlayer player) noexcept {
+  return player == TunicPlayer::Two ? kPlayerTwoDefaultTunicColors : TunicColors{};
 }
 
 // Read by that player's game thread at each host frame, written by the panel.
@@ -114,14 +122,17 @@ inline TunicColors LoadTunicColorSettings(TunicPlayer player) noexcept {
   return colors;
 }
 
-// One line per tunic, "kokiri=RRGGBB" (hex, '#' allowed) or "kokiri=default";
-// a tunic not listed or not readable keeps the game's colour.
-TunicColors ParseTunicColors(std::string_view text);
+// One line per tunic, "kokiri=RRGGBB" (hex, '#' allowed) or "kokiri=default"
+// (the game's colour); a tunic not listed or not readable takes its colour in
+// `unset` (the player's defaults).
+TunicColors ParseTunicColors(std::string_view text, const TunicColors &unset = {});
 std::string FormatTunicColors(const TunicColors &colors);
-// `config` is the folder of the config/ files.
+// `config` is the folder of the config/ files; no file: the player's
+// defaults (TunicColorDefaults).
 TunicColors ReadTunicColors(const std::filesystem::path &config, TunicPlayer player);
-// Writes `player`'s file, or removes it when every tunic is the game's;
-// false if that failed.
+// Writes `player`'s file (every tunic listed, so a choice of the game's colour
+// by player 2 is kept), or removes it when every tunic is the player's
+// default; false if that failed.
 bool SaveTunicColors(const std::filesystem::path &config, TunicPlayer player, const TunicColors &colors);
 // Both players' files into TunicColorSettings (the panel, at start).
 void LoadTunicColorsConfig(const std::filesystem::path &config);

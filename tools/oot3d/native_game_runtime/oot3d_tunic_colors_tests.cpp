@@ -98,22 +98,23 @@ void TestPlayerTwoConfig() {
   LoadTunicColorsConfig(folder);
   Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault},
           "player 1's file loaded");
-  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{},
-          "no tunic_colors_p2: player 2 wears the game's colours, not player 1's");
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == kPlayerTwoDefaultTunicColors,
+          "no tunic_colors_p2: player 2 wears player 2's defaults, not player 1's colours");
 
+  constexpr TunicColor kTeal = MakeTunicColor(0x30D0B0U), kPurple = MakeTunicColor(0x953080U),
+                       kPink = MakeTunicColor(0xFF90B3U);
   const std::string playerOneFile = ReadFile(folder / "tunic_colors");
-  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, MakeTunicColor(0xE07940U)), "player 2's change written");
-  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kTunicDefault, MakeTunicColor(0xE07940U), kTunicDefault},
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, kTeal), "player 2's change written");
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kPurple, kTeal, kPink},
           "player 2 wears the change at once");
-  Require(ReadFile(folder / "tunic_colors_p2") == "kokiri=default\ngoron=E07940\nzora=default\n",
-          "player 2's file");
+  Require(ReadFile(folder / "tunic_colors_p2") == "kokiri=953080\ngoron=30D0B0\nzora=FF90B3\n", "player 2's file");
   Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault} &&
               ReadFile(folder / "tunic_colors") == playerOneFile,
           "player 2's change left player 1's colours and file alone");
 
   Require(StoreTunicColor(folder, TunicPlayer::One, 0U, MakeTunicColor(0x139ED8U)), "player 1's change written");
-  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kTunicDefault, MakeTunicColor(0xE07940U), kTunicDefault} &&
-              ReadFile(folder / "tunic_colors_p2") == "kokiri=default\ngoron=E07940\nzora=default\n",
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kPurple, kTeal, kPink} &&
+              ReadFile(folder / "tunic_colors_p2") == "kokiri=953080\ngoron=30D0B0\nzora=FF90B3\n",
           "player 1's change left player 2's colours and file alone");
 
   // Read back at the next start, each from its own file.
@@ -121,16 +122,81 @@ void TestPlayerTwoConfig() {
   TunicColorSettings(TunicPlayer::Two)[1].store(kTunicDefault);
   LoadTunicColorsConfig(folder);
   Require(LoadTunicColorSettings(TunicPlayer::One)[0] == MakeTunicColor(0x139ED8U) &&
-              LoadTunicColorSettings(TunicPlayer::Two)[1] == MakeTunicColor(0xE07940U),
+              LoadTunicColorSettings(TunicPlayer::Two)[1] == kTeal,
           "both files read back at start");
 
-  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, kTunicDefault) &&
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, kPlayerTwoDefaultTunicColors[1]) &&
               !std::filesystem::exists(folder / "tunic_colors_p2") && std::filesystem::exists(folder / "tunic_colors"),
-          "player 2 back to the game's colours removes player 2's file only");
+          "player 2 back to player 2's defaults removes player 2's file only");
   std::filesystem::remove_all(folder);
   LoadTunicColorsConfig(folder);
-  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{} && LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{},
-          "no files: the game's colours for both");
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{} &&
+              LoadTunicColorSettings(TunicPlayer::Two) == kPlayerTwoDefaultTunicColors,
+          "no files: the game's colours for player 1, player 2's defaults for player 2");
+}
+
+// Player 2's defaults (purple, orange and pink, palette entries): where the
+// file sets none; the game's colour chosen in the panel is written as
+// "default" and kept across a restart; the file goes only when every tunic is
+// player 2's default. Player 1's defaults stay the game's.
+void TestPlayerTwoDefaults() {
+  const TunicColors expected{MakeTunicColor(0x953080U), MakeTunicColor(0xE07940U), MakeTunicColor(0xFF90B3U)};
+  Require(kPlayerTwoDefaultTunicColors == expected && TunicColorDefaults(TunicPlayer::Two) == expected &&
+              TunicColorDefaults(TunicPlayer::One) == TunicColors{},
+          "player 2's defaults purple, orange and pink; player 1's the game's");
+  for (const TunicColor color : kPlayerTwoDefaultTunicColors)
+    Require(std::any_of(kTunicPresets.begin(), kTunicPresets.end(),
+                        [color](const TunicPreset &preset) { return MakeTunicColor(preset.Rgb) == color; }),
+            "a default is a palette entry");
+  // None is the game's (green, red, blue) nor player 1's default.
+  for (const TunicColor color : kPlayerTwoDefaultTunicColors) Require(TunicColorCustom(color), "a default is a colour");
+
+  // A tunic not listed or not readable: the player's default; "default": the game's.
+  Require(ParseTunicColors("goron=default\nzora=nonsense\n", kPlayerTwoDefaultTunicColors) ==
+              TunicColors{expected[0], kTunicDefault, expected[2]},
+          "player 2's file: unlisted and unreadable take player 2's defaults, default the game's");
+  Require(ParseTunicColors("goron=default\nzora=nonsense\n") == TunicColors{},
+          "player 1's file: unlisted, unreadable and default the game's");
+
+  const auto folder = std::filesystem::temp_directory_path() / "oot3d_tunic_colors_tests_p2_defaults";
+  std::filesystem::remove_all(folder);
+  Require(ReadTunicColors(folder, TunicPlayer::Two) == expected && ReadTunicColors(folder, TunicPlayer::One) == TunicColors{},
+          "no file: player 2's defaults, player 1's the game's");
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == expected && LoadTunicColorSettings(TunicPlayer::One) == TunicColors{},
+          "loaded at start: player 2 in purple, orange and pink, player 1 in the game's");
+
+  // Player 2 picks the game's green: written, and kept across a restart.
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 0U, kTunicDefault), "player 2's game's colour written");
+  Require(ReadFile(folder / "tunic_colors_p2") == "kokiri=default\ngoron=E07940\nzora=FF90B3\n",
+          "the game's colour is written as default, not dropped");
+  Require(!std::filesystem::exists(folder / "tunic_colors"), "player 1's file untouched");
+  for (auto &color : TunicColorSettings(TunicPlayer::Two)) color.store(MakeTunicColor(1U));
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kTunicDefault, expected[1], expected[2]},
+          "player 2's explicit game's colour survives a restart (not purple again)");
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{}, "player 1 still the game's");
+
+  // Back to purple: every tunic player 2's default, the file removed; the
+  // next start is purple again.
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 0U, expected[0]) &&
+              !std::filesystem::exists(folder / "tunic_colors_p2"),
+          "player 2's file removed at player 2's defaults");
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == expected, "no file again: player 2's defaults");
+
+  // Player 1's file rule unchanged: written with a colour, removed at the game's.
+  Require(StoreTunicColor(folder, TunicPlayer::One, 2U, MakeTunicColor(0x953080U)) &&
+              ReadFile(folder / "tunic_colors") == "kokiri=default\ngoron=default\nzora=953080\n",
+          "player 1's colour written");
+  Require(StoreTunicColor(folder, TunicPlayer::One, 2U, kTunicDefault) && !std::filesystem::exists(folder / "tunic_colors"),
+          "player 1's file removed at the game's colours");
+  // Player 1 wearing player 2's defaults keeps a file (not player 1's defaults).
+  Require(SaveTunicColors(folder, TunicPlayer::One, expected) && ReadTunicColors(folder, TunicPlayer::One) == expected,
+          "player 1 in purple, orange and pink keeps the file");
+  std::filesystem::remove_all(folder);
+  for (TunicPlayer player : {TunicPlayer::One, TunicPlayer::Two})
+    for (auto &color : TunicColorSettings(player)) color.store(kTunicDefault);
 }
 
 void TestCodec() {
@@ -253,6 +319,7 @@ void TestGreenCloth() {
 int main() {
   TestConfig();
   TestPlayerTwoConfig();
+  TestPlayerTwoDefaults();
   TestCodec();
   TestRecolor(false);
   TestRecolor(true);

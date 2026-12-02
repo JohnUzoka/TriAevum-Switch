@@ -205,7 +205,9 @@ std::optional<TunicColor> GhostColor(const LinkGhostRuntime &ghosts) {
 // tunic colours (TunicColorSettings of player 1 and player 2, as the window
 // and player 2's thread give them to their ghost runtimes each frame), so
 // each game's ghost of the other player shows the other player's colours;
-// a change for one player reaches the other game's ghost of them only.
+// a change for one player reaches the other game's ghost of them only. With
+// no files, player 1's ghost of player 2 wears player 2's defaults (the
+// pose's Color), player 2's ghost of player 1 the game's.
 void TestSplitScreenTunicColors() {
   std::error_code error;
   const auto config = std::filesystem::temp_directory_path() /
@@ -224,11 +226,8 @@ void TestSplitScreenTunicColors() {
   LinkGhostRuntime ghostsTwo(processTwo.Memory());
 
   constexpr TunicColor kPurple = MakeTunicColor(0x953080U), kOrange = MakeTunicColor(0xE07940U),
-                       kTeal = MakeTunicColor(0x30D0B0U);
-  for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
-    TunicColorSettings(TunicPlayer::One)[tunic].store(tunic == 0U ? kPurple : kTunicDefault);
-    TunicColorSettings(TunicPlayer::Two)[tunic].store(tunic == 1U ? kOrange : kTunicDefault);
-  }
+                       kPink = MakeTunicColor(0xFF90B3U), kTeal = MakeTunicColor(0x30D0B0U);
+  LoadTunicColorsConfig(config); // no tunic_colors, no tunic_colors_p2
 
   LanMultiplayer one(config);
   one.AttachGhosts(&ghostsOne);
@@ -248,10 +247,25 @@ void TestSplitScreenTunicColors() {
     }
     return false;
   };
+  Require(tickUntil(kOrange, kTunicDefault),
+          "no files: player 1's ghost of player 2 in player 2's default Goron orange, player 2's ghost of player 1 "
+          "in the game's");
+  Require(processTwo.Memory().Write8(0x08100000U + 0x1A4U, 2U), "player 2 puts on the Zora tunic");
+  Require(tickUntil(kPink, kTunicDefault), "player 2's default Zora pink on player 1's ghost of player 2");
+  Require(processTwo.Memory().Write8(0x08100000U + 0x1A4U, 0U), "player 2 puts on the Kokiri tunic");
+  Require(tickUntil(kPurple, kTunicDefault), "player 2's default Kokiri purple on player 1's ghost of player 2");
+  // Player 2 picks the game's Kokiri green: the ghost of player 2 wears the game's.
+  Require(StoreTunicColor(config, TunicPlayer::Two, 0U, kTunicDefault), "player 2's game's colour written");
+  Require(tickUntil(kTunicDefault, kTunicDefault), "player 2's explicit game's colour on player 1's ghost of player 2");
+  Require(processTwo.Memory().Write8(0x08100000U + 0x1A4U, 1U), "player 2 back in the Goron tunic");
+
+  for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
+    TunicColorSettings(TunicPlayer::One)[tunic].store(tunic == 0U ? kPurple : kTunicDefault);
+    TunicColorSettings(TunicPlayer::Two)[tunic].store(tunic == 1U ? kOrange : kTunicDefault);
+  }
   Require(tickUntil(kOrange, kPurple),
           "player 1's ghost of player 2 in player 2's Goron colour, player 2's ghost of player 1 in player 1's "
           "Kokiri colour");
-
   // Player 2 changes the Goron tunic: only player 1's ghost of player 2.
   TunicColorSettings(TunicPlayer::Two)[1].store(kTeal);
   Require(tickUntil(kTeal, kPurple), "player 2's change reaches player 1's ghost of player 2 only");
