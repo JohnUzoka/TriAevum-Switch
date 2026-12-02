@@ -362,9 +362,13 @@ public:
   // next Player_Update (their memory is freed when the game destroys them).
   // While the echo is on, the echo ghost (player 0) is drawn instead.
   void SetRemotePoses(std::span<const LinkGhostRemote> remotes);
+  // The poses last given (the ghosts drawn at the next Player_Update).
+  [[nodiscard]] std::span<const LinkGhostRemote> RemotePoses() const noexcept { return mRemotes; }
   // Outside guest code, at each host frame: the local Link's tunic colours
-  // (oot3d_tunic_colors.h); the echo ghost's poses carry them too.
+  // (oot3d_tunic_colors.h; in split screen that player's own); the echo
+  // ghost's poses and the poses sent to the other players carry them too.
   void SetLocalTunicColors(const TunicColors &colors) noexcept { mLocalColors = colors; }
+  [[nodiscard]] const TunicColors &LocalTunicColors() const noexcept { return mLocalColors; }
 
   // Whether the hook at `pc` has anything to do.
   [[nodiscard]] bool ShouldObserve(std::uint32_t pc) const noexcept;

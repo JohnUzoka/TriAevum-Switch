@@ -2396,6 +2396,24 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   textures, ETC1A4 alpha kept, child green cloth), `oot3d_link_ghost_tests` (allocation call,
   local and ghost lists, flags, refusal, state load, non-tunic archives untouched, the child's
   list of one and its two-frame undo).
+- **Split screen, player 2's own (12/02, p2tunic):** player 1 and player 2 wore the same colours
+  (player 2's game took `config/tunic_colors` too). Now each player has a file:
+  `config/tunic_colors` player 1's (and the only player's, unchanged), `config/tunic_colors_p2`
+  player 2's (same lines; no file = the game's colours, not player 1's). Both are read when the
+  panel is made at start (`LoadTunicColorsConfig`) into one setting per player
+  (`TunicColorSettings(TunicPlayer)`); player 2's game wears its own from its join and each change
+  at once (player 2's thread gives them to its ghost runtime each frame, the window player 1's).
+  The panel edits the colours of the player whose menu chord opened the menu (`MenuOwner`'s seat,
+  published as `Fast::Oot3d::DebugMenuPlayerTwoFlag`), with a "Player 2's tunic" heading for
+  player 2; a change (`StoreTunicColor`) writes that player's file only. The pose sent over the
+  link carries the colours of the game's own Link (`LinkGhostRuntime::LocalTunicColors`, no longer
+  the process-wide setting), so player 1's ghost of player 2 wears player 2's colours and the
+  other way round. Player 2 with `link=off` has no ghost runtime and wears the game's colours,
+  as before. Tests: `oot3d_tunic_colors_tests` (PlayerTwoConfig: the two files, loading, a change
+  for one player leaves the other's colours and file alone, the panel's player),
+  `oot3d_lan_multiplayer_tests` (SplitScreenTunicColors: over the in-process link, each game's
+  ghost of the other player in the other's colours, changes on either side, player 2's Kokiri
+  tunic not in player 1's Kokiri colour).
 
 ## How to build (Linux)
 

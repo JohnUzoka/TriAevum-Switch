@@ -260,6 +260,9 @@ void NativeA32WindowSession::UpdateSplitScreenMenu() {
   // Both games stop while it is open; Exit game speaks for both players.
   if (splitScreenProbe != nullptr) splitScreenProbe->SetPaused(Fast::Oot3d::DebugMenuOpen());
   Fast::Oot3d::DebugMenuTwoPlayersFlag().store(splitScreenProbe != nullptr, std::memory_order_relaxed);
+  // Panels with a setting per player (Tunic colours) show the seat's.
+  Fast::Oot3d::DebugMenuPlayerTwoFlag().store(Fast::Oot3d::DebugMenuOpen() && seat == Join::MenuSeat::PlayerTwo,
+                                              std::memory_order_relaxed);
 }
 
 bool NativeA32WindowSession::SplitScreenMenuPauses() const {

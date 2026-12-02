@@ -10,6 +10,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -53,9 +56,11 @@ void TestConfig() {
 
   const auto folder = std::filesystem::temp_directory_path() / "oot3d_tunic_colors_tests";
   std::filesystem::remove_all(folder);
-  Require(ReadTunicColors(folder) == TunicColors{}, "no file: the game's colours");
-  Require(SaveTunicColors(folder, parsed) && ReadTunicColors(folder) == parsed, "saved and read back");
-  Require(SaveTunicColors(folder, {}) && !std::filesystem::exists(folder / kTunicColorsConfigName),
+  Require(ReadTunicColors(folder, TunicPlayer::One) == TunicColors{}, "no file: the game's colours");
+  Require(SaveTunicColors(folder, TunicPlayer::One, parsed) && ReadTunicColors(folder, TunicPlayer::One) == parsed,
+          "saved and read back");
+  Require(std::filesystem::exists(folder / "tunic_colors"), "player 1's file is config/tunic_colors");
+  Require(SaveTunicColors(folder, TunicPlayer::One, {}) && !std::filesystem::exists(folder / "tunic_colors"),
           "the game's colours remove the file");
   std::filesystem::remove_all(folder);
 
@@ -66,6 +71,66 @@ void TestConfig() {
               PoseTunicColor(colors, -1, 0U) == colors[0],
           "a child or an unknown tunic: the Kokiri colour");
   for (const TunicPreset &preset : kTunicPresets) Require(preset.Rgb <= 0xFFFFFFU, "a preset's colour");
+}
+
+std::string ReadFile(const std::filesystem::path &path) {
+  std::ifstream file(path);
+  return std::string(std::istreambuf_iterator<char>(file), {});
+}
+
+// Split screen: player 2's colours are config/tunic_colors_p2, loaded with
+// player 1's at start; a change for one player never touches the other's
+// colours or file; the panel edits the colours of the player whose chord
+// opened the menu.
+void TestPlayerTwoConfig() {
+  Require(TunicPanelPlayer(false) == TunicPlayer::One && TunicPanelPlayer(true) == TunicPlayer::Two,
+          "the menu opened by player 2's chord edits player 2's colours, else player 1's");
+  Require(std::string_view(TunicColorsConfigName(TunicPlayer::One)) == "tunic_colors" &&
+              std::string_view(TunicColorsConfigName(TunicPlayer::Two)) == "tunic_colors_p2",
+          "the players' files");
+
+  const auto folder = std::filesystem::temp_directory_path() / "oot3d_tunic_colors_tests_p2";
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  {
+    std::ofstream(folder / "tunic_colors") << "kokiri=953080\ngoron=default\nzora=default\n";
+  }
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault},
+          "player 1's file loaded");
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{},
+          "no tunic_colors_p2: player 2 wears the game's colours, not player 1's");
+
+  const std::string playerOneFile = ReadFile(folder / "tunic_colors");
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, MakeTunicColor(0xE07940U)), "player 2's change written");
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kTunicDefault, MakeTunicColor(0xE07940U), kTunicDefault},
+          "player 2 wears the change at once");
+  Require(ReadFile(folder / "tunic_colors_p2") == "kokiri=default\ngoron=E07940\nzora=default\n",
+          "player 2's file");
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{MakeTunicColor(0x953080U), kTunicDefault, kTunicDefault} &&
+              ReadFile(folder / "tunic_colors") == playerOneFile,
+          "player 2's change left player 1's colours and file alone");
+
+  Require(StoreTunicColor(folder, TunicPlayer::One, 0U, MakeTunicColor(0x139ED8U)), "player 1's change written");
+  Require(LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{kTunicDefault, MakeTunicColor(0xE07940U), kTunicDefault} &&
+              ReadFile(folder / "tunic_colors_p2") == "kokiri=default\ngoron=E07940\nzora=default\n",
+          "player 1's change left player 2's colours and file alone");
+
+  // Read back at the next start, each from its own file.
+  TunicColorSettings(TunicPlayer::One)[0].store(kTunicDefault);
+  TunicColorSettings(TunicPlayer::Two)[1].store(kTunicDefault);
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::One)[0] == MakeTunicColor(0x139ED8U) &&
+              LoadTunicColorSettings(TunicPlayer::Two)[1] == MakeTunicColor(0xE07940U),
+          "both files read back at start");
+
+  Require(StoreTunicColor(folder, TunicPlayer::Two, 1U, kTunicDefault) &&
+              !std::filesystem::exists(folder / "tunic_colors_p2") && std::filesystem::exists(folder / "tunic_colors"),
+          "player 2 back to the game's colours removes player 2's file only");
+  std::filesystem::remove_all(folder);
+  LoadTunicColorsConfig(folder);
+  Require(LoadTunicColorSettings(TunicPlayer::One) == TunicColors{} && LoadTunicColorSettings(TunicPlayer::Two) == TunicColors{},
+          "no files: the game's colours for both");
 }
 
 void TestCodec() {
@@ -187,6 +252,7 @@ void TestGreenCloth() {
 
 int main() {
   TestConfig();
+  TestPlayerTwoConfig();
   TestCodec();
   TestRecolor(false);
   TestRecolor(true);

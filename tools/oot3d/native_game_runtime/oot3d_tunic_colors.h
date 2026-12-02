@@ -85,28 +85,50 @@ inline constexpr std::array<TunicPreset, 20> kTunicPresets{{
     {"Silver", 0xD0F0FFU},
 }};
 
-// Read by the game thread at each host frame, written by the panel.
-inline std::array<std::atomic<TunicColor>, kTunicCount> &TunicColorSettings() noexcept {
-  static std::array<std::atomic<TunicColor>, kTunicCount> colors{};
-  return colors;
+// Split screen: each player has colours of their own. Player 1's (and the
+// only player's) are config/tunic_colors, player 2's config/tunic_colors_p2
+// (same lines; no file = the game's colours), worn by player 2's game from
+// its join; the panel edits the colours of the player whose menu chord
+// opened the menu.
+enum class TunicPlayer : std::uint8_t { One, Two };
+inline constexpr std::size_t kTunicPlayers = 2U;
+inline constexpr std::array<const char *, kTunicPlayers> kTunicColorsConfigNames{"tunic_colors", "tunic_colors_p2"};
+constexpr const char *TunicColorsConfigName(TunicPlayer player) noexcept {
+  return kTunicColorsConfigNames[static_cast<std::size_t>(player)];
 }
-inline TunicColors LoadTunicColorSettings() noexcept {
-  TunicColors colors{};
-  for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic)
-    colors[tunic] = TunicColorSettings()[tunic].load(std::memory_order_relaxed);
-  return colors;
+// The panel's player: player 2's colours while player 2's chord opened the
+// menu (Fast::Oot3d::DebugMenuPlayerTwoFlag), player 1's otherwise.
+constexpr TunicPlayer TunicPanelPlayer(bool openedByPlayerTwo) noexcept {
+  return openedByPlayerTwo ? TunicPlayer::Two : TunicPlayer::One;
 }
 
-inline constexpr const char *kTunicColorsConfigName = "tunic_colors";
+// Read by that player's game thread at each host frame, written by the panel.
+inline std::array<std::atomic<TunicColor>, kTunicCount> &TunicColorSettings(TunicPlayer player) noexcept {
+  static std::array<std::array<std::atomic<TunicColor>, kTunicCount>, kTunicPlayers> colors{};
+  return colors[static_cast<std::size_t>(player)];
+}
+inline TunicColors LoadTunicColorSettings(TunicPlayer player) noexcept {
+  TunicColors colors{};
+  for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic)
+    colors[tunic] = TunicColorSettings(player)[tunic].load(std::memory_order_relaxed);
+  return colors;
+}
 
 // One line per tunic, "kokiri=RRGGBB" (hex, '#' allowed) or "kokiri=default";
 // a tunic not listed or not readable keeps the game's colour.
 TunicColors ParseTunicColors(std::string_view text);
 std::string FormatTunicColors(const TunicColors &colors);
-TunicColors ReadTunicColors(const std::filesystem::path &config);
-// Writes the file, or removes it when every tunic is the game's; false if
-// that failed.
-bool SaveTunicColors(const std::filesystem::path &config, const TunicColors &colors);
+// `config` is the folder of the config/ files.
+TunicColors ReadTunicColors(const std::filesystem::path &config, TunicPlayer player);
+// Writes `player`'s file, or removes it when every tunic is the game's;
+// false if that failed.
+bool SaveTunicColors(const std::filesystem::path &config, TunicPlayer player, const TunicColors &colors);
+// Both players' files into TunicColorSettings (the panel, at start).
+void LoadTunicColorsConfig(const std::filesystem::path &config);
+// A change in the panel: `player`'s colour of `tunic`, worn at once and
+// written to that player's file (the other player's colours and file are
+// untouched); false if the file could not be written.
+bool StoreTunicColor(const std::filesystem::path &config, TunicPlayer player, std::size_t tunic, TunicColor color);
 
 // The colour a pose carries for the tunic `tunic` worn (a child's is the
 // Kokiri tunic's: his tunic is green as the adult's Kokiri one).

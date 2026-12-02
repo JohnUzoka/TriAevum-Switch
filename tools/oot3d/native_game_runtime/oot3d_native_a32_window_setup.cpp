@@ -2355,7 +2355,7 @@ void NativeA32WindowSession::UpdateLinkGhost() {
   if (!linkGhostStorage.has_value()) return;
   auto &ghosts = *linkGhostStorage;
   ghosts.SetEchoEnabled(Oot3dNativeGame::EchoGhostEnabled().load(std::memory_order_relaxed));
-  ghosts.SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings());
+  ghosts.SetLocalTunicColors(Oot3dNativeGame::LoadTunicColorSettings(Oot3dNativeGame::TunicPlayer::One));
   // Game log: the ghost counts and the arenas at start and on each spawn,
   // init, free or kill.
   if (auto line = ghosts.TakeLogLine())
