@@ -3027,6 +3027,15 @@ GUARDS = [
           r'PlaceSariaShiftSides\(shiftSides, ',
           "oot3d_saria_hud_tests (TestShiftSides)",
           forbid=r'MoveWithSariaAnchor\(side'),
+    # --- 12/02: SariaUI save menu > Quit showed the brown pause background at the lower left (quitbg) ---
+    Guard("SariaUI: after Quit (Save menu > Don't Save or Save > Quit) a dim brown pause background showed at the "
+          "screen's lower left over the blackout (user, 0.2.9): the routed draw that keeps the save backdrop "
+          "through the Quit fade hid the brown background only while the controller was up; it is hidden "
+          "while the backdrop stands (BackdropActive)",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause.h",
+          r'if \(SariaSave::BackdropActive\(m\) && Is\(m, kUi \+ 0x10U, model\)\) return HideModel\(m, view\);',
+          "oot3d_saria_pause_tests (TestSaveMenu)",
+          forbid=r'if \(save && Is\(m, kUi \+ 0x10U, model\)\) return HideModel'),
     # --- 12/02: SariaUI A action word over B, the flip's 0-tall circle left at its native place (abutton) ---
     Guard("SariaUI HUD: A's action word (the native 64-unit cell over a 38-unit circle) ran past the circle under "
           "B; it is drawn at Single Screen's 0.68 about its own centre before the layout's transform",

@@ -2178,6 +2178,27 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     darkness: the scene fade's own pooled rectangle in pass 4 gets base + (1 - base) x its alpha, or
     before it exists one is queued (0x003339E8 with four floats in scratch below sp, returning to the
     entry, where the whole guest state is put back and the update runs).
+  - **No brown panel after Quit (12/02, quitbg):** user, before 0.2.9: "when I quit the game into
+    menu there's a small background in the corner of a black screen" (clips42 `2026120212174500`,
+    screenshot `2026120212192700`). For ~0.6 s after Quit, then black, a dim brown pause background
+    (Hylian crest, Triforce, vines) sat at x -130..640, y 172..748 of 1280x720. **Cause:** Quit
+    (save controller state 16, EUR 0x0043AAE4: game mode 1, fade trigger 20, type 2, then
+    0x002E9920 closes the menu) tears the save controller down (page 0) while the pause stays up, and
+    the routed page draw keeps running through the fade for the save backdrop (`BackdropActive` =
+    `Active` or `QuitTransition`). The brown background's collapse tested only `Active` (page 1-3),
+    so its native draw came back; with no save page, Items or Gear open, `MapPage` reads true and
+    `BackgroundPose` gave it the map page's left background (-128, 15.1, x1.0): the full 256x192-unit
+    panel at 0.8, left and down, under the 0.835 backdrop (dim). Same for Save > Quit (same state 16)
+    and for player 2 in split screen (its own pause runtime). Single Screen (code reading) has no
+    routed draw: it presents the lower screen's pages only while a page gate is set (Gear
+    0x00504484, Items 0x0050672C, Map 0x00506CE8, System 0x0050A530), all 0 after Quit, so the
+    lower screen (where the native 3DS keeps the brown background until the title [inferred]) is
+    not shown there either. **Fix:** the brown background is collapsed whenever the backdrop stands
+    (`BackdropActive`), Quit's fade included.
+    Tests: `oot3d_saria_pause_tests` TestSaveMenu (the routed draw in the quit transition, full
+    screen and split half, collapses the background); guard. Console check (SariaUI): pause > B >
+    Don't Save > Quit, and pause > B > Save > Quit (on a spare file): the screen darkens to black
+    with no panel, then the title.
   - **Prompts:** host UI as the pages': "A Select" over "B Back" at the bottom right, "A OK" /
     "B Cancel" on Options, fading with the box, none while the save is written.
   - **Hooks:** 2 `saria_save` gates (0x00300620, 0x003339E8), existing block starts (census 441); 13
