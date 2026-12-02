@@ -46,8 +46,10 @@ public:
       mRememberError = !SaveRememberSaveLocationEnabled(mConfig, remember);
     }
     ImGui::TextWrapped("Loading a file starts at the entrance of the area where it was saved, instead of "
-                       "Link's house or the Temple of Time. Dungeons, fairy fountains and grottos keep the "
-                       "game's own start (Ship of Harkinian's Remember Save Location).");
+                       "Link's house or the Temple of Time: the game's own start shows for a moment, then "
+                       "a transition takes Link there. Dungeons, fairy fountains and grottos keep the "
+                       "game's own start (Ship of Harkinian's Remember Save Location). Master Quest files "
+                       "too. In split screen, player 1's files only; player 2's load is unchanged.");
     if (mRememberError)
       ImGui::TextWrapped("Could not write config/%s.", kRememberSaveLocationConfigName);
     ImGui::Separator();

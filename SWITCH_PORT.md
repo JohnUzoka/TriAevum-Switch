@@ -777,6 +777,26 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
 - **Test:** `oot3d_remember_save_location_tests` (39 checks: SoH's scene rules, file matching and the
   mismatch log, the setting file, and the runtime against a fake guest: one request of the saved
   entrance after the file menu, none when off, none for a dungeon save).
+- **What the player sees:** two loads. The game's own spawn (Link's house, the Temple of Time) shows
+  for a moment, then the warp's transition fades to the saved entrance. The warp is requested on the
+  first gameplay frame after the file menu; the game's spawn has already loaded by then.
+- **Master Quest:** the game keeps the three Master Quest files in `save03.bin`..`save05.bin` (slots
+  3–5, see *Master Quest without beating the game*), so all six files are read; a Master Quest file
+  warps like the others. A file whose identity bytes equal another file's (a copy) matches neither and
+  keeps the game's spawn.
+- **Split screen:** player 1 only. Player 2's game (`savedata-p2`) has no Remember save location
+  runtime: its file loads where the game puts it.
+- **Cost (12/01, PR #23 follow-up):** the window creates the runtime the first time the option is on
+  (`RememberSaveLocationService`); off, nothing is read from the guest each frame. On, it watches the
+  file menu from then on, so turning it on mid-game catches the next file load; turning it off drops
+  the runtimes, and a warp requested for a load in progress with them.
+- **Release:** a `TRIAEVUM_DEVELOPER_TOOLS=OFF` build reports `developer_tools` 0 in `--product-info`
+  (`TRIAEVUM_PRODUCT_DEVELOPER_TOOLS`) and compiles neither the F1 panel nor the
+  `TRIAEVUM_DEVELOPER_TOOLS` define. Its warp runtime has an empty path: no `developer-tools.json` is
+  read or written, and the `TRIAEVUM_DEV_WARP` stderr report is written only by a runtime with a path.
+- **Test (follow-up):** `oot3d_remember_save_location_tests` (49 checks: the 39 above, and the window's
+  gate: no guest read while off, on mid-game then a Master Quest slot's load warps, off mid-load
+  leaves no warp).
 
 ### Fish and Blue Fire purchases crash (#22, 11/20)
 - Four faults on build 56 in scenes `0x2F` and `0x30`, all at EUR `0x004C30C0`: the

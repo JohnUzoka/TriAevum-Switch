@@ -4044,6 +4044,39 @@ GUARDS = [
           r'EffectiveResolutionSixty\(\s*interpolationPacingOptions\.DynamicResolutionSixty, splitRegionsSet\);.*?'
           r'pacing\.ResolutionSixty = sixtyMode;',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
+    # --- 12/01 (PR #23 follow-up, 0.2.10): Remember save location's cost and release safety ---
+    Guard("Remember save location (PR #23) read the guest every frame with the option off: the window only "
+          "creates its service once the option is on, and the service reads nothing while off and drops its "
+          "runtimes (and a warp requested mid-load) when turned off",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'RememberSaveLocationService::Advance\(.*?'
+          r'if \(!RememberSaveLocationEnabled\(\)\.load\(std::memory_order_relaxed\)\) \{\s*'
+          r'mLoad\.reset\(\);\s*mWarp\.reset\(\);\s*return std::nullopt;\s*\}.*?'
+          r'mWarp->Advance\(guest, playState, guestFrame\);',
+          "oot3d_remember_save_location_tests (Gating)"),
+    Guard("Remember save location's per-frame call in the window is gated on the option",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'if \(!rememberSaveLocation\.has_value\(\) &&\s*'
+          r'Oot3dNativeGame::RememberSaveLocationEnabled\(\)\.load\(std::memory_order_relaxed\)\)',
+          "oot3d_remember_save_location_tests (Gating)",
+          forbid=r'saveLocationWarp->Advance\('),
+    Guard("product builds compile the developer warp runtime for Remember save location (PR #23): the "
+          "runtime with an empty path reads no warp-point file and writes no TRIAEVUM_DEV_WARP log",
+          "tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp",
+          r'void DevWarpRuntime::Report\([^)]*\) \{.*?if \(mStorage\.empty\(\)\) return;.*?TRIAEVUM_DEV_WARP.*?'
+          r'void DevWarpRuntime::Load\(\) \{\s*if \(mStorage\.empty\(\)\) return;',
+          "oot3d_remember_save_location_tests"),
+    Guard("Remember save location's runtime is the empty-path one, and --product-info's developer_tools "
+          "comes from TRIAEVUM_DEVELOPER_TOOLS (0 when off), which alone adds the F1 panel and the define",
+          "CMake/oot3d/game.cmake",
+          r'set\(TRIAEVUM_PRODUCT_DEVELOPER_TOOLS 0\)\s*if\(TRIAEVUM_DEVELOPER_TOOLS\)\s*'
+          r'set\(TRIAEVUM_PRODUCT_DEVELOPER_TOOLS 1\)\s*endif\(\).*?'
+          r'if\(NOT TRIAEVUM_DEVELOPER_TOOLS\)\s*target_sources\(oot3d_native_game PRIVATE\s*'
+          r'tools/oot3d/native_game_runtime/oot3d_dev_warp\.cpp\s*'
+          r'tools/oot3d/native_game_runtime/oot3d_dev_warp_process\.cpp\)'),
+    Guard("Remember save location's warp runtime is constructed with an empty path",
+          "tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp",
+          r'mWarp = std::make_unique<DevWarpRuntime>\(std::filesystem::path\{\}\);'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay
