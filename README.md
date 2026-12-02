@@ -49,7 +49,11 @@ dump and decrypt it. eShop copies (`.cia`) and other versions are not supported.
 - **Gameplay (L3+R3 → Game → Gameplay):** *Landing roll (N64)* (on by default) rolls after a run jump off a
   ledge as on N64; *Roll dash* (off by default) is Single Screen Experience's Roll Dash: keep A held after
   a roll and Link dashes. Its dash animations come with the HUD art download below; a game set up with an
-  earlier version is offered the download again at the next start once Roll dash is on.
+  earlier version is offered the download again at the next start once Roll dash is on. *Remember save
+  location* (off by default) is Ship of Harkinian's option: a loaded file starts at the entrance of the
+  area it was saved in instead of Link's house or the Temple of Time; dungeons, fairy fountains and
+  grottos keep the game's own start. The game's start shows for a moment before the transition there;
+  Master Quest files too; in split screen, player 1's files only.
 - **HUD art, downloaded on the console:** the single-screen HUD's art comes from the TopScreen mod
   ([Single Screen Experience](https://gamebanana.com/mods/695893) by M-1, CC BY-NC-ND 4.0), whose license
   lets you download and install it but not share it. The first start offers to download it from

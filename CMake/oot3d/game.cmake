@@ -158,6 +158,23 @@ add_executable(oot3d_master_quest_mirror_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_master_quest_mirror_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_master_quest_mirror_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# Remember save location (config/remember_save_location): SoH's scene rules,
+# the loaded file's match among the saves, and the warp after a file load.
+add_executable(oot3d_remember_save_location_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp
+    tools/oot3d/native_game_runtime/oot3d_remember_save_location_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp
+    # Ship::RestoreInterruptedReplace / WriteConfigFileAtomically (the game
+    # links them with the rest of the ship runtime).
+    runtime/three_ds_recomp/src/ship/config/ConfigPersistence.cpp)
+target_include_directories(oot3d_remember_save_location_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/native_game_runtime"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/three_ds_recomp/include")
+target_link_libraries(oot3d_remember_save_location_tests PRIVATE
+    oot3d_native_game_runtime nlohmann_json::nlohmann_json)
+oot3d_target_defaults(oot3d_remember_save_location_tests FOLDER Tests)
+
 # Simple shadow: the game side at Player_DrawFeetShadow (config/simple_shadow;
 # oot3d_simple_shadow.h) and the renderer side's math and frame bridge
 # (fast/oot3d/player_shadow.h); header-only.
@@ -855,6 +872,17 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_graphics_settings_schedule.cpp)
     set_source_files_properties(tools/oot3d/native_game_runtime/oot3d_native_actor_interactions.cpp
         PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include")
+    # Remember save location (L3+R3 > Game > Gameplay): warps after a file load
+    # through the developer warp's runtime, without its menu or warp points.
+    target_sources(oot3d_native_game PRIVATE
+        tools/oot3d/native_game_runtime/oot3d_remember_save_location.cpp)
+    if(NOT TRIAEVUM_DEVELOPER_TOOLS)
+        target_sources(oot3d_native_game PRIVATE
+            tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp
+            tools/oot3d/native_game_runtime/oot3d_dev_warp_process.cpp)
+        set_source_files_properties(tools/oot3d/native_game_runtime/oot3d_dev_warp.cpp
+            PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/tools/oot3d/decomp_support/include")
+    endif()
     # Developer tools (F1 > Dev Tools: SoH's Debug Warp Screen and Warp
     # Points). Never in a public build: --product-info reports the capability
     # and the release workflow refuses a runtime that has it.
