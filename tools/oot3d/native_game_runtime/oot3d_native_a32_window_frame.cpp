@@ -3147,13 +3147,11 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
   // Remember save location: after a file load, the same native transition
   // request to the entrance the file was saved at. Nothing is read from the
   // guest until the option is first turned on (RememberSaveLocationService).
+  // The files are this game's own (--save-data: sdmc:/switch/oot3dre/savedata
+  // on the Switch); player 2's game, in savedata-p2, has no runtime.
   if (!rememberSaveLocation.has_value() &&
       Oot3dNativeGame::RememberSaveLocationEnabled().load(std::memory_order_relaxed)) {
-#if defined(__SWITCH__)
-    rememberSaveLocation.emplace("sdmc:/switch/oot3dre/savedata");
-#else
-    rememberSaveLocation.emplace(std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "savedata");
-#endif
+    rememberSaveLocation.emplace(saveDataDirectory);
     saveLocationGuest = Oot3dNativeGame::MakeDevWarpProcessGuest(process);
   }
   if (rememberSaveLocation.has_value())

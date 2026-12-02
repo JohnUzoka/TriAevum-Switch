@@ -1,9 +1,12 @@
 // Remember save location (oot3d_remember_save_location.h) against a fake
 // guest: SoH's scene rules, recognizing the loaded file among save00..05
-// (03..05 are Master Quest's), the trigger on the first gameplay frame after
-// the file menu, the scene-entrance warp it requests through the developer
-// warp runtime, and the window's gate (no guest reads while off).
+// (03..05 are Master Quest's) by the file menu's slot and its fallbacks, the
+// player's own two copies of one playthrough, the trigger on the first
+// gameplay frame after the file menu, the scene-entrance warp it requests
+// through the developer warp runtime, and the window's gate (no guest reads
+// while off).
 #include "oot3d_remember_save_location.h"
+#include "oot3d_remember_save_location_user_saves.h"
 
 #include <array>
 #include <cstring>
@@ -70,6 +73,13 @@ void PutFile(std::vector<uint8_t> &file, uint32_t offset, T value) {
   std::memcpy(file.data() + offset, &value, sizeof(T));
 }
 
+template <class T>
+T Load(const std::vector<uint8_t> &file, uint32_t offset) {
+  T value{};
+  std::memcpy(&value, file.data() + offset, sizeof(T));
+  return value;
+}
+
 // A save file with a name and progress that identify it, saved at `entrance`
 // in `scene`.
 std::vector<uint8_t> SaveFile(const char *name, uint16_t saveCount,
@@ -114,35 +124,109 @@ void Decisions() {
           "SCENE_FAIRYS_FOUNTAIN)");
 }
 
+// The save context after loading `file` from the file menu's `slot`: the
+// game's own spawn (child Link's house), the save count bumped, health
+// refilled, a frame of time and of the Navi timer, Z-targeting from the
+// options, the spawn's scene.
+std::vector<uint8_t> Loaded(const std::vector<uint8_t> &file, int32_t slot) {
+  auto context = file;
+  context.resize(kSaveContextSize, 0U);
+  PutFile<int32_t>(context, 0x00U, 0xBB);
+  PutFile<uint16_t>(context, 0x0CU,
+                    static_cast<uint16_t>(context[0x0CU] | context[0x0DU] << 8) + 1U);
+  context[0x2DU] ^= 1U;
+  PutFile<uint16_t>(context, 0x36U,
+                    static_cast<uint16_t>(context[0x36U] | context[0x37U] << 8) + 1U);
+  PutFile<int16_t>(context, 0x44U, 0x30);
+  PutFile<uint16_t>(context, 0x4CU, 1U);
+  PutFile<uint16_t>(context, kSaveFileScene, 0x34U);
+  PutFile<int32_t>(context, kSaveContextFileNum, slot);
+  return context;
+}
+
 void Matching() {
   std::vector<std::vector<uint8_t>> files{
       SaveFile("Link", 3, 0xBB, 0x34), SaveFile("Tommy", 7, 0x13D, 0x60), {}};
-  auto context = files[1];
-  PutFile<int32_t>(context, 0x00U, 0xBB); // the game's spawn, not the save's
-  PutFile<int16_t>(context, 0x44U, 48);   // health refilled
-  Require(MatchLoadedSaveFile(context, files) == 1,
-          "the loaded file is recognized");
+  auto context = Loaded(files[1], -1);
+  Require(FindLoadedSaveFile(context, files).Index == 1 &&
+              FindLoadedSaveFile(context, files).Basis ==
+                  LoadedSaveFileBasis::OnlyMatch,
+          "the loaded file is recognized without a slot");
   context[0x2DU] = 1U; // Z-targeting, applied from the options on load
   PutFile<int16_t>(context, 0x2EU, 0x55);
-  Require(MatchLoadedSaveFile(context, files) == 1,
+  Require(FindLoadedSaveFile(context, files).Index == 1,
           "the options bytes after the name are ignored");
   PutFile<uint16_t>(context, 0x36U,
                     8); // the console bumps a 0 save count on load
-  Require(MatchLoadedSaveFile(context, files) == 1,
+  Require(FindLoadedSaveFile(context, files).Index == 1,
           "the save count is ignored");
+  PutFile<int32_t>(context, kSaveContextFileNum, 0);
+  Require(FindLoadedSaveFile(context, files).Index == 1,
+          "a slot whose file does not match is not taken");
   PutFile<uint32_t>(context, 0xBCU, 0x00849001U);
-  Require(MatchLoadedSaveFile(context, files) == -1,
+  Require(FindLoadedSaveFile(context, files).Index == -1 &&
+              FindLoadedSaveFile(context, files).Matches == 0,
           "different quest items match nothing");
   const auto described = DescribeSaveFileMismatch(context, files);
   Require(described.find("save01.bin 0xBC mem 01 file 00") !=
                   std::string::npos &&
               described.find("save02.bin missing") != std::string::npos,
           "the mismatch is described per file: " + described);
-  std::vector<std::vector<uint8_t>> copies{files[1], files[1], {}};
-  Require(MatchLoadedSaveFile(files[1], copies) == -1,
-          "two identical files are ambiguous");
-  Require(MatchLoadedSaveFile(std::vector<uint8_t>(16U), files) == -1,
+  Require(FindLoadedSaveFile(std::vector<uint8_t>(16U), files).Index == -1,
           "a short context matches nothing");
+
+  // Copies of one file.
+  std::vector<std::vector<uint8_t>> copies{files[1], files[1], {}};
+  const auto same = FindLoadedSaveFile(Loaded(files[1], -1), copies);
+  Require(same.Index == 0 && same.Basis == LoadedSaveFileBasis::SameLocation &&
+              same.Matches == 2,
+          "identical copies saved at one place: the first");
+  Require(FindLoadedSaveFile(Loaded(files[1], 1), copies).Basis ==
+              LoadedSaveFileBasis::PickedSlot &&
+              FindLoadedSaveFile(Loaded(files[1], 1), copies).Index == 1,
+          "identical copies: the slot picked");
+  copies[0] = SaveFile("Tommy", 7, 0x185, 0x51);
+  Require(FindLoadedSaveFile(Loaded(files[1], -1), copies).Index == -1,
+          "copies equal but for the place saved, no slot: ambiguous");
+  Require(FindLoadedSaveFile(Loaded(files[1], 3), copies).Index == -1,
+          "a slot past the three files is not used");
+
+  // A vanilla file and a Master Quest one in the same slot.
+  std::vector<std::vector<uint8_t>> modes(6U);
+  modes[1] = SaveFile("Tommy", 7, 0x13D, 0x60);
+  modes[4] = SaveFile("Tommy", 7, 0x185, 0x51);
+  modes[4][kSaveFileMasterQuest] = 1U;
+  Require(FindLoadedSaveFile(Loaded(modes[4], 1), modes).Index == 4 &&
+              FindLoadedSaveFile(Loaded(modes[1], 1), modes).Index == 1,
+          "slot 1 is save01.bin or save04.bin by the Master Quest byte");
+}
+
+// The player's own files (12/02): save00.bin and save02.bin, one playthrough
+// saved twice, with equal identity bytes. Loading file 3 kept Link's house
+// ("matches no single save file ... save00.bin matches, save02.bin matches").
+void UserSaves() {
+  namespace Saves = RememberSaveLocationUserSaves;
+  std::vector<std::vector<uint8_t>> files{Saves::Save00(), {}, Saves::Save02(),
+                                          {}, {}, {}};
+  Require(Load<int32_t>(files[2], 0x00U) == 0x185 &&
+              Load<uint16_t>(files[2], kSaveFileScene) == 0x51U &&
+              Load<int32_t>(files[0], 0x00U) == 0x88 &&
+              Load<uint16_t>(files[0], kSaveFileScene) == 0x09U,
+          "the fixtures are the player's files");
+  for (int slot : {0, 2}) {
+    const auto found = FindLoadedSaveFile(Loaded(files[slot], slot), files);
+    Require(found.Index == slot &&
+                found.Basis == LoadedSaveFileBasis::PickedSlot &&
+                found.Matches == 2,
+            "the player's file is the slot picked");
+    for (int other : {-1, 1, 7}) {
+      const auto closest =
+          FindLoadedSaveFile(Loaded(files[slot], other), files);
+      Require(closest.Index == slot &&
+                  closest.Basis == LoadedSaveFileBasis::Closest,
+              "without its slot, the player's file is the closest match");
+    }
+  }
 }
 
 void Setting() {
@@ -258,6 +342,47 @@ void Runtime() {
   std::filesystem::remove_all(dir, error);
 }
 
+// Loading the player's file 3 (save02.bin, Hyrule Field) beside its older copy
+// in save00.bin: the slot picks it and the warp goes to Hyrule Field.
+void UserSavesWarp() {
+  namespace Saves = RememberSaveLocationUserSaves;
+  const auto dir = std::filesystem::temp_directory_path() /
+                   "oot3d_remember_save_location_tests_user";
+  std::error_code error;
+  std::filesystem::remove_all(dir, error);
+  std::filesystem::create_directories(dir);
+  const auto save00 = Saves::Save00();
+  const auto save02 = Saves::Save02();
+  for (const auto &[name, file] :
+       {std::pair{"save00.bin", &save00}, std::pair{"save02.bin", &save02}}) {
+    std::ofstream out(dir / name, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(file->data()),
+              static_cast<std::streamsize>(file->size()));
+  }
+
+  RememberSaveLocationEnabled().store(true);
+  auto guest = LoadedGame(Loaded(save02, 2));
+  guest.Put<uint8_t>(kTable + 0x185U * 4U, 0x51U);
+  DevWarpRuntime warp({});
+  RememberSaveLocationRuntime remember(dir);
+  guest.Put<int32_t>(kGameMode, 2);
+  warp.Advance(guest, kPlay, 0);
+  remember.Advance(guest, warp);
+  guest.Put<int32_t>(kGameMode, 0);
+  warp.Advance(guest, kPlay, 1);
+  const auto line = remember.Advance(guest, warp);
+  Require(line ==
+              std::string("remember save location: save02.bin entrance 0x0185 "
+                          "scene 0x51 (table 0x51), spawned at 0x00BB: warp "
+                          "(the file picked: fileNum 2, 2 of 6 files match)"),
+          "the player's file 3 is named in the log: " + line.value_or("none"));
+  warp.Advance(guest, kPlay, 2);
+  Require(guest.Requests.size() == 1U && guest.Requests[0] == 0x185U,
+          "file 3 warps to Hyrule Field's saved entrance");
+  RememberSaveLocationEnabled().store(false);
+  std::filesystem::remove_all(dir, error);
+}
+
 // The window's entry point: nothing read while off, on mid-game catches the
 // next load, off mid-load drops the warp. The file is a Master Quest slot.
 void Gating() {
@@ -331,8 +456,10 @@ int main() {
   try {
     Decisions();
     Matching();
+    UserSaves();
     Setting();
     Runtime();
+    UserSavesWarp();
     Gating();
   } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << '\n';
