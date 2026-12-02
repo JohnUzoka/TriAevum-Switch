@@ -15,6 +15,7 @@
 #if defined(__SWITCH__)
 #include "fast/backends/gfx_deko3d_pica_copies.h"
 #include "fast/backends/gfx_deko3d_pica_plan.h"
+#include "fast/backends/gfx_deko3d_texture_filter.h"
 #include "fast/backends/gfx_rendering_api.h"
 #include "gfx_deko3d_device.h"
 #include "oot3d/renderer/azahar_texture_pack_settings.h"
@@ -161,6 +162,7 @@ class PicaResources {
     static constexpr uint32_t kFallbackIntegerImage = 1U; // R32UI 1x1 0xFFFFFFFF
     static constexpr uint32_t kReservedImages = 2U;
     static constexpr uint32_t kNearestSampler = 0U;
+    static constexpr uint32_t kNoSamplerSlot = ~0U;
 
     bool Init(Device& device);
     void Shutdown() noexcept;
@@ -240,6 +242,11 @@ class PicaResources {
         DkImage Image{};
         uint32_t ImageSlot = 0;
         uint32_t SamplerSlot = 0;
+        // Its sampler's key (the game's filter), and the slot of the same key
+        // under Texture filter Nearest, made at its first draw that needs it
+        // (gfx_deko3d_texture_filter.h; kNoSamplerSlot until then).
+        PicaSamplerKey Sampler{};
+        uint32_t NearestSamplerSlot = kNoSamplerSlot;
         uint64_t Bytes = 0;
         uint64_t LastUsedFrame = 0;
         uint64_t PackHash = 0;          // texture pack identity (while decoding, and of a pack image)
@@ -277,7 +284,12 @@ class PicaResources {
     // A uniform block in this frame's stream; one equal to `last` (this
     // frame) is bound again instead of copied.
     bool StreamUniforms(std::span<const uint8_t> bytes, LastUniforms& last, DkGpuAddr& address, uint32_t& size);
-    DkResHandle TextureHandle(const Renderer3ds::PicaTextureView& texture, bool menuDraw);
+    // `filtered`: the draw follows Texture filter (not a HUD/menu draw nor a
+    // rendered copy; PicaTextureFilterApplies).
+    DkResHandle TextureHandle(const Renderer3ds::PicaTextureView& texture, bool menuDraw, bool filtered);
+    // A cached texture's handle: its own sampler, or under Texture filter
+    // Nearest for a filtered draw of a game texture, its nearest twin.
+    DkResHandle Handle(Texture& texture, bool filtered);
     DkResHandle LightingLutHandle(const Renderer3ds::PicaLightingLutView& lut);
     // A sampled 2D image in a shared chunk (or its own memory block when
     // large), its descriptor slot allocated.
@@ -293,7 +305,8 @@ class PicaResources {
     // `listed`: listed for the current scene (its SceneSerial; else noted at its next listed draw).
     DkResHandle UploadReplacement(const Renderer3ds::PicaTextureView& view, const PicaTextureKey& key,
                                   const ::Oot3d::Renderer::AzaharTextureReplacement& replacement, bool menu,
-                                  uint8_t messageGlyphs, const Oot3d::PicaPredecodeKey& content, bool listed);
+                                  uint8_t messageGlyphs, const Oot3d::PicaPredecodeKey& content, bool listed,
+                                  bool filtered);
     // Under SetNewTextureCap: whether one more texture may be made now (else counted as deferred).
     bool MayMakeTexture();
     // Applies a texture pack change published by the Video tab (BeginFrame).
@@ -366,6 +379,8 @@ class PicaResources {
     bool mPackIndexReady = false;              // the pack's index was ready at this frame's start
     PicaPackChangeStats mPackChange{};
     bool mMenuImages = true;                   // config/texture_pack_menu (ParseTexturePackMenuSetting)
+    // config/texture_filter (L3+R3 > Video > Texture filter), then the Video tab's published choice.
+    PicaTextureFilter mTextureFilter = PicaTextureFilter::Linear;
     std::vector<Texture> mRetired;
     // Replacement keys uploaded under the current pack settings (TextureReplacementReuploads).
     std::unordered_set<PicaTextureKey, PicaTextureKeyHash> mReplacementKeysUploaded;
