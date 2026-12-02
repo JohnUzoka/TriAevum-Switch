@@ -20,7 +20,9 @@
 //   again (in focus) the follow-up thread sets NoSuspend and CPU High again.
 // - Exit (atexit, ExitRequest) puts the earlier rate back too.
 // CPU Standard (the default) touches none of this: no clkrst, no hook, the
-// default focus handling.
+// default focus handling, except while split screen raises the clocks
+// (handheld, player 2 in the game: SplitScreenClocks), which requests them
+// exactly as the menu does.
 #if defined(__SWITCH__)
 #include <switch.h>
 
@@ -247,7 +249,8 @@ struct CpuState {
     std::mutex Mutex;  // everything below and every clock access
     std::condition_variable Wake;
     Keeper Cpu;
-    PerformanceChoice Requested;
+    PerformanceChoice Requested;  // the player's choice, raised while split (Split)
+    bool SplitHigh = false;       // Split.Raising() when Requested was applied
     ApmState Apm;
     std::atomic<bool> Started{false};  // hook, thread and atexit installed (CPU High)
     bool ThreadStarted = false;        // the follow-up thread (CPU High or an apm readback)
@@ -289,6 +292,7 @@ void FillCpuStatus(const CpuState& state, PerformanceStatus& status) {
 void Publish(CpuState& state) {
     PerformanceStatus status = state.Apm.Last;
     status.Requested = state.Requested;
+    status.SplitHigh = state.SplitHigh;
     FillCpuStatus(state, status);
     const std::lock_guard<std::mutex> lock(state.PublishedMutex);
     state.Published = status;
@@ -550,17 +554,35 @@ void StartCpuKeeper(CpuState& state) {
     state.Started.store(true, std::memory_order_release);
 }
 
-} // namespace
+// The player's choice and split screen's decision: only touched with the
+// apply mutex held (the game thread's menu and split screen session).
+struct Choices {
+    std::mutex ApplyMutex;
+    PerformanceChoice User;
+    SplitScreenClocks Split;
+};
 
-PerformanceStatus ApplyPerformance(PerformanceChoice choice) {
-    static std::mutex applyMutex;
-    const std::lock_guard<std::mutex> applyLock(applyMutex);
-    CpuState& state = State();
+Choices& ChoiceState() {
+    static Choices* choices = new Choices();
+    return *choices;
+}
+
+PerformanceBlocks Blocks(CpuState& state) {
+    const std::lock_guard<std::mutex> lock(state.Mutex);
+    return {state.Cpu.Overridden(), state.Cpu.Unavailable(),
+            state.Apm.Last.ApmAttempted && !state.Apm.Last.ApmAvailable};
+}
+
+// Apply mutex held: requests `choice` (the player's, or raised for split
+// screen when `splitHigh`).
+PerformanceStatus ApplyRequested(CpuState& state, PerformanceChoice choice, bool splitHigh) {
     if (choice.Cpu) StartCpuKeeper(state);
     const std::lock_guard<std::mutex> lock(state.Mutex);
     PerformanceStatus status;
     status.Requested = choice;
+    status.SplitHigh = splitHigh;
     state.Requested = choice;
+    state.SplitHigh = splitHigh;
     const bool apmChanged = ApplyApm(state.Apm, choice.Gpu, choice.Memory, status);
     if (apmChanged && status.ApmAvailable) {
         // Read back on the follow-up thread what HOS applies (never here). A
@@ -609,6 +631,41 @@ PerformanceStatus ApplyPerformance(PerformanceChoice choice) {
     FillCpuStatus(state, status);
     Publish(state);
     return status;
+}
+
+} // namespace
+
+PerformanceStatus ApplyPerformance(PerformanceChoice choice) {
+    Choices& choices = ChoiceState();
+    const std::lock_guard<std::mutex> applyLock(choices.ApplyMutex);
+    CpuState& state = State();
+    choices.User = choice;
+    return ApplyRequested(state, choices.Split.Requested(choice, Blocks(state)), choices.Split.Raising());
+}
+
+void UpdateSplitScreenClocks(bool playerTwo) {
+    // Game thread only: what the last call saw; no lock while nothing changed.
+    static bool lastPlayerTwo = false;
+    static bool lastHandheld = true;
+    const bool handheld = appletGetOperationMode() == AppletOperationMode_Handheld;
+    if (playerTwo == lastPlayerTwo && handheld == lastHandheld) return;
+    lastPlayerTwo = playerTwo;
+    lastHandheld = handheld;
+    Choices& choices = ChoiceState();
+    const std::lock_guard<std::mutex> applyLock(choices.ApplyMutex);
+    CpuState& state = State();
+    // state.Requested only changes under the apply mutex.
+    const SplitScreenClocks::Update update =
+        choices.Split.Step(playerTwo, handheld, choices.User, state.Requested, Blocks(state));
+    if (!update.Changed) return;
+    Log("%s", update.Line.c_str());
+    if (update.Apply) {
+        ApplyRequested(state, update.Requested, choices.Split.Raising());
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(state.Mutex);
+    state.SplitHigh = choices.Split.Raising();
+    Publish(state);
 }
 
 PerformanceStatus CurrentPerformanceStatus() {

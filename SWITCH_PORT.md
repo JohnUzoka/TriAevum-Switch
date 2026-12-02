@@ -3641,8 +3641,8 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
 
 ### Clocks in each `perf.txt` window (2026-10-17)
 - Each `host_frames=` line gains `clocks: cpu_mhz= gpu_mhz= mem_mhz= clk_src= op_mode=
-  perf_mode= sysclk_profile= sysclk_enabled= sysclk_api= clk_ipc_us= req_cpu= req_gpu= req_mem=
-  cpu_reapply= cpu_override= cpu_err=` (the last six since 08/11: see "Performance mode")
+  perf_mode= sysclk_profile= sysclk_enabled= sysclk_api= clk_ipc_us= req_cpu= req_gpu= req_mem= split_high=
+  cpu_reapply= cpu_override= cpu_err=` (the last seven since 08/11 and 12/01: see "Performance mode")
   (`oot3d_switch_clocks.cpp`). Always compare measurements at the same clock; `perf.txt` now
   records which clock each window was measured at.
 - MHz source: sys-clk public IPC (`sys:clk`, command `GetCurrentContext`, the same one the
@@ -3959,7 +3959,8 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   `event=exit` before the host context (and its logger) goes; `event=atexit` is the safety net and
   is not in the file.
   `perf.txt`: with CPU High the `clocks:` MHz are the rates clkrst reports (`clk_src=clkrst`, also the
-  overlay's `clkrst`); every window adds `req_cpu= req_gpu= req_mem=` (the settings), `cpu_reapply=` (CPU
+  overlay's `clkrst`); every window adds `req_cpu= req_gpu= req_mem=` (the clocks requested: the settings, or
+  High while split screen raises them), `split_high=` (1 while it does, see below), `cpu_reapply=` (CPU
   requests after the first), `cpu_override=` and `cpu_err=<step>:0x<Result>` (`-` when none failed).
 - Effect: GPU High up to −33% on GPU-clock-bound work [estimate]: Forest Temple room 8 step frames
   14.9 ms → about 10-11.5 ms [estimate]; CPU High +20% CPU clock for the CPU-bound areas [estimate, not
@@ -3979,6 +3980,47 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   action=restore`; back in the game, `event=resume action=set_high`. Sleep and wake once: the console
   wakes and the overlay reads 1224 again. Performance mode Off: `CPU 1020  GPU 307  MEM 1331  stock`
   at once. Exit the game: the log's last `TRIAEVUM_PERF_CPU` line is `event=exit action=restore`.
+
+#### Performance mode while split (12/01, `SplitScreenClocks`; on, no setting)
+- **Why:** splitperf2 (both players outdoors in Kokiri Forest, standard clocks 1020 / 307 MHz): ~29 FPS, player
+  1's game thread 94-96% of core 0, player 2's 87% of core 1 at only 41 Hz. Split screen is CPU-bound.
+- **What:** from player 2's join (the session's `Join::Action::Boot`: the phase leaves `Waiting`) until they
+  have left (back to `Waiting`: instance 2 closed), and only **handheld**, the game requests Performance mode
+  On's clocks (CPU 1224, GPU 460.8, memory 1600). Docked runs GPU 768 / memory 1600 already and the CPU is
+  the player's: the player's own choice stays. Undocking while split raises them, docking gives the
+  player's choice back. Then the player's own choice again, exactly (Off, On or the Custom mix).
+- **Same code paths as the menu:** `ApplyPerformance` (the menu, the files at start) stores the player's
+  choice and requests `SplitScreenClocks::Requested` of it; `UpdateSplitScreenClocks(playerTwo)` (every
+  frame of the split session, game thread; returns at once unless `playerTwo` or the cached
+  `appletGetOperationMode` changed) runs `SplitScreenClocks::Step` and the same `ApplyRequested`: apm for GPU
+  and memory, `CpuClockKeeper` for the CPU with its NoSuspend focus handling, HOME/sleep restore,
+  dock/wake read-backs, exit restore and override detection. The menu's rows show the player's choice;
+  changed while split, it is kept for the leave (the raise stays). A menu line says "Split screen: High
+  clocks while player 2 plays".
+- **Rules:** the player's High parts are never touched: with Performance mode On nothing is requested at
+  the join and nothing restored at the leave. What the game found it cannot raise stays as it is: the CPU
+  once another tool (sys-clk?) overrode it (the keeper's `Overridden`, kept across joins: a split never
+  clears it, only the player choosing CPU High again) or clkrst refused (`Unavailable`), GPU and memory once
+  apm refused. Player 2 leaving during HOME or sleep: the keeper already put the earlier rate back, the
+  leave requests nothing more on the CPU, and back in focus nothing is set (the keeper no longer wants
+  High); left after the return, 1224 was set again and the leave restores it once.
+- **Log** (game log): `split clocks: high (player 2 joined)` (`(handheld)` after an undock while split;
+  suffixes `; Performance mode already On: nothing changed`, `; CPU left to another tool (sys-clk?)`,
+  `; CPU High unavailable`, `; GPU and memory unavailable`), `split clocks: restored (<choice>; player 2
+  left)` or `(<choice>; docked)` with `; nothing changed` when nothing was requested (`<choice>` = `Off`,
+  `On` or `Custom: CPU High, GPU Standard, memory High`), `split clocks: unchanged (player 2 joined; docked:
+  <choice>)`; then the usual `TRIAEVUM_PERF_APM` / `TRIAEVUM_PERF_CPU event=choose_high|choose_standard`
+  lines. `perf.txt`: `split_high=1` and `req_*=1` while raised.
+- **Cost:** the join and the leave run the apm and clkrst requests on the game thread (one request each, as a
+  menu change does), behind the join's and the leave's layout dip.
+- **Tests:** `oot3d_switch_performance_tests` `SplitFromOff`, `SplitUserAlreadyHigh`, `SplitUserCustom` (and
+  the menu while split), `SplitDocked` (docked join, undock and dock while split, HOS's dock read-back),
+  `SplitLeaveInBackground` (both orders), `SplitOverriddenOrUnavailable`; the `perf.txt` fields; guards
+  "split screen clocks".
+- **Console check (not run yet):** handheld, Performance mode Off, overlay on, both players in Kokiri Forest:
+  the overlay reads `CPU 1224  GPU 461  MEM 1600  clkrst` while split; the game log has `split clocks: high
+  (player 2 joined)`, then `split clocks: restored (Off; player 2 left)` and the overlay back at 1020 / 307 /
+  1331; FPS against splitperf2's ~29.
 
 ### Start-up lines in the game log (`oot3d_game_log.h`, 08/11, after test.14)
 - **What was lost (test.14, logs22 and 22a).** On the Switch the game log is spdlog's async logger

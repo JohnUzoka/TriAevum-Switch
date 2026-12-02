@@ -867,6 +867,30 @@ GUARDS = [
     Guard("p6w: the menu and perf.txt read the performance status without waiting on clock IPC",
           "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
           r'PerformanceStatus CurrentPerformanceStatus\(\) \{(?:(?!state\.Mutex|AccessClock).)*?return state\.Published;'),
+    # --- 12/01 (splitperf2: both players in Kokiri Forest ~29 FPS, game threads 87-96% at CPU 1020 MHz) ---
+    Guard("split screen: Performance mode's High clocks from the join until player 2 has left, every frame of the session",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'splitJoinControl->Current\.store\(after, std::memory_order_release\);\s+(?://[^\n]*\s+)*'
+          r'Oot3dNativeGame::UpdateSplitScreenClocks\(after != Join::Phase::Waiting\);',
+          test="oot3d_switch_performance_tests (SplitFromOff)"),
+    Guard("split screen clocks: handheld only, through the menu's apply path (keeper, apm, restore rules)",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
+          r'const bool handheld = appletGetOperationMode\(\) == AppletOperationMode_Handheld;.*?'
+          r'choices\.Split\.Step\(playerTwo, handheld, choices\.User, state\.Requested, Blocks\(state\)\);.*?'
+          r'if \(update\.Apply\) \{\s+ApplyRequested\(state, update\.Requested, choices\.Split\.Raising\(\)\);',
+          test="oot3d_switch_performance_tests (SplitDocked, SplitLeaveInBackground)"),
+    Guard("split screen clocks: the menu's choice is the player's own, given back exactly after the leave",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",
+          r'choices\.User = choice;\s+'
+          r'return ApplyRequested\(state, choices\.Split\.Requested\(choice, Blocks\(state\)\), choices\.Split\.Raising\(\)\);',
+          test="oot3d_switch_performance_tests (SplitUserCustom)"),
+    Guard("split screen clocks: the player's High parts untouched (On: no request, nothing restored); what another "
+          "tool overrode or a service refused stays as it is",
+          "tools/oot3d/native_game_runtime/oot3d_switch_performance.h",
+          r'const bool cpu = !blocks\.CpuOverridden && !blocks\.CpuUnavailable;\s+'
+          r'return \{user\.Cpu \|\| cpu, user\.Gpu \|\| !blocks\.ApmUnavailable, user\.Memory \|\| !blocks\.ApmUnavailable\};.*?'
+          r'update\.Apply = update\.Requested != requested;',
+          test="oot3d_switch_performance_tests (SplitUserAlreadyHigh, SplitOverriddenOrUnavailable)"),
     # --- test.15 logs23: TRIAEVUM_PERF_APM effective= was one request behind (read at once) ---
     Guard("test.15: the apm configuration in effect is read back on the follow-up thread, not at once on the game thread",
           "tools/oot3d/native_game_runtime/oot3d_switch_performance.cpp",

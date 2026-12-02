@@ -46,6 +46,7 @@
 
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
+#include "oot3d_switch_performance.h"
 #include "oot3d_top_screen_menu_cadence.h"
 
 #include <imgui.h>
@@ -413,6 +414,9 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   const auto action = splitJoin.Step(in);
   const auto after = splitJoin.Current();
   splitJoinControl->Current.store(after, std::memory_order_release);
+  // Performance mode's High clocks from the join until player 2 has left,
+  // handheld only (oot3d_switch_performance.h SplitScreenClocks).
+  Oot3dNativeGame::UpdateSplitScreenClocks(after != Join::Phase::Waiting);
   if (action == Join::Action::Boot) {
     // Player 2 plays with the controller that pressed its join button, on
     // the file the menu says now; the other candidates are ignored until

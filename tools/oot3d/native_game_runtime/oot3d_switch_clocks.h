@@ -104,10 +104,11 @@ SwitchClockReading SwitchClockLatest();
 
 // " clocks: cpu_mhz=1785 gpu_mhz=768 mem_mhz=1600 clk_src=sysclk_real
 // op_mode=handheld perf_mode=normal sysclk_profile=handheld sysclk_enabled=1
-// sysclk_api=4 clk_ipc_us=40 req_cpu=0 req_gpu=0 req_mem=0 cpu_reapply=0
-// cpu_override=0 cpu_err=- clk_busy=0" for the window line (without sys-clk:
-// "clk_src=stock perf_cfg=0x00020003" and the configuration's MHz; with CPU
-// High "clk_src=clkrst"; the req_/cpu_ fields: FormatPerformancePerfFields).
+// sysclk_api=4 clk_ipc_us=40 req_cpu=0 req_gpu=0 req_mem=0 split_high=0
+// cpu_reapply=0 cpu_override=0 cpu_err=- clk_busy=0" for the window line
+// (without sys-clk: "clk_src=stock perf_cfg=0x00020003" and the
+// configuration's MHz; with CPU High "clk_src=clkrst"; the req_/split_/cpu_
+// fields: FormatPerformancePerfFields).
 // Returns the previous reading and requests the next one from its own thread
 // (the IPC never runs on the game thread; clk_busy=1 if the previous one
 // hasn't returned yet), which with CPU High also reads the CPU rate back
