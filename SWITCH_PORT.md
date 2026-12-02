@@ -1639,7 +1639,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   since `config/defaults_applied` lists it. Seeding runs in `main` before the TopScreen import and
   the window, so a first start already has SariaUI's hooks (no restart). Without the TopScreen pack
   (custom_ui01 not downloaded yet, or declined) SariaUI still runs: the bridge leaves out the
-  custom_ui01 draws (`mTopScreenUiAtlasAvailable`), its HUD letters with them, and the Items slot bar
+  custom_ui01 draws (`mTopScreenUiAtlasAvailable`), items I and II keep the game's I / II letters
+  (`oot3d_saria_hud_buttons.h`), and the Items slot bar
   keeps I / II (`saria_pause: slot bar I / II (no custom_ui01)`). Test:
   `oot3d_config_defaults_tests` (`TestSariaInterfaceDefault`, `TestLegacyInstall`).
 - **Ported so far, the title prompt** (`oot3d_saria_title.h`, from SariaUI's `title_hooks.h`):
