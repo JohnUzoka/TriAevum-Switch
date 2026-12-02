@@ -373,12 +373,22 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   splitViewDeferredAtJoin = splitViewStats.DeferredDraws.load(std::memory_order_relaxed);
   splitViewStats.TexturesSettled.store(false, std::memory_order_relaxed);
   splitReveal.Reset();
+  // Player 2's draws captured and planned as player 1's (its config kill
+  // switches as read at setup), its new textures decoded on its thread as
+  // player 1's plan worker decodes player 1's.
+  Oot3dNativeGame::NativeGuestPicaViewOptions viewOptions;
+  if (submissionQueueStorage.has_value()) {
+    viewOptions.LeanCapture = submissionQueueStorage->LeanCapture();
+    viewOptions.VertexSnapshotFast = submissionQueueStorage->VertexSnapshotFast();
+    viewOptions.TextureSnapshotFast = submissionQueueStorage->TextureSnapshotFast();
+  }
+  viewOptions.ListWalkFast = picaFrontend.ListWalkFast();
+  viewOptions.PlanCanonicalIdentity = picaPlanBuilder.Options().CanonicalIdentity;
+  viewOptions.PlanInPlace = picaPlanBuilder.Options().InPlace;
+  viewOptions.PredecodeTextures = picaPlanBuilder.PredecodeTexturesEnabled();
   splitScreenProbe = std::make_unique<Oot3dNativeGame::SplitScreenProbeRunner>(
-      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory);
+      options, std::move(instance), *splitLog, join, splitPlayerTwo.get(), saveDataDirectory, viewOptions);
   splitView = splitScreenProbe->View();
-  // Player 2's new textures decoded on its thread, as player 1's plan
-  // worker decodes player 1's (its first draws come after its boot).
-  if (splitView != nullptr) splitView->SetPredecodeTextures(picaPlanBuilder.PredecodeTexturesEnabled());
   const auto ms = [](std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) {
     return std::chrono::duration<double, std::milli>(to - from).count();
   };

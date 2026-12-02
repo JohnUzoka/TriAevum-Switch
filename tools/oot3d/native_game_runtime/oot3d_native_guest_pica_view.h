@@ -6,7 +6,8 @@
 //
 // The instance's thread runs the guest's command lists through the view's
 // own PICA frontend and submission queue, builds the draw plans (serially,
-// with its own shader-source cache) and closes one visual frame per
+// with its own shader-source cache; player 1's capture and plan options,
+// NativeGuestPicaViewOptions) and closes one visual frame per
 // top-screen display transfer, as player 1's session does
 // (oot3d_native_a32_window_frame.cpp, RunGuestRefresh and
 // PresentVisualFrame). There is no dependency flush: the renderer replays a
@@ -46,12 +47,43 @@ struct NativeA32ProcessImageManifest;
 std::vector<Oot3dPicaPhysicalMemoryRegion> BuildOot3dPicaMemoryRegions(
     const NativeA32ProcessImageManifest& manifest);
 
+// Player 1's capture and plan choices, which the view's thread repeats
+// for player 2's draws (the session reads the config files once at its
+// setup; the instance's thread reads no SD card). The defaults are the
+// legacy paths, as every config/<name> set to 0. Each one leaves the
+// packets, snapshots, hashes and plans the renderer reads unchanged
+// (oot3d_native_pica_list_walk_tests, oot3d_native_capture_delta_tests,
+// oot3d_native_pica_plan_build_tests); only the work on the thread differs.
+// No capture delta: it moves the per-draw state copy to the consumer, and
+// the view's consumer is its own thread (the drain takes materialized
+// draws), so it would only add the replay.
+struct NativeGuestPicaViewOptions {
+    // config/offload_capture: draw packets built in place in the queue,
+    // texture hashes in one pass, geometry hashes only for a savestate.
+    bool LeanCapture = false;
+    // config/list_walk_fast: the dispatch-table command-list walk.
+    bool ListWalkFast = false;
+    // config/vertex_snapshot_fast, config/texture_snapshot_fast: snapshots
+    // viewed and certified directly, compared page by page.
+    bool VertexSnapshotFast = false;
+    bool TextureSnapshotFast = false;
+    // The plan builder's options (config/plan_full_identity,
+    // config/plan_copy_build): the canonical identity only where the
+    // renderer reads it, plans built in place.
+    bool PlanCanonicalIdentity = true;
+    bool PlanInPlace = false;
+    // Its drains decode the new textures of their plans into the shared
+    // predecode cache on the instance's thread, so the render thread
+    // uploads them decoded (config/no_texture_predecode).
+    bool PredecodeTextures = false;
+};
+
 class NativeGuestPicaView {
   public:
     // A frame the renderer has not taken after this many more is dropped.
     static constexpr size_t kMaximumWaitingFrames = 8U;
 
-    explicit NativeGuestPicaView(uint64_t firstCompletionId);
+    NativeGuestPicaView(uint64_t firstCompletionId, const NativeGuestPicaViewOptions& options);
     NativeGuestPicaView(const NativeGuestPicaView&) = delete;
     NativeGuestPicaView& operator=(const NativeGuestPicaView&) = delete;
 
@@ -71,10 +103,12 @@ class NativeGuestPicaView {
     void SetTexturePayloadTransform(Oot3dNativePicaSubmissionQueue::TexturePayloadTransform transform) {
         mTexturePayloadTransform = std::move(transform);
     }
-    // Any thread (as player 1's plan builder's setting): its drains decode
-    // the new textures of their plans into the shared predecode cache on the
-    // instance's thread, so the render thread uploads them decoded.
-    void SetPredecodeTextures(bool enabled) noexcept { mPlanBuilder.SetPredecodeTextures(enabled); }
+    // What the view applied of its options (the frontend's and the plan
+    // builder's at construction, the queue's at Attach; null before).
+    [[nodiscard]] const Oot3dNativePicaSubmissionQueue* Queue() const noexcept {
+        return mQueue.has_value() ? &*mQueue : nullptr;
+    }
+    [[nodiscard]] const Oot3dPicaDeferredPlanBuilder& PlanBuilder() const noexcept { return mPlanBuilder; }
     // One drain pass of the work submitted since the last: plans and fills
     // and transfers into the open frame in native order, completions to the
     // guest. `signaled`: an interrupt went out (the guest runs again).
@@ -105,6 +139,7 @@ class NativeGuestPicaView {
     [[nodiscard]] Stats ReadStats() const;
 
   private:
+    NativeGuestPicaViewOptions mOptions;
     Oot3dNativePicaFrontend mFrontend;
     uint64_t mFirstCompletionId;
     std::optional<Oot3dPicaPhysicalMemoryView> mMemoryView;

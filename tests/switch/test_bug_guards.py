@@ -4044,6 +4044,17 @@ GUARDS = [
           r'EffectiveResolutionSixty\(\s*interpolationPacingOptions\.DynamicResolutionSixty, splitRegionsSet\);.*?'
           r'pacing\.ResolutionSixty = sixtyMode;',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
+    # --- 12/01 (splitcpu): player 2's game thread at 41 Hz, its draws on the legacy capture and plan paths ---
+    Guard("split screen view: player 2's draws went through every legacy capture and plan path (per-word list "
+          "walk, copied packets, callback snapshots, the canonical identity hashed into every plan: ~98 us of "
+          "plan per draw on its thread, splitperf2 probe plan_ms) while player 1's took the console's; the view "
+          "takes player 1's choices at its construction",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window.cpp",
+          r'viewOptions\.LeanCapture = submissionQueueStorage->LeanCapture\(\);.*?'
+          r'viewOptions\.ListWalkFast = picaFrontend\.ListWalkFast\(\);\s+'
+          r'viewOptions\.PlanCanonicalIdentity = picaPlanBuilder\.Options\(\)\.CanonicalIdentity;.*?'
+          r'saveDataDirectory, viewOptions\);',
+          "oot3d_splitscreen_probe_tests (TestViewOptions)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

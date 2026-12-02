@@ -276,12 +276,14 @@ class AsyncLineWriter;
 // input). `playerOneSaves`: player 1's save folder; with p2file=N the thread
 // first copies its file N for player 2 (CopyPlayerOneFileForPlayerTwo, into
 // kSplitScreenFileCopyFolder beside it) and boots on the copy, or on the
-// instance's own folder when that fails. The game thread only starts it.
+// instance's own folder when that fails. `viewOptions`: player 1's capture
+// and plan choices for the mode=view instance's draws. The game thread only
+// starts it.
 class SplitScreenProbeRunner {
   public:
     SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
-                           AsyncLineWriter& log, uint32_t join = 1U, SplitScreenProbeClient* client = nullptr,
-                           std::filesystem::path playerOneSaves = {});
+                           AsyncLineWriter& log, uint32_t join, SplitScreenProbeClient* client,
+                           std::filesystem::path playerOneSaves, const NativeGuestPicaViewOptions& viewOptions);
     ~SplitScreenProbeRunner();
     SplitScreenProbeRunner(const SplitScreenProbeRunner&) = delete;
     SplitScreenProbeRunner& operator=(const SplitScreenProbeRunner&) = delete;

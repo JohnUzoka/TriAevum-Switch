@@ -623,6 +623,7 @@ class Oot3dNativePicaFrontend {
     void SetInPlaceDrawPackets(bool enabled) noexcept {
         mInPlaceDrawPackets = enabled;
     }
+    [[nodiscard]] bool InPlaceDrawPackets() const noexcept { return mInPlaceDrawPackets; }
     // config/list_walk_fast (SWITCH_PORT.md "Command-list walk"): without
     // diagnostic history, lists are walked with a per-register dispatch table
     // and batched consecutive-mode commands. The registers, shader state,
