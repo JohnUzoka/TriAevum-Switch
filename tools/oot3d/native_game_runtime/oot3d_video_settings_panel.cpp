@@ -224,12 +224,17 @@ private:
                          mPerfStatus.ApmFailedStep, mPerfStatus.ApmResult);
     // The CPU request changes after the choice (an override found later).
     const PerformanceStatus now = CurrentPerformanceStatus();
-    if (mPerf.Cpu && now.CpuUnavailable)
+    // Split screen asks for CPU High too (SplitScreenClocks).
+    const bool cpuHigh = mPerf.Cpu || now.SplitHigh;
+    if (cpuHigh && now.CpuUnavailable)
       ImGui::TextWrapped("CPU High unavailable: %s refused (0x%X); the CPU clock is unchanged.",
                          now.CpuFailedStep, now.CpuResult);
-    else if (mPerf.Cpu && now.CpuOverridden)
+    else if (cpuHigh && now.CpuOverridden)
       ImGui::TextWrapped("CPU: another tool (sys-clk?) keeps setting %u MHz; the game leaves the CPU clock to it.",
                          static_cast<unsigned>((now.CpuForeignHz + 500000U) / 1000000U));
+    if (now.SplitHigh)
+      ImGui::TextWrapped("Split screen: High clocks while player 2 plays (handheld); your choice again once "
+                         "player 2 leaves.");
     ImGui::TextDisabled("More battery use. CPU High is above the clock Nintendo gives games; GPU High and Memory "
                         "High are official handheld settings (docked already runs them faster).");
   }

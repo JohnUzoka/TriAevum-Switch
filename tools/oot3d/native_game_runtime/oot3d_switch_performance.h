@@ -348,10 +348,99 @@ private:
   uint64_t mNextPollMs = 0U;
 };
 
+// Split screen raises the clocks (SWITCH_PORT.md "Performance mode while
+// split"): from player 2's join until they have left, and only handheld
+// (docked runs GPU 768 / memory 1600 already; there the player's own choice
+// stays), the game requests Performance mode On's clocks through the same
+// paths as the menu (apm, the CpuClockKeeper with its focus, sleep, exit and
+// restore rules); then the player's own choice again, exactly. What the game
+// found it cannot raise stays as it is: the CPU once another tool (sys-clk?)
+// overrode it or clkrst refused, GPU and memory once apm refused. The
+// player's own High parts are never touched (On: nothing changes, nothing
+// is restored).
+struct PerformanceBlocks {
+  bool CpuOverridden = false;   // CpuClockKeeper::Overridden
+  bool CpuUnavailable = false;  // CpuClockKeeper::Unavailable
+  bool ApmUnavailable = false;  // an apm request was refused
+
+  bool operator==(const PerformanceBlocks &) const = default;
+};
+
+// "Off", "On" or "Custom: CPU High, GPU Standard, memory High".
+inline std::string PerformanceChoiceText(PerformanceChoice choice) {
+  const PerformanceMode mode = DerivePerformanceMode(choice);
+  if (mode != PerformanceMode::Custom) return PerformanceModeName(mode);
+  const auto level = [](bool high) { return high ? "High" : "Standard"; };
+  return std::string("Custom: CPU ") + level(choice.Cpu) + ", GPU " + level(choice.Gpu) + ", memory " +
+         level(choice.Memory);
+}
+
+class SplitScreenClocks {
+public:
+  struct Update {
+    bool Changed = false;  // a join, a leave or a dock change while split: log Line
+    bool Apply = false;    // request Requested (it differs from what is requested now)
+    PerformanceChoice Requested;
+    std::string Line;
+  };
+
+  // The clocks to request for the player's choice `user`.
+  PerformanceChoice Requested(PerformanceChoice user, PerformanceBlocks blocks) const {
+    if (!mRaising) return user;
+    const bool cpu = !blocks.CpuOverridden && !blocks.CpuUnavailable;
+    return {user.Cpu || cpu, user.Gpu || !blocks.ApmUnavailable, user.Memory || !blocks.ApmUnavailable};
+  }
+
+  // `playerTwo`: player 2 joined and has not left yet; `handheld`: the
+  // console's operation mode; `requested`: what the game requests now.
+  Update Step(bool playerTwo, bool handheld, PerformanceChoice user, PerformanceChoice requested,
+              PerformanceBlocks blocks) {
+    Update update;
+    const bool joined = playerTwo && !mPlayerTwo;
+    const bool left = !playerTwo && mPlayerTwo;
+    const bool raise = playerTwo && handheld;
+    mPlayerTwo = playerTwo;
+    if (raise == mRaising) {
+      if (joined) {
+        update.Changed = true;
+        update.Line = "split clocks: unchanged (player 2 joined; docked: " + PerformanceChoiceText(user) + ")";
+      }
+      return update;
+    }
+    mRaising = raise;
+    update.Changed = true;
+    update.Requested = Requested(user, blocks);
+    update.Apply = update.Requested != requested;
+    if (raise) {
+      update.Line = std::string("split clocks: high (") + (joined ? "player 2 joined" : "handheld");
+      if (DerivePerformanceMode(user) == PerformanceMode::On) {
+        update.Line += "; Performance mode already On: nothing changed";
+      } else {
+        if (!user.Cpu && blocks.CpuOverridden) update.Line += "; CPU left to another tool (sys-clk?)";
+        else if (!user.Cpu && blocks.CpuUnavailable) update.Line += "; CPU High unavailable";
+        if ((!user.Gpu || !user.Memory) && blocks.ApmUnavailable) update.Line += "; GPU and memory unavailable";
+      }
+    } else {
+      update.Line = "split clocks: restored (" + PerformanceChoiceText(user) + "; " +
+                    (left ? "player 2 left" : "docked");
+      if (!update.Apply) update.Line += "; nothing changed";
+    }
+    update.Line += ")";
+    return update;
+  }
+
+  bool Raising() const { return mRaising; }
+
+private:
+  bool mPlayerTwo = false;
+  bool mRaising = false;
+};
+
 // What the last ApplyPerformance did (the menu's error text) and where the
 // CPU request stands now.
 struct PerformanceStatus {
-  PerformanceChoice Requested;
+  PerformanceChoice Requested;  // what the game requests: the player's choice, raised while split (SplitHigh)
+  bool SplitHigh = false;       // SplitScreenClocks raising: player 2 plays, handheld
   // apm (GPU and memory)
   bool ApmAttempted = false;  // an apm request was made
   bool ApmAvailable = false;  // apm opened and accepted the configuration
@@ -368,18 +457,21 @@ struct PerformanceStatus {
   uint32_t CpuReapplies = 0;
 };
 
-// The perf.txt fields after `clocks:` (oot3d_switch_clocks.cpp): the settings
-// asked for, the CPU re-apply count, whether another tool overrides the CPU
-// clock and the last failed CPU step with its libnx Result:
-// " req_cpu=1 req_gpu=1 req_mem=1 cpu_reapply=2 cpu_override=0 cpu_err=-".
+// The perf.txt fields after `clocks:` (oot3d_switch_clocks.cpp): the clocks
+// requested, whether split screen raises them, the CPU re-apply count,
+// whether another tool overrides the CPU clock and the last failed CPU step
+// with its libnx Result:
+// " req_cpu=1 req_gpu=1 req_mem=1 split_high=0 cpu_reapply=2 cpu_override=0 cpu_err=-".
 inline std::string FormatPerformancePerfFields(const PerformanceStatus &status) {
-  char text[160];
+  char text[176];
   char error[64] = "-";
   if (status.CpuFailedStep[0] != '\0')
     std::snprintf(error, sizeof(error), "%s:0x%X", status.CpuFailedStep, static_cast<unsigned>(status.CpuResult));
-  std::snprintf(text, sizeof(text), " req_cpu=%d req_gpu=%d req_mem=%d cpu_reapply=%u cpu_override=%d cpu_err=%s",
+  std::snprintf(text, sizeof(text),
+                " req_cpu=%d req_gpu=%d req_mem=%d split_high=%d cpu_reapply=%u cpu_override=%d cpu_err=%s",
                 status.Requested.Cpu ? 1 : 0, status.Requested.Gpu ? 1 : 0, status.Requested.Memory ? 1 : 0,
-                static_cast<unsigned>(status.CpuReapplies), status.CpuOverridden ? 1 : 0, error);
+                status.SplitHigh ? 1 : 0, static_cast<unsigned>(status.CpuReapplies), status.CpuOverridden ? 1 : 0,
+                error);
   return text;
 }
 
@@ -393,14 +485,21 @@ struct PerformanceClockSample {
 };
 
 #if defined(__SWITCH__)
-// Applies the choice at once (oot3d_switch_performance.cpp): the handheld
-// configuration through apm when GPU or memory changed (the apm session is
-// opened on the first High and kept), then CPU High or the earlier rate.
-// Logs TRIAEVUM_PERF_APM / TRIAEVUM_PERF_CPU lines, and once HOS applied an
-// apm request (or 1 s passed) TRIAEVUM_PERF_APM_EFFECTIVE from the follow-up
-// thread (ApmReadback). All Standard before any
-// High is a no-op: no apm session, no clkrst, the default focus handling.
+// Applies the player's choice at once (oot3d_switch_performance.cpp), raised
+// while split screen does (SplitScreenClocks): the handheld configuration
+// through apm when GPU or memory changed (the apm session is opened on the
+// first High and kept), then CPU High or the earlier rate. Logs
+// TRIAEVUM_PERF_APM / TRIAEVUM_PERF_CPU lines, and once HOS applied an apm
+// request (or 1 s passed) TRIAEVUM_PERF_APM_EFFECTIVE from the follow-up
+// thread (ApmReadback). All Standard before any High is a no-op: no apm
+// session, no clkrst, the default focus handling.
 PerformanceStatus ApplyPerformance(PerformanceChoice choice);
+// The split screen session, once per host frame on the game thread:
+// `playerTwo` from the join until player 2 has left. Reads the operation
+// mode (libnx's cached value, no IPC) and does nothing more unless that or
+// `playerTwo` changed; then SplitScreenClocks decides, the game log gets its
+// `split clocks:` line and what changed is applied as ApplyPerformance does.
+void UpdateSplitScreenClocks(bool playerTwo);
 // The same status with the CPU fields as they are now (the keeper may have
 // found an override or failed since).
 PerformanceStatus CurrentPerformanceStatus();
@@ -422,6 +521,7 @@ inline PerformanceStatus ApplyPerformance(PerformanceChoice choice) {
 }
 inline PerformanceStatus CurrentPerformanceStatus() { return {}; }
 inline void RestorePerformanceForExit() {}
+inline void UpdateSplitScreenClocks(bool) {}
 #endif
 
 } // namespace Oot3dNativeGame
