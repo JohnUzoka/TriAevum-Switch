@@ -115,8 +115,8 @@ std::optional<std::uint32_t> ParseRgb(std::string_view text) {
 
 } // namespace
 
-TunicColors ParseTunicColors(std::string_view text) {
-  TunicColors colors{};
+TunicColors ParseTunicColors(std::string_view text, const TunicColors &unset) {
+  TunicColors colors = unset;
   std::istringstream lines{std::string(text)};
   for (std::string line; std::getline(lines, line);) {
     const auto equals = line.find('=');
@@ -126,7 +126,7 @@ TunicColors ParseTunicColors(std::string_view text) {
     for (std::size_t tunic = 0; tunic < kTunicCount; ++tunic) {
       if (key != kTunicConfigKeys[tunic]) continue;
       const auto rgb = ParseRgb(value);
-      colors[tunic] = rgb ? MakeTunicColor(*rgb) : kTunicDefault;
+      colors[tunic] = rgb ? MakeTunicColor(*rgb) : value == "default" ? kTunicDefault : unset[tunic];
     }
   }
   return colors;
@@ -151,16 +151,16 @@ std::string FormatTunicColors(const TunicColors &colors) {
 
 TunicColors ReadTunicColors(const std::filesystem::path &config, TunicPlayer player) {
   std::ifstream file(config / TunicColorsConfigName(player));
-  if (!file) return {};
+  if (!file) return TunicColorDefaults(player);
   std::ostringstream text;
   text << file.rdbuf();
-  return ParseTunicColors(text.str());
+  return ParseTunicColors(text.str(), TunicColorDefaults(player));
 }
 
 bool SaveTunicColors(const std::filesystem::path &config, TunicPlayer player, const TunicColors &colors) {
   const std::filesystem::path path = config / TunicColorsConfigName(player);
   std::error_code error;
-  if (std::none_of(colors.begin(), colors.end(), TunicColorCustom)) {
+  if (colors == TunicColorDefaults(player)) {
     std::filesystem::remove(path, error);
     return !error;
   }

@@ -4164,6 +4164,28 @@ GUARDS = [
     Guard("the menu's seat is published for panels with a setting per player",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'DebugMenuPlayerTwoFlag\(\)\.store\(Fast::Oot3d::DebugMenuOpen\(\) && seat == Join::MenuSeat::PlayerTwo,'),
+    # --- 12/02 (p2tunic-default): player 2's Link in the same green/red/blue as player 1's by default ---
+    Guard("player 2's Link wore the game's tunic colours like player 1's when config/tunic_colors_p2 was "
+          "absent: player 2's defaults are purple, orange and pink",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors.h",
+          r'kPlayerTwoDefaultTunicColors\{MakeTunicColor\(0x953080U\), MakeTunicColor\(0xE07940U\),\s*'
+          r'MakeTunicColor\(0xFF90B3U\)\};.*?'
+          r'return player == TunicPlayer::Two \? kPlayerTwoDefaultTunicColors : TunicColors\{\};',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults)"),
+    Guard("player 2's unset tunics take player 2's defaults; an explicit game's colour is kept (the file is "
+          "removed only at the player's defaults, else player 2's choice of green came back purple)",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors.cpp",
+          r'rgb \? MakeTunicColor\(\*rgb\) : value == "default" \? kTunicDefault : unset\[tunic\];.*?'
+          r'if \(!file\) return TunicColorDefaults\(player\);.*?'
+          r'ParseTunicColors\(text\.str\(\), TunicColorDefaults\(player\)\);.*?'
+          r'if \(colors == TunicColorDefaults\(player\)\) \{\s*std::filesystem::remove\(path, error\);',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults), oot3d_lan_multiplayer_tests (SplitScreenTunicColors)",
+          forbid=r'none_of\(colors\.begin\(\), colors\.end\(\), TunicColorCustom\)'),
+    Guard("the tunic panel names player 2's default and keeps the game's colour selectable for player 2",
+          "tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp",
+          r'"Player 2 default \(".*?"Game\'s \(".*?'
+          r'if \(option == kChoiceGame && !TunicColorCustom\(unset\)\) continue;',
+          "oot3d_tunic_colors_tests (PlayerTwoDefaults)"),
     # --- 12/02 (0.2.9 follow-up): Remember save location's loaded file ---
     Guard("Remember save location kept Link's house for the player's file 3: an older copy of the same "
           "playthrough had equal identity bytes. The file menu's slot (SaveContext fileNum +0x14DC, read "
