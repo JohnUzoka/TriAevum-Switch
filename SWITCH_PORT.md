@@ -9114,6 +9114,45 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - Tests: `oot3d_splitscreen_probe_tests` TestViewCadence (60 pictures/s from 30 frames, held,
     discontinuities, the effective mode); guards "player 2's half ran at 30" and "split screen
     ... Dynamic".
+- **Player 2's draws captured and planned as player 1's (12/01, `splitcpu`,
+  `NativeGuestPicaViewOptions`).** The user (0.2.10, Performance mode on) wants split screen faster.
+  - *Where player 2's thread goes (splitperf2 `base2`, standard clocks, both in Kokiri Forest):*
+    41 refreshes/s on core 1 (needs 60), 87% busy, `guest_ms_avg` 22.9. Every other refresh runs
+    a game frame: 39.6 ms (cpu 36.9) = input 0.15 + after 0.23 + dsp 1.41 (mix 0.33, 3.5 frames)
+    + vblank 32-38 (the guest, its captures and the plans). The view's `plan_ms` is 1040 per 5 s
+    window: 98 µs a draw, ~10 ms of each game frame on that thread. The view was built with every
+    default: the per-word list walk, copied draw packets and three-pass texture hashes, callback
+    snapshots, and the canonical identity hashed into every plan, while player 1's session runs
+    the console paths (`plan_identity=0 plan_in_place=1 list_walk_fast=1 ...`).
+  - *Change:* the session gives the view player 1's choices as read at its setup (config kill
+    switches included: `offload_capture`, `list_walk_fast`, `vertex_snapshot_fast`,
+    `texture_snapshot_fast`, `plan_full_identity`, `plan_copy_build`, `no_texture_predecode`),
+    at construction, before the instance's thread runs (frontend and serial plan builder there,
+    queue at Attach). Capture delta stays off for the view: its consumer is its own thread, so
+    the replay (`cap_materialize_us` 16-18 on the console) would be added, not moved.
+  - *Estimate per player 2 game frame* [INFERENCE from player 1's console fields at 1020 MHz, not
+    measured on player 2]: plans −3 to −5.5 ms (identity: −54% host bench, player 1's
+    `plan_us_draw` 90-110 → 64-78 on the console); list walk −0.8 ms (~47 K words: 44.5 → 27 ns a
+    word, logs20c/logs20f); vertex and texture snapshots and packets −0.5 to −0.7 ms (`cap_vertex_us`,
+    `cap_texture_us`, `cap_packet_us`, logs19/20c/base2); lean capture ~−0.2 ms (one 11 KiB copy
+    a draw). In all about −4.5 to −7 ms of the ~46 ms its two refreshes take, half that per
+    refresh on average.
+  - *Looked at and left (below 0.5 ms a refresh):* player 2's DSP mix (0.33 ms a refresh, output
+    dropped; the status the guest waits on comes from the same source ticks, so a status-only mix
+    would be a new audio path); its HUD and input steps (after 0.23, input 0.15); the in-process
+    link; the probe's slow-refresh lines (~20 a second, one snprintf each); moving each plan into
+    the accumulator (one 16 KiB copy a draw, ~0.2-0.4 ms a frame); player 1's split-only work
+    (`frame_start`, `input` per refresh as alone; `visual_present` 0.25-0.63 ms per host frame
+    against 0.02 alone, ~0.3 ms a refresh, cause not traced).
+  - *Console check:* `splitscreen_probe.txt` window lines `hz`, `guest_ms_avg`, `guest_ms_p95`,
+    `plan_ms` per window and `draws` (µs a draw = plan_ms × 1000 / draws; 98 before), the slow
+    refresh lines' `vblank`; perf.txt `guest_instance_cpu`, `fps`, `game_pair_ms`. The image of
+    player 2's half must be unchanged.
+  - Tests: `oot3d_splitscreen_probe_tests` TestViewOptions (each option applied, the same draws
+    through a legacy view and a console-path view); the paths' own exactness tests
+    (`oot3d_native_pica_list_walk_tests`, `oot3d_native_capture_delta_tests`,
+    `oot3d_native_pica_plan_build_tests`); guard "player 2's draws went through every legacy
+    capture and plan path".
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.
