@@ -14,7 +14,8 @@ constexpr std::uint32_t kEntranceTable =
 constexpr std::uint32_t kEntranceCount = 1586U;
 constexpr std::int32_t kGameModeNormal = 0;
 constexpr std::int32_t kGameModeFileMenu = 2;
-constexpr int kSaveFiles = 3;
+// save00..02.bin are the three files, save03..05.bin Master Quest's three.
+constexpr int kSaveFiles = 6;
 
 template <typename T>
 T Load(std::span<const std::uint8_t> bytes, std::uint32_t offset) {
@@ -183,6 +184,23 @@ RememberSaveLocationRuntime::Advance(DevWarpGuest &guest,
     warp.WarpToPlace("saved location", point);
   }
   return std::string(line);
+}
+
+std::optional<std::string>
+RememberSaveLocationService::Advance(DevWarpGuest &guest,
+                                     std::uint32_t playState,
+                                     std::uint64_t guestFrame) {
+  if (!RememberSaveLocationEnabled().load(std::memory_order_relaxed)) {
+    mLoad.reset();
+    mWarp.reset();
+    return std::nullopt;
+  }
+  if (!mWarp) {
+    mWarp = std::make_unique<DevWarpRuntime>(std::filesystem::path{});
+    mLoad.emplace(mSaveData);
+  }
+  mWarp->Advance(guest, playState, guestFrame);
+  return mLoad->Advance(guest, *mWarp);
 }
 
 } // namespace Oot3dNativeGame

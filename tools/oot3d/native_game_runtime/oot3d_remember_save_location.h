@@ -14,16 +14,18 @@
 // The warp is the developer warp's scene-entrance request
 // (oot3d_dev_warp.h): respawnFlag 0, code.bin's own transition helper, age
 // and time of day unchanged. The loaded file is recognized by comparing the
-// save context with savedata/save00..02.bin, and the saved entrance and scene
-// are read from that file, since the game has already overwritten the
-// entrance in memory. The decision and the file matching are plain code,
-// tested on the host (oot3d_remember_save_location_tests).
+// save context with savedata/save00..05.bin (03..05 are Master Quest's), and
+// the saved entrance and scene are read from that file, since the game has
+// already overwritten the entrance in memory. The decision and the file
+// matching are plain code, tested on the host
+// (oot3d_remember_save_location_tests).
 #include "oot3d_dev_warp.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -146,6 +148,27 @@ private:
   // The last game mode read: the file menu is 2, normal gameplay 0.
   std::int32_t mGameMode = -1;
   bool mFileMenuSeen = false;
+};
+
+// The window's per-frame entry point. Reads nothing from the guest while the
+// setting is off. The first enabled frame creates the warp runtime (empty
+// path: no warp points read or written, no developer log) and the load
+// runtime, which watch the file menu from then on, so turning the option on
+// mid-game still catches the next file load. Turning it off destroys both,
+// dropping a warp requested for a load in progress.
+class RememberSaveLocationService {
+public:
+  explicit RememberSaveLocationService(std::filesystem::path saveData)
+      : mSaveData(std::move(saveData)) {}
+  std::optional<std::string> Advance(DevWarpGuest &guest,
+                                     std::uint32_t playState,
+                                     std::uint64_t guestFrame);
+  [[nodiscard]] bool Active() const noexcept { return mWarp != nullptr; }
+
+private:
+  std::filesystem::path mSaveData;
+  std::unique_ptr<DevWarpRuntime> mWarp;
+  std::optional<RememberSaveLocationRuntime> mLoad;
 };
 
 } // namespace Oot3dNativeGame

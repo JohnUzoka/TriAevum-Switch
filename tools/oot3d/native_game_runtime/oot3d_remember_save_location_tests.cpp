@@ -1,7 +1,8 @@
 // Remember save location (oot3d_remember_save_location.h) against a fake
-// guest: SoH's scene rules, recognizing the loaded file among save00..02,
-// the trigger on the first gameplay frame after the file menu, and the
-// scene-entrance warp it requests through the developer warp runtime.
+// guest: SoH's scene rules, recognizing the loaded file among save00..05
+// (03..05 are Master Quest's), the trigger on the first gameplay frame after
+// the file menu, the scene-entrance warp it requests through the developer
+// warp runtime, and the window's gate (no guest reads while off).
 #include "oot3d_remember_save_location.h"
 
 #include <array>
@@ -32,6 +33,7 @@ constexpr uint32_t kGameMode = kSave + 0x14E4U;
 class FakeGuest final : public DevWarpGuest {
 public:
   bool Read(uint32_t address, std::span<uint8_t> bytes) override {
+    ++Reads;
     for (size_t index = 0; index < bytes.size(); ++index) {
       const auto found = Memory.find(address + static_cast<uint32_t>(index));
       bytes[index] = found == Memory.end() ? 0U : found->second;
@@ -60,6 +62,7 @@ public:
   }
   std::unordered_map<uint32_t, uint8_t> Memory;
   std::vector<uint16_t> Requests;
+  int Reads = 0;
 };
 
 template <class T>
@@ -255,6 +258,73 @@ void Runtime() {
   std::filesystem::remove_all(dir, error);
 }
 
+// The window's entry point: nothing read while off, on mid-game catches the
+// next load, off mid-load drops the warp. The file is a Master Quest slot.
+void Gating() {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   "oot3d_remember_save_location_tests_gating";
+  std::error_code error;
+  std::filesystem::remove_all(dir, error);
+  std::filesystem::create_directories(dir);
+  const auto tommy = SaveFile("Tommy", 7, 0x13D, 0x60);
+  {
+    std::ofstream out(dir / "save04.bin", std::ios::binary);
+    out.write(reinterpret_cast<const char *>(tommy.data()),
+              static_cast<std::streamsize>(tommy.size()));
+  }
+
+  RememberSaveLocationEnabled().store(false);
+  auto guest = LoadedGame(tommy);
+  RememberSaveLocationService service(dir);
+  uint64_t frame = 0;
+  const auto step = [&] { return service.Advance(guest, kPlay, frame++); };
+  guest.Put<int32_t>(kGameMode, 2);
+  step();
+  guest.Put<int32_t>(kGameMode, 0);
+  for (int index = 0; index < 3; ++index)
+    Require(!step().has_value(), "off: no load handled");
+  Require(guest.Reads == 0 && !service.Active() && guest.Requests.empty(),
+          "off: the guest is not read and no runtime exists");
+
+  // On mid-game: the next trip through the file menu is caught.
+  RememberSaveLocationEnabled().store(true);
+  Require(!step().has_value() && service.Active(),
+          "on in gameplay: nothing until a file menu");
+  guest.Put<int32_t>(kGameMode, 2);
+  step();
+  guest.Put<int32_t>(kGameMode, 0);
+  const auto line = step();
+  Require(line.has_value() &&
+              line->find("save04.bin entrance 0x013D") != std::string::npos &&
+              line->find(": warp") != std::string::npos,
+          "on mid-game, a Master Quest slot's load warps: " +
+              line.value_or("none"));
+  step();
+  Require(guest.Requests.size() == 1U && guest.Requests[0] == 0x13DU,
+          "the saved entrance is requested after turning on mid-game");
+
+  // Off between the load and the request: no warp left pending.
+  auto second = LoadedGame(tommy);
+  RememberSaveLocationService pending(dir);
+  pending.Advance(second, kPlay, 0);
+  second.Put<int32_t>(kGameMode, 2);
+  pending.Advance(second, kPlay, 1);
+  second.Put<int32_t>(kGameMode, 0);
+  Require(pending.Advance(second, kPlay, 2).has_value(),
+          "the load is handled");
+  RememberSaveLocationEnabled().store(false);
+  const int reads = second.Reads;
+  pending.Advance(second, kPlay, 3);
+  Require(!pending.Active() && second.Reads == reads,
+          "off drops the runtimes without reading");
+  RememberSaveLocationEnabled().store(true);
+  for (uint64_t index = 4; index < 8; ++index)
+    pending.Advance(second, kPlay, index);
+  Require(second.Requests.empty(), "off mid-load leaves no warp pending");
+  RememberSaveLocationEnabled().store(false);
+  std::filesystem::remove_all(dir, error);
+}
+
 } // namespace
 
 int main() {
@@ -263,6 +333,7 @@ int main() {
     Matching();
     Setting();
     Runtime();
+    Gating();
   } catch (const std::exception &error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     return 1;

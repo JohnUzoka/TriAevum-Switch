@@ -663,10 +663,10 @@ private:
   float sceneAspect = 5.0F / 3.0F;
   Oot3dNativeGame::GameplayOptionsLog gameplayOptionsLog;
   // Remember save location (oot3d_remember_save_location.h): its own warp
-  // runtime with no warp points, run at the developer warp's frame boundary.
-  std::unique_ptr<Oot3dNativeGame::DevWarpRuntime> saveLocationWarp;
+  // runtime with no warp points, run at the developer warp's frame boundary,
+  // created the first time the option is on.
   std::unique_ptr<Oot3dNativeGame::DevWarpGuest> saveLocationGuest;
-  std::optional<Oot3dNativeGame::RememberSaveLocationRuntime> rememberSaveLocation;
+  std::optional<Oot3dNativeGame::RememberSaveLocationService> rememberSaveLocation;
   // Simple shadow (oot3d_simple_shadow.h): its hook, and the shadow of each
   // native frame for the deko3d backend (fast/oot3d/player_shadow.h).
   Oot3dNativeGame::SimpleShadowRuntime simpleShadow;
