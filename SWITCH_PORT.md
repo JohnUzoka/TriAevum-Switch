@@ -2309,6 +2309,37 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   demo or cutscenes. Pose wire v2 is 988 bytes (joint rotations as s16 under a per-joint scale).
   L3+R3 > Game > Gameplay > "Echo ghost (test)" (`config/echo_ghost`) replays your own Link 60
   frames late beside you.
+- **Culling (12/02, ghost-cull):** split screen (logs42) drew each player's ghost of the other in
+  every step, behind the camera too: about 16-18 more draws and 2 ms more per step on player 1.
+  EnSda's init data (`0x0052EABC` +0x04) holds 0x30 in our image: always update (0x10) and
+  always draw (0x20); Actor_Spawn copies it to the actor (0x00373A20) and Actor_DrawAll
+  (0x00461904) draws an actor flagged 0x20 or 0x40, the in-view bit its culling test sets from
+  the projected position and the uncull zone (+0xFC forward, +0x100 scale, +0x104 downward;
+  Actor_Init 0x004A31E0 sets 1000, 350, 700). The patch now writes 0x10, and each spawned or
+  adopted ghost gets the zone 20000 / 200 / 300: never culled by distance (1000 would hide a
+  player 1350 units ahead), Link's reach kept inside the edges, culled when more than about 200
+  units behind the camera or past a side. The presented-width extension widens the test as for
+  every actor. No lighter in-view draw: Actor_Draw's only other pass after the callback is the
+  shadow (+0xC8), which the ghost never had (Actor_Init clears it, EnSda's init is empty), and
+  its draws are the mesh groups Link shows. The `link_ghost:` line gains `shown=` (steps a
+  ghost was posed to draw; `shown - draws` were culled). Tests: `oot3d_link_ghost_tests`
+  (Culling: init data patched only in category, flags and size; spawned and adopted ghosts'
+  flags and zone; foreign flags refused; a state saved after the patch loads).
+  **Console check.** Echo ghost (solo, `config/echo_ghost` or L3+R3 > Game > Gameplay): it
+  replays Link 60 game frames (2 s, about 360 units at a run) late, 60 units to his side, so with
+  the camera about 250-300 behind him it stays in view (within 200 of the frustum) while he
+  stands or runs: per step (x 150 / `interp: step_frames`) `offload: pica_capture_draws` and
+  `ms/frame: guest=` match the old build, `actors:` shows `En_Sda/npc:..x1`. To see it culled,
+  run straight ahead, stop and look ahead in first person: until it has walked to within about
+  200 of the camera (about 1 s) it is behind it and not drawn; the `link_ghost:` line (logged
+  when the echo is turned off) then has `draws` under `shown` by those steps. Split screen (the
+  case that pays): player 2 out of player 1's view (more than about 200 behind player 1's camera
+  or past a side) for a whole perf window, against a window with player 2 beside player 1:
+  player 1's draws per step (`pica_capture_draws` x 150 / `step_frames`) should differ by about
+  16-18 and its guest per step by about 2 ms (logs42: 103 draws per step before the ghost came,
+  118.5-120 with it),
+  `En_Sda` absent from player 1's `actors: top=` in the out-of-view window; the same holds the
+  other way round on player 2's lines.
 - **Test peer:** `oot3d_lan_peer_tool <host>` joins without the game, mirrors the host's poses
   (`--mirror DX`) and sends progress events (`--give SLOT:ITEM@T`, `--set OFFSET:BIT@T`).
 - **Console (11/28, sys-autopilot):** echo ghost follows Link in his house; hosting shows the

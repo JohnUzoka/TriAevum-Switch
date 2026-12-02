@@ -18,6 +18,10 @@ constexpr std::uint32_t kActorWorldRotation = 0x34U;
 constexpr std::uint32_t kActorScale = 0x54U;
 constexpr std::uint32_t kActorShapeRotation = 0xBCU;
 constexpr std::uint32_t kActorPreviousPosition = 0x108U;
+// The uncull zone Actor_DrawAll's culling test reads (oot3d_link_ghost.h).
+constexpr std::uint32_t kActorUncullForward = 0xFCU;
+constexpr std::uint32_t kActorUncullScale = 0x100U;
+constexpr std::uint32_t kActorUncullDownward = 0x104U;
 constexpr std::uint32_t kActorNext = 0x130U;
 constexpr std::uint32_t kActorUpdate = 0x13CU;
 constexpr std::uint32_t kActorDraw = 0x140U;
@@ -277,6 +281,13 @@ void LinkGhostRuntime::Kill(std::uint32_t actor) {
   ++mKills;
 }
 
+void LinkGhostRuntime::SetCulling(std::uint32_t actor) {
+  Write32(actor + kActorFlags, Read32(actor + kActorFlags) & ~kLinkGhostFlagDrawAlways);
+  Write32(actor + kActorUncullForward, Bits(kLinkGhostCullForward));
+  Write32(actor + kActorUncullScale, Bits(kLinkGhostCullScale));
+  Write32(actor + kActorUncullDownward, Bits(kLinkGhostCullDownward));
+}
+
 void LinkGhostRuntime::Scan(std::uint32_t play) {
   std::uint32_t at = Read32(play + kLinkGhostPlayActorContext + kActorContextFirst + 8U * kLinkGhostCategory);
   for (std::uint32_t walked = 0; at != 0U && walked < kActorWalkLimit; ++walked) {
@@ -294,6 +305,8 @@ void LinkGhostRuntime::Scan(std::uint32_t play) {
         free->Player = player;
         free->Actor = at;
         free->Posed = Read32(at + kLinkGhostSkel + kSkelModel) != 0U;
+        // Saved before the ghosts culled: from now on.
+        SetCulling(at);
         ++mAdopted;
       }
     }
@@ -305,19 +318,22 @@ bool LinkGhostRuntime::PatchInitData() {
   if (mInitDataRefused) return false;
   if (mInitDataPatched) return true;
   // The actor table's EnSda entry still names its init data, and the data is
-  // EnSda's (an earlier patch may have set the size).
+  // EnSda's (an earlier patch may have set the size and flags).
   std::uint16_t id = 0U;
   const std::uint32_t size = Read32(kLinkGhostInitData + 0x0CU);
+  const std::uint32_t flags = Read32(kLinkGhostInitData + 0x04U);
   if (Read32(kLinkGhostActorTable + kLinkGhostActorId * 0x20U + 0x14U) != kLinkGhostInitData ||
       !mMemory.Read16(kLinkGhostInitData, &id) || id != kLinkGhostActorId ||
       Read32(kLinkGhostInitData + 0x1CU) != kLinkGhostNativeDraw ||
-      (size != 0x1A4U && size != kLinkGhostInstanceSize)) {
+      (size != 0x1A4U && size != kLinkGhostInstanceSize) ||
+      (flags != kLinkGhostNativeFlags && flags != kLinkGhostFlags)) {
     mInitDataRefused = true;
     Fail("init_data");
     return false;
   }
   if (!mMemory.Write8(kLinkGhostInitData + 0x02U, kLinkGhostCategory))
     throw std::runtime_error("Link ghost cannot write the actor init data");
+  Write32(kLinkGhostInitData + 0x04U, kLinkGhostFlags);
   Write32(kLinkGhostInitData + 0x0CU, kLinkGhostInstanceSize);
   mInitDataPatched = true;
   return true;
@@ -792,6 +808,8 @@ std::optional<std::uint32_t> LinkGhostRuntime::Return(GuestState &state) {
     // Room -1: the ghost stays across room changes.
     if (!mMemory.Write8(actor + kActorRoom, 0xFFU))
       throw std::runtime_error("Link ghost cannot write the actor room");
+    // Drawn only in view (Actor_Init left the title's zone), before any walk.
+    SetCulling(actor);
     std::uint16_t params = 0U;
     (void)mMemory.Read16(actor + kActorParams, &params);
     Slot &slot = mSlots[mStepSlot];
@@ -922,6 +940,7 @@ std::optional<std::uint32_t> LinkGhostRuntime::PlayerUpdate(GuestState &state, b
       }
     }
     slot.Visible = pose != nullptr && initialized && !cutscene;
+    if (slot.Visible) ++mShown;
   }
   // A tunic palette's block, before the ghosts' calls (it is asked once).
   if (compiled && mPaletteRequest) return CallPaletteAllocate(state);
@@ -1034,12 +1053,13 @@ std::optional<std::string> LinkGhostRuntime::TakeLogLine() {
   const bool skeletonsRead = mMemory.Read32(kLinkGhostSkeletonCounter, &skeletons);
   char line[640];
   std::snprintf(line, sizeof(line),
-                "link_ghost: echo=%s remotes=%zu ghosts=%zu spawns=%llu inits=%llu draws=%llu frees=%llu "
+                "link_ghost: echo=%s remotes=%zu ghosts=%zu spawns=%llu inits=%llu draws=%llu shown=%llu frees=%llu "
                 "kills=%llu adopted=%llu failures=%llu missed_frees=%llu link_skeletons=%s zelda_free=%s "
                 "system_free=%s tunic_textures=%llu tunic_block=0x%08X%s%s%s",
                 mEcho ? "on" : "off", (mEcho ? mEchoRemote : mRemotes).size(), Ghosts(),
                 static_cast<unsigned long long>(mSpawns), static_cast<unsigned long long>(mInits),
-                static_cast<unsigned long long>(mDraws), static_cast<unsigned long long>(mFrees),
+                static_cast<unsigned long long>(mDraws), static_cast<unsigned long long>(mShown),
+                static_cast<unsigned long long>(mFrees),
                 static_cast<unsigned long long>(mKills), static_cast<unsigned long long>(mAdopted),
                 static_cast<unsigned long long>(mFailures), static_cast<unsigned long long>(mMissedFrees),
                 skeletonsRead ? std::to_string(static_cast<std::int32_t>(skeletons)).c_str() : "?",

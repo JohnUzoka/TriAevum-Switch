@@ -4197,6 +4197,25 @@ GUARDS = [
           r'const bool lock = playerTwo && splitJoinControl->LockThirty\.load\(std::memory_order_acquire\);',
           "oot3d_splitscreen_probe_tests (TestOptions lock30=)",
           forbid=r'LiveFrameRate\(\)\.Publish|config/fps60\b|"fps60"'),
+    # --- 12/02 (ghost-cull): split screen drew each player's ghost of the other off screen too ---
+    Guard("EnSda's always-draw flag (0x20) drew the ghost behind the camera (about 16-18 draws and 2 ms per "
+          "step on player 1): the init data patch writes 0x10 (always update only)",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp",
+          r'Write32\(kLinkGhostInitData \+ 0x04U, kLinkGhostFlags\);',
+          "oot3d_link_ghost_tests (Culling)"),
+    Guard("each spawned or adopted ghost drops 0x20 and gets the ghost's uncull zone (no distance cull)",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.cpp",
+          r'void LinkGhostRuntime::SetCulling\(std::uint32_t actor\) \{\s*'
+          r'Write32\(actor \+ kActorFlags, Read32\(actor \+ kActorFlags\) & ~kLinkGhostFlagDrawAlways\);.*?'
+          r'SetCulling\(at\);.*?'
+          r'throw std::runtime_error\("Link ghost cannot write the actor room"\);\s*'
+          r'(?://[^\n]*\n\s*)*SetCulling\(actor\);',
+          "oot3d_link_ghost_tests (Culling)"),
+    Guard("the ghost's flags and zone: EnSda's 0x30 less 0x20, forward far past any room's view",
+          "tools/oot3d/native_game_runtime/oot3d_link_ghost.h",
+          r'kLinkGhostNativeFlags = 0x30U;.*?kLinkGhostFlagDrawAlways = 0x20U;.*?'
+          r'kLinkGhostCullForward = 20000\.0F;',
+          "oot3d_link_ghost_tests (Culling)"),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

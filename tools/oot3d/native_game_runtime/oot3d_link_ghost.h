@@ -32,6 +32,19 @@
 //   Actor_Destroy entry (0x002D644C, r0 the actor): SkelAnime_Free2(skel),
 //     before the actor's model context goes.
 //
+// Culling: EnSda's flags (init data +0x04, 0x30; Actor_Spawn copies them to
+// the actor's +0x04 at 0x00373A20) always update (0x10) and always draw
+// (0x20). Actor_DrawAll (0x00461904) draws an actor flagged 0x20 or 0x40,
+// the in-view bit its culling test sets each frame from the projected
+// position (+0xEC..+0xF8, from the play state's culling matrix at +0x5BB4)
+// and the uncull zone (+0xFC forward, +0x100 scale, +0x104 downward;
+// Actor_Init 0x004A31E0 sets 1000, 350, 700). The init data patch drops 0x20
+// (0x10 stays: the update is empty, the pose comes from Player_Update) and
+// each spawned or adopted ghost gets a Link-sized zone that never culls by
+// distance, so a ghost behind or beside the camera skips Actor_Draw, and
+// with it the draw hook's SkelAnime_DrawOpa. The presented-width extension
+// (oot3d_native_a32_actor_visibility.h) widens the test as for every actor.
+//
 // A ghost exists only in gameplay (a play state in gameMode 0: not the title
 // demo), draws only at the local Link's age (the model is his own object)
 // and in his scene, and not while he is in a cutscene. At most three. With
@@ -105,6 +118,23 @@ inline constexpr std::uint16_t kLinkGhostParamsMask = 0xFFFCU;
 inline constexpr std::uint32_t kLinkGhostSkel = 0x1A4U;
 inline constexpr std::uint32_t kLinkGhostJoints = 0x228U;
 inline constexpr std::uint32_t kLinkGhostInstanceSize = 0x73CU;
+// Flags (init data and actor +0x04): EnSda's, the always-draw bit and the
+// ghost's (always update only).
+inline constexpr std::uint32_t kLinkGhostNativeFlags = 0x30U;
+inline constexpr std::uint32_t kLinkGhostFlagDrawAlways = 0x20U;
+inline constexpr std::uint32_t kLinkGhostFlags = kLinkGhostNativeFlags & ~kLinkGhostFlagDrawAlways;
+// The ghost's uncull zone (actor +0xFC, +0x100, +0x104), in the culling
+// projection's units (about world units times 1 across and 1.7 up at a 60
+// degree view). Forward: far past any room's view, no distance cull (the
+// title's 1000 + 350 hid a player 1350 units ahead; the ghost was always
+// drawn before). Scale and downward: a 100-unit reach from his feet (a
+// sword swing, a raised hammer) stays inside down to a view about 35
+// degrees high, and a ghost more than 200 behind the camera or that far
+// past a side is culled (the defaults, 350 and 700, kept him drawn up to
+// 350 behind).
+inline constexpr float kLinkGhostCullForward = 20000.0F;
+inline constexpr float kLinkGhostCullScale = 200.0F;
+inline constexpr float kLinkGhostCullDownward = 300.0F;
 
 inline constexpr std::size_t kLinkGhostMaxGhosts = 3U;
 inline constexpr std::uint32_t kLinkGhostLimbs = 25U;
@@ -385,13 +415,18 @@ public:
   void Reset() noexcept;
 
   // The game log line ("link_ghost: ..."), when a count other than draws
-  // changed since the last one; nothing otherwise. Reads the arenas.
+  // and shown changed since the last one; nothing otherwise. Reads the
+  // arenas.
   [[nodiscard]] std::optional<std::string> TakeLogLine();
 
   [[nodiscard]] std::size_t Ghosts() const noexcept;
   [[nodiscard]] std::uint64_t Spawns() const noexcept { return mSpawns; }
   [[nodiscard]] std::uint64_t Inits() const noexcept { return mInits; }
   [[nodiscard]] std::uint64_t Draws() const noexcept { return mDraws; }
+  // Ghost frames posed to draw (each ghost visible at a Player_Update): the
+  // culled ones are about Shown() - Draws() (a paused game draws without
+  // updating).
+  [[nodiscard]] std::uint64_t Shown() const noexcept { return mShown; }
   [[nodiscard]] std::uint64_t Frees() const noexcept { return mFrees; }
   [[nodiscard]] std::uint64_t Kills() const noexcept { return mKills; }
   [[nodiscard]] std::uint64_t Adopted() const noexcept { return mAdopted; }
@@ -470,6 +505,9 @@ private:
   bool IsGhostActor(std::uint32_t actor) const;
   void Scan(std::uint32_t play);
   void Kill(std::uint32_t actor);
+  // The culling of a spawned or adopted ghost: no always-draw flag, the
+  // ghost's uncull zone.
+  void SetCulling(std::uint32_t actor);
   bool PatchInitData();
   void WritePose(const Slot &slot, const LinkGhostPose &pose);
   Slot *FindSlot(std::uint32_t actor) noexcept;
@@ -527,7 +565,7 @@ private:
   std::uint32_t mStepActor = 0U;
   std::uint32_t mStepPlay = 0U;
   std::uint32_t mStepPlayer = 0U;
-  std::uint64_t mSpawns = 0U, mInits = 0U, mDraws = 0U, mFrees = 0U, mKills = 0U, mAdopted = 0U,
+  std::uint64_t mSpawns = 0U, mInits = 0U, mDraws = 0U, mShown = 0U, mFrees = 0U, mKills = 0U, mAdopted = 0U,
                 mFailures = 0U, mMissedFrees = 0U;
   const char *mLastFailure = nullptr;
   std::optional<std::array<std::uint64_t, 11>> mLogged;
