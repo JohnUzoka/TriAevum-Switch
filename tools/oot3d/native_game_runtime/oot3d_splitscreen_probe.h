@@ -147,6 +147,11 @@ struct SplitScreenProbeOptions {
     bool Link = true;
     // joycon_test=: player 2's controller read as a lone Joy-Con.
     std::optional<NativeJoyConSide> JoyConTest;
+    // Not a word of the file: the session's config/offload_split
+    // (oot3d_native_offload.h). Player 2's plans and texture decode on a
+    // worker on core 2 (mode=view), the audio threads on core 2 while it
+    // runs (ResolveSecondInstancePlacement).
+    bool Offload = false;
 };
 
 // Unknown or malformed words are left at their default and named in

@@ -227,6 +227,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   const auto text = Oot3dNativeGame::ReadSplitScreenConfig(gameConfig);
   std::vector<std::string> rejected;
   auto options = Oot3dNativeGame::ParseSplitScreenProbeOptions(text.value_or(std::string()), &rejected);
+  // Player 2's plans and the audio threads off its core 1 (config/offload_split).
+  options.Offload = offload.Split;
   std::string line = std::string("splitscreen_probe: split=") + (options.On ? "on" : "off") +
                      " minutes=" + std::to_string(options.Minutes) +
                      " log_s=" + std::to_string(options.LogSeconds) + " save=" + options.SaveFolder +
@@ -248,7 +250,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           ? std::string(" joycon_test=left")
                           : std::string(" joycon_test=right")) +
                      (options.PlayerTwoFile == 0U ? " p2file=own"
-                                                  : " p2file=" + std::to_string(options.PlayerTwoFile));
+                                                  : " p2file=" + std::to_string(options.PlayerTwoFile)) +
+                     (options.Offload ? " offload_split=1" : " offload_split=0");
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
   splitStartLine = line;

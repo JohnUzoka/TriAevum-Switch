@@ -34,9 +34,11 @@ Oot3dPicaDeferredPlanBuilder::~Oot3dPicaDeferredPlanBuilder() {
     StopWorker();
 }
 
-void Oot3dPicaDeferredPlanBuilder::Configure(bool deferred, bool worker) {
+void Oot3dPicaDeferredPlanBuilder::Configure(bool deferred, bool worker,
+                                             SwitchThreadRole workerRole) {
     mDeferred = deferred;
     mWorker = deferred && worker;
+    mWorkerRole = workerRole;
     if (mWorker && !mThread.joinable()) {
         {
             std::lock_guard lock(mQueueMutex);
@@ -381,9 +383,10 @@ void Oot3dPicaDeferredPlanBuilder::WorkerLoop() {
     // Switch: 0x2E, one step below the render worker (0x2D), which in turn is
     // below the game (0x2C) and audio (0x2B): if the two ever share a core
     // the renderer preempts this prebuilding, and a plan it needs first it
-    // builds itself. Core 1 (layout fixed) or 1|2 (float), away from the
-    // render worker's core 2.
-    PlaceSwitchThread(SwitchThreadRole::PicaPlan);
+    // builds itself. Player 1's worker (PicaPlan): core 1 (layout fixed) or
+    // 1|2 (float), away from the render worker's core 2; split screen's view's
+    // (SplitPlan): core 2, away from player 2's game thread on core 1.
+    PlaceSwitchThread(mWorkerRole);
     for (;;) {
         std::shared_ptr<Oot3dPicaDeferredPlanBatch> batch;
         {

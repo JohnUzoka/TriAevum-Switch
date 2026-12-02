@@ -29,6 +29,14 @@
 // Options after the mode: pacer_spin_us=N (busy-wait before the pacer
 // deadline; default 0 in fixed/float — svcSleepThread wakes on time — and 500
 // in legacy).
+//
+// Split screen (config/split_screen), from player 2's boot to its close,
+// in every layout (ResolveSecondInstancePlacement): player 2's game thread
+// holds core 1; player 2's plans and texture decode run on a worker of their
+// own on core 2 (role split_plan, below the render thread); the plan worker
+// may also run on core 2; the audio threads move to core 2
+// (config/offload_split). Core 3 is the system's: hbloader's NPDM gives
+// the process cores 0-2 only (svcGetInfo CoreMask, ApplicationCoreMask).
 
 #include <cstdint>
 #include <string_view>
@@ -46,6 +54,7 @@ enum class SwitchThreadRole : uint8_t {
     Service,    // any other pthread (log, Mesa, resources, loaders)
     GuestCore1, // config/second_core: the guest threads that asked for processor 1
     GuestInstance, // config/split_screen: a second game instance (player 2)
+    SplitPlan,  // config/split_screen: player 2's PICA plans and texture decode
     Count
 };
 
@@ -107,6 +116,7 @@ struct SwitchThreadLayoutConfig {
     case SwitchThreadRole::Service: return "service";
     case SwitchThreadRole::GuestCore1: return "guest_core1";
     case SwitchThreadRole::GuestInstance: return "guest_instance";
+    case SwitchThreadRole::SplitPlan: return "split_plan";
     case SwitchThreadRole::Count: break;
     }
     return "?";
@@ -208,6 +218,9 @@ struct SwitchThreadLayoutConfig {
     case SwitchThreadRole::GuestInstance:
         placement = {kSwitchGuestInstancePriority, 1, 0x2U};
         break;
+    case SwitchThreadRole::SplitPlan:
+        placement = {kSwitchPicaPlanPriority, 2, 0x4U};
+        break;
     case SwitchThreadRole::Service:
     case SwitchThreadRole::Count:
         placement = legacy
@@ -232,20 +245,40 @@ struct SwitchThreadLayoutConfig {
     return placement;
 }
 
-// The plan worker while a second game instance runs (config/split_screen).
-// That instance, on core 1 above the worker, holds it off core 1 for a
-// whole refresh, and player 1's render thread waits as long for a plan slot
-// the worker had started (plan_slot_wait_ms): at each join, the instance's
-// title's first frame (a 44-56 ms refresh) made one 50-67 ms frame of
-// player 1's ~1.8 s after A (int2, split-int). Core 2 joins the worker's
-// mask meanwhile, so the kernel can move it there while the render thread,
-// above it, waits or idles on that core. With no core left to add, the
-// placement is the role's.
-[[nodiscard]] constexpr SwitchThreadPlacement ResolveSecondInstancePlanPlacement(
-    SwitchThreadLayout layout, uint32_t processMask) noexcept {
-    SwitchThreadPlacement placement =
-        ResolveSwitchThreadPlacement(layout, SwitchThreadRole::PicaPlan, processMask);
-    if (placement.CoreMask != 0U) placement.CoreMask |= processMask & 0x4U;
+// Whether a second game instance (config/split_screen) moves the role's
+// threads from their role's placement (ResolveSecondInstancePlacement).
+[[nodiscard]] constexpr bool SwitchRoleMovesForSecondInstance(SwitchThreadRole role) noexcept {
+    return role == SwitchThreadRole::PicaPlan || role == SwitchThreadRole::HostAudio ||
+           role == SwitchThreadRole::SdlAudio;
+}
+
+// A thread of `role` while a second game instance runs (config/split_screen),
+// from its boot to its close; the other roles keep their placement.
+// - Plan worker: core 2 joins its mask, its priority kept. That instance, on
+//   core 1 above the worker, holds it off core 1 for a whole refresh, and
+//   player 1's render thread waits as long for a plan slot the worker had
+//   started (plan_slot_wait_ms): at each join, the instance's title's first
+//   frame (a 44-56 ms refresh) made one 50-67 ms frame of player 1's ~1.8 s
+//   after A (int2, split-int). With core 2 in its mask the kernel moves it
+//   there while the render thread, above it, waits or idles on that core.
+// - Host audio and SDL audio (`offload`, config/offload_split): core 2, at
+//   their priority. 0x2B preempts whatever runs on their core: on core 1 that
+//   was player 2's game thread, which needs all of it (87% CPU at 41 Hz with
+//   both players in Kokiri Forest, splitperf2), on core 2 it is the render
+//   thread, ~40% busy there. Their ~3% of a core moves with them.
+// With no core left, the placement is the role's.
+[[nodiscard]] constexpr SwitchThreadPlacement ResolveSecondInstancePlacement(
+    SwitchThreadLayout layout, SwitchThreadRole role, uint32_t processMask,
+    bool offload) noexcept {
+    SwitchThreadPlacement placement = ResolveSwitchThreadPlacement(layout, role, processMask);
+    if (placement.CoreMask == 0U || (processMask & 0x4U) == 0U) return placement;
+    if (role == SwitchThreadRole::PicaPlan) {
+        placement.CoreMask |= 0x4U;
+    } else if (offload &&
+               (role == SwitchThreadRole::HostAudio || role == SwitchThreadRole::SdlAudio)) {
+        placement.IdealCore = 2;
+        placement.CoreMask = 0x4U;
+    }
     return placement;
 }
 

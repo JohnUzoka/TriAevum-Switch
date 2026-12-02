@@ -7497,6 +7497,9 @@ on Switch; desktop: `TRIAEVUM_OFFLOAD=1` or `TRIAEVUM_OFFLOAD_<PART>=0/1`, off b
   (`CollectNativeActorInteractions`, up to 255 actors per category read from guest memory + one
   `unordered_set` per frame) is only done when the backend can use it: GL never reads the grass bridge
   (only Vulkan/NRI). On Switch the image doesn't change.
+- **`config/offload_split`** (12/01): split screen's player 2 (its game thread on core 1): its
+  plans and texture decode on a worker of their own on core 2, and the audio threads on core 2
+  while it plays ("Player 2's core 1 freed" under Split-screen probe).
 - No key: the DSP sample vector of each refresh is reused (no `malloc` per refresh).
 
 What did **not** leave core 0, and why:
@@ -8436,7 +8439,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   above the plan worker and below the audio threads, so the render thread keeps core 2 and the
   game core 0) at 60 Hz, catching up at most 4 refreshes. From its boot to its close the plan
   worker's mask is cores 1|2 (ideal 1, its priority 0x2E kept: below the render thread, which
-  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlanPlacement`): the
+  it never preempts on core 2), then core 1 again (`ResolveSecondInstancePlacement`): the
   instance's title's first frame (a 44-56 ms refresh on core 1) kept the worker off core 1 while
   player 1's render thread waited for a plan slot the worker had started (`plan_slot_wait_ms`
   0.18-0.38 per frame in the join's perf window, 27-56 ms in all), one 50-67 ms frame of player
@@ -9114,6 +9117,50 @@ All of this is still written. Only the thread that writes the heartbeat changes.
   - Tests: `oot3d_splitscreen_probe_tests` TestViewCadence (60 pictures/s from 30 frames, held,
     discontinuities, the effective mode); guards "player 2's half ran at 30" and "split screen
     ... Dynamic".
+- **Player 2's core 1 freed: `config/offload_split` (12/01, `splitcores`).** With both players
+  in Kokiri Forest (splitperf2, 0.2.9, standard clocks): ~29 fps, player 2's game thread at 41 Hz
+  (should be 60) with 87% of core 1, 22.9 ms per refresh, p95 44 ms; its window lines showed
+  `plan_ms` ~1040 per 5 s (~5 ms per refresh, 21% of core 1): the instance's thread built its
+  view's plans and decoded their new textures serially. The audio threads (0x2B, ~2.8%) preempted
+  it on core 1. Core 0 runs the game thread alone (every pthread goes through the
+  `pthread_create` wrap, SDL's included; nothing else has core 0 in its mask); core 3 is the
+  system's (hbloader's NPDM: cores 0-2).
+  - *Change* (`config/offload_split`, absent = on, `0` = the previous placement; desktop
+    `TRIAEVUM_OFFLOAD_SPLIT`): the view's plans are deferred placeholders built by a worker of
+    their own (`Oot3dPicaDeferredPlanBuilder` with role `split_plan`: core 2 only, 0x2E, below
+    the render thread and both games), which also decodes their new textures; the render
+    thread resolves the frames it draws (`ResolveOot3dPicaDeferredVisualFrame` in
+    `PresentSplitView`; at fps60 the newest pair) and builds what the worker has not reached.
+    The frames handed out keep the builder alive (`Frames::Plans`). From player 2's boot to its
+    close the audio threads run on core 2 at 0x2B (`ResolveSecondInstancePlacement`,
+    `PlaceSwitchThreadsForSecondInstance`; threads placed meanwhile take it too); player 1
+    alone is unchanged.
+
+    | Thread | Split before | Split now (`offload_split`) |
+    |---|---|---|
+    | Player 1's game | 0, 0x2C | same |
+    | Player 2's game (`guest_instance`) | 1, 0x2D; plans + decode inline | 1, 0x2D; capture only |
+    | Render thread | 2, 0x2D | same; resolves player 2's plans |
+    | Player 2's plan worker (`split_plan`) | — | 2, 0x2E |
+    | Player 1's plan worker | 1\|2 ideal 1, 0x2E | same |
+    | Host audio, SDL audio | 1, 0x2B | 2, 0x2B |
+    | Service threads (log, Mesa, loaders…) | 1\|2, 0x3B | same (time-sliced, never preempt) |
+  - *Expected* (from the logs, not measured): core 1 loses ~5 ms per refresh of plans and
+    decode and ~3% of audio: player 2 at ~16 ms of CPU per refresh instead of ~21, about
+    50-58 Hz instead of 41 (its frames ~25-29/s instead of 20.6). Core 2 takes it: render ~38%
+    + player 1's worker ~13% + player 2's ~21% + audio ~3% ≈ 75%; where its worker falls
+    behind, the render thread builds player 2's plans itself (`plan_render=`). Player 1 stays
+    bound by core 0 (~95%).
+  - *Measure:* both players in Kokiri Forest, 2-3 min each with `config/offload_split` absent
+    and `0`: perf.txt `fps`, `threads:` (`guest_instance_cpu=`, `split_plan_cpu=…@c0:c1:c2`,
+    `render_cpu=`, `plan_cpu=…@…`, `audio_cpu=`), `offload_split=`; splitscreen_probe.txt
+    windows (`hz=`, `guest_ms_avg/p95=`, `skipped=`, `view: frame_hz= plan_ms= plan_worker=
+    plan_render=`), slow refreshes' `cpu_ms=`, slow view presents, audio crackle, "view replay
+    failed" lines.
+  - Tests: `oot3d_switch_thread_layout_tests` (TestSplitPlan, TestSecondInstanceAudio,
+    TestSecondInstanceInvariants), `oot3d_native_offload_tests` (TestParser); guards "player 2's
+    game thread ran at 41 Hz", "player 2's frames reach the render thread holding deferred
+    placeholders", "the audio threads (0x2B) preempted player 2's game thread".
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

@@ -981,6 +981,19 @@ void TestParser() {
     Require(!ParseOffloadSwitch("off"), "off disables");
     Require(ParseOffloadSwitch("on"), "on enables");
     Require(ParseOffloadSwitch("10"), "10 is not 0");
+    // Desktop: TRIAEVUM_OFFLOAD_<PART> turns one part on alone (split screen's
+    // part: config/offload_split on the Switch).
+    ::unsetenv("TRIAEVUM_OFFLOAD");
+    Require(!ReadNativeOffloadOptions().Split, "split is off by default off the Switch");
+    ::setenv("TRIAEVUM_OFFLOAD_SPLIT", "1", 1);
+    const NativeOffloadOptions split = ReadNativeOffloadOptions();
+    Require(split.Split && !split.Plan && !split.Capture, "TRIAEVUM_OFFLOAD_SPLIT=1 turns split on alone");
+    ::setenv("TRIAEVUM_OFFLOAD", "1", 1);
+    ::setenv("TRIAEVUM_OFFLOAD_SPLIT", "0", 1);
+    Require(!ReadNativeOffloadOptions().Split && ReadNativeOffloadOptions().Plan,
+            "TRIAEVUM_OFFLOAD_SPLIT=0 turns split off among the others");
+    ::unsetenv("TRIAEVUM_OFFLOAD");
+    ::unsetenv("TRIAEVUM_OFFLOAD_SPLIT");
 }
 
 // ------------------------------------------------------------------ bench
