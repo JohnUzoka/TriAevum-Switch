@@ -251,6 +251,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                           : std::string(" joycon_test=right")) +
                      (options.PlayerTwoFile == 0U ? " p2file=own"
                                                   : " p2file=" + std::to_string(options.PlayerTwoFile)) +
+                     (options.LockThirty ? " lock30=on" : " lock30=off") +
                      (options.Offload ? " offload_split=1" : " offload_split=0");
   for (const auto &word : rejected) line += " rejected=" + word;
   Oot3dNativeGame::WriteGameLog(line);
@@ -259,6 +260,8 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
   splitOptions = std::move(options);
   const bool view = splitOptions.Presentation == Oot3dNativeGame::SplitScreenProbeOptions::Mode::View;
   const bool pad = splitOptions.Script == Oot3dNativeGame::SplitScreenProbeOptions::Input::Pad;
+  // Steady 30 FPS while split (live from the menu, UpdateSplitLockThirty).
+  splitJoinControl->LockThirty.store(splitOptions.LockThirty, std::memory_order_release);
   if (view) {
     splitFill = splitOptions.Layout;
     splitPlayerOneFill = Oot3dNativeGame::SplitScreenFillFollower(splitFill);

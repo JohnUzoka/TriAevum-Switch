@@ -37,6 +37,11 @@ public:
     ImGui::TextWrapped("Their own files are kept apart from yours (savedata-p2). A copy of one of yours is made "
                        "again each time player 2 joins; player 2 never writes your files. Applies at the next "
                        "join.");
+    ImGui::Checkbox("Steady 30 FPS while split", &setting.LockThirty);
+    ImGui::TextWrapped("While player 2 plays, both halves show a steady 30 frames a second, every picture held "
+                       "the same time, instead of 60 that comes and goes; the game's speed is the same. Your FPS "
+                       "setting (L3+R3 > Video) is not changed and comes back when player 2 leaves. Off: split "
+                       "screen runs at your FPS setting.");
     ImGui::TextWrapped("A Joy-Con held sideways: the stick moves, the four buttons are A, B, X and Y where "
                        "they sit, SL/SR are L (target) and R (shield), + or - is START. Hold the stick in "
                        "for the touchscreen's buttons and the D-pad's sides: Y item I, X item II, A Ocarina, "
@@ -44,13 +49,16 @@ public:
                        "+ (+ or -) opens this menu, which pauses both games. A Joy-Con has no D-pad, so that "
                        "player's HUD shows none.");
     ImGui::EndDisabled();
-    if (setting.On != mSetting.On || setting.PlayerTwoFile != mSetting.PlayerTwoFile) {
+    if (setting.On != mSetting.On || setting.PlayerTwoFile != mSetting.PlayerTwoFile ||
+        setting.LockThirty != mSetting.LockThirty) {
       mSetting = setting;
-      // Live: the session reads both (drop-in at its next frame, the file at
-      // the next join); the file keeps them for the next start.
+      // Live: the session reads all three (drop-in and the lock at its next
+      // frame, the file at the next join); the file keeps them for the next
+      // start.
       if (mJoin != nullptr) {
         mJoin->DropIn.store(mSetting.On, std::memory_order_release);
         mJoin->PlayerTwoFile.store(mSetting.PlayerTwoFile, std::memory_order_release);
+        mJoin->LockThirty.store(mSetting.LockThirty, std::memory_order_release);
       }
       mText = UpdateSplitScreenSettingText(mText, mSetting);
       std::error_code code;

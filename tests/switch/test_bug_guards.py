@@ -541,7 +541,7 @@ GUARDS = [
     Guard("split screen drop-in: controller 1 offered to or played by player 2 never moves player 1 (the join is "
           "decided before player 1's pad, which then reads the handheld alone)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitScreenPads\(\);',
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+(?:UpdateSplitLockThirty\(\);\s+)?UpdateSplitScreenPads\(\);',
           test="oot3d_splitscreen_probe_tests (TestOffer)"),
     # --- 11/30 (split screen, sideways Joy-Cons): shift layer, menu chord, shared menu ---
     Guard("split screen Joy-Con: L3 + its +/- opened the menu and also started player 2's leave hold (or pressed START)",
@@ -4177,6 +4177,26 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'rememberSaveLocation\.emplace\(saveDataDirectory\);',
           "oot3d_remember_save_location_tests"),
+    # --- 12/02 (logs42: split screen at 31-35 FPS, player 1's step + in-between pair 34-37 ms of 33.3) ---
+    Guard("split screen judders at 31-35 FPS at 60 (logs42): Steady 30 FPS while split presents 30 from the join "
+          "until player 2 has left, and the player's own FPS again after, through the live-rate path",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'FrameRateMode NativeA32WindowSession::EffectiveFrameRateMode\(\) const \{\s+'
+          r'return Oot3dNativeGame::SplitLockThirtyFrameRateMode\(ChosenFrameRateMode\(\), frameRateContract\.Mode,\s+'
+          r'splitLockThirty\);',
+          "triaevum_presentation_clock_tests (TestSplitLockThirty)"),
+    Guard("Steady 30 FPS while split: decided every frame right after the join",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'UpdateSplitScreenJoin\(hostGuiVisible\);\s+UpdateSplitLockThirty\(\);',
+          "triaevum_presentation_clock_tests (TestSplitLockThirty)"),
+    Guard("Steady 30 FPS while split: the lock follows player 2 (the join to the closing's end) and the setting, "
+          "never by publishing or writing the player's FPS",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'void NativeA32WindowSession::UpdateSplitLockThirty\(\) \{.*?'
+          r'splitDropIn \? splitJoin\.Current\(\) != Oot3dNativeGame::SplitScreenJoin::Phase::Waiting.*?'
+          r'const bool lock = playerTwo && splitJoinControl->LockThirty\.load\(std::memory_order_acquire\);',
+          "oot3d_splitscreen_probe_tests (TestOptions lock30=)",
+          forbid=r'LiveFrameRate\(\)\.Publish|config/fps60\b|"fps60"'),
 ]
 
 # Native VFP overrides that cost more than the translation: they must stay

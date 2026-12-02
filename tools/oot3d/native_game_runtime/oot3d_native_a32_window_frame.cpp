@@ -1148,6 +1148,7 @@ bool NativeA32WindowSession::RunFrame() {
   // never reaches player 1, whose pad follows it; then either player's menu
   // chord (both pads read).
   UpdateSplitScreenJoin(hostGuiVisible);
+  UpdateSplitLockThirty();
   UpdateSplitScreenPads();
   UpdateSplitScreenMenu();
   UpdateSplitHudLayout();
@@ -2162,9 +2163,12 @@ bool NativeA32WindowSession::RunFrame() {
         static constexpr std::array<const char *, 4> kBuckets{"1", "2", "3",
                                                               "4p"};
         // fps60_mode: the mode in effect (legacy at 30); rate_hz: the
-        // presentation rate at the end of the window (L3+R3 > Video > FPS).
+        // presentation rate at the end of the window (L3+R3 > Video > FPS);
+        // split_lock30: 1 while split screen presents at 30 whatever the
+        // player's FPS (config/split_screen lock30=, UpdateSplitLockThirty).
         perf << " cadence: fps60_mode=" << Oot3dNativeGame::Fps60ModeName(cadenceMode)
-             << " rate_hz=" << cadenceRateHz << " lock=" << (thirty ? 30 : 60);
+             << " rate_hz=" << cadenceRateHz << " lock=" << (thirty ? 30 : 60)
+             << " split_lock30=" << (splitLockThirty ? 1 : 0);
         for (size_t bucket = 0U; bucket < kBuckets.size(); ++bucket)
           perf << " present_" << kBuckets[bucket] << '='
                << delta(cadence.Intervals[bucket],

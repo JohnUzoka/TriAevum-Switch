@@ -473,6 +473,29 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   splitHalves = splitDip.Step(now, splitJoin.Halves());
 }
 
+void NativeA32WindowSession::UpdateSplitLockThirty() {
+  // Player 2 in: drop-in from the join until the closing is done (as the
+  // clocks, UpdateSplitScreenClocks); headless and scripted input while its
+  // instance runs.
+  const bool playerTwo = splitDropIn ? splitJoin.Current() != Oot3dNativeGame::SplitScreenJoin::Phase::Waiting
+                                     : splitScreenProbe != nullptr;
+  const bool joined = playerTwo != splitLockPlayerTwo;
+  splitLockPlayerTwo = playerTwo;
+  const bool lock = playerTwo && splitJoinControl->LockThirty.load(std::memory_order_acquire);
+  if (lock == splitLockThirty) return;
+  // EffectiveFrameRateMode presents 30 from the next frame boundary (RunFrame),
+  // the player's own choice again once it ends; neither is written.
+  splitLockThirty = lock;
+  if (lock) {
+    WriteSplitScreenLine(joined ? "split lock30: on (player 2 joined)" : "split lock30: on (turned on in the menu)");
+    return;
+  }
+  WriteSplitScreenLine("split lock30: off, back to " +
+                       Oot3dNativeGame::SplitLockThirtyModeName(ChosenFrameRateMode(),
+                                                                interpolationPacingOptions.Fps60Mode.Mode) +
+                       (joined ? " (player 2 left)" : " (turned off in the menu)"));
+}
+
 bool NativeA32WindowSession::AdvanceSplitScreenClose() {
   if (splitScreenProbe == nullptr) return true;
   // Its thread closes the instance (memory, kernel, save writer) itself.
