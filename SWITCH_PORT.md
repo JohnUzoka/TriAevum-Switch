@@ -1809,6 +1809,30 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     empty, green (120,255,0) at the capacity of the save's upgrade level (upgrades +0xB8: sticks,
     nuts, bomb bag, quiver, bullet bag; bombchus 50, beans 15), else white. Tests:
     `oot3d_top_screen_mod_profile_tests` (D-pad sides: full/partial/empty on SL).
+  - **A's flip at 60 FPS, and its action word (12/02, abutton)**: user, last check before 0.2.9:
+    "there's a HUD issue when the A button swaps from Attack", then "the attack button becomes a
+    squished circle LOWER, below the HUD". The flip is the game's own (EUR 0x0042B1B8, A owner+0x54
+    counting 0-8 from the change at 0x0041DF8C): circle 38, 18, 0, 18 units tall, word 18, 12, 4, 12
+    (switching at step 3), then a widening pop (x ±2/±4/±2), about the circle's centre (368,214).
+    **Cause:** `MoveQuad` (as SariaUI's `Quads`) leaves a quad with zero height or width where the
+    game put it, so at step 2 the 0-tall circle stayed at the native (368,214), bottom right, while
+    steps 1 and 3 were on SariaUI's A. Its 30 FPS frame shows nothing (0 tall), but the 60 FPS
+    in-between frames on either side blend the circle's corners between SariaUI's A and (368,214):
+    a squashed circle about halfway down the screen, under the HUD. The capture (clips42, 30 FPS)
+    holds only game frames, where the squash is centred on A. **Fix:** only a point (an unused
+    sprite) is left; a line is routed with its element, so every flip step squashes about
+    SariaUI's A centre. Single Screen's transform routes every quad and never had this.
+    **Word:** the native word is a 64x18 cell of hud_all00 over the 38-unit circle; the 3DS has
+    nothing beside A, but under SariaUI it ran past the circle under B ("Attack" 108 px over a
+    70 px circle at 720p). It is now drawn at Single Screen's 0.68 (`SariaHud::kActionLabelScale`,
+    `ScaleQuad` about its own centre before the layout's transform), about the circle's width. The
+    circle is drawn while a word shows: its rim profile is the same with and without "Attack" (luma
+    93 inner shadow, about 140 rim on 115-130 of ice), only faint on light ice. Player 2's half goes
+    through the same hook (its own bridge). Tests: `oot3d_saria_hud_tests` (TestActionLabel: at
+    each of the 9 steps the circle is routed and its centre is SariaUI's A centre, not the native
+    one; the word at 0.68 of its size, centred, within 1.15 circle widths; a parked word not scaled).
+    Console check, SariaUI at 60 FPS: draw and sheathe the sword (Attack / Put Away / none). The
+    circle should squash and pop in place, never below the HUD, and the word should sit inside it.
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the

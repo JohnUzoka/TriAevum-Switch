@@ -3027,6 +3027,19 @@ GUARDS = [
           r'PlaceSariaShiftSides\(shiftSides, ',
           "oot3d_saria_hud_tests (TestShiftSides)",
           forbid=r'MoveWithSariaAnchor\(side'),
+    # --- 12/02: SariaUI A action word over B, the flip's 0-tall circle left at its native place (abutton) ---
+    Guard("SariaUI HUD: A's action word (the native 64-unit cell over a 38-unit circle) ran past the circle under "
+          "B; it is drawn at Single Screen's 0.68 about its own centre before the layout's transform",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'ScaleQuad\(m, helper, 1, kActionLabelScale\);\s+'
+          r'Quads\(m, helper, 0, 2, \{action, kActionAnchorX, kActionAnchorY,',
+          "oot3d_saria_hud_tests (TestActionLabel)"),
+    Guard("SariaUI HUD: the game's A flip draws the circle 0 units tall (step 2); a line quad is routed, not left at "
+          "its native place for the 60 FPS in-between frames to blend toward",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'if \(minX == maxX && minY == maxY\) return QuadFate::Untouched;',
+          "oot3d_saria_hud_tests (TestActionLabel)",
+          forbid=r'if \(minX == maxX \|\| minY == maxY\) return QuadFate::Untouched;'),
     # --- 11/30: SariaUI pause help line; a sideways Joy-Con's own buttons (pause-labels) ---
     Guard("SariaUI pause: the help line names the slots as the slot bar does, with the buttons in use: without "
           "the HUD's R/L art (or on a sideways Joy-Con) 'R - Equip to I', 'L - Equip to II'",
