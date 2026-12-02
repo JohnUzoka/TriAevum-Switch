@@ -2,6 +2,7 @@
 
 #include "oot3d_native_pica_visual_frame.h"
 #include "oot3d_native_pica_vulkan_plan.h"
+#include "oot3d_switch_thread_layout.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -101,8 +102,11 @@ class Oot3dPicaDeferredPlanBuilder final {
         const Oot3dPicaDeferredPlanBuilder&) = delete;
 
     // Deferred planning is used only while enabled; the worker pre-builds
-    // published batches (otherwise plans are built when resolved).
-    void Configure(bool deferred, bool worker);
+    // published batches (otherwise plans are built when resolved). The
+    // worker takes `workerRole`'s placement on the Switch (split screen's
+    // view: SplitPlan).
+    void Configure(bool deferred, bool worker,
+                   SwitchThreadRole workerRole = SwitchThreadRole::PicaPlan);
     [[nodiscard]] bool Deferred() const noexcept { return mDeferred; }
     [[nodiscard]] bool WorkerEnabled() const noexcept { return mWorker; }
     // The worker also decodes the new textures of each plan it builds into
@@ -205,6 +209,7 @@ class Oot3dPicaDeferredPlanBuilder final {
     std::shared_ptr<BatchPool> mPool = std::make_shared<BatchPool>();
     bool mDeferred = false;
     bool mWorker = false;
+    SwitchThreadRole mWorkerRole = SwitchThreadRole::PicaPlan;
     std::atomic<bool> mPredecodeTextures{false};
     std::mutex mBuildMutex;
     // Parallel builds: the shader cache's own mutex, and the wake-up of a

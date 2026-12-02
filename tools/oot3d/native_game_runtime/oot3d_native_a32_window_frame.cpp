@@ -2412,6 +2412,7 @@ bool NativeA32WindowSession::RunFrame() {
              << " offload_plan=" << (offload.Plan ? 1 : 0)
              << " offload_perf=" << (perfWriter.has_value() ? 1 : 0)
              << " offload_actors=" << (offload.Actors ? 1 : 0)
+             << " offload_split=" << (offload.Split ? 1 : 0)
              << " pica_capture_ms="
              << static_cast<double>(capture.Nanoseconds - previousCapture.Nanoseconds) /
                     1.0e6 / hostFrames

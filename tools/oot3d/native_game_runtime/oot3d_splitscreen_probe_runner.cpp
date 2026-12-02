@@ -122,7 +122,8 @@ SplitScreenProbeRunner::SplitScreenProbeRunner(SplitScreenProbeOptions options,
     : mOptions(std::move(options)), mJoin(join),
       mView(mOptions.Presentation == SplitScreenProbeOptions::Mode::View
                 ? std::make_unique<NativeGuestPicaView>(
-                      kViewFirstCompletionId + (static_cast<uint64_t>(join == 0U ? 0U : join - 1U) << kViewJoinShift))
+                      kViewFirstCompletionId + (static_cast<uint64_t>(join == 0U ? 0U : join - 1U) << kViewJoinShift),
+                      mOptions.Offload)
                 : nullptr),
       mInstanceConfig(DrawingThrough(std::move(instance), mView.get())),
       mLog(log), mClient(client), mPlayerOneSaves(std::move(playerOneSaves)), mThread([this] {
@@ -164,12 +165,13 @@ void SplitScreenProbeRunner::Run() {
                       static_cast<unsigned long long>(mask));
     }
 #endif
-    // Player 1's plan worker may run on core 2 too while this thread holds
-    // core 1 (boot to close; ResolveSecondInstancePlanPlacement).
-    PlaceSwitchPlanWorkerForSecondInstance(true);
-    struct PlanWorkerBack {
-        ~PlanWorkerBack() { PlaceSwitchPlanWorkerForSecondInstance(false); }
-    } planWorkerBack;
+    // While this thread holds core 1 (boot to close): player 1's plan worker
+    // may run on core 2 too and, with config/offload_split, the audio threads
+    // move to core 2 (ResolveSecondInstancePlacement).
+    PlaceSwitchThreadsForSecondInstance(true, mOptions.Offload);
+    struct PlacementBack {
+        ~PlacementBack() { PlaceSwitchThreadsForSecondInstance(false, false); }
+    } placementBack;
     const auto write = [&](const std::string& line) { mLog.Push(line + '\n'); };
     const auto sessionStart = Clock::now();
     const auto seconds = [&] {
@@ -368,19 +370,23 @@ void SplitScreenProbeRunner::Run() {
             std::string drawn;
             if (mView != nullptr) {
                 // Frames it closed (its game's own rate), draws and plan
-                // time on this thread per window.
+                // time on this thread per window; with config/offload_split
+                // the plans its worker built and those the render thread
+                // built itself (the worker behind).
                 const auto stats = mView->ReadStats();
                 const double windowSeconds = MillisecondsBetween(windowStart, finished) / 1000.0;
-                char viewText[256];
+                char viewText[320];
                 std::snprintf(viewText, sizeof(viewText),
-                              "view: frames=%llu frame_hz=%.2f draws=%llu plan_ms=%.1f copies=%llu "
-                              "dropped=%llu drains=%llu ",
+                              "view: frames=%llu frame_hz=%.2f draws=%llu plan_ms=%.1f plan_worker=%llu "
+                              "plan_render=%llu copies=%llu dropped=%llu drains=%llu ",
                               static_cast<unsigned long long>(stats.FramesClosed - viewSeen.FramesClosed),
                               windowSeconds > 0.0
                                   ? static_cast<double>(stats.FramesClosed - viewSeen.FramesClosed) / windowSeconds
                                   : 0.0,
                               static_cast<unsigned long long>(stats.Draws - viewSeen.Draws),
                               stats.PlanMs - viewSeen.PlanMs,
+                              static_cast<unsigned long long>(stats.WorkerBuilds - viewSeen.WorkerBuilds),
+                              static_cast<unsigned long long>(stats.RenderBuilds - viewSeen.RenderBuilds),
                               static_cast<unsigned long long>(stats.TextureCopies - viewSeen.TextureCopies),
                               static_cast<unsigned long long>(stats.FramesDropped),
                               static_cast<unsigned long long>(stats.DrainPasses - viewSeen.DrainPasses));

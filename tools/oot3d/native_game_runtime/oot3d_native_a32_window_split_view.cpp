@@ -853,10 +853,16 @@ void NativeA32WindowSession::PresentSplitView() {
     std::string error;
     bool executed = true;
     // fps60 (player 1's in-between frames, x2): its frames in the delayed
-    // presentation (oot3d_split_view_cadence.h).
-    if (visualInterpolationEnabled && visualSampleCadence.FixedSampleMultiplier() == 2U) {
+    // presentation (oot3d_split_view_cadence.h), which keeps the newest pair.
+    const bool delayed = visualInterpolationEnabled && visualSampleCadence.FixedSampleMultiplier() == 2U;
+    // config/offload_split: the plans of the frames drawn, taken from player
+    // 2's plan worker (core 2) or built here where it has not reached them.
+    for (size_t index = delayed && closed.size() > 2U ? closed.size() - 2U : 0U;
+         executed && index < closed.size(); ++index)
+      executed = Oot3dNativeGame::ResolveOot3dPicaDeferredVisualFrame(closed[index], &error);
+    if (executed && delayed) {
       executed = PresentSplitViewDelayed(closed, menuHold, &error);
-    } else {
+    } else if (executed) {
       if (splitViewLatest.has_value()) ForgetSplitViewPairs();
       // Every closed frame runs (a later one may sample an earlier one's
       // copies); the newest is shown. No new frame: the last one again.

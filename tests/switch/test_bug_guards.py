@@ -3942,9 +3942,31 @@ GUARDS = [
           "while player 1's render thread waited for a plan slot it had started (plan_slot_wait_ms); from the "
           "instance's boot to its close the worker may also run on core 2",
           "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_runner.cpp",
-          r'PlaceSwitchPlanWorkerForSecondInstance\(true\);\s+struct PlanWorkerBack \{\s+'
-          r'~PlanWorkerBack\(\) \{ PlaceSwitchPlanWorkerForSecondInstance\(false\); \}',
+          r'PlaceSwitchThreadsForSecondInstance\(true, mOptions\.Offload\);\s+struct PlacementBack \{\s+'
+          r'~PlacementBack\(\) \{ PlaceSwitchThreadsForSecondInstance\(false, false\); \}',
           "oot3d_switch_thread_layout_tests (TestSecondInstancePlan)"),
+    Guard("split screen: player 2's game thread ran at 41 Hz on core 1 (87% CPU, both players in Kokiri Forest, "
+          "splitperf2) and built its plans and decoded its textures there (plan_ms ~5 ms per refresh, 21% of the "
+          "core): with config/offload_split its view's plans are deferred placeholders built by a worker of their "
+          "own on core 2 (role split_plan) and resolved by the render thread before it draws them",
+          "tools/oot3d/native_game_runtime/oot3d_native_guest_pica_view.cpp",
+          r'if \(planWorker\) mPlans->Builder\.Configure\(true, true, SwitchThreadRole::SplitPlan\);.*?'
+          r'if \(builder\.Deferred\(\) && !mDrained\.empty\(\)\) batch = builder\.BeginBatch\(mDrained\);.*?'
+          r'builder\.FillDeferredPlan\(batch, index, mAccumulator\.EmplaceDraw\(\)\);',
+          "oot3d_switch_thread_layout_tests (TestSplitPlan)"),
+    Guard("split screen with config/offload_split: player 2's frames reach the render thread holding deferred "
+          "placeholders (identity and decoded state only), which it resolves before they are viewed",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'executed = Oot3dNativeGame::ResolveOot3dPicaDeferredVisualFrame\(closed\[index\], &error\);\s+'
+          r'if \(executed && delayed\) \{\s+executed = PresentSplitViewDelayed\(',
+          "oot3d_switch_thread_layout_tests (TestSplitPlan)"),
+    Guard("split screen: the audio threads (0x2B) preempted player 2's game thread on core 1, which needs all of "
+          "it (splitperf2: 87% CPU at 41 Hz); with config/offload_split they run on core 2 while player 2 plays, "
+          "where the render thread is ~40% busy",
+          "tools/oot3d/native_game_runtime/oot3d_switch_thread_layout.h",
+          r'\} else if \(offload &&\s+\(role == SwitchThreadRole::HostAudio \|\| role == SwitchThreadRole::SdlAudio\)\) \{\s+'
+          r'placement\.IdealCore = 2;\s+placement\.CoreMask = 0x4U;',
+          "oot3d_switch_thread_layout_tests (TestSecondInstanceAudio)"),
     Guard("the drop-in toast 'Player 2: press (A) to join' was drawn at the top centre, over SariaUI's B "
           "circle (english.9, after player 2 left): it sits at the bottom centre, above the rupee row, at most "
           "32% of the width",
@@ -4057,8 +4079,8 @@ GUARDS = [
           "were shown once and repeated, never interpolated; with player 1's in-between frames on they go "
           "through the same delayed presentation (alpha 0, then 1/2)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
-          r'if \(visualInterpolationEnabled && visualSampleCadence\.FixedSampleMultiplier\(\) == 2U\) \{\s+'
-          r'executed = PresentSplitViewDelayed\(closed, menuHold, &error\);.*?'
+          r'const bool delayed = visualInterpolationEnabled && visualSampleCadence\.FixedSampleMultiplier\(\) == 2U;.*?'
+          r'if \(executed && delayed\) \{\s+executed = PresentSplitViewDelayed\(closed, menuHold, &error\);.*?'
           r'splitViewTransition\.Sample\(\*splitViewPrevious, \*splitViewLatest, Cadence::kInBetweenAlpha,',
           "oot3d_splitscreen_probe_tests (TestViewCadence)"),
     Guard("split screen at 60 FPS takes Resolution at 60 FPS as Dynamic (both halves drawn every pair; a pair "

@@ -23,9 +23,11 @@ void PlaceSwitchThread(SwitchThreadRole role);
 // Records the core the calling thread runs on now (render/plan loops call it
 // once per command or batch): shows where a floating thread actually ran.
 void NoteSwitchThreadCore();
-// A second game instance starts (true) or ends (false): the plan worker's
-// cores become ResolveSecondInstancePlanPlacement's, then its role's again.
-void PlaceSwitchPlanWorkerForSecondInstance(bool running);
+// A second game instance starts (true) or ends (false): the threads of the
+// roles it moves take ResolveSecondInstancePlacement's cores (`offload`:
+// config/offload_split), then their role's again; threads placed meanwhile
+// take the second instance's too.
+void PlaceSwitchThreadsForSecondInstance(bool running, bool offload);
 // The layout read from config/thread_layout (once; fixed when absent).
 SwitchThreadLayoutConfig ActiveSwitchThreadLayout();
 // " threads: layout=fixed game=cpu%@cores ..." for logs/perf.txt: CPU share
@@ -38,7 +40,7 @@ size_t SnapshotSwitchThreads(uint32_t* handles, SwitchThreadRole* roles, size_t 
 #else
 inline void PlaceSwitchThread(SwitchThreadRole) {}
 inline void NoteSwitchThreadCore() {}
-inline void PlaceSwitchPlanWorkerForSecondInstance(bool) {}
+inline void PlaceSwitchThreadsForSecondInstance(bool, bool) {}
 inline SwitchThreadLayoutConfig ActiveSwitchThreadLayout() { return {}; }
 inline std::string SwitchThreadPerfSummary() { return {}; }
 #endif
