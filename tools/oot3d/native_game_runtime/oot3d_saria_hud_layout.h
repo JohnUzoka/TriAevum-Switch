@@ -352,6 +352,12 @@ inline Pose ItemPose(const ButtonLayout &l, unsigned i, const std::array<float, 
 
 // The native A rectangle is 38x38 around (368,214); B uses absolute centres.
 inline constexpr float kActionAnchorX = 368.0F, kActionAnchorY = 214.0F;
+// A's action word (its quad 1, a 64x18 cell of hud_all00 centred on the
+// circle) is drawn at this share of its native size about its own centre,
+// Single Screen's 0.68 (TransformTopScreenQuestGeometry, from SingleScreen
+// 3.0): the 3DS has nothing beside A, but here B, Y and the diamond sit next
+// to it and the native word ran past the circle under B (12/02, clips42).
+inline constexpr float kActionLabelScale = 0.68F;
 
 struct ButtonPlacement {
   Pose Action;
