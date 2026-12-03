@@ -551,6 +551,12 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
       shiftFaces |= AppendTopScreenShiftFaces(mShiftFlip, shiftFaceInputs,
                                               itemIcons.value_or(oot3d::ui::UiTextureIdentity{}),
                                               shiftUiAtlas, output);
+      // B's sword turns out for View, as Single Screen's B copies do.
+      if ((shiftFaces & kTopScreenShiftFaceB) != 0U && mShiftFlip.Progress > 0.0F)
+        for (auto &primitive : output)
+          if (IsSariaSwordCopy(primitive))
+            SqueezeTopScreenPrimitives(std::span(&primitive, 1U), shiftFaceInputs.BCentre->X,
+                                       mShiftFlip.NativeWidth());
       // SL and SR in the R/L bubbles' places, which a sideways Joy-Con's
       // half leaves out (PlaceSariaShiftSides).
       if (!shiftSides.empty()) {
@@ -636,10 +642,8 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
     (void)mSariaHud->AdvanceFade(mMemory, true, SariaHudNowUs());
   }
   // The guest-drawn contents follow from the next draw: A's action word
-  // (ApplyTopScreenGuestHook) and SariaUI's sword.
+  // (ApplyTopScreenGuestHook).
   mShiftActionLabelWidth = (shiftFaces & kTopScreenShiftFaceA) != 0U ? mShiftFlip.NativeWidth() : 1.0F;
-  if (saria)
-    mSariaHud->SetShiftSwordWidth((shiftFaces & kTopScreenShiftFaceB) != 0U ? mShiftFlip.NativeWidth() : 1.0F);
   mShiftFaces.store(shiftFaces, std::memory_order_relaxed);
   // The Single Screen screens after the HUD keep the 400-unit canvas under
   // SariaUI's wider one (PlaceSariaHudOnWideCanvas).
@@ -739,11 +743,16 @@ float Oot3dNativeUiLifecycleBridge::ComposeSariaHud(
   mSariaHud->SetSingleScreenHudScale(mTopScreenConfig.HudScale);
   // A sideways Joy-Con (no D-pad, no R/L): no item I/II bubbles.
   mSariaHud->SetShoulderItemsShown(mDpadShown);
-  // The game draws SariaUI's own bubbles and sword when its pass draw did
-  // last frame (oot3d_saria_hud_buttons.h; the letters are appended after
-  // the icons): ours then keep only the item icons and counts, in its HD
-  // numbers.
-  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory), mSariaHud->Buttons().Drawn());
+  // With TopScreen's HD art, B's letter is drawn by the host as X's and Y's
+  // (menu_cursor00's HD image), hud_all00's own 6x7-texel B left out.
+  mSariaHud->SetHostBLetter(mTopScreenUiAtlasAvailable &&
+                            NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::Cursor).has_value());
+  // The game draws SariaUI's own bubbles when its pass draw did last frame
+  // (oot3d_saria_hud_buttons.h; the letters are appended after the icons):
+  // ours then keep only the item icons, B's sword (moved into SariaUI's B)
+  // and the counts, in its HD numbers.
+  RelocateSariaHudControls(output, mSariaHud->ControlAnchorsNow(mMemory), mSariaHud->Buttons().Drawn(),
+                           mSariaHud->SwordPlace(mMemory));
   (void)SariaHudStyle::StyleAmmoCounts(output, 0U, mSariaHud->Layout().Hud.Style);
   const SariaHudAtlases textures{
       hudAtlas, NativePauseSharedTextureIdentity(oot3d::ui::UiPauseSharedTextureSlot::NumberGlyphs)

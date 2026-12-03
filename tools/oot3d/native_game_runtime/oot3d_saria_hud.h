@@ -29,7 +29,8 @@
 // Also ported: the renderer styling (oot3d_saria_hud_style.h and
 // oot3d_saria_hud_textures.h: magic meter, heart and rupee contours, HD
 // numbers, ammo backdrops, carrot animation, the Lens pulse), its own
-// button bubbles and sword (oot3d_saria_hud_buttons.h, guest UI meshes),
+// button bubbles (oot3d_saria_hud_buttons.h, guest UI meshes; B's sword is
+// Single Screen's host copy, RelocateSariaHudControls),
 // hud_return.h (one return envelope after menus) and minimap_control.h's
 // instrument fade. Hooks, all existing block starts:
 //  - 0x0042B9F4 the HUD draw's entry: its own bubbles (SariaUI draws them
@@ -535,13 +536,25 @@ inline void MoveWithSariaAnchor(oot3d::ui::UiPrimitive &p, const SariaHudControl
        d.height * f};
 }
 
+// Single Screen's copy of B's sword (AppendTopScreenNativeTouchCopies: the
+// lower-screen HUD's quad 35, menu_top_parts00 through the UI renderer, so
+// the texture pack's or TopScreen's HD image).
+inline constexpr std::uint32_t kSariaTouchCopyOwner = 0x005D4A8CU, kSariaSwordQuad = 35U;
+inline bool IsSariaSwordCopy(const oot3d::ui::UiPrimitive &p) noexcept {
+  return p.owner_address == kSariaTouchCopyOwner && p.source_quad == kSariaSwordQuad &&
+         p.role == oot3d::ui::UiPrimitiveRole::TouchControl;
+}
+
 // Moves each Single Screen control primitive with the nearest anchor, keeping
 // its offset from the anchor's centre in proportion to the anchor's size.
-// `guestBubbles`: SariaUI's own bubbles and sword are drawn by the game and
-// its letters after the icons (oot3d_saria_hud_buttons.h), so of the button
-// lanes only the item icons and ammo counts stay.
+// `guestBubbles`: SariaUI's own bubbles are drawn by the game and its letters
+// after the icons (oot3d_saria_hud_buttons.h), so of the button lanes only
+// the item icons, ammo counts and B's sword stay; the sword fitted into
+// `sword` (SariaHudButtons::ItemPlace: centre x, y and size; hidden without
+// one), as SariaUI's hud_buttons.h IconQuad fits it.
 inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitives,
-                                     const SariaHudControlAnchors &anchors, bool guestBubbles = false) {
+                                     const SariaHudControlAnchors &anchors, bool guestBubbles = false,
+                                     const std::optional<std::array<float, 3>> &sword = std::nullopt) {
   constexpr std::string_view kItemIcons = "oot3d/native/pause_shared/item_icons";
   constexpr std::string_view kNumbers = "oot3d/native/pause_shared/number_glyphs";
   for (auto &p : primitives) {
@@ -556,6 +569,14 @@ inline void RelocateSariaHudControls(std::span<oot3d::ui::UiPrimitive> primitive
     if (nearest == nullptr) continue;
     const bool lane = nearest <= &anchors[SariaLaneB];
     const std::string_view texture = p.texture.semantic_name;
+    if (!nearest->Hidden && guestBubbles && sword && IsSariaSwordCopy(p)) {
+      const float extent = std::max(std::abs(d.width), std::abs(d.height));
+      if (extent > 0.0F) {
+        const float f = (*sword)[2] / extent;
+        d = {(*sword)[0] - d.width * f * 0.5F, (*sword)[1] - d.height * f * 0.5F, d.width * f, d.height * f};
+        continue;
+      }
+    }
     if (nearest->Hidden || (guestBubbles && lane && texture != kItemIcons && texture != kNumbers)) {
       p.visible = false;
       continue;
@@ -1142,29 +1163,34 @@ public:
 
   // The bubbles' guest meshes (a state load or a new session: forgotten).
   const SariaHudButtons::Runtime &Buttons() const noexcept { return mButtons; }
-  // SariaUI's letters (X, Y; R and L on items I and II, `shoulders`) over
-  // everything in its bubbles (the item icons, ammo counts and a sideways
-  // Joy-Con's shift layer): appended last, while the game drew its bubbles
-  // in the last pass.
+  // SariaUI's letters (X, Y; R and L on items I and II, `shoulders`; B when
+  // its bubble was drawn without hud_all00's, SetHostBLetter) over
+  // everything in its bubbles (the item icons, B's sword, ammo counts and a
+  // sideways Joy-Con's shift layer): appended last, while the game drew its
+  // bubbles in the last pass.
   std::size_t AppendLetters(const oot3d::ui::UiTextureIdentity &cursor,
                             const std::array<SariaHudButtons::ShoulderLabel, 2> &shoulders, float opacity,
                             std::vector<oot3d::ui::UiPrimitive> &output) const {
     if (!mButtons.Drawn()) return 0U;
-    return SariaHudButtons::AppendLetters(ButtonsNow(), opacity, cursor, shoulders, output);
+    return SariaHudButtons::AppendLetters(ButtonsNow(), opacity, cursor, shoulders, mButtons.LetterlessBDrawn(),
+                                          output);
   }
-  // A sideways Joy-Con's shift layer (TopScreenShiftFlip): B's sword turns
-  // out for View, drawn by the host where the sword sits: its centre and
-  // size while the last pass drew SariaUI's own B (not a native special B).
-  void SetShiftSwordWidth(float width) noexcept { mButtons.SetSwordWidth(width); }
+  // Each frame, by the compositor: B's letter is the host's (menu_cursor00,
+  // as X's and Y's) from the next pass on, while TopScreen's HD art is
+  // installed; without it B keeps hud_all00's own letter.
+  void SetHostBLetter(bool host) noexcept { mButtons.SetHostBLetter(host); }
+  // Where B's item sits in SariaUI's own B (SariaHudButtons::ItemPlace: centre
+  // and size) while the last pass drew it (not a native special B): the
+  // shift layer's View (TopScreenShiftFlip) is drawn there.
   template <typename M> std::optional<std::array<float, 3>> BItemPlace(M &m) const {
     using namespace SariaHudDetail;
     if (!mButtons.Drawn()) return std::nullopt;
-    const auto &l = mLayout.Buttons;
-    const auto p = SariaHudButtons::ButtonPose(l, SariaHud::B, SariaHudButtons::NativeBVisible(m, UsesBLayout(m)));
-    if (!p || !SariaHudButtons::ValidPose(l.ItemIcons)) return std::nullopt;
-    // SariaHudButtons::IconQuad's sword: 30 units at the item offset.
-    return std::array<float, 3>{p->X + l.ItemIcons.X * p->Scale, p->Y + (5.0F + l.ItemIcons.Y) * p->Scale,
-                                30.0F * p->Scale * l.ItemIcons.Scale};
+    return SariaHudButtons::ItemPlace(mLayout.Buttons, SariaHudButtons::NativeBVisible(m, UsesBLayout(m)));
+  }
+  // ... and B's sword (RelocateSariaHudControls), unless items are hidden.
+  template <typename M> std::optional<std::array<float, 3>> SwordPlace(M &m) const {
+    if (!mLayout.Buttons.ShowItems) return std::nullopt;
+    return BItemPlace(m);
   }
   void Reset() {
     mButtons.Forget();
