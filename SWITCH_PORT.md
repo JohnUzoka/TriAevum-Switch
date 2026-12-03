@@ -1755,7 +1755,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     model 0x0034897C, uploads 0x0036759C/0x00317D1C/0x002F9934, draw 0x003F9680) each returning to
     the hook pc, the render queue's pass draw 0x002FEA30 (pass 5; SariaUI's HUD site 4 is 0x002FEA38),
     handled before every other observer so they see the entry once. B/X/Y/I/II bubbles from the A
-    model's hud_all00 tiles and B's sword from the lower HUD's quad 35. When they drew, the Single
+    model's hud_all00 tiles and B's sword from the lower HUD's quad 35 (since 12/03 the sword is
+    Single Screen's host copy instead, *B's sword and letter in HD* below). When they drew, the Single
     Screen circles and labels of the button lanes are hidden; its item icons and ammo counts stay,
     above them, and the letters are drawn by the host after those (see *Letters, R/L* below).
   - **Letters, R/L (11/30, hud-overlap)**: the letters were a guest mesh of menu_cursor00 and every
@@ -1833,6 +1834,39 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     one; the word at 0.68 of its size, centred, within 1.15 circle widths; a parked word not scaled).
     Console check, SariaUI at 60 FPS: draw and sheathe the sword (Attack / Put Away / none). The
     circle should squash and pop in place, never below the HUD, and the word should sit inside it.
+  - **B's sword and letter in HD (12/03, sariahd)**: user, 0.2.9: "we don't have HD HUD textures on
+    the SariaUI: the sword and the B are SD" (clips42 hud01: the sword pixelated, the B and A letters
+    tiny next to X/Y; "Attack", from the same hud_all00 as the bubbles, crisp).
+    **Cause, sword:** it was a guest mesh (SariaUI's IconQuad) of the lower HUD's quad 35 drawn with
+    that HUD's sampler: the game's menu_top_parts00, which TopScreen's override
+    (`TopScreenTextureOverrideRuntime`, `atlas_overrides.o3tu`) rewrites in the PICA draw's payload,
+    so the PICA path hashed the rewritten bytes and no pack image matched (the HenrikoMagnifico
+    `BB00B25B` image and TopScreen's `topscreen_hd/` image are found only by the UI renderer, by the
+    game's own bytes): a ~25-texel 1x sprite in a 24.3-unit box, 73 px at 720p handheld (~2.9 px a
+    texel), 109 px at 1080p docked (~4.4). Single Screen draws the same quad 35 as a host copy
+    (`AppendTopScreenNativeTouchCopies`) through the UI renderer: the 1536x768 (3x) image, ~1 px
+    a texel. **Fix:** under SariaUI that copy stays: `RelocateSariaHudControls` fits it where
+    SariaUI fitted its sword (`SariaHudButtons::ItemPlace`, 30 units at the item offset, its longer
+    side), hidden for a native special B or hidden items; the shift layer's View squeezes it as
+    Single Screen's. The guest sword mesh (and `GuestUi::Mesh::OverrideSampler`, its only user) is
+    gone. Without packs the copy shows the game's own sprite, as the mesh did.
+    **Cause, letter:** B's letter was hud_all00's own (the B tile has it; the pack's 3x hud_all00
+    applies), a 7-row glyph: 4.3 units, 13 px at 720p / 19 px at 1080p, minified with no mipmaps,
+    while X's and Y's letters are 8.3-unit menu_cursor00 cells (25 px) and Single Screen's B label
+    (menu_top_parts00's B, the same 11-row art) ~25 px. **Fix:** with TopScreen's HD art
+    (`mTopScreenUiAtlasAvailable` and menu_cursor00 loaded; `SetHostBLetter`) the B bubble is drawn
+    without it (the tile's lower half, the top one mirrored, as X's from A's tile; 10 bubble quads)
+    and `AppendLetters` draws menu_cursor00's B cell (96,48) in its bubble as X's letter is in X's
+    (8.6 units: 26 px at 720p, 39 px at 1080p; the HD image's 45 texels a cell), outlined, after
+    the icons. Without the TopScreen pack B keeps its own letter. Item icons (X/Y/I/II, D-pad, the
+    L3 layer) were already Single Screen's host copies; player 2's half goes through the same
+    bridge code (its own `mTopScreenUiAtlasAvailable`); the Items slot bar's R / L now come from the
+    HD atlas (*Slot bar R/L*, below). Tests: `oot3d_saria_hud_tests` (TestHdB: the copy kept,
+    placed and fitted, hidden for a native B; the letterless B's UVs; B's letter cell, size and
+    place; fails without the fix), `oot3d_saria_pause_tests` (TestSlotLetters: the 3x art), guards.
+    Console check (both interfaces, HD textures and TopScreen pack on): B's sword should look as
+    smooth as Single Screen's (no visible texel steps), and the B letter as crisp and as large as
+    SariaUI's X and Y; the Items page's R / L on the slot bar as sharp as the HUD's.
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
@@ -2003,8 +2037,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     ZL (the whole ZR / ZL after Controls > "Swap shoulders / triggers", the HUD's rule,
     `SariaSwappedSlots`), each glyph (9 of its cell's 16 rows) as tall as the I or II glyph it
     replaces, centred on it, through the group model's matrix, with its colours and alpha. Its
-    64x32 RGBA8 texture is cut at start from the pack's native 512x256 ETC1A4 custom_ui01 (the
-    ZR and ZL cells with 4 texels around; the HUD's HD atlas, a host texture, is not used), shared
+    texture (the ZR and ZL cells with 4 texels around) is cut at start, since 12/03 (sariahd)
+    from TopScreen's HD UI atlas when it is installed (`MakeHdTexture`, 3x: the HUD's own R and
+    L art; any whole multiple up to 4x) into 256x128 RGBA8, else from the pack's native 512x256
+    ETC1A4 custom_ui01 at 1x (before, always: 9 texel rows on a ~31-pixel glyph at 720p, as the
+    mesh's own texture no texture pack image replaces it); `saria_pause: slot bar R / L from the
+    HD UI atlas (3x)` in the game log. Shared
     with player 2. Being the page's own mesh it is placed by the page's view in full screen and
     in split halves (`kSplitPauseCanvasUnits`) alike. The help line then names the slots the same
     way in one prompt: "R / L - Equip to R / L" (Bumpers "ZL / ZR - Equip to R / L", swapped

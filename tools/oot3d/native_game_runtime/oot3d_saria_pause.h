@@ -283,14 +283,17 @@ public:
     mSlotLetterArt = from.mSlotLetterArt;
   }
   // The slot bar's R / L (oot3d_saria_pause_slot_letters.h): its texture,
-  // cut at start from the player's custom_ui01 (empty: none, the bar keeps
-  // its I and II).
-  void SetSlotLetterArt(std::vector<U32> texture) {
-    mSlotLetterArt = texture.size() == std::size_t(SariaSlotLetters::kWidth) * SariaSlotLetters::kHeight
-                         ? std::make_shared<const std::vector<U32>>(std::move(texture))
+  // cut at start from the player's HD UI atlas or custom_ui01 (none: the bar
+  // keeps its I and II).
+  void SetSlotLetterArt(SariaSlotLetters::Art art) {
+    mSlotLetterArt = art.Words.size() == std::size_t(SariaSlotLetters::kWidth) * SariaSlotLetters::kHeight &&
+                             art.Scale >= 1U && art.Scale <= SariaSlotLetters::kMaxScale
+                         ? std::make_shared<const SariaSlotLetters::Art>(std::move(art))
                          : nullptr;
   }
   bool HasSlotLetterArt() const noexcept { return mSlotLetterArt != nullptr; }
+  // Its art's scale over custom_ui01 (0: none).
+  unsigned SlotLetterArtScale() const noexcept { return mSlotLetterArt != nullptr ? mSlotLetterArt->Scale : 0U; }
   // Whether items I and II read as on the HUD (`shoulders`: the player's
   // controller has R and L) and which of them moved to ZR / ZL (Swap
   // shoulders / triggers). Set on the game thread, read in its hooks.
@@ -806,9 +809,10 @@ private:
     const auto model = SlotLetterModel(m);
     if (!letters || !model) return std::nullopt;
     const U32 names = mSlotLetterNames.load(std::memory_order_relaxed);
-    const auto geometry = SariaSlotLetters::MakeGeometry(*letters, {(names & 2U) != 0U, (names & 4U) != 0U});
+    const auto geometry = SariaSlotLetters::MakeGeometry(*letters, {(names & 2U) != 0U, (names & 4U) != 0U},
+                                                         mSlotLetterArt->Scale);
     if (geometry.Count == 0U) return std::nullopt;
-    return mSlotLetters.Begin(m, state, kSariaPauseGearPanelPc, geometry, *mSlotLetterArt, *model);
+    return mSlotLetters.Begin(m, state, kSariaPauseGearPanelPc, geometry, mSlotLetterArt->Words, *model);
   }
 
   // gear_panel.h: the two green panels in the gear atlas, coloured as the
@@ -973,7 +977,7 @@ private:
   SariaPauseTabShadowMesh mTabShadow;
   // The slot bar's R / L: its texture, the names in use (bit 0 shown, bits
   // 1/2 item I/II on ZR/ZL), the letters' last upload and the mesh.
-  std::shared_ptr<const std::vector<U32>> mSlotLetterArt;
+  std::shared_ptr<const SariaSlotLetters::Art> mSlotLetterArt;
   std::atomic<std::uint8_t> mSlotLetterNames{0U};
   SariaPauseDetail::SlotLetterCapture mSlotCapture;
   SariaSlotLetters::Mesh mSlotLetters;

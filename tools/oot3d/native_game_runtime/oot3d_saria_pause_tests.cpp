@@ -230,34 +230,56 @@ void TestSlotLetters() {
   using namespace SariaSlotLetters;
   const auto layout = SariaPause::DefaultLayout();
   // The texture: custom_ui01's ZR and ZL windows, row 0 the top.
-  Require(MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U - 4U)).empty() &&
-              MakeTexture(4U, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U)).empty(),
+  Require(MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U - 4U)).Words.empty() &&
+              MakeTexture(4U, kAtlasWidth, kAtlasHeight, std::vector<std::uint8_t>(kAtlasWords * 4U)).Words.empty(),
           "only a 512x256 ETC1A4 custom_ui01");
   // Opaque only the 4x4 block holding texel (54, 235), the R's top left.
   std::vector<std::uint8_t> atlas(kAtlasWords * 4U, 0U);
   const std::size_t block = (std::size_t(235U / 8U) * (kAtlasWidth / 8U) + 54U / 8U) * 64U + ((235U % 8U) / 4U * 2U + (54U % 8U) / 4U) * 16U;
   for (unsigned i = 0; i < 8U; ++i) atlas[block + i] = 0xFFU;
-  const auto texture = MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, atlas);
-  Require(texture.size() == std::size_t(kWidth) * kHeight, "a 64x32 RGBA8 texture");
+  const auto art = MakeTexture(kAtlasFormat, kAtlasWidth, kAtlasHeight, atlas);
+  const auto &texture = art.Words;
+  Require(texture.size() == std::size_t(kWidth) * kHeight && art.Scale == 1U, "a 256x128 RGBA8 texture at 1x");
   Require((texture[TiledOffset(54U - 43U, 235U - 227U)] & 0xFFU) == 0xFFU &&
               (texture[TiledOffset(52U - 43U, 232U - 227U)] & 0xFFU) == 0xFFU &&
               (texture[TiledOffset(56U - 43U, 235U - 227U)] & 0xFFU) == 0U &&
               (texture[TiledOffset(54U - 43U, 240U - 227U)] & 0xFFU) == 0U && (texture[TiledOffset(32U, 0U)] & 0xFFU) == 0U,
           "custom_ui01's texels at their place in the ZR window, nothing else");
-  for (unsigned slot = 0; slot < 2U; ++slot)
-    for (const bool swapped : {false, true}) {
-      const auto c = TextureCell(slot, swapped);
-      const float left = float(kWindows[slot].X);
-      Require(c.X >= left + 1.0F && c.X + c.Width <= left + float(kWindowSize) - 1.0F && c.Y >= 1.0F &&
-                  c.Y + c.Height <= float(kWindowSize) - 1.0F,
-              "each cell inside its window with a texel of its neighbours around");
-    }
+  // TopScreen's HD UI atlas (3x, top-down RGBA8): the same windows at 3x, the
+  // art the HUD's R and L are drawn from (cut from custom_ui01 alone they
+  // were 9 texel rows on a 31-pixel glyph at 720p).
+  Require(MakeHdTexture(std::vector<std::uint8_t>(1536U * 700U * 4U), 1536U, 700U).Words.empty() &&
+              MakeHdTexture(std::vector<std::uint8_t>(16U), 2560U, 1280U).Words.empty(),
+          "only a whole multiple of 512x256, up to 4x");
+  std::vector<std::uint8_t> hd(1536U * 768U * 4U, 0U);
+  const auto put = [&](unsigned x, unsigned y, std::uint8_t r) {
+    auto *p = &hd[(std::size_t(y) * 1536U + x) * 4U];
+    p[0] = r, p[3] = 0xFFU;
+  };
+  put(54U * 3U + 1U, 235U * 3U + 2U, 0xC8U); // in the R
+  put(253U * 3U, 231U * 3U, 0x64U);          // in the L
+  const auto hdArt = MakeHdTexture(hd, 1536U, 768U);
+  Require(hdArt.Scale == 3U && hdArt.Words.size() == std::size_t(kWidth) * kHeight, "the HD atlas: art at 3x");
+  Require(hdArt.Words[TiledOffset((54U - 43U) * 3U + 1U, (235U - 227U) * 3U + 2U)] == 0xC80000FFU &&
+              hdArt.Words[TiledOffset(32U * 3U + (253U - 241U) * 3U, (231U - 223U) * 3U)] == 0x640000FFU &&
+              hdArt.Words[TiledOffset((54U - 43U) * 3U, (235U - 227U) * 3U + 2U)] == 0U,
+          "the HD atlas's texels at their place in the 3x windows");
+  for (const unsigned scale : {1U, 3U, kMaxScale})
+    for (unsigned slot = 0; slot < 2U; ++slot)
+      for (const bool swapped : {false, true}) {
+        const auto c = TextureCell(slot, swapped, scale);
+        const float s = float(scale), left = float(kWindows[slot].X) * s;
+        Require(c.X >= left + s && c.X + c.Width <= left + float(kWindowSize) * s - s && c.Y >= s &&
+                    c.Y + c.Height <= float(kWindowSize) * s - s && c.X + c.Width <= float(kWidth) &&
+                    c.Y + c.Height <= float(kHeight),
+                "each cell inside its window with a texel of its neighbours around, at every scale");
+      }
 
   // Their upload with the names shown: X and Y moved, I and II collapsed.
   auto m = PauseMemory();
   AddLetterGroup(m);
   SariaPauseRuntime pause;
-  pause.SetSlotLetterArt(std::vector<std::uint32_t>(2048U, 0U));
+  pause.SetSlotLetterArt({std::vector<std::uint32_t>(std::size_t(kWidth) * kHeight, 0U), 1U});
   Require(pause.HasSlotLetterArt(), "the art set");
   pause.SetSlotLetters(true, {false, false});
   oot3d::recomp::a32::GuestState state{};
@@ -287,13 +309,15 @@ void TestSlotLetters() {
   m.PutFloat(kLetterModel + 0xCU + 12U, 5.0F); // the model's x translation
   const auto letters = SariaPauseDetail::SlotLettersNow(m, capture);
   Require(letters && letters->Found == 3U, "drawn from the live group");
-  const auto g = MakeGeometry(*letters, {false, false});
-  Require(g.Count == 2U, "R and L");
+  const auto g = MakeGeometry(*letters, {false, false}, 1U);
+  const auto g3 = MakeGeometry(*letters, {false, false}, 3U);
+  Require(g.Count == 2U && g3.Count == 2U, "R and L");
+  const float w = float(kWidth), h = float(kHeight);
   for (unsigned i = 0; i < 2U; ++i) {
     const auto r = kNativeLetters[2U + i];
     const auto a = moved(2U + i, r[0], r[1]), b = moved(2U + i, r[0] + r[2], r[1] + r[3]);
     const float scale = (b[1] - a[1]) / kGlyphRows;
-    const Cell c = TextureCell(i, false);
+    const Cell c = TextureCell(i, false, 1U);
     const float width = c.Width * scale, x = (a[0] + b[0] - width) * 0.5F + 5.0F;
     const float *p = &g.Positions[i * 12U];
     Require(Near(p[0], x) && Near(p[1], a[1] - kGlyphTop * scale) && Near(p[9], x + width) &&
@@ -302,16 +326,23 @@ void TestSlotLetters() {
     Require(Near(p[1] + kGlyphTop * scale, a[1]) && Near(p[1] + (kGlyphTop + kGlyphRows) * scale, b[1]),
             "the glyph's top and bottom on the letter's");
     const float *uv = &g.Uvs[i * 8U];
-    Require(Near(uv[0], c.X / 64.0F) && Near(uv[1], 1.0F - c.Y / 32.0F) && Near(uv[6], (c.X + c.Width) / 64.0F) &&
-                Near(uv[7], 1.0F - (c.Y + c.Height) / 32.0F),
+    Require(Near(uv[0], c.X / w) && Near(uv[1], 1.0F - c.Y / h) && Near(uv[6], (c.X + c.Width) / w) &&
+                Near(uv[7], 1.0F - (c.Y + c.Height) / h),
             "its cell, v 1 at the texture's top row");
     Require(Near(g.Colors[i * 16U + 3U], 0.25F) && Near(g.Colors[i * 16U], 1.0F), "the letter's colour and the model's alpha");
+    // The HD art: the same place and size, its cell three times larger.
+    const float *p3 = &g3.Positions[i * 12U], *uv3 = &g3.Uvs[i * 8U];
+    for (unsigned k = 0; k < 12U; ++k) Require(Near(p3[k], p[k]), "the HD art's R / L: the same place and size");
+    Require(Near(uv3[0], 3.0F * c.X / w) && Near(uv3[1], 1.0F - 3.0F * c.Y / h) &&
+                Near(uv3[6], 3.0F * (c.X + c.Width) / w) && Near(uv3[7], 1.0F - 3.0F * (c.Y + c.Height) / h),
+            "the HD art's R / L: its 3x cell");
   }
-  Require(Near(TextureCell(0, false).X, 54.625F - 43.0F) && Near(TextureCell(1, false).X, 32.0F + 253.0F - 241.0F) &&
-              Near(TextureCell(0, true).X, 4.0F) && Near(TextureCell(1, true).Width, 16.0F),
+  Require(Near(TextureCell(0, false, 1U).X, 54.625F - 43.0F) &&
+              Near(TextureCell(1, false, 1U).X, 32.0F + 253.0F - 241.0F) && Near(TextureCell(0, true, 1U).X, 4.0F) &&
+              Near(TextureCell(1, true, 1U).Width, 16.0F),
           "R of ZR and L of ZL; the whole ZR / ZL after the swap");
-  const auto swapped = MakeGeometry(*letters, {true, false});
-  Require(Near(swapped.Uvs[0], 4.0F / 64.0F) && Near(swapped.Uvs[8], TextureCell(1, false).X / 64.0F),
+  const auto swapped = MakeGeometry(*letters, {true, false}, 1U);
+  Require(Near(swapped.Uvs[0], 4.0F / w) && Near(swapped.Uvs[8], TextureCell(1, false, 1U).X / w),
           "Swap shoulders / triggers: ZR for item I");
 
   // Drawn after the Items draw, with the letters' material.

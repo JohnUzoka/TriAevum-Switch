@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-// SariaUI interface (oot3d_saria_hud.h): its own B, X, Y, I and II bubbles
-// and B's sword, drawn by the game as guest UI meshes (oot3d_guest_ui_mesh.h),
-// and their letters, drawn by the host. Ported from SariaUI's hud_buttons.h
+// SariaUI interface (oot3d_saria_hud.h): its own B, X, Y, I and II bubbles,
+// drawn by the game as guest UI meshes (oot3d_guest_ui_mesh.h), and their
+// letters, drawn by the host. Ported from SariaUI's hud_buttons.h
 // (tgacquin/oot3d-sariaui 40703bf5, GPL-2.0-or-later):
 //  - bubbles: the native A tile of hud_all00 (its lower half mirrored, no
 //    letter) for X/Y/I/II and the native B tile for B, with A's material;
-//  - sword: the lower-screen HUD's B sword quad (35) with that HUD's texture;
-//  - letters: menu_cursor00's X and Y cells and, for items I and II, the
+//    B's lower half mirrored too while the host draws its letter
+//    (Runtime::SetHostBLetter: with TopScreen's HD art);
+//  - letters: menu_cursor00's B, X and Y cells and, for items I and II, the
 //    R and L of the Switch's shoulders the items are on (AppendLetters;
 //    SWITCH_PORT.md "Labels R/L"), host primitives drawn after the item
 //    icons and ammo counts, as SariaUI draws its text after its items and
 //    counters: a guest mesh sits under every host primitive, and the icons
 //    hid the letters (the bomb's fuse over I, the bottle's cork over II).
-// The item icons and ammo counts in the bubbles stay the Single Screen
-// HUD's, moved onto them (RelocateSariaHudControls), drawn above the bubbles.
+// The item icons, B's sword and the ammo counts in the bubbles stay the
+// Single Screen HUD's, moved onto them (RelocateSariaHudControls), drawn
+// above the bubbles: host primitives with the HD art the UI renderer finds
+// (SariaUI's guest-drawn sword sampled the game's menu_top_parts00 with
+// TopScreen's override applied, which no texture pack image matches).
 //
 // SariaUI starts this at its HUD site 4 (USA 0x002FEA38, the render queue's
 // pass draw) for pass 5. Here: the HUD draw's entry (the caller's hook pc,
@@ -41,14 +45,14 @@ namespace Oot3dNativeGame::SariaHudButtons {
 
 using GuestUi::U32;
 
-inline constexpr U32 kMain = 0x0050AF34U, kAction = 0x004FC648U;
+inline constexpr U32 kAction = 0x004FC648U;
 // The letters' layer: the button labels' (kTopScreenButtonLabelLayer), over
 // the item icons (13) and, appended after them, the ammo digits (14).
 inline constexpr std::uint32_t kLetterLayer = 14U;
 
-using CircleGeometry = GuestUi::QuadGeometry<9>;
-using SwordGeometry = GuestUi::QuadGeometry<1>;
-using Sampler = std::array<U32, 0x60U / 4U>;
+// B (one quad, or two without its letter) and two halves for each of
+// X/Y/I/II.
+using CircleGeometry = GuestUi::QuadGeometry<10>;
 
 inline bool ValidPose(const SariaHud::Pose &p) {
   return std::isfinite(p.X) && std::isfinite(p.Y) && std::isfinite(p.Scale) && p.Scale > 0.0F && p.Scale <= 16.0F &&
@@ -66,13 +70,25 @@ inline std::optional<SariaHud::Pose> ButtonPose(const SariaHud::ButtonLayout &l,
   return SariaHud::ItemPose(l, i, SariaHud::ItemPivot(l));
 }
 
+// hud_buttons.h IconQuad's place for B's sword: a 30-unit box at the item
+// offset, as centre x, y and size (an icon's longer side fits it). Nothing
+// for a hidden or native B.
+inline std::optional<std::array<float, 3>> ItemPlace(const SariaHud::ButtonLayout &l, bool nativeB) {
+  const auto p = ButtonPose(l, SariaHud::B, nativeB);
+  if (!p || !ValidPose(l.ItemIcons)) return std::nullopt;
+  return std::array<float, 3>{p->X + l.ItemIcons.X * p->Scale, p->Y + (5.0F + l.ItemIcons.Y) * p->Scale,
+                              30.0F * p->Scale * l.ItemIcons.Scale};
+}
+
 struct Geometry {
   CircleGeometry Circles;
 };
 
 // hud_buttons.h MakeGeometry: the bubbles in screen units (A's projection)
-// with hud_all00 UVs (bottom-up).
-inline Geometry MakeGeometry(const SariaHud::ButtonLayout &l, float alpha, bool nativeB) {
+// with hud_all00 UVs (bottom-up). `letterlessB`: B's tile without its
+// letter (its lower half mirrored, as X's), the host drawing it
+// (AppendLetters).
+inline Geometry MakeGeometry(const SariaHud::ButtonLayout &l, float alpha, bool nativeB, bool letterlessB) {
   Geometry out;
   if (!std::isfinite(alpha) || alpha <= 0.0F) return out;
   for (unsigned i = 0; i < SariaHud::ButtonCount; ++i) {
@@ -82,8 +98,16 @@ inline Geometry MakeGeometry(const SariaHud::ButtonLayout &l, float alpha, bool 
     const float size = SariaHud::BubbleWidth(i) * p.Scale, left = p.X - size / 2.0F,
                 top = p.Y - size * SariaHud::kBubbleAspectY / 2.0F;
     if (i == SariaHud::B) {
-      out.Circles.Add(left, top, size, size * SariaHud::kBubbleAspectY, 16.5F / 256.0F, 246.5F / 256.0F,
-                      63.5F / 256.0F, 200.5F / 256.0F);
+      // The native B tile (16,10) 47x46, its ring centred on row 32.5.
+      constexpr float u0 = 16.5F / 256.0F, u1 = 63.5F / 256.0F, vTop = 246.5F / 256.0F,
+                      vMiddle = 223.5F / 256.0F, vBottom = 200.5F / 256.0F;
+      const float height = size * SariaHud::kBubbleAspectY;
+      if (!letterlessB) {
+        out.Circles.Add(left, top, size, height, u0, vTop, u1, vBottom);
+        continue;
+      }
+      out.Circles.Add(left, top, size, height / 2.0F, u0, vBottom, u1, vMiddle);
+      out.Circles.Add(left, p.Y, size, height / 2.0F, u0, vMiddle, u1, vBottom);
       continue;
     }
     // The native A tile (64,0) 38x38: its lower half reflected upward hides
@@ -110,7 +134,11 @@ struct ShoulderLabel {
 // letter cells of menu_cursor00 (128x128; its texture pack's copy where one
 // replaces it), and items I and II's `shoulders` labels (R, L), as high as a
 // letter cell and centred where SariaUI centres it; without one, its I or II
-// cell. The HUD's fade in their alpha. Each letter is outlined: its own
+// cell. `bLetter` (the bubbles were drawn with a letterless B,
+// MakeGeometry): B's cell of menu_cursor00 too, sized and placed in its
+// bubble as X's letter is in X's (B's own letter was hud_all00's 6x7-texel
+// glyph, far smaller than the others). The HUD's fade in their alpha. Each
+// letter is outlined: its own
 // glyph in black, kLetterOutlineDirections copies kLetterOutlineWidth
 // screen units (1.5 px at 720p) out, all appended before the letters (the
 // yellow letters read poorly over light icons, english.9: the bottle's
@@ -120,7 +148,7 @@ inline constexpr float kLetterOutlineWidth = 0.5F, kLetterOutlineOpacity = 0.85F
 inline constexpr unsigned kLetterOutlineDirections = 8U;
 inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
                                  const oot3d::ui::UiTextureIdentity &cursor,
-                                 const std::array<ShoulderLabel, 2> &shoulders,
+                                 const std::array<ShoulderLabel, 2> &shoulders, bool bLetter,
                                  std::vector<oot3d::ui::UiPrimitive> &output) {
   if (!std::isfinite(alpha) || alpha <= 0.0F || !ValidPose(l.ItemLabels)) return 0U;
   const float a = std::clamp(alpha, 0.0F, 1.0F);
@@ -128,12 +156,15 @@ inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
   std::size_t count = 0;
   const auto &label = l.ItemLabels;
   for (unsigned i = 0; i < SariaHud::ButtonCount; ++i) {
-    if (i == SariaHud::B) continue;
+    if (i == SariaHud::B && !bLetter) continue;
     const auto pose = ButtonPose(l, i, false);
     if (!pose) continue;
     const auto p = *pose;
-    const float size = 16.0F * p.Scale * label.Scale;
-    const float cx = p.X + label.X * p.Scale, cy = p.Y + (-11.0F + label.Y) * p.Scale;
+    // B's bubble is wider than X's (48 to 40 units at scale 1).
+    const float s =
+        i == SariaHud::B ? p.Scale * SariaHud::BubbleWidth(SariaHud::B) / SariaHud::BubbleWidth(SariaHud::X) : p.Scale;
+    const float size = 16.0F * s * label.Scale;
+    const float cx = p.X + label.X * s, cy = p.Y + (-11.0F + label.Y) * s;
     oot3d::ui::UiPrimitive letter;
     letter.subsystem = oot3d::ui::UiSubsystem::GameplayHud;
     letter.role = oot3d::ui::UiPrimitiveRole::TouchControl;
@@ -149,8 +180,9 @@ inline std::size_t AppendLetters(const SariaHud::ButtonLayout &l, float alpha,
       letter.destination = {cx - width / 2.0F, cy - size / 2.0F, width, size};
     } else {
       if (cursor.semantic_name.empty()) continue;
-      const float tx = (i == SariaHud::X || i == SariaHud::I) ? 64.0F : 80.0F;
-      const float ty = (i == SariaHud::X || i == SariaHud::Y) ? 48.0F : 32.0F;
+      // Row 48: X, Y, B; row 32: I, II.
+      const float tx = i == SariaHud::B ? 96.0F : (i == SariaHud::X || i == SariaHud::I) ? 64.0F : 80.0F;
+      const float ty = (i == SariaHud::I || i == SariaHud::II) ? 32.0F : 48.0F;
       letter.texture = cursor;
       // Host atlases are top-down: from the cell's first texel centre.
       letter.uv = {(tx + 0.5F) / 128.0F, (ty + 0.5F) / 128.0F, 15.0F / 128.0F, 15.0F / 128.0F};
@@ -185,52 +217,6 @@ template <typename M> bool ReadFloats(M &m, U32 address, float *values, unsigned
   return true;
 }
 
-// hud_buttons.h IconQuad: a native sprite's fresh source rectangle, UVs and
-// colours, fitted into a bubble.
-template <typename M>
-SwordGeometry IconQuad(M &m, U32 helper, unsigned quad, const SariaHud::Pose &p, float size, float alpha,
-                       const SariaHud::Pose &item) {
-  SwordGeometry g;
-  if (!ValidPose(item)) return g;
-  const auto count = GuestUi::Read(m, helper);
-  if (!count || *count > 256U || quad >= *count) return g;
-  std::array<float, 12> positions{};
-  if (!ReadFloats(m, GuestUi::Read(m, helper + 0xCU).value_or(0U) + quad * 48U, positions.data(), 12U) ||
-      !ReadFloats(m, GuestUi::Read(m, helper + 0x14U).value_or(0U) + quad * 32U, g.Uvs.data(), 8U) ||
-      !ReadFloats(m, GuestUi::Read(m, helper + 0x18U).value_or(0U) + quad * 64U, g.Colors.data(), 16U))
-    return {};
-  const float left = std::min({positions[0], positions[3], positions[6], positions[9]});
-  const float right = std::max({positions[0], positions[3], positions[6], positions[9]});
-  const float top = std::min({positions[1], positions[4], positions[7], positions[10]});
-  const float bottom = std::max({positions[1], positions[4], positions[7], positions[10]});
-  const float u0 = std::min({g.Uvs[0], g.Uvs[2], g.Uvs[4], g.Uvs[6]}), u1 = std::max({g.Uvs[0], g.Uvs[2], g.Uvs[4], g.Uvs[6]});
-  const float v0 = std::min({g.Uvs[1], g.Uvs[3], g.Uvs[5], g.Uvs[7]}), v1 = std::max({g.Uvs[1], g.Uvs[3], g.Uvs[5], g.Uvs[7]});
-  // Empty slots collapse their UVs.
-  if (right <= left || bottom <= top || u1 <= u0 || v1 <= v0) return {};
-  const float scale = size * p.Scale * item.Scale / std::max(right - left, bottom - top);
-  for (unsigned v = 0; v < 12U; v += 3U) {
-    g.Positions[v] = p.X + item.X * p.Scale + (positions[v] - (left + right) / 2.0F) * scale;
-    g.Positions[v + 1U] = p.Y + (5.0F + item.Y) * p.Scale + (positions[v + 1U] - (top + bottom) / 2.0F) * scale;
-    g.Positions[v + 2U] = 0.0F;
-  }
-  for (unsigned c = 3U; c < 16U; c += 4U) g.Colors[c] = std::clamp(g.Colors[c], 0.0F, 1.0F) * std::clamp(alpha, 0.0F, 1.0F);
-  g.Count = 1U;
-  return g;
-}
-
-template <typename M> std::optional<Sampler> ReadSampler(M &m, U32 model) {
-  if (!GuestUi::Pointer(model, 0x1E4U) || !GuestUi::Is(m, model, GuestUi::kBoardModelVtable)) return std::nullopt;
-  const U32 mesh = GuestUi::Read(m, model + 4U).value_or(0U);
-  if (!GuestUi::Pointer(mesh, 0x19CU)) return std::nullopt;
-  Sampler sampler{};
-  for (U32 i = 0; i < sampler.size(); ++i) {
-    const auto value = GuestUi::Read(m, mesh + 0x13CU + i * 4U);
-    if (!value) return std::nullopt;
-    sampler[i] = *value;
-  }
-  return sampler;
-}
-
 // hud_hooks.h NativeBVisible: the native special B (horseback, minigames,
 // or its quad 7 on screen) replaces the custom B.
 template <typename M> bool NativeBVisible(M &m, bool usesBLayout) {
@@ -256,85 +242,58 @@ public:
                              bool compiled) {
     if (Pending()) return Resume(m, state);
     if (!compiled) return std::nullopt;
-    mDrawn = false;
+    mDrawn = mLetterlessBDrawn = false;
     if (!allowed || !(alpha > 0.0F) || !GuestUi::CodeMatches(m)) return std::nullopt;
     const U32 helper = GuestUi::Read(m, kAction + 0x18U).value_or(0U);
     mSource = GuestUi::Read(m, kAction + 0x20U).value_or(0U);
     if (!GuestUi::Is(m, helper, 8U)) return std::nullopt;
     const bool nativeB = NativeBVisible(m, usesBLayout);
-    const auto geometry = MakeGeometry(layout, alpha, nativeB);
-    // 0x00444CE0 picks the equipped sword (broken knife, Biggoron's too).
-    mSword = {};
-    if (const auto b = ButtonPose(layout, SariaHud::B, nativeB); b && layout.ShowItems) {
-      const U32 main = GuestUi::Read(m, kMain + 4U).value_or(0U);
-      if (GuestUi::Is(m, main, 92U)) mSword = IconQuad(m, main, 35U, *b, 30.0F, alpha, layout.ItemIcons);
-      SqueezeSword();
-    }
-    mSwordSampler = ReadSampler(m, GuestUi::Read(m, kMain + 0xCU).value_or(0U));
-    mSwordMesh.OverrideSampler(mSwordSampler);
+    mLetterlessB = mHostBLetter && ButtonPose(layout, SariaHud::B, nativeB).has_value();
+    const auto geometry = MakeGeometry(layout, alpha, nativeB, mLetterlessB);
     mReturnPc = returnPc;
+    if (geometry.Circles.Count == 0U) {
+      ++mFrames;
+      return std::nullopt;
+    }
     mDrawing = true;
-    if (geometry.Circles.Count != 0U)
-      if (const auto exit = mCircles.Begin(m, state, mReturnPc, geometry.Circles, {}, mSource)) return exit;
-    return BeginSword(m, state);
+    if (const auto exit = mCircles.Begin(m, state, mReturnPc, geometry.Circles, {}, mSource)) return exit;
+    return End();
   }
 
-  bool Pending() const noexcept { return mCircles.Pending() || mSwordMesh.Pending(); }
-  // A sideways Joy-Con's shift layer turns B's sword out (TopScreenShiftFlip):
-  // its width from the next draw on, 0 hiding it.
-  void SetSwordWidth(float width) noexcept { mSwordWidth = std::clamp(width, 0.0F, 1.0F); }
+  bool Pending() const noexcept { return mCircles.Pending(); }
+  // B's letter is the host's (AppendLetters' `bLetter`) from the next draw
+  // on: B's bubble is drawn without hud_all00's.
+  void SetHostBLetter(bool host) noexcept { mHostBLetter = host; }
   // The bubbles were drawn in the last pass-5 draw (the Single Screen
   // circles and labels are hidden, and SariaUI's letters drawn, only then).
   bool Drawn() const noexcept { return mDrawn; }
+  // ... with B's bubble and without its letter.
+  bool LetterlessBDrawn() const noexcept { return mLetterlessBDrawn; }
   std::uint64_t Frames() const noexcept { return mFrames; }
-  std::uint64_t Failures() const noexcept { return mCircles.Failures() + mSwordMesh.Failures(); }
+  std::uint64_t Failures() const noexcept { return mCircles.Failures(); }
   void Forget() {
     mCircles.Forget();
-    mSwordMesh.Forget();
-    mDrawing = mDrawn = false;
+    mDrawing = mDrawn = mLetterlessBDrawn = false;
   }
 
 private:
-  void SqueezeSword() noexcept {
-    if (mSword.Count == 0U || mSwordWidth >= 1.0F) return;
-    if (mSwordWidth <= 0.0F) {
-      mSword = {};
-      return;
-    }
-    const float centre = (std::min({mSword.Positions[0], mSword.Positions[3], mSword.Positions[6], mSword.Positions[9]}) +
-                          std::max({mSword.Positions[0], mSword.Positions[3], mSword.Positions[6], mSword.Positions[9]})) *
-                         0.5F;
-    for (unsigned v = 0; v < 12U; v += 3U) mSword.Positions[v] = centre + (mSword.Positions[v] - centre) * mSwordWidth;
-  }
   template <typename M> std::optional<U32> Resume(M &m, oot3d::recomp::a32::GuestState &state) {
-    if (mCircles.Pending()) {
-      if (const auto exit = mCircles.Resume(m, state)) return exit;
-      return BeginSword(m, state);
-    }
-    if (mSwordMesh.Pending()) {
-      if (const auto exit = mSwordMesh.Resume(m, state)) return exit;
-    }
-    return End();
-  }
-  template <typename M> std::optional<U32> BeginSword(M &m, oot3d::recomp::a32::GuestState &state) {
-    if (mCircles.Drew()) mDrawn = true;
-    if (mSword.Count != 0U && mSwordSampler)
-      if (const auto exit = mSwordMesh.Begin(m, state, mReturnPc, mSword, {}, mSource)) return exit;
+    if (const auto exit = mCircles.Resume(m, state)) return exit;
     return End();
   }
   std::optional<U32> End() {
-    if (mDrawing) ++mFrames;
+    if (mDrawing) {
+      ++mFrames;
+      mDrawn = mCircles.Drew();
+      mLetterlessBDrawn = mDrawn && mLetterlessB;
+    }
     mDrawing = false;
     return std::nullopt;
   }
 
   GuestUi::Mesh<CircleGeometry, 1U, 1U, 0U, true> mCircles;
-  GuestUi::Mesh<SwordGeometry, 1U, 1U, 0U, true> mSwordMesh;
-  SwordGeometry mSword{};
-  std::optional<Sampler> mSwordSampler;
   U32 mSource = 0U, mReturnPc = 0U;
-  bool mDrawing = false, mDrawn = false;
-  float mSwordWidth = 1.0F;
+  bool mDrawing = false, mDrawn = false, mHostBLetter = false, mLetterlessB = false, mLetterlessBDrawn = false;
   std::uint64_t mFrames = 0U;
 };
 

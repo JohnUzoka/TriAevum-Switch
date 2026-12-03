@@ -23,8 +23,12 @@
 // HUD's cells, BuildTopScreenTouchLabelsGeometry; the whole ZR / ZL after
 // the swap) where they were, after the Items draw (0x0041EE78), each glyph
 // as tall as the I or II glyph it replaces (13 rows of its 13), centred on
-// it, with its vertex colours. The texture is cut from the player's
-// custom_ui01 at start (nothing bundled).
+// it, with its vertex colours. The texture is cut at start from the
+// player's TopScreen HD UI atlas (config/topscreen_ui_atlas_hd.png, 3x: the
+// HUD's own R and L), else from its custom_ui01 (1x; nothing bundled). The
+// mesh's texture is the game's to sample, so no texture pack image can
+// stand in for it: cut from custom_ui01 alone, the R and L were 9 texel
+// rows on a 31-pixel glyph at 720p.
 
 #include "oot3d_guest_ui_mesh.h"
 #include "oot3d_saria_map_art.h"
@@ -43,10 +47,16 @@ using U32 = std::uint32_t;
 // custom_ui01: 512x256 ETC1A4 (PICA format 13).
 inline constexpr unsigned kAtlasWidth = 512U, kAtlasHeight = 256U, kAtlasFormat = 13U;
 inline constexpr std::size_t kAtlasWords = std::size_t(kAtlasWidth) * kAtlasHeight / 4U;
-// The mesh's texture: 64x32 RGBA8 holding custom_ui01's ZR and ZL cells.
-inline constexpr unsigned kWidth = 64U, kHeight = 32U;
+// The mesh's texture: 256x128 RGBA8 holding custom_ui01's ZR and ZL cells
+// at the art's scale (1: custom_ui01 itself, up to kMaxScale: an HD atlas).
+inline constexpr unsigned kWidth = 256U, kHeight = 128U, kMaxScale = 4U;
 using Geometry = GuestUi::QuadGeometry<2>;
 using Mesh = GuestUi::Mesh<Geometry, kWidth, kHeight>;
+// The texture's words (empty: none) and its art's scale over custom_ui01.
+struct Art {
+  std::vector<U32> Words;
+  unsigned Scale = 0U;
+};
 
 // A cell of custom_ui01 in its texels (top-down), as the HUD's labels.
 struct Cell {
@@ -62,21 +72,25 @@ inline constexpr float kGlyphTop = 4.0F, kGlyphRows = 9.0F;
 
 // The texture holds a 24x24 window of custom_ui01 about each cell (4 texels
 // of its neighbours around, so the bilinear taps at a cell's edges read what
-// the HUD's do): the ZR cell's at (0, 0), the ZL cell's at (32, 0).
+// the HUD's do), at the art's scale: the ZR cell's at (0, 0), the ZL cell's
+// at (32, 0) times the scale.
 struct Window {
   unsigned AtlasX = 0U, AtlasY = 0U, X = 0U;
 };
 inline constexpr unsigned kWindowSize = 24U;
 inline constexpr std::array<Window, 2> kWindows{{{43U, 227U, 0U}, {241U, 223U, 32U}}};
+static_assert((kWindows[1].X + kWindowSize) * kMaxScale <= kWidth && kWindowSize * kMaxScale <= kHeight);
 
-// Slot `slot` (0 item I, 1 item II): its cell and its place in the texture.
+// Slot `slot` (0 item I, 1 item II): its cell and its place in the texture
+// of art `scale` times custom_ui01's size.
 constexpr Cell AtlasCell(unsigned slot, bool swapped) noexcept {
   return slot == 0U ? (swapped ? kZr : kR) : (swapped ? kZl : kL);
 }
-constexpr Cell TextureCell(unsigned slot, bool swapped) noexcept {
+constexpr Cell TextureCell(unsigned slot, bool swapped, unsigned scale) noexcept {
   const Cell c = AtlasCell(slot, swapped);
   const Window &w = kWindows[slot == 0U ? 0U : 1U];
-  return {float(w.X) + c.X - float(w.AtlasX), c.Y - float(w.AtlasY), c.Width, c.Height};
+  const float s = float(scale);
+  return {(float(w.X) + c.X - float(w.AtlasX)) * s, (c.Y - float(w.AtlasY)) * s, c.Width * s, c.Height * s};
 }
 
 // PICA's tiled order for the texture's width; row 0 is the top (v = 1).
@@ -86,22 +100,27 @@ constexpr unsigned TiledOffset(unsigned x, unsigned y) noexcept {
   return ((y / 8U) * (kWidth / 8U) + x / 8U) * 64U + morton;
 }
 
-// The texture's words (RGBA8 packed as SariaMapArt::Pack) from custom_ui01's
-// ETC1A4 words; empty when `atlas` is not that texture's size.
-inline std::vector<U32> MakeTexture(std::span<const U32> atlas) {
-  if (atlas.size() != kAtlasWords) return {};
-  std::vector<U32> out(std::size_t(kWidth) * kHeight, 0U);
+// The windows at `scale`, each texel (x, y) of the art (top-down) from
+// `texel` (SariaMapArt::Color).
+template <typename Texel> Art CutWindows(unsigned scale, Texel texel) {
+  Art art{std::vector<U32>(std::size_t(kWidth) * kHeight, 0U), scale};
+  const unsigned size = kWindowSize * scale;
   for (const auto &w : kWindows)
-    for (unsigned y = 0; y < kWindowSize; ++y)
-      for (unsigned x = 0; x < kWindowSize; ++x)
-        out[TiledOffset(w.X + x, y)] =
-            SariaMapArt::Pack(SariaMapArt::Etc1a4Texel(atlas, kAtlasWidth, w.AtlasX + x, w.AtlasY + y));
-  return out;
+    for (unsigned y = 0; y < size; ++y)
+      for (unsigned x = 0; x < size; ++x)
+        art.Words[TiledOffset(w.X * scale + x, y)] = SariaMapArt::Pack(texel(w.AtlasX * scale + x, w.AtlasY * scale + y));
+  return art;
+}
+
+// The texture (RGBA8 packed as SariaMapArt::Pack) from custom_ui01's ETC1A4
+// words; none when `atlas` is not that texture's size.
+inline Art MakeTexture(std::span<const U32> atlas) {
+  if (atlas.size() != kAtlasWords) return {};
+  return CutWindows(1U, [&](unsigned x, unsigned y) { return SariaMapArt::Etc1a4Texel(atlas, kAtlasWidth, x, y); });
 }
 // The same from a texture pack's custom_ui01 (its PICA format, size and
-// payload bytes); empty for any other texture.
-inline std::vector<U32> MakeTexture(unsigned format, unsigned width, unsigned height,
-                                    std::span<const std::uint8_t> payload) {
+// payload bytes); none for any other texture.
+inline Art MakeTexture(unsigned format, unsigned width, unsigned height, std::span<const std::uint8_t> payload) {
   if (format != kAtlasFormat || width != kAtlasWidth || height != kAtlasHeight || payload.size() != kAtlasWords * 4U)
     return {};
   std::vector<U32> words(kAtlasWords);
@@ -109,6 +128,19 @@ inline std::vector<U32> MakeTexture(unsigned format, unsigned width, unsigned he
     words[i] = U32(payload[4U * i]) | U32(payload[4U * i + 1U]) << 8 | U32(payload[4U * i + 2U]) << 16 |
                U32(payload[4U * i + 3U]) << 24;
   return MakeTexture(words);
+}
+// The same from TopScreen's HD UI atlas (top-down RGBA8, a whole multiple
+// of custom_ui01's size up to kMaxScale; none otherwise): the art the HUD's
+// R and L are drawn from.
+inline Art MakeHdTexture(std::span<const std::uint8_t> rgba8, unsigned width, unsigned height) {
+  const unsigned scale = width / kAtlasWidth;
+  if (scale == 0U || scale > kMaxScale || width != kAtlasWidth * scale || height != kAtlasHeight * scale ||
+      rgba8.size() != std::size_t(width) * height * 4U)
+    return {};
+  return CutWindows(scale, [&](unsigned x, unsigned y) {
+    const auto *p = rgba8.data() + (std::size_t(y) * width + x) * 4U;
+    return SariaMapArt::Color{float(p[0]), float(p[1]), float(p[2]), float(p[3])};
+  });
 }
 
 // Items I and II's letters as drawn this frame: their quads (page units, as
@@ -121,8 +153,8 @@ struct Letters {
 };
 
 // The R / L (or ZR / ZL) over `letters`: the glyph's rows on its quad's
-// height, centred on the quad.
-inline Geometry MakeGeometry(const Letters &letters, const std::array<bool, 2> &swapped) {
+// height, centred on the quad; UVs in a texture of art `scale`.
+inline Geometry MakeGeometry(const Letters &letters, const std::array<bool, 2> &swapped, unsigned scale) {
   Geometry g;
   for (unsigned i = 0; i < 2U; ++i) {
     if ((letters.Found & (1U << i)) == 0U) continue;
@@ -135,12 +167,12 @@ inline Geometry MakeGeometry(const Letters &letters, const std::array<bool, 2> &
     if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(top) || !std::isfinite(bottom) ||
         right <= left || bottom <= top)
       continue;
-    const Cell c = TextureCell(i, swapped[i]);
-    const float scale = (bottom - top) / kGlyphRows;
-    const float width = c.Width * scale, x = (left + right - width) * 0.5F, y = top - kGlyphTop * scale;
+    const Cell c = AtlasCell(i, swapped[i]), t = TextureCell(i, swapped[i], scale);
+    const float rows = (bottom - top) / kGlyphRows;
+    const float width = c.Width * rows, x = (left + right - width) * 0.5F, y = top - kGlyphTop * rows;
     const unsigned at = g.Count;
-    g.Add(x, y, width, c.Height * scale, c.X / float(kWidth), 1.0F - c.Y / float(kHeight),
-          (c.X + c.Width) / float(kWidth), 1.0F - (c.Y + c.Height) / float(kHeight));
+    g.Add(x, y, width, c.Height * rows, t.X / float(kWidth), 1.0F - t.Y / float(kHeight),
+          (t.X + t.Width) / float(kWidth), 1.0F - (t.Y + t.Height) / float(kHeight));
     std::copy(letters.Colors[i].begin(), letters.Colors[i].end(), g.Colors.begin() + at * 16U);
   }
   return g;

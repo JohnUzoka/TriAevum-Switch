@@ -264,9 +264,6 @@ public:
       // The vertex colours carry the fade: the borrowed material's alpha
       // (the source's own fade) must not multiply it again.
       m.Write32(mModel + 0xFCU, std::bit_cast<U32>(1.0F));
-      if (mSamplerOverride) {
-        for (U32 i = 0; i < mSampler.size(); ++i) m.Write32(mBlock + 0x13CU + i * 4U, mSampler[i]);
-      }
       m.Write32(mBlock + 0x124U, (current + 1U) % count);
       return Call(state, Stage::Draw, kModelDraw, mModel, 0U, 0U);
     }
@@ -274,13 +271,6 @@ public:
     case Stage::Idle: break;
     }
     return Finish(m, state);
-  }
-
-  // hud_buttons.h BindIconSampler: draw with another native model's sampler
-  // and texture binding (an icon atlas) instead of the source's.
-  void OverrideSampler(const std::optional<std::array<U32, 0x60U / 4U>> &sampler) {
-    mSamplerOverride = sampler.has_value();
-    if (sampler) mSampler = *sampler;
   }
 
 private:
@@ -398,8 +388,6 @@ private:
   std::array<U32, 16> mSaved{};
   std::vector<U32> mPixels;
   Geometry mGeometry{};
-  bool mSamplerOverride = false;
-  std::array<U32, 0x60U / 4U> mSampler{};
 };
 
 } // namespace Oot3dNativeGame::GuestUi
