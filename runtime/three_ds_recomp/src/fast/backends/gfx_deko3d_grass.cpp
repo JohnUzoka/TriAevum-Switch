@@ -80,6 +80,10 @@ constexpr uint64_t kGrassFragmentDepthKey = 0xDE0C3D56A5500003ULL;
 constexpr uint64_t kGrassTuftVertexKey = 0xDE0C3D56A5500004ULL;
 constexpr uint64_t kGrassLodFarVertexKey = 0xDE0C3D56A5500005ULL;
 constexpr uint64_t kGrassLodNearVertexKey = 0xDE0C3D56A5500006ULL;
+// config/grass_style = fine: its tuft pass and blade programs.
+constexpr uint64_t kGrassFineTuftVertexKey = 0xDE0C3D56A5500007ULL;
+constexpr uint64_t kGrassFineLodFarVertexKey = 0xDE0C3D56A5500008ULL;
+constexpr uint64_t kGrassFineLodNearVertexKey = 0xDE0C3D56A5500009ULL;
 // config/grass_lod: one GrassTuft (grass_lod_common.glsl) per instance of a
 // stream slot, in two buffers taken in turn by the draw points that run the
 // tuft pass (the one written was last read before the previous pass's barrier).
@@ -263,6 +267,12 @@ struct GrassState {
     // fill tufts (nothing grows near Link) or test.9's growing ones; the
     // next cull job takes it.
     bool Fill = true;
+    // config/grass_style (L3+R3 > Video > "Grass style", live): the profile
+    // (placement size and density, single-blade distance, colour) and the
+    // tuft pass and blade programs drawn at the draw points after it.
+    Oot3d::GrassSwitchStyle Style = Oot3d::GrassSwitchStyle::Default;
+    // The preset's ground colour influence, for a style that keeps it.
+    float PresetTextureColorInfluence = 0.0F;
     // Reset on an area change (its memo and geometry registry are not movable).
     std::unique_ptr<Oot3d::PicaGrassSourceState> Sources = std::make_unique<Oot3d::PicaGrassSourceState>();
     std::unique_ptr<Oot3d::PicaGrassPlacements> Placements;
@@ -288,6 +298,9 @@ struct GrassState {
     const DkShader* TuftVertex = nullptr;
     const DkShader* LodFarVertex = nullptr;
     const DkShader* LodNearVertex = nullptr;
+    const DkShader* FineTuftVertex = nullptr;
+    const DkShader* FineLodFarVertex = nullptr;
+    const DkShader* FineLodNearVertex = nullptr;
     DkMemBlock TuftMemory = nullptr;
     bool LodFailed = false;
     uint64_t TuftPasses = 0; // draw points that ran the tuft pass (which buffer is next)
@@ -395,7 +408,9 @@ GrassFrameUniforms BuildFrameUniforms(const GrassState& state) {
                       1.5F * state.Stream.SingleBladeDistance};
     const auto& look = settings.Appearance;
     frame.RootColor = {look.RootColor[0], look.RootColor[1], look.RootColor[2], look.TextureColorInfluence};
-    frame.TipColor = {look.TipColor[0], look.TipColor[1], look.TipColor[2], 0.0F};
+    // The PC wind's lateral turbulence and phase randomness: read by the Fine
+    // style's tuft pass (grass_wind_bend), unused by the default one.
+    frame.TipColor = {look.TipColor[0], look.TipColor[1], look.TipColor[2], settings.WindTurbulence};
     uint32_t colliders = 0U;
     for (const auto& actor : Oot3d::GrassInteractionBridge::Instance().LatestActors()) {
         if (colliders == kMaxColliders) break;
@@ -407,7 +422,8 @@ GrassFrameUniforms BuildFrameUniforms(const GrassState& state) {
         frame.ColliderExtent[colliders] = {actor.HalfHeight * settings.ColliderHeightMultiplier, 0.0F, 0.0F, 0.0F};
         ++colliders;
     }
-    frame.Brightness = {look.TextureRootBrightness, look.TextureTipBrightness, 0.0F, static_cast<float>(colliders)};
+    frame.Brightness = {look.TextureRootBrightness, look.TextureTipBrightness, settings.WindRandomness,
+                        static_cast<float>(colliders)};
     return frame;
 }
 
@@ -476,19 +492,36 @@ std::optional<FramePlacement> MoveToInBetween(const GrassState& state, const Fra
     return moved;
 }
 
-// The budgets of one frame rate and grass distance on top of the preset (at
-// start, and when the FPS or the distance changes while the game runs): the
-// same code every way, so a switch leaves what a start with those choices
-// would. The placement fields (density, per-placement cap, retained bytes)
-// are the same for all of them.
+// The budgets of one frame rate, grass distance and style on top of the
+// preset (at start, and when the FPS, the distance or the style changes
+// while the game runs): the same code every way, so a switch leaves what a
+// start with those choices would. A style change gives new placement keys
+// (their generation): grounds grow again as at an area entry.
 void ApplyProfile(GrassState& state, bool fps60, Oot3d::GrassSwitchDistance distance) {
     state.Fps60 = fps60;
     state.Distance = distance;
-    state.Profile = Oot3d::SelectGrassSwitchProfile(fps60, distance);
+    state.Profile = Oot3d::SelectGrassSwitchProfile(fps60, distance, state.Style);
     state.Stream = Oot3d::GrassStreamSettingsFromProfile(state.Profile);
     state.Stream.Lod = state.Lod;
     state.Stream.FillFixed = state.Fill;
+    state.Settings.Appearance.TextureColorInfluence = state.PresetTextureColorInfluence;
     Oot3d::ApplyGrassSwitchProfile(state.Profile, state.Settings);
+}
+
+// config/grass_style in deko3d.txt: what the next placements and draws are.
+void LogStyle(const GrassState& state) {
+    const auto style = Oot3d::GrassSwitchStyleWord(state.Style);
+    const auto& generation = state.Settings.Generation;
+    Deko3d::Log("grass: style=%.*s (config/grass_style): %.0f tufts/m2 of %u blades %.2f-%.2f tall, %.2f-%.2f wide, "
+                "ground colour %.2f, %u+%u vertices per near/far blade, single blades within %.0f",
+                static_cast<int>(style.size()), style.data(), static_cast<double>(state.Profile.TuftsPerSquareMeter),
+                state.Profile.BladesPerTuft, static_cast<double>(generation.BladeHeightMin),
+                static_cast<double>(generation.BladeHeightMax), static_cast<double>(generation.BladeWidthMin),
+                static_cast<double>(generation.BladeWidthMax),
+                static_cast<double>(state.Settings.Appearance.TextureColorInfluence),
+                Oot3d::GrassLodVerticesPerBlade(Oot3d::GrassStreamKind::Blades, state.Style),
+                Oot3d::GrassLodVerticesPerBlade(Oot3d::GrassStreamKind::Tufts, state.Style),
+                static_cast<double>(state.Stream.SingleBladeDistance));
 }
 
 // config/grass_lod in deko3d.txt: what the next culls do.
@@ -579,6 +612,8 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
                 kept, Oot3d::GrassKnownTwins().size());
     state->Lod = Oot3d::ReadGrassSwitchLod(config);
     state->Fill = Oot3d::ReadGrassSwitchFill(config);
+    state->Style = Oot3d::ReadGrassSwitchStyle(config);
+    state->PresetTextureColorInfluence = state->Settings.Appearance.TextureColorInfluence;
     bool retiredFar = false;
     ApplyProfile(*state, fps60, Oot3d::ReadGrassSwitchDistance(config, &retiredFar));
     if (retiredFar)
@@ -615,6 +650,7 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
     LogProfile(*state);
     LogLod(*state);
     LogFill(*state);
+    LogStyle(*state);
     gGrassWantsColliders = mode == Oot3d::GrassSwitchMode::Draw;
     gGrass.store(state.release(), std::memory_order_release);
 }
@@ -922,6 +958,16 @@ void GrassEndFrame(uint64_t frame) {
         state->Stream.FillFixed = *fill;
         LogFill(*state);
     }
+    // L3+R3 > Video > "Grass style" (config/grass_style): the next placement
+    // requests (new keys: each ground grows its new grass as at an area
+    // entry, from the SD card's cache once built), culls and draw points.
+    // One renderer and one GrassState: both split-screen views follow it.
+    if (const auto style = Oot3d::PublishedGrassSwitchStyle(); style && *style != state->Style) {
+        state->Style = *style;
+        ApplyProfile(*state, state->Fps60, state->Distance);
+        LogStyle(*state);
+        LogProfile(*state);
+    }
     UpdatePlacements(*state, frame);
     if (state->Mode == Oot3d::GrassSwitchMode::Draw && state->DrawReady) {
         // A frame without a draw point (no scene target this frame) still
@@ -1119,6 +1165,12 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
             mShaders.Embedded(kGrassLodFarVertexKey, std::span<const uint8_t>(kGrassLodFarVertexDksh));
         state->LodNearVertex =
             mShaders.Embedded(kGrassLodNearVertexKey, std::span<const uint8_t>(kGrassLodNearVertexDksh));
+        state->FineTuftVertex =
+            mShaders.Embedded(kGrassFineTuftVertexKey, std::span<const uint8_t>(kGrassFineTuftVertexDksh));
+        state->FineLodFarVertex =
+            mShaders.Embedded(kGrassFineLodFarVertexKey, std::span<const uint8_t>(kGrassFineLodFarVertexDksh));
+        state->FineLodNearVertex =
+            mShaders.Embedded(kGrassFineLodNearVertexKey, std::span<const uint8_t>(kGrassFineLodNearVertexDksh));
         // The largest cap of every rate and distance (Whole area): L3+R3 >
         // Video > FPS and "Grass distance" switch the profile live.
         state->SlotInstances = Oot3d::GrassSwitchStreamCapacity();
@@ -1187,12 +1239,15 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
         const uint32_t tuftBytes = AlignUp(kTuftBuffers * state->SlotInstances * kTuftBytes, DK_MEMBLOCK_ALIGNMENT);
         state->TuftMemory = mDevice.MakeBlock(tuftBytes, DkMemBlockFlags_GpuCached, "grass tufts");
         if (state->TuftMemory == nullptr || state->TuftVertex == nullptr || state->LodFarVertex == nullptr ||
-            state->LodNearVertex == nullptr) {
+            state->LodNearVertex == nullptr || state->FineTuftVertex == nullptr ||
+            state->FineLodFarVertex == nullptr || state->FineLodNearVertex == nullptr) {
             state->LodFailed = true;
             state->Lod = state->Stream.Lod = false;
-            Log("grass: lod off (shaders %d/%d/%d, tuft memory %.1f MiB %s): test.9's grass", state->TuftVertex != nullptr,
-                state->LodFarVertex != nullptr, state->LodNearVertex != nullptr,
-                static_cast<double>(tuftBytes) / (1024.0 * 1024.0), state->TuftMemory != nullptr ? "ok" : "failed");
+            Log("grass: lod off (shaders %d/%d/%d, fine %d/%d/%d, tuft memory %.1f MiB %s): test.9's grass",
+                state->TuftVertex != nullptr, state->LodFarVertex != nullptr, state->LodNearVertex != nullptr,
+                state->FineTuftVertex != nullptr, state->FineLodFarVertex != nullptr,
+                state->FineLodNearVertex != nullptr, static_cast<double>(tuftBytes) / (1024.0 * 1024.0),
+                state->TuftMemory != nullptr ? "ok" : "failed");
         } else {
             Log("grass: lod ready (%.1f MiB of tuft memory: %u buffers of %u tufts, shaders %zu/%zu/%zu B)",
                 static_cast<double>(tuftBytes) / (1024.0 * 1024.0), kTuftBuffers, state->SlotInstances,
@@ -1200,6 +1255,13 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
         }
         lod = !state->LodFailed;
     }
+    // config/grass_style: the tuft pass and blade programs of this draw
+    // point (its vertices per blade with them, GrassLodVerticesPerBlade).
+    const Oot3d::GrassSwitchStyle style = state->Style;
+    const bool fine = style == Oot3d::GrassSwitchStyle::Fine;
+    const DkShader* tuftVertex = fine ? state->FineTuftVertex : state->TuftVertex;
+    const DkShader* lodFarVertex = fine ? state->FineLodFarVertex : state->LodFarVertex;
+    const DkShader* lodNearVertex = fine ? state->FineLodNearVertex : state->LodNearVertex;
     // Each range's placement: this target's own (its camera), else the
     // placement as drawn into another target this frame (this frame's camera).
     auto& found = state->RangePlacements;
@@ -1240,7 +1302,8 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
                                                                       : 0.0F;
         u.Draw = {1.0F / static_cast<float>(blades), static_cast<float>(target), 1.0F / static_cast<float>(target),
                   level};
-        u.Index = {std::bit_cast<uint32_t>(1.0F / static_cast<float>(3U * blades)), 3U * blades, 0U, 0U};
+        const uint32_t perTuft = Oot3d::GrassLodVerticesPerBlade(kind, style) * blades;
+        u.Index = {std::bit_cast<uint32_t>(1.0F / static_cast<float>(perTuft)), perTuft, 0U, 0U};
         const StreamSpan span = mDevice.Stream(sizeof(u), DK_UNIFORM_BUF_ALIGNMENT);
         if (span.Cpu == nullptr) return false;
         std::memcpy(span.Cpu, &u, sizeof(u));
@@ -1347,7 +1410,7 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
                 bindInstanceAttributes(0U); // one vertex per tuft
             }
             if (!placementUniforms(*placement) || !lodUniforms(*placement, Oot3d::GrassStreamKind::Tufts)) continue;
-            const DkShader* shaders[] = {state->TuftVertex, state->Fragment};
+            const DkShader* shaders[] = {tuftVertex, state->Fragment};
             dkCmdBufBindShaders(cmd, DkStageFlag_Vertex | DkStageFlag_Fragment, shaders, 2);
             bindUniforms(*placement);
             const uint32_t count = end - range.First;
@@ -1383,7 +1446,7 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
             uint32_t vertices = 0U;
             if (lod) {
                 if (!lodUniforms(placement, range.Kind)) continue;
-                const DkShader* shaders[] = {blades ? state->LodNearVertex : state->LodFarVertex,
+                const DkShader* shaders[] = {blades ? lodNearVertex : lodFarVertex,
                                              placement.ExplicitDepth ? state->FragmentDepth : state->Fragment};
                 dkCmdBufBindShaders(cmd, DkStageFlag_Vertex | DkStageFlag_Fragment, shaders, 2);
                 bindUniforms(placement);
@@ -1393,7 +1456,8 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
                     dkCmdBufBindStorageBuffer(
                         cmd, DkStage_Vertex, 1, instances + uint64_t{range.First} * sizeof(Oot3d::GrassStreamInstance),
                         range.Count * static_cast<uint32_t>(sizeof(Oot3d::GrassStreamInstance)));
-                vertices = 3U * Oot3d::GrassLodBlades(range.Kind) * range.Count;
+                vertices = Oot3d::GrassLodVerticesPerBlade(range.Kind, style) * Oot3d::GrassLodBlades(range.Kind) *
+                           range.Count;
                 // No instancing: the vertices of several tufts share a warp (grass_lod_vsh.glsl).
                 dkCmdBufDraw(cmd, DkPrimitive_Triangles, vertices, 1, 0, 0);
             } else {

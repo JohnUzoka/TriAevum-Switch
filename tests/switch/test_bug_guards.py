@@ -1645,6 +1645,27 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'if \(const auto fill = Oot3d::PublishedGrassSwitchFill\(\); fill && \*fill != state->Fill\) \{.*?'
           r'state->Stream\.FillFixed = \*fill;'),
+    # --- 03/12: issue #26, a "Fine" grass style (TriAevum-Switch v1.0.3's PC-shaped blades) ---
+    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; only \"fine\" picks Fine",
+          "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
+          r'if \(!fileText\.has_value\(\)\) return GrassSwitchStyle::Default;\s+'
+          r'return FirstWord\(\*fileText\) == "fine" \? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.ConfigFileMeaning, DefaultIsThisPortsGrassUnchanged)"),
+    Guard("[decision] grass_style is applied live: the profile again (placements re-keyed) and the next draw points' stages",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'if \(const auto style = Oot3d::PublishedGrassSwitchStyle\(\); style && \*style != state->Style\) \{\s+'
+          r'state->Style = \*style;\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.SwitchingLiveLeavesWhatAStartWould)"),
+    Guard("grass_style: a Fine draw's vertex count must match its blade program's segments (else torn blades)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'
+          r'vertices = Oot3d::GrassLodVerticesPerBlade\(range\.Kind, style\) \* Oot3d::GrassLodBlades\(range\.Kind\) \*',
+          test="tests/switch/test_grass_lod.py (GrassFineStages), oot3d_grass_switch_tests (FineIsTriAevumSwitch103sGrass)",
+          forbid=r'vertices = 3U \* Oot3d::GrassLodBlades\(range\.Kind\)'),
+    Guard("grass_style: a live switch restores the preset's colour influence before the profile applies",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'state\.Settings\.Appearance\.TextureColorInfluence = state\.PresetTextureColorInfluence;\s+'
+          r'Oot3d::ApplyGrassSwitchProfile\(state\.Profile, state\.Settings\);'),
     Guard("grass flickered in the Forest Temple entrance: new signatures must not erase a twin's rule "
           "(it stays until the texture is resolved again)",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_texture_twins.cpp",
@@ -4016,6 +4037,37 @@ GUARDS = [
           r'output\.push_back\(std::move\(outline\)\);\s*\}\s*\}\s*'
           r'for \(std::size_t n = 0; n < count; \+\+n\) output\.push_back\(std::move\(letters\[n\]\)\);',
           "oot3d_saria_hud_tests (TestLetters)"),
+    # --- 12/03 (sariahd, 0.2.9 report): SariaUI's B sword and letter SD while Single Screen's are HD ---
+    Guard("SariaUI's B sword was SD (0.2.9: 'the sword and the B are SD'): a guest mesh sampled the game's "
+          "menu_top_parts00, which TopScreen's override rewrites before the PICA draw, so no texture pack image "
+          "matched; it is Single Screen's host copy of quad 35 (the UI renderer's HD image) fitted into SariaUI's B",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud.h",
+          r'if \(!nearest->Hidden && guestBubbles && sword && IsSariaSwordCopy\(p\)\) \{.*?'
+          r'const float f = \(\*sword\)\[2\] / extent;',
+          "oot3d_saria_hud_tests (TestHdB)"),
+    Guard("SariaUI's B sword: no guest sword mesh on the override's 1x menu_top_parts00",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_buttons.h",
+          r'inline std::optional<std::array<float, 3>> ItemPlace\(const SariaHud::ButtonLayout &l, bool nativeB\)',
+          "oot3d_saria_hud_tests (TestHdB)",
+          forbid=r'mSwordMesh|IconQuad\(|OverrideSampler'),
+    Guard("SariaUI's B sword placed by the compositor where SariaUI's B is drawn, and B's letter the host's with "
+          "TopScreen's HD art",
+          "tools/oot3d/native_game_runtime/oot3d_native_ui_lifecycle_bridge.cpp",
+          r'mSariaHud->SetHostBLetter\(mTopScreenUiAtlasAvailable &&.*?'
+          r'RelocateSariaHudControls\(output, mSariaHud->ControlAnchorsNow\(mMemory\), mSariaHud->Buttons\(\)\.Drawn\(\),\s+'
+          r'mSariaHud->SwordPlace\(mMemory\)\);',
+          "oot3d_saria_hud_tests (TestHdB)"),
+    Guard("SariaUI's B letter was hud_all00's 7-row glyph (13 px at 720p, the other letters 25): its bubble is drawn "
+          "without it and menu_cursor00's B (Single Screen's B label art) is drawn as X's and Y's",
+          "tools/oot3d/native_game_runtime/oot3d_saria_hud_buttons.h",
+          r'if \(i == SariaHud::B && !bLetter\) continue;.*?'
+          r'const float tx = i == SariaHud::B \? 96\.0F',
+          "oot3d_saria_hud_tests (TestHdB)"),
+    Guard("SariaUI's slot bar R / L were cut from the 1x custom_ui01 (9 texel rows on a 31-pixel glyph at 720p): "
+          "cut from TopScreen's HD UI atlas when it is installed",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
+          r'SariaSlotLetters::MakeHdTexture\(\*uiHdAtlas->rgba8, uiHdAtlas->width, uiHdAtlas->height\)',
+          "oot3d_saria_pause_tests (TestSlotLetters)"),
     # --- 11/30 (smallfixes, english.11): rumble on player 2's controller; player 2's images in player 1's scene list ---
     Guard("SariaUI rumble shook the handheld and controller 1 whatever player 1 played with: player 2 on "
           "controller 1 felt player 1's hits, player 1's Pro Controller on 2 nothing; the motors follow player 1's "

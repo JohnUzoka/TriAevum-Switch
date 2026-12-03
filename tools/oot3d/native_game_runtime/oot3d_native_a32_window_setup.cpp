@@ -266,17 +266,6 @@ void NativeA32WindowSession::Setup() {
     const Oot3dNativeGame::SariaSaveLoading::Pose pose{icon.X, icon.Y, icon.Scale};
     sariaPause.SetThrobber(throbber, pose);
     sariaDeath.SetThrobber(std::move(throbber), pose);
-    // The Items slot bar's R / L (oot3d_saria_pause_slot_letters.h): cut
-    // from the TopScreen pack's custom_ui01, the HUD letters' art; without
-    // it the bar keeps its I and II.
-    if (const auto *atlas = topScreenTextureOverridePackPointer != nullptr
-                                ? topScreenTextureOverridePack.FindProfileTexture(
-                                      Oot3dNativeGame::kTopScreen30UiAtlasSemantic)
-                                : nullptr)
-      sariaPause.SetSlotLetterArt(Oot3dNativeGame::SariaSlotLetters::MakeTexture(
-          atlas->NativePicaFormat, atlas->Width, atlas->Height, atlas->EncodedPayload));
-    Oot3dNativeGame::WriteGameLog(std::string("saria_pause: slot bar ") +
-                                  (sariaPause.HasSlotLetterArt() ? "R / L from custom_ui01" : "I / II (no custom_ui01)"));
   }
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
@@ -1354,6 +1343,25 @@ void NativeA32WindowSession::Setup() {
                    uiHdAtlas->rgba8->size() / 1024U);
     }
     if (decoded != nullptr) stbi_image_free(decoded);
+  }
+  // The Items slot bar's R / L under SariaUI (oot3d_saria_pause_slot_letters.h):
+  // cut from the HUD letters' art, the HD UI atlas (3x), else the TopScreen
+  // pack's custom_ui01 (1x); without either the bar keeps its I and II.
+  if (sariaInterface) {
+    if (uiHdAtlas != nullptr)
+      sariaPause.SetSlotLetterArt(
+          Oot3dNativeGame::SariaSlotLetters::MakeHdTexture(*uiHdAtlas->rgba8, uiHdAtlas->width, uiHdAtlas->height));
+    if (const auto *atlas = !sariaPause.HasSlotLetterArt() && topScreenTextureOverridePackPointer != nullptr
+                                ? topScreenTextureOverridePack.FindProfileTexture(
+                                      Oot3dNativeGame::kTopScreen30UiAtlasSemantic)
+                                : nullptr)
+      sariaPause.SetSlotLetterArt(Oot3dNativeGame::SariaSlotLetters::MakeTexture(
+          atlas->NativePicaFormat, atlas->Width, atlas->Height, atlas->EncodedPayload));
+    const unsigned slotScale = sariaPause.SlotLetterArtScale();
+    Oot3dNativeGame::WriteGameLog(std::string("saria_pause: slot bar ") +
+                                  (slotScale > 1U    ? "R / L from the HD UI atlas (" + std::to_string(slotScale) + "x)"
+                                   : slotScale == 1U ? std::string("R / L from custom_ui01")
+                                                     : std::string("I / II (no custom_ui01)")));
   }
   // The mod's HD images of the game's own HUD textures (on the Switch,
   // config/topscreen_hd/, 3x): Azahar names them by its legacy hash of the

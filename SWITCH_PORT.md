@@ -1755,7 +1755,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     model 0x0034897C, uploads 0x0036759C/0x00317D1C/0x002F9934, draw 0x003F9680) each returning to
     the hook pc, the render queue's pass draw 0x002FEA30 (pass 5; SariaUI's HUD site 4 is 0x002FEA38),
     handled before every other observer so they see the entry once. B/X/Y/I/II bubbles from the A
-    model's hud_all00 tiles and B's sword from the lower HUD's quad 35. When they drew, the Single
+    model's hud_all00 tiles and B's sword from the lower HUD's quad 35 (since 12/03 the sword is
+    Single Screen's host copy instead, *B's sword and letter in HD* below). When they drew, the Single
     Screen circles and labels of the button lanes are hidden; its item icons and ammo counts stay,
     above them, and the letters are drawn by the host after those (see *Letters, R/L* below).
   - **Letters, R/L (11/30, hud-overlap)**: the letters were a guest mesh of menu_cursor00 and every
@@ -1833,6 +1834,39 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     one; the word at 0.68 of its size, centred, within 1.15 circle widths; a parked word not scaled).
     Console check, SariaUI at 60 FPS: draw and sheathe the sword (Attack / Put Away / none). The
     circle should squash and pop in place, never below the HUD, and the word should sit inside it.
+  - **B's sword and letter in HD (12/03, sariahd)**: user, 0.2.9: "we don't have HD HUD textures on
+    the SariaUI: the sword and the B are SD" (clips42 hud01: the sword pixelated, the B and A letters
+    tiny next to X/Y; "Attack", from the same hud_all00 as the bubbles, crisp).
+    **Cause, sword:** it was a guest mesh (SariaUI's IconQuad) of the lower HUD's quad 35 drawn with
+    that HUD's sampler: the game's menu_top_parts00, which TopScreen's override
+    (`TopScreenTextureOverrideRuntime`, `atlas_overrides.o3tu`) rewrites in the PICA draw's payload,
+    so the PICA path hashed the rewritten bytes and no pack image matched (the HenrikoMagnifico
+    `BB00B25B` image and TopScreen's `topscreen_hd/` image are found only by the UI renderer, by the
+    game's own bytes): a ~25-texel 1x sprite in a 24.3-unit box, 73 px at 720p handheld (~2.9 px a
+    texel), 109 px at 1080p docked (~4.4). Single Screen draws the same quad 35 as a host copy
+    (`AppendTopScreenNativeTouchCopies`) through the UI renderer: the 1536x768 (3x) image, ~1 px
+    a texel. **Fix:** under SariaUI that copy stays: `RelocateSariaHudControls` fits it where
+    SariaUI fitted its sword (`SariaHudButtons::ItemPlace`, 30 units at the item offset, its longer
+    side), hidden for a native special B or hidden items; the shift layer's View squeezes it as
+    Single Screen's. The guest sword mesh (and `GuestUi::Mesh::OverrideSampler`, its only user) is
+    gone. Without packs the copy shows the game's own sprite, as the mesh did.
+    **Cause, letter:** B's letter was hud_all00's own (the B tile has it; the pack's 3x hud_all00
+    applies), a 7-row glyph: 4.3 units, 13 px at 720p / 19 px at 1080p, minified with no mipmaps,
+    while X's and Y's letters are 8.3-unit menu_cursor00 cells (25 px) and Single Screen's B label
+    (menu_top_parts00's B, the same 11-row art) ~25 px. **Fix:** with TopScreen's HD art
+    (`mTopScreenUiAtlasAvailable` and menu_cursor00 loaded; `SetHostBLetter`) the B bubble is drawn
+    without it (the tile's lower half, the top one mirrored, as X's from A's tile; 10 bubble quads)
+    and `AppendLetters` draws menu_cursor00's B cell (96,48) in its bubble as X's letter is in X's
+    (8.6 units: 26 px at 720p, 39 px at 1080p; the HD image's 45 texels a cell), outlined, after
+    the icons. Without the TopScreen pack B keeps its own letter. Item icons (X/Y/I/II, D-pad, the
+    L3 layer) were already Single Screen's host copies; player 2's half goes through the same
+    bridge code (its own `mTopScreenUiAtlasAvailable`); the Items slot bar's R / L now come from the
+    HD atlas (*Slot bar R/L*, below). Tests: `oot3d_saria_hud_tests` (TestHdB: the copy kept,
+    placed and fitted, hidden for a native B; the letterless B's UVs; B's letter cell, size and
+    place; fails without the fix), `oot3d_saria_pause_tests` (TestSlotLetters: the 3x art), guards.
+    Console check (both interfaces, HD textures and TopScreen pack on): B's sword should look as
+    smooth as Single Screen's (no visible texel steps), and the B letter as crisp and as large as
+    SariaUI's X and Y; the Items page's R / L on the slot bar as sharp as the HUD's.
   - **Return after menus** (`hud_return.h`): one 150 ms envelope from A's first draw after the pause
     menu, ocarina or save prompt; A's material alpha is set at the model draw's entry 0x003FB9AC (its
     colour is copied from model+0xF0) and put back at its upload's return 0x003FBA10 (SariaUI edits the
@@ -2003,8 +2037,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     ZL (the whole ZR / ZL after Controls > "Swap shoulders / triggers", the HUD's rule,
     `SariaSwappedSlots`), each glyph (9 of its cell's 16 rows) as tall as the I or II glyph it
     replaces, centred on it, through the group model's matrix, with its colours and alpha. Its
-    64x32 RGBA8 texture is cut at start from the pack's native 512x256 ETC1A4 custom_ui01 (the
-    ZR and ZL cells with 4 texels around; the HUD's HD atlas, a host texture, is not used), shared
+    texture (the ZR and ZL cells with 4 texels around) is cut at start, since 12/03 (sariahd)
+    from TopScreen's HD UI atlas when it is installed (`MakeHdTexture`, 3x: the HUD's own R and
+    L art; any whole multiple up to 4x) into 256x128 RGBA8, else from the pack's native 512x256
+    ETC1A4 custom_ui01 at 1x (before, always: 9 texel rows on a ~31-pixel glyph at 720p, as the
+    mesh's own texture no texture pack image replaces it); `saria_pause: slot bar R / L from the
+    HD UI atlas (3x)` in the game log. Shared
     with player 2. Being the page's own mesh it is placed by the page's view in full screen and
     in split halves (`kSplitPauseCanvasUnits`) alike. The help line then names the slots the same
     way in one prompt: "R / L - Equip to R / L" (Bumpers "ZL / ZR - Equip to R / L", swapped
@@ -7112,6 +7150,67 @@ temple entry had `no shared placement 2` too.
   into Hyrule Field. Stand where the minimap lies over tall grass. The title card and the minimap
   should stay over the blades in every frame. In `deko3d.txt`, the Lost Woods window's third `grass:`
   line should have `before an overlay` close to its drawn frames, and `after an overlay 0`.
+
+### Grass style: Default and Fine, `config/grass_style` (12/03, issue #26)
+- **Report (#26, @darkblues33-code):** the size and shape of the grass in GustavoHenriqueRocha's
+  TriAevum-Switch looks better; change it, or add an option.
+- **What differs** (our `english` a01cc9eb against his v1.0.3 release, `bba20ce7`; our fork never
+  changed its grass after the merge base `3c9d3058`: his release has 11 grass commits we lack,
+  12-13/11). The look comes from the PC grass of upstream TriAevum (coccofresco): its preset's blade
+  (`grass_blade_shape.h`, `graphics_settings_persistence.cpp` "Grass") and `evaluate_wind`
+  (`grass_shader_sources.cpp`), which Gustavo ported to the deko3d shaders:
+
+  | | Default (ours) | Fine (his v1.0.3) | his commit |
+  |---|---|---|---|
+  | Tuft height (before HeightScale 1.0) | 14-30 | 3.84-6.26 (PC preset 7.68-12.51 x 0.5) | e65d9a30, 7826c82d |
+  | Blade width | 2-3.5 | 1.8-1.94 (PC preset) | e65d9a30 |
+  | Tufts per m² (5 blades each) | 40, spacing 6 | 100, spacing 3.79 | e65d9a30, 740353e4 |
+  | Visible cap Near 60/30 fps, Area | 8,000 / 22,000 / 65,536 | 20,000 / 55,000 / 65,536 | e65d9a30 |
+  | Near single blade | 1 straight triangle (3 vertices) | PC curve, droop, twist, 3 segments (15) | f0ce6d09 |
+  | Far tuft blade | 1 triangle (3) | PC curve on the card, 2 segments (9) | 0d83b373 |
+  | Blade top in a tuft | 0.7-1.0 of the tuft | 0.85-1.15 | 740353e4 |
+  | Single blades to | 400 (tufts from 600) | 730 (tufts from 1095) | 740353e4 |
+  | Ground colour influence | 0.85 (grass takes the ground's colour) | the preset's: 0 on the console (the product preset holds only Sources), so the root-to-tip green | 740353e4 |
+  | Wind | ours (0.6 wave + gust) | PC's (0.55 lean, gust, turbulence, random phase, bend profile t(0.65+0.35t)) | 740353e4 |
+
+  The wind changes nothing on the console in either style: the product preset's `WindStrength` is 0.
+  No grass texture differs: the blades are untextured in both (the "texture" is the colour above).
+  His release ships `config/grass = off`: without turning grass on, his port shows the game's own
+  ground only, which our Off also gives. Not taken: his covering-overlay mask (c66c97b0, ebdce471:
+  no grass on paths and cement, same in both styles, and a separate render cost he had to fix in
+  5132a006) and his `config/grass_density`; the style uses its default, 100.
+- **Change:** L3+R3 > Video > "Grass style" under "Grass": `Default (tall tufts, ground-coloured)`
+  and `Fine (short, dense, curved green blades)`. `config/grass_style`: absent (or any other word)
+  = Default, `fine` = Fine; the menu removes the file for Default. Applies at once: the next frame
+  takes the new profile (`ApplyProfile`) and stages, the placement keys change with the generation,
+  so each ground grows its grass again as at an area entry (from the SD card's placement cache once
+  built). One `GrassState` for the renderer, so both split-screen views follow it.
+  - Shaders: `grass_fine_common.glsl` (his additions to `grass_lod_common.glsl`),
+    `grass_lod_fine_vsh.glsl` (his `grass_lod_vsh.glsl`), and `grass_tuft_vsh.glsl` with
+    `GRASS_FINE` (his wind). `gen.py` compiles three more stages; they are byte for byte the
+    `kGrassTuftVertexDksh`, `kGrassLodFarVertexDksh` and `kGrassLodNearVertexDksh` of his release
+    header, and Default's six stages are unchanged. `GrassLodVerticesPerBlade(kind, style)` gives
+    the draw's vertex count and index divisor. With Grass detail = Every blade (test.9's
+    `grass_vsh.glsl`), Fine changes only the sizes, density and colour, as in his build.
+  - The frame uniforms' unused `TipColor.w`/`Brightness.z` carry the wind turbulence and
+    randomness (read by Fine only).
+- **Cost:** on the host field (`FineCostOnTheHostField`): Near 5,633 → 14,154 tufts and 81k → 887k
+  blade vertices (x10.9); Whole area 32k → 65.5k (the cap) tufts, 174k → 1.52M vertices (x8.7).
+  Gustavo's console tour of his final build (tour27, one run) measured the grass at 1.29 ms GPU per
+  frame on average and 7.6 ms at its peak (Hyrule Castle 42 FPS min, Hyrule Field 46 FPS min),
+  against 0.58-0.73 ms for our Default at Near (logs23). [INFERENCE] Expect Fine to cost about
+  2-4 times Default's grass GPU time, and drops below 60 in open areas at Near; Whole area is the
+  heaviest.
+- Tests: `oot3d_grass_switch_tests` (`Oot3dGrassStyle`: the file, Default unchanged, Fine's values
+  = his release's, the product preset's look, a live switch = a start, the cost line);
+  `tests/switch/test_grass_lod.py` (`GrassFine*`: his shader checks on the Fine files, and the
+  stages' sha256 against his release). Guards: four `grass_style` entries.
+- Console check (Grass On, Grass detail Levels): in Kokiri Forest and in Hyrule Field near the
+  Kokiri bridge, switch Grass style both ways while standing still. Fine: ankle-high grass (4-6
+  units), thin curved blades, many more of them, dark to light green from root to tip whatever the
+  ground; Default: tufts three to five times taller (14-30 units), straight, in the ground's
+  colour. Each switch regrows the grass around Link within a moment; `deko3d.txt` has a
+  `grass: style=...` line. Compare the performance overlay at the same spot.
 
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism

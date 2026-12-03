@@ -801,8 +801,8 @@ void TestStyle() {
   // The bubbles: B and two halves for each of X/Y/I/II (their letters are
   // the host's, TestLetters).
   const auto buttons = SariaHud::Resolve().Buttons;
-  const auto bubbles = SariaHudButtons::MakeGeometry(buttons, 0.5F, false);
-  const auto horseback = SariaHudButtons::MakeGeometry(buttons, 0.5F, true);
+  const auto bubbles = SariaHudButtons::MakeGeometry(buttons, 0.5F, false, false);
+  const auto horseback = SariaHudButtons::MakeGeometry(buttons, 0.5F, true, false);
   Require(bubbles.Circles.Count == 9U && horseback.Circles.Count == 8U && Near(bubbles.Circles.Colors[3], 0.5F),
           "bubbles: nine quads (none for a native B), the fade in their alpha");
 }
@@ -854,7 +854,7 @@ void TestLetters() {
   const float half = SariaHud::BubbleWidth(SariaHud::I) * itemI.Scale * 0.5F;
   output[0].destination = {itemI.X - half, itemI.Y - half, 2.0F * half, 2.0F * half};
   output[1].destination = {itemI.X, itemI.Y, 6.0F, 8.0F};
-  Require(SariaHudButtons::AppendLetters(buttons, 0.5F, cursor, shoulders, output) == 4U,
+  Require(SariaHudButtons::AppendLetters(buttons, 0.5F, cursor, shoulders, false, output) == 4U,
           "four letters: X, Y, R and L");
   constexpr std::size_t outlines = 4U * SariaHudButtons::kLetterOutlineDirections;
   const std::size_t first = 2U + outlines;
@@ -919,12 +919,12 @@ void TestLetters() {
           "fixture: I's icon reaches its label and its outline (they are what draws over it)");
   // Without the TopScreen atlas: SariaUI's I and II cells.
   std::vector<UiPrimitive> plain;
-  Require(SariaHudButtons::AppendLetters(buttons, 1.0F, cursor, {}, plain) == 4U && plain.size() == 4U + outlines &&
+  Require(SariaHudButtons::AppendLetters(buttons, 1.0F, cursor, {}, false, plain) == 4U && plain.size() == 4U + outlines &&
               plain[outlines + 2U].texture.semantic_name == cursor.semantic_name &&
               Near(plain[outlines + 2U].uv.x, 64.5F / 128.0F) && Near(plain[outlines + 2U].uv.y, 32.5F / 128.0F),
           "no R/L art: SariaUI's own I and II letters");
   std::vector<UiPrimitive> none;
-  Require(SariaHudButtons::AppendLetters(buttons, 0.0F, cursor, shoulders, none) == 0U,
+  Require(SariaHudButtons::AppendLetters(buttons, 0.0F, cursor, shoulders, true, none) == 0U,
           "no letters while faded out");
 
   // A sideways Joy-Con has no R or L: its half draws no I/II bubbles,
@@ -932,17 +932,17 @@ void TestLetters() {
   SariaHudRuntime hud;
   auto m = CodeMemory();
   m.Words[kAction + 0x48U] = 0U;
-  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 9U &&
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false, false).Circles.Count == 9U &&
               !hud.ControlAnchorsNow(m)[SariaLaneI].Hidden && !hud.ControlAnchorsNow(m)[SariaLaneII].Hidden,
           "a full controller's half lost its R/L bubbles");
   hud.SetShoulderItemsShown(false);
   const auto anchors = hud.ControlAnchorsNow(m);
-  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 5U &&
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false, false).Circles.Count == 5U &&
               anchors[SariaLaneI].Hidden && anchors[SariaLaneII].Hidden && !anchors[SariaLaneX].Hidden &&
               !anchors[SariaLaneY].Hidden && !anchors[SariaLaneB].Hidden,
           "a sideways Joy-Con's half: B, X and Y bubbles only");
   std::vector<UiPrimitive> sideways;
-  Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, shoulders, sideways) == 2U &&
+  Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, shoulders, false, sideways) == 2U &&
               sideways.size() == 2U * (SariaHudButtons::kLetterOutlineDirections + 1U) &&
               sideways[sideways.size() - 2U].source_quad == SariaHud::X &&
               sideways.back().source_quad == SariaHud::Y,
@@ -955,8 +955,116 @@ void TestLetters() {
   Require(!lanes[0].visible && !lanes[1].visible && !lanes[2].visible && lanes[3].visible && lanes[4].visible,
           "a sideways Joy-Con's half kept item I/II's icons or counts");
   hud.SetShoulderItemsShown(true);
-  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false).Circles.Count == 9U,
+  Require(SariaHudButtons::MakeGeometry(hud.ButtonsNow(), 1.0F, false, false).Circles.Count == 9U,
           "the R/L bubbles come back with a full controller");
+}
+
+// SariaUI's B with Single Screen's HD art (0.2.9, user: "we don't have HD HUD
+// textures on the SariaUI: the sword and the B are SD"). The sword was a guest
+// mesh sampling the game's menu_top_parts00, which TopScreen's override
+// rewrites before the PICA draw, so no texture pack image matched: the 1x
+// sword at ~3.5 px a texel. It is now Single Screen's own copy of quad 35
+// (menu_top_parts00 through the UI renderer: the pack's or TopScreen's 3x
+// image), fitted where SariaUI fits its sword. B's letter was hud_all00's
+// 6x7-texel glyph; with TopScreen's HD art its bubble is drawn without it and
+// menu_cursor00's B is drawn as X's and Y's letters are.
+void TestHdB() {
+  SariaHudRuntime hud;
+  const auto &buttons = hud.Layout().Buttons;
+  const auto &b = buttons.Buttons[SariaHud::B].Placement;
+  auto m = CodeMemory();
+  m.Words[kAction + 0x48U] = 0U;
+  const auto pauseTopPage = Texture("oot3d/native/pause_shared/pause_top_page");
+  // Single Screen's B lane as its compositor draws it about (248, 24): the
+  // circle (custom_ui01) and the native touch copies of the B label (34)
+  // and sword (35) (AppendTopScreenNativeTouchCopies).
+  const auto copy = [&](std::uint32_t quad, float x, float y, float width, float height) {
+    UiPrimitive p;
+    p.owner_address = 0x005D4A8CU;
+    p.role = UiPrimitiveRole::TouchControl;
+    p.source_quad = quad;
+    p.texture = pauseTopPage;
+    p.destination = {x, y, width, height};
+    p.uv = {0.5F, 0.25F, 38.0F / 512.0F, 34.0F / 256.0F};
+    p.layer = 13U;
+    return p;
+  };
+  auto circle = Control(248.0F, 24.0F, 32.0F);
+  circle.texture = Texture("oot3d/topscreen/3.0/ui_atlas");
+  std::vector<UiPrimitive> lane{circle, copy(34U, 232.0F, 9.0F, 12.0F, 12.0F), copy(35U, 229.0F, 11.0F, 38.0F, 34.0F)};
+  const auto sword = SariaHudButtons::ItemPlace(buttons, false);
+  Require(sword.has_value(), "fixture: SariaUI's B");
+  RelocateSariaHudControls(lane, hud.ControlAnchorsNow(m), true, sword);
+  Require(!lane[0].visible && !lane[1].visible, "Single Screen's B circle and label hidden under SariaUI's bubble");
+  const auto &s = lane[2];
+  const auto &icons = buttons.ItemIcons;
+  const float cx = b.X + icons.X * b.Scale, cy = b.Y + (5.0F + icons.Y) * b.Scale, side = 30.0F * b.Scale * icons.Scale;
+  Require(s.visible && s.texture.semantic_name == pauseTopPage.semantic_name && Near(s.uv.x, 0.5F) &&
+              Near(s.uv.width, 38.0F / 512.0F) && s.layer == 13U,
+          "B's sword must be Single Screen's host copy (menu_top_parts00 through the UI renderer: its HD image)");
+  Require(Near(s.destination.x + s.destination.width * 0.5F, cx) &&
+              Near(s.destination.y + s.destination.height * 0.5F, cy) && Near(s.destination.width, side) &&
+              Near(s.destination.height, side * 34.0F / 38.0F),
+          "B's sword: where SariaUI fits it (30 units at the item offset, its longer side), its aspect kept");
+  // A native special B (horseback, minigames) or no SariaUI B: no sword.
+  std::vector<UiPrimitive> special{copy(35U, 229.0F, 11.0F, 38.0F, 34.0F)};
+  m.Words[kAction + 0x48U] = 5U;
+  RelocateSariaHudControls(special, hud.ControlAnchorsNow(m), true, SariaHudButtons::ItemPlace(buttons, true));
+  Require(!special[0].visible && !SariaHudButtons::ItemPlace(buttons, true), "horseback: the native special B only");
+  m.Words[kAction + 0x48U] = 0U;
+  std::vector<UiPrimitive> none{copy(35U, 229.0F, 11.0F, 38.0F, 34.0F)};
+  RelocateSariaHudControls(none, hud.ControlAnchorsNow(m), true, std::nullopt);
+  Require(!none[0].visible, "no sword place (items hidden): no sword");
+  // Before the game drew SariaUI's bubbles: Single Screen's whole B, moved.
+  std::vector<UiPrimitive> plain{copy(35U, 229.0F, 11.0F, 38.0F, 34.0F)};
+  RelocateSariaHudControls(plain, hud.ControlAnchorsNow(m), false, sword);
+  const float f = SariaHud::BubbleWidth(SariaHud::B) * b.Scale / 32.0F;
+  Require(plain[0].visible && Near(plain[0].destination.width, 38.0F * f), "without the bubbles: moved with B");
+  Require(!hud.SwordPlace(m) && !hud.BItemPlace(m), "no sword place before the game drew SariaUI's B");
+
+  // B's bubble without hud_all00's letter: the B tile's lower half (rows
+  // 32.5..55.5 of 9.5..55.5), the top one mirrored, as X's from A's tile.
+  const auto lettered = SariaHudButtons::MakeGeometry(buttons, 1.0F, false, false);
+  const auto letterless = SariaHudButtons::MakeGeometry(buttons, 1.0F, false, true);
+  Require(lettered.Circles.Count == 9U && letterless.Circles.Count == 10U, "B in two halves without its letter");
+  const auto &g = letterless.Circles;
+  const float size = SariaHud::BubbleWidth(SariaHud::B) * b.Scale, height = size * SariaHud::kBubbleAspectY;
+  Require(Near(g.Positions[0], b.X - size * 0.5F) && Near(g.Positions[1], b.Y - height * 0.5F) &&
+              Near(g.Positions[10], b.Y) && Near(g.Positions[12 + 1], b.Y) &&
+              Near(g.Positions[12 + 10], b.Y + height * 0.5F) && Near(g.Positions[12 + 9], b.X + size * 0.5F),
+          "the two halves fill B's bubble");
+  for (unsigned v = 1U; v < 16U; v += 2U)
+    Require(g.Uvs[v] >= 200.5F / 256.0F - 1e-6F && g.Uvs[v] <= 223.5F / 256.0F + 1e-6F,
+            "only the tile's lower half: no row of hud_all00's B glyph (rows 13..19)");
+  Require(Near(g.Uvs[1], 200.5F / 256.0F) && Near(g.Uvs[5], 223.5F / 256.0F) && Near(g.Uvs[8 + 1], 223.5F / 256.0F) &&
+              Near(g.Uvs[8 + 5], 200.5F / 256.0F),
+          "the top half mirrored, the bottom half as it is");
+  Require(Near(lettered.Circles.Uvs[1], 246.5F / 256.0F) && Near(lettered.Circles.Uvs[5], 200.5F / 256.0F),
+          "without the host's letter: the whole tile, its own B");
+  // The host's B: menu_cursor00's cell (96, 48), in its bubble as X's letter
+  // is in X's, outlined, after the icons.
+  const auto cursor = Texture("oot3d/native/pause_shared/cursor");
+  std::vector<UiPrimitive> letters;
+  Require(SariaHudButtons::AppendLetters(buttons, 0.5F, cursor, Shoulders(), true, letters) == 5U &&
+              letters.size() == 5U * (SariaHudButtons::kLetterOutlineDirections + 1U),
+          "five letters with B's, each outlined");
+  const auto &l = letters[5U * SariaHudButtons::kLetterOutlineDirections];
+  const auto pivot = SariaHud::ItemPivot(buttons);
+  const auto x = SariaHud::ItemPose(buttons, SariaHud::X, pivot);
+  const auto &xl = letters[5U * SariaHudButtons::kLetterOutlineDirections + 1U];
+  const float k = size / SariaHud::BubbleWidth(SariaHud::X), xSize = SariaHud::BubbleWidth(SariaHud::X) * x.Scale;
+  Require(l.source_quad == SariaHud::B && l.texture.semantic_name == cursor.semantic_name &&
+              Near(l.uv.x, 96.5F / 128.0F) && Near(l.uv.y, 48.5F / 128.0F) && Near(l.uv.width, 15.0F / 128.0F) &&
+              l.layer == SariaHudButtons::kLetterLayer && Near(l.color.alpha, 0.5F),
+          "B's letter: menu_cursor00's B cell (row 48: X, Y, B), the letters' layer and fade");
+  Require(xl.source_quad == SariaHud::X && Near(l.destination.width / size, xl.destination.width / xSize) &&
+              Near(l.destination.x + l.destination.width * 0.5F - b.X, (xl.destination.x + xl.destination.width * 0.5F - x.X) * k / x.Scale) &&
+              Near(l.destination.y + l.destination.height * 0.5F - b.Y, (xl.destination.y + xl.destination.height * 0.5F - x.Y) * k / x.Scale),
+          "B's letter: sized and placed in its bubble as X's in X's");
+  // menu_cursor00's B glyph is 11 of its cell's 16 rows; hud_all00's was 7
+  // of the B tile's 46 rows (the bubble 47/48 of its width tall).
+  Require(l.destination.height * 11.0F / 16.0F > 1.3F * 7.0F * size / 47.0F,
+          "B's letter: taller than hud_all00's 7-texel glyph, as tall as X's");
 }
 
 // A sideways Joy-Con's SL and SR (L3 held) on SariaUI's buttons: in the R/L
@@ -1022,7 +1130,7 @@ void TestShiftSides() {
       circles.push_back({p.X, p.Y, SariaHud::BubbleWidth(button) * 0.5F * p.Scale});
     }
     std::vector<UiPrimitive> letters;
-    Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, Shoulders(), letters) == 2U,
+    Require(SariaHudButtons::AppendLetters(hud.ButtonsNow(), 1.0F, cursor, Shoulders(), false, letters) == 2U,
             "fixture: the X and Y letters");
     // Each side within the bubble it replaces, in the rail's order held
     // sideways: SL (left shoulder) in R's (item I), SR in L's (item II), SL
@@ -1409,6 +1517,7 @@ int main() {
   TestHudEntryTiming();
   TestStyle();
   TestLetters();
+  TestHdB();
   TestSlotBarCells();
   TestShiftSides();
   TestDigitsMadeAhead();
