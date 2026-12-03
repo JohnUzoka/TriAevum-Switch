@@ -5,6 +5,9 @@
 // writes the tuft's GrassTuft (grass_lod_common.glsl) for grass_lod_vsh.glsl.
 // Every frame (in-between frames included), with this frame's camera, wind
 // and colliders: the cull worker's instances are drawn for several frames.
+// GRASS_FINE ("Fine" grass style, config/grass_style = fine): the PC's wind
+// (grass_wind_bend of grass_fine_common.glsl, Gustavo Henrique Rocha's
+// TriAevum-Switch v1.0.3 port), for grass_lod_fine_vsh.glsl.
 //
 // Same instance stream and attributes as grass_vsh.glsl, read per vertex.
 layout(location = 0) in vec4 grass_position_height; // world base, tuft height
@@ -14,6 +17,9 @@ layout(location = 3) in uint grass_color;           // RGBA8 ground colour
 layout(location = 4) in uint grass_width_phase_fade;
 
 #include "grass_lod_common.glsl"
+#ifdef GRASS_FINE
+#include "grass_fine_common.glsl"
+#endif
 
 layout(std430, binding = 0) writeonly buffer GrassTufts {
     GrassTuft grass_tufts[];
@@ -30,10 +36,14 @@ void main() {
     float cardHalf = halfWidth * bladeCount * grass_shape.y;
     float distanceToEye = length(grass_eye.xyz - base);
 
+#ifdef GRASS_FINE
+    vec2 bend = grass_wind_bend(base, phase);
+#else
     float along = dot(base.xz, grass_wind.xy) * grass_wind_detail.y * 0.01;
     float wave = sin(grass_wind.w * grass_wind_detail.x + along + phase);
     float gust = 0.5 + 0.5 * sin(grass_wind.w * grass_wind_detail.w * 6.2831853 + along * 0.3);
     vec2 bend = grass_wind.xy * grass_wind.z * (0.6 * wave + grass_wind_detail.z * gust);
+#endif
     int colliders = int(grass_brightness.w);
     for (int i = 0; i < 4; ++i) {
         if (i >= colliders) break;

@@ -232,6 +232,11 @@ uint32_t GrassLodTargetBlades(GrassStreamKind kind) noexcept {
     }
 }
 
+uint32_t GrassLodVerticesPerBlade(GrassStreamKind kind, GrassSwitchStyle style) noexcept {
+    if (style != GrassSwitchStyle::Fine) return 3U;
+    return 6U * (kind == GrassStreamKind::Blades ? kGrassFineNearBladeSegments : kGrassFineFarBladeSegments) - 3U;
+}
+
 GrassStreamStats GrassInstanceStreamBuilder::Build(std::span<const GrassStreamPlacement> placements,
                                                    const GrassStreamSettings& settings,
                                                    std::span<GrassStreamInstance> output,

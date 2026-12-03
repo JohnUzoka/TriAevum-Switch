@@ -91,6 +91,29 @@ void PublishGrassSwitchLod(bool on) noexcept;
 void PublishGrassSwitchFill(bool fixed) noexcept;
 [[nodiscard]] std::optional<bool> PublishedGrassSwitchFill() noexcept;
 
+// config/grass_style (L3+R3 > Video > "Grass style", applied at once;
+// SWITCH_PORT.md "Grass style"): how the blades look (GitHub issue #26).
+// - Default (absent file, any other word): this port's tufts (14-30 tall,
+//   blades 2-3.5 wide, 40 per m², one straight triangle per blade, coloured
+//   mostly by the ground under them).
+// - Fine ("fine"): the PC grass's blade (upstream TriAevum's preset shape)
+//   as Gustavo Henrique Rocha ported it in TriAevum-Switch v1.0.3: the PC
+//   preset's blade at half its height (3.84-6.26 tall, 1.8-1.94 wide), 100
+//   tufts per m², curved blades (3 segments near, 2 far), single blades to
+//   7.3 m, the preset's root-to-tip green and the PC's wind
+//   (grass_fine_common.glsl).
+enum class GrassSwitchStyle : uint8_t { Default, Fine };
+
+[[nodiscard]] GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept;
+[[nodiscard]] GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory);
+// Writes config/grass_style (removes it for Default, writes "fine"); false when that failed.
+[[nodiscard]] bool SaveGrassSwitchStyle(const std::filesystem::path& configDirectory, GrassSwitchStyle style);
+// The menu's choice while the game runs (nullopt before any). Any thread.
+void PublishGrassSwitchStyle(GrassSwitchStyle style) noexcept;
+[[nodiscard]] std::optional<GrassSwitchStyle> PublishedGrassSwitchStyle() noexcept;
+// "default" or "fine" (the log's `style=`).
+[[nodiscard]] std::string_view GrassSwitchStyleWord(GrassSwitchStyle style) noexcept;
+
 // config/grass_placement_cache (read at start; SWITCH_PORT.md "File select,
 // world textures and grass without pop-in"): built placements are kept on the SD card
 // (shadercache/grass_placements_v1, GrassPersistentPlacementCache, the PC's
@@ -130,9 +153,14 @@ struct GrassSwitchProfile {
     float BladeWidthMin = 2.0F;
     float BladeWidthMax = 3.5F;
     uint8_t BladesPerTuft = 5U;
+    // The placements' heights are the tuft's times this (Fine: 0.5, half
+    // the PC preset's blade; Gustavo, 13/11).
+    float HeightFactor = 1.0F;
     // How much of the blade colour comes from the ground texture under the
-    // tuft (the rest from the preset's root and tip colours).
-    float TextureColorInfluence = 0.85F;
+    // tuft (the rest from the preset's root and tip colours); nullopt: the
+    // preset's own (Fine; 0 for the product preset, whose Grass object has
+    // only its Sources: the root-to-tip green).
+    std::optional<float> TextureColorInfluence = 0.85F;
     float ClusterSize = 300.0F;
     // A cap per placement request; a cap that bites thins evenly
     // (ThinGrassAnchorsToLimit), it never cuts the index buffer short.
@@ -148,8 +176,10 @@ struct GrassSwitchProfile {
     float FullDensityDistance = 1000.0F;
     float DrawDistance = 4000.0F;
     float FadeStart = 3300.0F;
-    // Tufts closer than this are drawn as their blades, one segment each;
-    // they turn into tufts over the next half of it (grass_vsh.glsl).
+    // Tufts closer than this are drawn as their blades; they turn into tufts
+    // over the next half of it (grass_vsh.glsl, grass_lod_vsh.glsl). Fine:
+    // 730, where the PC's tufts start (LodReferenceDistance 2282 x
+    // LodStartFraction 0.32).
     float SingleBladeDistance = 400.0F;
     // Fill near the camera (GrassStreamFillMultiplier): FillDistance /
     // distance tufts per placement tuft, within FillRadius of it, so the grass
@@ -173,13 +203,22 @@ inline constexpr float kGrassWholeAreaDistance = 100000.0F;
 // distance. Thinned tufts are drawn wider. L3+R3 > Video > FPS and
 // "Grass distance" switch between them while the game runs
 // (Deko3dSetGrassFrameRate, PublishGrassSwitchDistance).
-[[nodiscard]] GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance) noexcept;
+// Fine (config/grass_style): the blade, colour and single-blade distance
+// above, kGrassFineDensity tufts per m² with the spacing shrinking as
+// 1 / sqrt(density) and the visible cap growing with it (at most
+// kGrassWholeAreaInstances); retained memory and per-placement cap stay.
+[[nodiscard]] GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance,
+                                                          GrassSwitchStyle style = GrassSwitchStyle::Default) noexcept;
+// Fine's tufts per m² (TriAevum-Switch v1.0.3's config/grass_density default).
+inline constexpr float kGrassFineDensity = 100.0F;
 
 // Instances one stream slot holds (kGrassWholeAreaInstances).
 [[nodiscard]] uint32_t GrassSwitchStreamCapacity() noexcept;
 
 // The profile's generation and distances on top of the product preset (its
-// source rules and appearance stay). Quality becomes Custom.
+// source rules and appearance stay; the colour influence too when the
+// profile has none, so a caller switching styles live restores the preset's
+// first). Quality becomes Custom.
 void ApplyGrassSwitchProfile(const GrassSwitchProfile& profile, InteractiveGrassSettings& settings) noexcept;
 
 // Retained bytes of one anchor: GrassWorldAnchor + GrassWorldCullingAnchor.

@@ -76,6 +76,7 @@ public:
     mGrassDistance = Fast::Oot3d::ReadGrassSwitchDistance(mConfig);
     mGrassLod = Fast::Oot3d::ReadGrassSwitchLod(mConfig);
     mGrassFill = Fast::Oot3d::ReadGrassSwitchFill(mConfig);
+    mGrassStyle = Fast::Oot3d::ReadGrassSwitchStyle(mConfig);
 #if defined(__SWITCH__)
     SimpleShadowEnabled().store(ReadSimpleShadowEnabled(mConfig), std::memory_order_relaxed);
     SimpleShadowCutscenes().store(ReadSimpleShadowFlag(mConfig, kSimpleShadowCutscenesConfigName),
@@ -396,6 +397,25 @@ private:
       ImGui::TextUnformatted("Saved. Close and reopen the game to apply.");
     ImGui::TextDisabled("deko3d renderer only. Drawn grass costs GPU time; "
                         "with 30 FPS it reaches farther.");
+    // config/grass_style (SWITCH_PORT.md "Grass style", GitHub issue #26):
+    // applied at once (the renderer takes the published choice at its next
+    // frame; each ground's grass is placed again for the new size).
+    const char *const styles[] = {"Default (tall tufts, ground-coloured)",
+                                  "Fine (short, dense, curved green blades)"};
+    int style = static_cast<int>(mGrassStyle);
+    if (ImGui::Combo("Grass style", &style, styles, 2)) {
+      mGrassStyle = static_cast<Fast::Oot3d::GrassSwitchStyle>(style);
+      Write("grass_style", [config = mConfig, style = mGrassStyle] {
+        return Fast::Oot3d::SaveGrassSwitchStyle(config, style);
+      });
+      Fast::Oot3d::PublishGrassSwitchStyle(mGrassStyle);
+    }
+    if (Writer().Failed("grass_style"))
+      ImGui::TextWrapped("Could not write config/grass_style.");
+    ImGui::TextDisabled("Applies at once; the grass around Link grows back in its new shape within a moment. "
+                        "Fine: the PC version's curved blades at half their height, 2.5 times as many, in "
+                        "the preset's green. It costs much more GPU time (about 10 times the grass's "
+                        "vertices): open areas like Hyrule Field can drop below 60 FPS.");
     // Far was removed after test.15 (SWITCH_PORT.md "Grass distance: Near
     // and Whole area"); a saved "far" reads as Whole area.
     const char *const distances[] = {"Near (default)", "Whole area"};
@@ -498,6 +518,7 @@ private:
   Fast::Oot3d::GrassSwitchDistance mGrassDistance = Fast::Oot3d::GrassSwitchDistance::Near;
   bool mGrassLod = true;
   bool mGrassFill = true;
+  Fast::Oot3d::GrassSwitchStyle mGrassStyle = Fast::Oot3d::GrassSwitchStyle::Default;
   std::string mLightingIssue;
   PerformanceChoice mPerf;
   PerformanceStatus mPerfStatus;
