@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <fstream>
 #include <charconv>
 #include <string>
@@ -27,6 +28,8 @@ std::atomic<int> gPublishedDistance{-1};
 std::atomic<int> gPublishedLod{-1};
 // The menu's grass_fill choice while the game runs: -1 before any.
 std::atomic<int> gPublishedFill{-1};
+// The menu's grass_style choice while the game runs: -1 before any.
+std::atomic<int> gPublishedStyle{-1};
 
 // A file that is on when absent or holding any word but "0", "off", "false".
 bool ParseOnUnlessOff(std::optional<std::string_view> fileText) noexcept {
@@ -225,7 +228,46 @@ std::optional<bool> PublishedGrassSwitchFill() noexcept {
     return value == 1;
 }
 
-GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance) noexcept {
+GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept {
+    if (!fileText.has_value()) return GrassSwitchStyle::Default;
+    return FirstWord(*fileText) == "fine" ? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;
+}
+
+GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory) {
+    std::ifstream file(configDirectory / "grass_style");
+    if (!file) return GrassSwitchStyle::Default;
+    std::string text;
+    std::getline(file, text);
+    return ParseGrassSwitchStyle(std::string_view(text));
+}
+
+std::string_view GrassSwitchStyleWord(GrassSwitchStyle style) noexcept {
+    return style == GrassSwitchStyle::Fine ? "fine" : "default";
+}
+
+bool SaveGrassSwitchStyle(const std::filesystem::path& configDirectory, GrassSwitchStyle style) {
+    std::error_code error;
+    if (style == GrassSwitchStyle::Default) {
+        std::filesystem::remove(configDirectory / "grass_style", error);
+        return !error;
+    }
+    std::filesystem::create_directories(configDirectory, error);
+    std::ofstream file(configDirectory / "grass_style", std::ios::trunc);
+    file << GrassSwitchStyleWord(style) << '\n';
+    return static_cast<bool>(file);
+}
+
+void PublishGrassSwitchStyle(GrassSwitchStyle style) noexcept {
+    gPublishedStyle.store(static_cast<int>(style), std::memory_order_relaxed);
+}
+
+std::optional<GrassSwitchStyle> PublishedGrassSwitchStyle() noexcept {
+    const int value = gPublishedStyle.load(std::memory_order_relaxed);
+    if (value < 0) return std::nullopt;
+    return static_cast<GrassSwitchStyle>(value);
+}
+
+GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance, GrassSwitchStyle style) noexcept {
     GrassSwitchProfile profile;
     switch (distance) {
     case GrassSwitchDistance::Near:
@@ -246,6 +288,25 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.MaxVisibleInstances = kGrassWholeAreaInstances;
         break;
     }
+    if (style == GrassSwitchStyle::Fine) {
+        // TriAevum-Switch v1.0.3 (Gustavo Henrique Rocha, e65d9a30, 740353e4,
+        // 7826c82d): the PC preset's blade (graphics_settings_persistence.cpp
+        // "Generation") at half its height, the preset's colour, single blades
+        // as far as the PC's, and his ApplyGrassSwitchDensity at its default.
+        profile.TuftHeightMin = 7.68F;
+        profile.TuftHeightMax = 12.51F;
+        profile.BladeWidthMin = 1.8F;
+        profile.BladeWidthMax = 1.94F;
+        profile.HeightFactor = 0.5F;
+        profile.TextureColorInfluence = std::nullopt;
+        profile.SingleBladeDistance = 730.0F;
+        const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
+        profile.TuftsPerSquareMeter = kGrassFineDensity;
+        profile.MinimumSpacing /= std::sqrt(ratio);
+        profile.MaxVisibleInstances = static_cast<uint32_t>(
+            std::min(static_cast<float>(kGrassWholeAreaInstances),
+                     std::round(static_cast<float>(profile.MaxVisibleInstances) * ratio)));
+    }
     return profile;
 }
 
@@ -265,12 +326,12 @@ void ApplyGrassSwitchProfile(const GrassSwitchProfile& profile, InteractiveGrass
     auto& generation = settings.Generation;
     generation.InstancesPerSquareMeter = profile.TuftsPerSquareMeter;
     generation.MinimumSpacing = profile.MinimumSpacing;
-    generation.BladeHeightMin = profile.TuftHeightMin;
-    generation.BladeHeightMax = std::max(profile.TuftHeightMin, profile.TuftHeightMax);
+    generation.BladeHeightMin = profile.TuftHeightMin * profile.HeightFactor;
+    generation.BladeHeightMax = std::max(profile.TuftHeightMin, profile.TuftHeightMax) * profile.HeightFactor;
     generation.BladeWidthMin = profile.BladeWidthMin;
     generation.BladeWidthMax = std::max(profile.BladeWidthMin, profile.BladeWidthMax);
     settings.Appearance.BladeSegments = 1U;
-    settings.Appearance.TextureColorInfluence = profile.TextureColorInfluence;
+    if (profile.TextureColorInfluence) settings.Appearance.TextureColorInfluence = *profile.TextureColorInfluence;
 }
 
 size_t GrassRetainedBytesPerAnchor() noexcept {

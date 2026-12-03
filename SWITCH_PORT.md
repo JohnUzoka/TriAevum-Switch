@@ -7151,6 +7151,67 @@ temple entry had `no shared placement 2` too.
   should stay over the blades in every frame. In `deko3d.txt`, the Lost Woods window's third `grass:`
   line should have `before an overlay` close to its drawn frames, and `after an overlay 0`.
 
+### Grass style: Default and Fine, `config/grass_style` (12/03, issue #26)
+- **Report (#26, @darkblues33-code):** the size and shape of the grass in GustavoHenriqueRocha's
+  TriAevum-Switch looks better; change it, or add an option.
+- **What differs** (our `english` a01cc9eb against his v1.0.3 release, `bba20ce7`; our fork never
+  changed its grass after the merge base `3c9d3058`: his release has 11 grass commits we lack,
+  12-13/11). The look comes from the PC grass of upstream TriAevum (coccofresco): its preset's blade
+  (`grass_blade_shape.h`, `graphics_settings_persistence.cpp` "Grass") and `evaluate_wind`
+  (`grass_shader_sources.cpp`), which Gustavo ported to the deko3d shaders:
+
+  | | Default (ours) | Fine (his v1.0.3) | his commit |
+  |---|---|---|---|
+  | Tuft height (before HeightScale 1.0) | 14-30 | 3.84-6.26 (PC preset 7.68-12.51 x 0.5) | e65d9a30, 7826c82d |
+  | Blade width | 2-3.5 | 1.8-1.94 (PC preset) | e65d9a30 |
+  | Tufts per m² (5 blades each) | 40, spacing 6 | 100, spacing 3.79 | e65d9a30, 740353e4 |
+  | Visible cap Near 60/30 fps, Area | 8,000 / 22,000 / 65,536 | 20,000 / 55,000 / 65,536 | e65d9a30 |
+  | Near single blade | 1 straight triangle (3 vertices) | PC curve, droop, twist, 3 segments (15) | f0ce6d09 |
+  | Far tuft blade | 1 triangle (3) | PC curve on the card, 2 segments (9) | 0d83b373 |
+  | Blade top in a tuft | 0.7-1.0 of the tuft | 0.85-1.15 | 740353e4 |
+  | Single blades to | 400 (tufts from 600) | 730 (tufts from 1095) | 740353e4 |
+  | Ground colour influence | 0.85 (grass takes the ground's colour) | the preset's: 0 on the console (the product preset holds only Sources), so the root-to-tip green | 740353e4 |
+  | Wind | ours (0.6 wave + gust) | PC's (0.55 lean, gust, turbulence, random phase, bend profile t(0.65+0.35t)) | 740353e4 |
+
+  The wind changes nothing on the console in either style: the product preset's `WindStrength` is 0.
+  No grass texture differs: the blades are untextured in both (the "texture" is the colour above).
+  His release ships `config/grass = off`: without turning grass on, his port shows the game's own
+  ground only, which our Off also gives. Not taken: his covering-overlay mask (c66c97b0, ebdce471:
+  no grass on paths and cement, same in both styles, and a separate render cost he had to fix in
+  5132a006) and his `config/grass_density`; the style uses its default, 100.
+- **Change:** L3+R3 > Video > "Grass style" under "Grass": `Default (tall tufts, ground-coloured)`
+  and `Fine (short, dense, curved green blades)`. `config/grass_style`: absent (or any other word)
+  = Default, `fine` = Fine; the menu removes the file for Default. Applies at once: the next frame
+  takes the new profile (`ApplyProfile`) and stages, the placement keys change with the generation,
+  so each ground grows its grass again as at an area entry (from the SD card's placement cache once
+  built). One `GrassState` for the renderer, so both split-screen views follow it.
+  - Shaders: `grass_fine_common.glsl` (his additions to `grass_lod_common.glsl`),
+    `grass_lod_fine_vsh.glsl` (his `grass_lod_vsh.glsl`), and `grass_tuft_vsh.glsl` with
+    `GRASS_FINE` (his wind). `gen.py` compiles three more stages; they are byte for byte the
+    `kGrassTuftVertexDksh`, `kGrassLodFarVertexDksh` and `kGrassLodNearVertexDksh` of his release
+    header, and Default's six stages are unchanged. `GrassLodVerticesPerBlade(kind, style)` gives
+    the draw's vertex count and index divisor. With Grass detail = Every blade (test.9's
+    `grass_vsh.glsl`), Fine changes only the sizes, density and colour, as in his build.
+  - The frame uniforms' unused `TipColor.w`/`Brightness.z` carry the wind turbulence and
+    randomness (read by Fine only).
+- **Cost:** on the host field (`FineCostOnTheHostField`): Near 5,633 → 14,154 tufts and 81k → 887k
+  blade vertices (x10.9); Whole area 32k → 65.5k (the cap) tufts, 174k → 1.52M vertices (x8.7).
+  Gustavo's console tour of his final build (tour27, one run) measured the grass at 1.29 ms GPU per
+  frame on average and 7.6 ms at its peak (Hyrule Castle 42 FPS min, Hyrule Field 46 FPS min),
+  against 0.58-0.73 ms for our Default at Near (logs23). [INFERENCE] Expect Fine to cost about
+  2-4 times Default's grass GPU time, and drops below 60 in open areas at Near; Whole area is the
+  heaviest.
+- Tests: `oot3d_grass_switch_tests` (`Oot3dGrassStyle`: the file, Default unchanged, Fine's values
+  = his release's, the product preset's look, a live switch = a start, the cost line);
+  `tests/switch/test_grass_lod.py` (`GrassFine*`: his shader checks on the Fine files, and the
+  stages' sha256 against his release). Guards: four `grass_style` entries.
+- Console check (Grass On, Grass detail Levels): in Kokiri Forest and in Hyrule Field near the
+  Kokiri bridge, switch Grass style both ways while standing still. Fine: ankle-high grass (4-6
+  units), thin curved blades, many more of them, dark to light green from root to tip whatever the
+  ground; Default: tufts three to five times taller (14-30 units), straight, in the ground's
+  colour. Each switch regrows the grass around Link within a moment; `deko3d.txt` has a
+  `grass: style=...` line. Compare the performance overlay at the same spot.
+
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism
 (`guest_overrides.json`, `apply_guest_overrides.py`, `oot3d_native_guest_overrides.cpp`), all with

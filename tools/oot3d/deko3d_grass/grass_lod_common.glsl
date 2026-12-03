@@ -22,8 +22,8 @@ layout(std140, binding = 1) uniform GrassFrame {
     vec4 grass_shape;             // blades per tuft, card width scale, maximum bend, lighting
     vec4 grass_distance;          // draw distance, fade start, single blades to, tufts from
     vec4 grass_root_color;        // rgb, ground colour influence
-    vec4 grass_tip_color;         // rgb, unused
-    vec4 grass_brightness;        // root, tip, unused, collider count
+    vec4 grass_tip_color;         // rgb, wind turbulence (Fine style only)
+    vec4 grass_brightness;        // root, tip, wind randomness (Fine style only), collider count
     vec4 grass_collider[4];       // capsule centre xyz, radius
     vec4 grass_collider_extent[4];// half height, unused
 };
@@ -34,7 +34,7 @@ layout(std140, binding = 2) uniform GrassLod {
     vec4 grass_lod_scale; // focal length in pixels of a 1200x720 target, level 0 to, 1 / ramp length, unused
     vec4 grass_lod_px;    // 5 -> 3 blades from x to y pixels of a blade slot, 3 -> 1 from z to w
     vec4 grass_lod_draw;  // 1 / blades drawn, blades it turns into, 1 / that, level of its first layout
-    uvec4 grass_lod_index;// float bits of 1 / (3 x blades drawn), 3 x blades drawn, unused
+    uvec4 grass_lod_index;// float bits of 1 / (vertices per tuft), vertices per tuft, unused
 };
 
 // One tuft's per-frame work, written by grass_tuft_vsh.glsl (64 bytes, all

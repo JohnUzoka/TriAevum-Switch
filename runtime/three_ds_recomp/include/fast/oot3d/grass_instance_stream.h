@@ -217,6 +217,15 @@ struct GrassLodParameters {
 // Blades per tuft of a draw (5, 3, 1) and the blades it turns into.
 [[nodiscard]] uint32_t GrassLodBlades(GrassStreamKind kind) noexcept;
 [[nodiscard]] uint32_t GrassLodTargetBlades(GrassStreamKind kind) noexcept;
+// Fine grass style (config/grass_style): the near draw's single blades are
+// curved, in this many segments (GRASS_NEAR_SEGMENTS of
+// grass_fine_common.glsl), the far draws' tuft blades in this many
+// (GRASS_FAR_SEGMENTS). Default: one triangle per blade.
+inline constexpr uint32_t kGrassFineNearBladeSegments = 3U;
+inline constexpr uint32_t kGrassFineFarBladeSegments = 2U;
+// Vertices of one blade of a draw: 6 x segments - 3 (a quad per segment, a
+// triangle to the tip); 3 for the default style.
+[[nodiscard]] uint32_t GrassLodVerticesPerBlade(GrassStreamKind kind, GrassSwitchStyle style) noexcept;
 
 // Owns its scratch, so a frame allocates nothing once the sizes settled.
 class GrassInstanceStreamBuilder {

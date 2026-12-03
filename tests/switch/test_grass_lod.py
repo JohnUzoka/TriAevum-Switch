@@ -14,9 +14,14 @@ grass_lod_common.glsl runs on the CPU (glsl_eval.py, binary32) and these tests c
   - the tuft pass's lit root and tip colours, interpolated by the height, give
     grass_vsh.glsl's per-vertex colour (its lines run as they are in the file).
 
+  - the Fine grass style (config/grass_style = fine): its stages are TriAevum-Switch v1.0.3's
+    compiled shaders, its blades the PC's curve and wind (GrassFine*).
+
     python3 tests/switch/test_grass_lod.py
 """
 import array
+import hashlib
+import math
 import random
 import re
 import sys
@@ -248,6 +253,271 @@ vec3 new_colour(vec4 ground, float y) {{
                 new_value = program.call("new_colour", ground, f32(y)).c
                 for a, b in zip(old_value, new_value):
                     self.assertAlmostEqual(a, b, delta=4.0e-7 * 255.0 / 255.0 + 1.0e-6)
+
+
+# ---- Fine grass style (config/grass_style = fine; SWITCH_PORT.md "Grass style") ----
+# TriAevum-Switch v1.0.3's grass (Gustavo Henrique Rocha: f0ce6d09, 0d83b373, 740353e4): the PC
+# grass's curved blade (upstream TriAevum's grass_blade_shape.h and evaluate_wind) on deko3d.
+# These are his checks of those shaders, on grass_fine_common.glsl and grass_lod_fine_vsh.glsl.
+
+HEADER = REPO / "runtime/three_ds_recomp/include/fast/oot3d/grass_instance_stream.h"
+PC_SHADERS = REPO / "runtime/three_ds_recomp/src/fast/oot3d/grass_shader_sources.cpp"
+DKSH = REPO / "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass_dksh.h"
+# sha256 of the stages gen.py compiles for Fine: equal to TriAevum-Switch v1.0.3's
+# kGrassTuftVertexDksh, kGrassLodFarVertexDksh and kGrassLodNearVertexDksh (its
+# gfx_deko3d_grass_dksh.h, bba20ce7): the same uam output as the release.
+FINE_DKSH_SHA256 = {
+    "kGrassFineTuftVertexDksh": "2572010ab86109ce59b7c723b8d2756ca50e0945b0c1c7537b2f628ff12d713a",
+    "kGrassFineLodFarVertexDksh": "6cca4fcfb4c3818797a7dcb390b841bcd10260580cb226bcba1ae7732792c3c2",
+    "kGrassFineLodNearVertexDksh": "4fc76659b1694a2498f4bd9854bda3f0bfc7a918a2aff55170553d7fd3fbbc1e",
+}
+
+
+def fine():
+    """grass_lod_common.glsl with grass_fine_common.glsl after it, as gen.py pastes them."""
+    text = (GRASS / "grass_lod_common.glsl").read_text().replace("mat4 grass_position_to_clip;",
+                                                                   "vec4 grass_position_to_clip[4];")
+    return Program(text + (GRASS / "grass_fine_common.glsl").read_text())
+
+
+def fine_segments(name, constant):
+    """GRASS_<name>_SEGMENTS of grass_fine_common.glsl and kGrassFine<constant>BladeSegments of the C++."""
+    shader = re.search(rf"const uint GRASS_{name}_SEGMENTS = (\d+)u;", (GRASS / "grass_fine_common.glsl").read_text())
+    cpp = re.search(rf"kGrassFine{constant}BladeSegments = (\d+)U;", HEADER.read_text())
+    return int(shader.group(1)), int(cpp.group(1))
+
+
+def pc_preset_shape():
+    """The PC preset's blade (graphics_settings_persistence.cpp, "Grass" "Appearance")."""
+    text = (REPO / "runtime/three_ds_recomp/src/fast/oot3d/graphics_settings_persistence.cpp").read_text()
+    grass = text[text.index('"Grass": {\n    "Appearance"'):]
+    value = lambda name: float(re.search(rf'"{name}": ([-0-9.]+)', grass).group(1))
+    return (value("BladeCurvature"), value("BladeDroop"), value("ShapeVariation"),
+            value("BladeTwistDegrees") * math.pi / 180.0)
+
+
+def pc_blade_shape(t, phase, signed_random, axis, shape):
+    """grass_blade_shape of grass_blade_shape.h (the PC blade) with its random given."""
+    angle = signed_random * shape[2] * math.pi
+    c, s = math.cos(angle), math.sin(angle)
+    direction = (c * axis[0] - s * axis[1], s * axis[0] + c * axis[1])
+    side = (-direction[1], direction[0])
+    curve = shape[0] * (1.0 + signed_random * shape[2])
+    sway = 0.35 * shape[2] * math.sin(math.pi * t + phase) * t * t
+    offset = [direction[i] * curve * t * t + side[i] * sway for i in range(2)]
+    return (offset[0], t - shape[1] * t * t * t, offset[1]), shape[3] * signed_random * t * t
+
+
+def pc_wind(position, phase, seconds, direction, strength, speed, spatial_scale, gust_strength,
+            gust_frequency, turbulence, randomness, maximum_bend):
+    """evaluate_wind of the PC's grass shader (grass_shader_sources.cpp), its records given."""
+    lateral = (-direction[1], direction[0])
+    spatial = (position[0] * direction[0] + position[2] * direction[1]) * 0.01 * spatial_scale
+    random_phase = phase * min(max(randomness, 0.0), 1.0)
+    primary = math.sin(seconds * speed + spatial + random_phase)
+    gust = 0.5 + 0.5 * math.sin(seconds * gust_frequency * 6.28318530718 + spatial * 0.21 + random_phase * 0.37)
+    turb = math.sin(seconds * (speed * 1.71 + 0.31) - position[0] * 0.017 + position[2] * 0.013 +
+                    random_phase * 2.13)
+    along = strength * (0.55 + primary * 0.30 + gust * gust_strength * 0.45)
+    across = strength * turbulence * turb * 0.35
+    bend = [direction[i] * along + lateral[i] * across for i in range(2)]
+    length = math.hypot(*bend)
+    if length > maximum_bend and length > 1.0e-6:
+        bend = [b * maximum_bend / length for b in bend]
+    return bend
+
+
+class GrassFineStages(unittest.TestCase):
+    """What gen.py compiled for Fine, and how the C++ draws it."""
+
+    def test_the_fine_stages_are_the_releases(self):
+        text = DKSH.read_text()
+        for name, digest in FINE_DKSH_SHA256.items():
+            body = re.search(rf"inline constexpr uint8_t {name}\[\d+\] = \{{([^}}]*)\}}", text).group(1)
+            data = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-f]{2}", body))
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
+
+    def test_the_shader_and_the_draw_agree_on_the_segments(self):
+        for name, constant in (("NEAR", "Near"), ("FAR", "Far")):
+            shader, cpp = fine_segments(name, constant)
+            self.assertEqual(shader, cpp)
+            self.assertGreaterEqual(shader, 2)
+        vsh = (GRASS / "grass_lod_fine_vsh.glsl").read_text()
+        self.assertIn("const uint bladeVertices = 6u * GRASS_FAR_SEGMENTS - 3u;", vsh)
+        self.assertIn("const uint bladeVertices = 6u * GRASS_NEAR_SEGMENTS - 3u;", vsh)
+        self.assertIn('#include "grass_fine_common.glsl"', vsh)
+
+    def test_every_vertex_finds_its_tuft_and_corner(self):
+        # As GrassLodVertexIndex, for 6 x segments - 3 vertices per blade: 5, 3, 1 blades far, 5 near.
+        near = 5 * (6 * fine_segments("NEAR", "Near")[0] - 3)
+        far = 6 * fine_segments("FAR", "Far")[0] - 3
+        for per in (5 * far, 3 * far, far, near):
+            inverse = array.array("f", [1.0 / per])[0]
+            products = array.array("f", ((v + 0.5) * inverse for v in range(65536 * per)))
+            for v, product in enumerate(products):
+                if int(product) != v // per:
+                    self.fail(f"vertex {v} of {per}-vertex tufts: {int(product)} != {v // per}")
+
+    def test_the_default_draw_keeps_its_straight_blades(self):
+        vsh = (GRASS / "grass_lod_vsh.glsl").read_text()
+        self.assertIn("uint blade = local / 3u;", vsh)
+        self.assertNotIn("grass_fine_common", vsh)
+        tuft = (GRASS / "grass_tuft_vsh.glsl").read_text()
+        self.assertRegex(tuft, r"#ifdef GRASS_FINE\s+vec2 bend = grass_wind_bend\(base, phase\);\s+#else\s+"
+                               r"float along = dot\(base\.xz, grass_wind\.xy\)")
+
+
+class GrassFineBlade(unittest.TestCase):
+    """The near draw's single blades and the tufts' blades of the Fine style."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = fine()
+        cls.segments = fine_segments("NEAR", "Near")[0]
+
+    def row_side(self, k, segments):
+        return tuple(self.program.call("grass_row_side", k, segments).c)
+
+    def test_the_vertices_cover_every_segment_once(self):
+        for segments in (self.segments, fine_segments("FAR", "Far")[0]):
+            with self.subTest(segments=segments):
+                self.check_rows(segments)
+        for k in range(6 * self.segments - 3):
+            self.assertEqual(tuple(self.program.call("grass_near_row_side", k).c), self.row_side(k, self.segments))
+
+    def check_rows(self, segments):
+        per = 6 * segments - 3
+        rows = [r / segments for r in range(segments + 1)]
+        triangles = []
+        for first in range(0, per, 3):
+            corners = [self.row_side(first + c, segments) for c in range(3)]
+            for t, side in corners:
+                self.assertAlmostEqual(t, min(rows, key=lambda r: abs(r - t)), delta=1.0e-6)
+                self.assertIn(side, (-1.0, 0.0, 1.0))
+            (t0, s0), (t1, s1), (t2, s2) = corners
+            area = (s1 - s0) * (t2 - t0) - (s2 - s0) * (t1 - t0)
+            self.assertGreater(abs(area), 1.0e-6)
+            triangles.append((corners, area))
+        self.assertEqual(len({area > 0 for _, area in triangles}), 1, "mixed winding")
+        covered = [0.0] * segments
+        for corners, area in triangles:
+            covered[round(min(t for t, _ in corners) * segments)] += abs(area) / 2.0
+        for index, value in enumerate(covered):
+            want = 2.0 / segments if index < segments - 1 else 1.0 / segments
+            self.assertAlmostEqual(value, want, delta=1.0e-6, msg=index)
+        tips = [c for corners, _ in triangles for c in corners if c[0] == 1.0]
+        self.assertTrue(tips)
+        self.assertTrue(all(side == 0.0 for _, side in tips))
+
+    def test_the_shape_is_the_pc_preset(self):
+        source = (GRASS / "grass_fine_common.glsl").read_text()
+        got = [float(v) for v in re.search(r"const vec4 GRASS_NEAR_SHAPE = vec4\(([^)]*)\);", source)
+               .group(1).split(",")]
+        for a, b in zip(got, pc_preset_shape()):
+            self.assertAlmostEqual(a, b, delta=1.0e-5)
+
+    def test_the_curve_is_the_pc_blades(self):
+        shape = pc_preset_shape()
+        rng = random.Random(14)
+        for _ in range(300):
+            t = f32(rng.choice([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, rng.random()]))
+            phase = f32(rng.uniform(0.0, 6.2831853))
+            signed_random = f32(rng.uniform(-1.0, 1.0))
+            angle = rng.uniform(0.0, 2.0 * math.pi)
+            axis = (f32(math.cos(angle)), f32(math.sin(angle)))
+            want, want_twist = pc_blade_shape(t, phase, signed_random, axis, shape)
+            got = self.program.call("grass_near_blade_shape", t, phase, signed_random, Vec(list(axis))).c
+            for a, b in zip(got, want):
+                self.assertAlmostEqual(a, b, delta=2.0e-5)
+            self.assertAlmostEqual(self.program.call("grass_near_twist", t, signed_random), want_twist, delta=2.0e-5)
+
+    def test_root_and_tip_are_test9s_blade_ends_plus_the_curve(self):
+        shape = pc_preset_shape()
+        rng = random.Random(15)
+        for _ in range(200):
+            root = Vec([f32(rng.uniform(-500, 500)), f32(rng.uniform(-50, 50)), f32(rng.uniform(-500, 500))])
+            angle = rng.uniform(0.0, 2.0 * math.pi)
+            facing = (f32(math.cos(angle)), f32(math.sin(angle)))
+            half_width, height = f32(rng.uniform(1.0, 2.0)), f32(rng.uniform(10.0, 30.0))
+            lean = (f32(rng.uniform(-0.4, 0.4)), f32(rng.uniform(-0.4, 0.4)))
+            phase, signed_random = f32(rng.uniform(0.0, 6.28)), f32(rng.uniform(-1.0, 1.0))
+            args = (root, Vec(list(facing)), half_width, height, Vec(list(lean)), phase, signed_random)
+            for side in (-1.0, 1.0):
+                got = self.program.call("grass_near_blade_point", *args, 0.0, side).c
+                want = [root.c[0] + facing[0] * side * 1.32 * half_width, root.c[1],
+                        root.c[2] + facing[1] * side * 1.32 * half_width]
+                for a, b in zip(got, want):
+                    self.assertAlmostEqual(a, b, delta=1.0e-3)
+            curve, _ = pc_blade_shape(1.0, phase, signed_random, facing, shape)
+            got = self.program.call("grass_near_blade_point", *args, 1.0, 0.0).c
+            want = [root.c[0] + (lean[0] + curve[0]) * height,
+                    root.c[1] + height * (1.0 - 0.3 * (lean[0] ** 2 + lean[1] ** 2)) - shape[1] * height,
+                    root.c[2] + (lean[1] + curve[2]) * height]
+            for a, b in zip(got, want):
+                self.assertAlmostEqual(a, b, delta=1.0e-3)
+
+    def test_a_tuft_blade_is_the_pc_curve_on_its_card(self):
+        droop = pc_preset_shape()[1]
+        rng = random.Random(16)
+        for _ in range(200):
+            centre, half_base, tip = f32(rng.random()), f32(rng.uniform(0.0, 0.1)), f32(rng.random())
+            tip_y, curve = f32(rng.uniform(0.7, 1.0)), f32(rng.uniform(-0.5, 0.5))
+            t = f32(rng.choice([0.0, 0.5, 1.0 / 3.0, 2.0 / 3.0, 1.0, rng.random()]))
+            for side in (-1.0, 0.0, 1.0):
+                got = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, t, side).c
+                width = 0.0 if t >= 1.0 else 1.0 - 0.75 * t
+                self.assertAlmostEqual(got[0], centre + (tip - centre) * t + curve * t * t + side * half_base * width,
+                                       delta=2.0e-6)
+                self.assertAlmostEqual(got[1], tip_y * (t - droop * t * t * t), delta=2.0e-6)
+
+
+class GrassFineMotion(unittest.TestCase):
+    """The Fine tufts move and stand as the PC's blades."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = fine()
+
+    def test_the_tuft_wind_is_the_pcs(self):
+        self.assertIn("(0.55 + primary * 0.30 +", PC_SHADERS.read_text(), "the PC's wind moved")
+        rng = random.Random(13)
+        for _ in range(300):
+            angle = rng.uniform(0.0, 2.0 * math.pi)
+            direction = (f32(math.cos(angle)), f32(math.sin(angle)))
+            strength, speed, spatial = rng.uniform(0.0, 1.5), rng.uniform(0.2, 3.0), rng.uniform(0.2, 2.0)
+            gust_strength, gust_frequency = rng.uniform(0.0, 1.0), rng.uniform(0.05, 1.0)
+            turbulence, randomness, maximum_bend = rng.uniform(0.0, 1.0), rng.uniform(0.0, 1.2), rng.uniform(0.3, 2.0)
+            seconds = rng.uniform(0.0, 600.0)
+            position = [f32(rng.uniform(-3000.0, 3000.0)) for _ in range(3)]
+            phase = f32(rng.uniform(0.0, 6.2831853))
+            g = self.program.globals
+            g["grass_wind"] = Vec([direction[0], direction[1], f32(strength), f32(seconds)])
+            g["grass_wind_detail"] = Vec([f32(speed), f32(spatial), f32(gust_strength), f32(gust_frequency)])
+            g["grass_shape"] = Vec([5.0, 1.0, f32(maximum_bend), 1.0])
+            g["grass_tip_color"] = Vec([0.0, 0.0, 0.0, f32(turbulence)])
+            g["grass_brightness"] = Vec([1.0, 1.0, f32(randomness), 0.0])
+            got = self.program.call("grass_wind_bend", Vec(position), phase).c
+            want = pc_wind(position, phase, f32(seconds), direction, f32(strength), f32(speed), f32(spatial),
+                           f32(gust_strength), f32(gust_frequency), f32(turbulence), f32(randomness),
+                           f32(maximum_bend))
+            for a, b in zip(got, want):
+                self.assertAlmostEqual(a, b, delta=2.0e-3)
+
+    def test_the_frame_sends_its_terms(self):
+        frame = (REPO / "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp").read_text()
+        self.assertRegex(frame, r"frame\.TipColor = \{[^}]*settings\.WindTurbulence\}")
+        self.assertRegex(frame, r"frame\.Brightness = \{[^}]*settings\.WindRandomness,")
+
+    def test_a_blade_bends_along_the_pcs_profile_and_is_the_tufts_height(self):
+        self.assertIsNotNone(re.search(r"float bend_factor =\s*height_factor \* \(0\.65 \+ 0\.35 \* height_factor\);",
+                                       PC_SHADERS.read_text()), "the PC's bend profile moved")
+        for t in (0.0, 0.25, 0.5, 0.75, 1.0):
+            self.assertAlmostEqual(self.program.call("grass_bend_profile", f32(t)), t * (0.65 + 0.35 * t), delta=1e-6)
+        tops = [self.program.call("grass_blade_top", f32((i + 0.5) / 1000.0)) for i in range(1000)]
+        self.assertAlmostEqual(sum(tops) / len(tops), 1.0, delta=1e-4)
+        lod = (GRASS / "grass_lod_fine_vsh.glsl").read_text()
+        self.assertIn("position.xz += bend * (height * grass_bend_profile(y));", lod)
+        self.assertEqual(lod.count("grass_blade_top(random.z)"), 2, "the tuft's card and the single blade")
 
 
 if __name__ == "__main__":
