@@ -2012,6 +2012,141 @@ TEST(Oot3dGrassInterpolatedFrames, AnInBetweenFrameDrawsTheRealFramesPlacementsW
     }
 }
 
+// Consume real cull bytes/ranges with the frame's placements and camera.
+// A worker takes three device frames, while Full/Reduced samples and dropped
+// snapshots need the same real reference. An empty Step and a scene change
+// must still remove grass. The old end-frame predicate reproduces the gaps.
+TEST(Oot3dGrassInterpolatedFrames, SnapshotOnlyFramesKeepGrassAcrossLateCullsAndFullReducedSamples) {
+    enum class Sample { Step, Full, Reduced, Dropped, EmptyStep, OtherScene };
+    constexpr std::array sequence{Sample::Step, Sample::Dropped, Sample::Full, Sample::Step,
+                                 Sample::Reduced, Sample::Dropped, Sample::Full, Sample::EmptyStep,
+                                 Sample::Full, Sample::Step, Sample::Dropped, Sample::Reduced, Sample::OtherScene};
+    constexpr uint64_t kVisual = 2U, kIdentity = 5U;
+    constexpr uint32_t kColor = 0x18000000U, kArea = GrassArea(0x63, 0);
+    const uint64_t drawKey = GrassFramePlacementKey(7U, kVisual, kColor);
+    const uint64_t targetKey = GrassFramePlacementKey(0U, kVisual, kColor);
+    std::array<uint8_t, 80U + 24U * 16U> uniforms{};
+    const auto put = [&](size_t vec4, std::array<float, 4> value) {
+        std::memcpy(uniforms.data() + 80U + vec4 * 16U, value.data(), 16U);
+    };
+    put(0, {1, 0, 0, 0}); put(1, {0, 1, 0, 0});
+    put(2, {0, 0, -1.01F, -20}); put(3, {0, 0, -1, 0});
+    put(4, {1, 0, 0, 0}); put(5, {0, 1, 0, -100}); put(6, {0, 0, 1, 0});
+    put(20, {1, 0, 0, 0}); put(21, {0, 1, 0, 0}); put(22, {0, 0, 1, 0});
+    const auto camera = GrassRigidModelToClip(uniforms, false);
+    ASSERT_TRUE(camera.has_value());
+    GrassStreamPlacement source{GridPlacement(2000.0F, 200.0F, kIdentity), *camera, {0, 100, 0}};
+
+    for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::Fine}) {
+        auto settings = GrassStreamSettingsFromProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, style));
+        settings.Lod = true;
+        for (const bool snapshotAware : {false, true}) {
+            struct Cull {
+                uint32_t Area = kArea;
+                std::vector<uint64_t> Identities{kIdentity};
+                std::vector<GrassStreamInstance> Instances;
+                std::vector<GrassStreamRange> Ranges;
+            };
+            std::array<Cull, GrassStreamSlots::kSlots> culls;
+            GrassInstanceStreamBuilder builder;
+            GrassStreamSlots slots(2U);
+            const auto build = [&](uint32_t slot) {
+                auto& cull = culls[slot];
+                cull.Instances.resize(settings.MaxInstances);
+                const auto stats = builder.Build({&source, 1}, settings, cull.Instances, cull.Ranges);
+                EXPECT_GT(stats.Blades, 0U);
+                EXPECT_GT(stats.Tufts + stats.Tufts3 + stats.Tufts1, 0U);
+                cull.Instances.resize(stats.Instances());
+            };
+            const auto first = slots.BeginWrite(0U);
+            ASSERT_TRUE(first.has_value());
+            build(*first);
+            slots.FinishWrite(*first, 0U);
+            std::optional<uint32_t> writing;
+            uint64_t ready = 0U, posted = 0U;
+            GrassSampleFrames samples;
+            GrassInBetweenCameras cameras;
+            GrassFramePlacements<std::array<float, 16>> real, frame;
+            uint32_t area = kArea, snapshot = 0U;
+            std::array<uint32_t, sequence.size()> visible{};
+            for (size_t index = 0U; index < sequence.size(); ++index) {
+                const uint64_t deviceFrame = index + 1U;
+                const auto kind = sequence[index];
+                frame.Clear();
+                if (kind == Sample::OtherScene) {
+                    area = GrassArea(0x5B, 0);
+                    slots.Reset();
+                    real.Clear();
+                    cameras.Clear();
+                }
+                if (writing && ready == deviceFrame) {
+                    slots.FinishWrite(*writing, posted);
+                    writing.reset();
+                }
+                if (kind != Sample::Dropped) {
+                    const bool synthetic = kind == Sample::Full || kind == Sample::Reduced || kind == Sample::OtherScene;
+                    samples.Note(synthetic, deviceFrame);
+                    if (!synthetic && kind != Sample::EmptyStep) {
+                        cameras.RealSource(drawKey, *camera);
+                        frame.Add(kIdentity, kVisual, kColor, *camera);
+                    } else if (synthetic) {
+                        (void)cameras.InBetweenDraw(deviceFrame, drawKey, targetKey, uniforms, false);
+                        const uint64_t reference = cameras.ReferenceFrame();
+                        if (reference < deviceFrame && deviceFrame - reference <= kGrassInBetweenReach)
+                            frame.AssignMoved(real, [&](const auto& before) -> std::optional<std::array<float, 16>> {
+                                const auto* change = cameras.Change(deviceFrame, targetKey);
+                                if (change == nullptr) return std::nullopt;
+                                return GrassMultiplyClip(*change, before);
+                            });
+                    }
+                    snapshot = 0U; // a newly executed sample clears and redraws its scene target
+                    if (const auto current = slots.Current()) {
+                        const auto& cull = culls[*current];
+                        const auto pick = GrassCullForDrawPoint(slots, deviceFrame, cull.Area, area, cull.Identities,
+                                                               [&](uint64_t identity) { return frame.Has(identity); });
+                        if (pick.Slot) {
+                            for (const auto& range : cull.Ranges) {
+                                const auto* clip = frame.Find(cull.Identities[range.Placement], kVisual, kColor);
+                                if (clip == nullptr) continue;
+                                for (uint32_t i = range.First; i < range.First + range.Count; ++i) {
+                                    const auto& instance = cull.Instances[i];
+                                    const auto& p = instance.PositionHeight;
+                                    const float width = UnpackGrassHalf(static_cast<uint16_t>(instance.WidthPhaseFade));
+                                    if (width > 0.0F && (instance.WidthPhaseFade >> 24U) != 0U &&
+                                        OnScreen(*clip, {p[0], p[1], p[2]}, 0.8F))
+                                        ++snapshot;
+                                }
+                            }
+                        }
+                    }
+                    if (!frame.Empty() && !writing) {
+                        writing = slots.BeginWrite(deviceFrame);
+                        ASSERT_TRUE(writing.has_value());
+                        build(*writing);
+                        posted = deviceFrame;
+                        ready = deviceFrame + 3U;
+                    }
+                }
+                visible[index] = snapshot; // Dropped only scans out the previous snapshot
+                if (snapshotAware ? samples.IsReal(deviceFrame) : !samples.IsSynthetic(deviceFrame)) {
+                    real = std::move(frame);
+                    frame.Clear();
+                    cameras.EndRealFrame(deviceFrame);
+                }
+            }
+            for (const size_t index : {0U, 1U, 3U, 4U, 5U, 9U, 10U}) EXPECT_GT(visible[index], 0U);
+            for (const size_t index : {2U, 6U, 11U}) {
+                if (snapshotAware) EXPECT_EQ(visible[index], visible[index - 1U]);
+                else EXPECT_EQ(visible[index], 0U); // old predicate erased the real reference at the drop
+            }
+            EXPECT_EQ(visible[7], 0U);  // an actual empty Step replaces, rather than preserves, the reference
+            EXPECT_EQ(visible[8], 0U);
+            EXPECT_EQ(visible[12], 0U); // even a late cull cannot carry grass into another scene
+            EXPECT_GT(slots.StaleFrames, 0U);
+        }
+    }
+}
+
 // log16 (0.1.2-test.8): the grass flickered once on entering the Forest
 // Temple. The window of the entry: `area drawn scene 3 room 1, changes 5,
 // foreign culls dropped 4 (other area 2, no shared placement 2)`, `no result
