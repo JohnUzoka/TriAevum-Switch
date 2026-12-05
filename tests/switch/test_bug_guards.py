@@ -1545,14 +1545,14 @@ GUARDS = [
     # --- grass round 4 (SWITCH_PORT.md "Grass on deko3d", Round 4) ---
     Guard("grass at 60 fps: an in-between frame publishes no sources; it draws the last real frame's placements with its own camera",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'if \(state->InBetweenFrame == frame\) \{.*?state->InBetween\.InBetweenDraw\(.*?\} else \{\s+try \{\s+'
+          r'if \(state->Samples\.IsSynthetic\(frame\)\) \{.*?state->InBetween\.InBetweenDraw\(.*?\} else \{\s+try \{\s+'
           r'if \(Oot3d::PublishPicaGrassSource\(',
           test="oot3d_grass_switch_tests (AnInBetweenFrameDrawsTheRealFramesPlacementsWithItsCamera)"),
-    Guard("grass at 60 fps: only a real frame's placements become the ones the in-between frames draw",
+    Guard("grass at 60 fps: only an executed real sample replaces the in-between reference, not a dropped snapshot",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'if \(state->InBetweenFrame != frame\) \{.*?state->RealFrame = std::move\(state->Frame\);.*?'
+          r'if \(state->Samples\.IsReal\(frame\)\) \{.*?state->RealFrame = std::move\(state->Frame\);.*?'
           r'state->InBetween\.EndRealFrame\(frame\);',
-          test="oot3d_grass_switch_tests (AnInBetweenFrameDrawsTheRealFramesPlacementsWithItsCamera)"),
+          test="oot3d_grass_switch_tests (SnapshotOnlyFramesKeepGrassAcrossLateCullsAndFullReducedSamples)"),
     Guard("grass at 60 fps: the deko3d backend learns which frames are in-between from the temporal sample",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'GfxRenderingAPIDeko3d::PublishPicaFrameTemporalSample\(.*?Deko3d::GrassNoteSample\(sample\.Synthetic, mDevice\.Frame\(\)\);'),

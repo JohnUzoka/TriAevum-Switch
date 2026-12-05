@@ -311,10 +311,9 @@ struct GrassState {
     // One placement per render target it was drawn into, also found by
     // placement identity (GrassFramePlacements).
     Oot3d::GrassFramePlacements<FramePlacement> Frame;
-    // fps60 in-between frames (GrassNoteSample): the device frame presenting
-    // a synthetic sample, the last real frame's placements (what an
-    // in-between frame draws) and the in-between frame's camera per target.
-    uint64_t InBetweenFrame = ~0ULL;
+    // Temporal samples actually drawn in a device frame; snapshot-only
+    // presentations keep the last real frame's placements and cameras.
+    Oot3d::GrassSampleFrames Samples;
     Oot3d::GrassFramePlacements<FramePlacement> RealFrame;
     Oot3d::GrassInBetweenCameras InBetween;
     // The target this frame's sources were published into.
@@ -714,7 +713,7 @@ void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
         state->SourceNamespace = draw.RenderTargetNamespace;
         state->SourceColorAddress = draw.FramebufferColorPhysicalAddress;
     };
-    if (state->InBetweenFrame == frame) {
+    if (state->Samples.IsSynthetic(frame)) {
         // fps60 in-between frame: no sources of its own. A draw that was a
         // source of the last real frame gives its target's camera.
         if (state->InBetween.InBetweenDraw(
@@ -751,8 +750,7 @@ void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
 void GrassNoteSample(bool synthetic, uint64_t frame) {
     GrassState* state = gGrass.load(std::memory_order_acquire);
     if (state == nullptr) return;
-    if (synthetic) state->InBetweenFrame = frame;
-    else if (state->InBetweenFrame == frame) state->InBetweenFrame = ~0ULL;
+    state->Samples.Note(synthetic, frame);
 }
 
 // config/grass_hold: at a scene's start, this frame waits for what the
@@ -822,7 +820,7 @@ void UpdatePlacements(GrassState& state, uint64_t frame) {
     state.Posted = false;
     const auto begin = std::chrono::steady_clock::now();
     try {
-        if (state.InBetweenFrame == frame) {
+        if (state.Samples.IsSynthetic(frame)) {
             ++state.InBetweenFrames;
             const uint64_t reference = state.InBetween.ReferenceFrame();
             if (reference < frame && frame - reference <= Oot3d::kGrassInBetweenReach)
@@ -974,9 +972,9 @@ void GrassEndFrame(uint64_t frame) {
         // keeps the cull following the camera.
         PostCull(*state, frame);
     }
-    if (state->InBetweenFrame != frame) {
-        // A real frame: its placements and source draws are what the fps60
-        // in-between frames after it draw, with their own camera.
+    if (state->Samples.IsReal(frame)) {
+        // Only an executed real sample replaces the reference, including a
+        // real sample without grass. A repeated snapshot is not a new sample.
         state->RealFrame = std::move(state->Frame);
         state->Frame.Clear();
         state->InBetween.EndRealFrame(frame);

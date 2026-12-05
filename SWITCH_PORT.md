@@ -7330,6 +7330,46 @@ temple entry had `no shared placement 2` too.
   elapsed game time; do not treat them as a controlled old/new performance benchmark.
   No in-game save was made; all three save files were verified unchanged afterward.
 
+#### Grass blinking: snapshot-only reference loss (12/05)
+- **Video evidence, distinct from blade bend and Navi:** successive decoded frames of
+  `2026120412470301.mp4` show the castle approach grass losing whole patches at
+  frames 147–148 (4.90–4.93 s), then returning. The Ranch recording
+  `2026120320032200-C6B0FC078008A5EE27F5C921D850E88D.mp4` similarly loses the
+  floor grass at frames 691–692 and 698–699 (about 23.03–23.30 s). This is not
+  merely a change in blade curvature. These 30 FPS recordings do not identify
+  the underlying 60 Hz presentation kinds, cull slots or cameras; they do not
+  prove which source fault produced those particular missing patches.
+- **Established source fault:** a dropped in-between frame calls `PresentExisting`,
+  not `ExecuteVisualSample`, so it publishes no temporal sample and draws no new
+  grass sources. `GrassEndFrame` nevertheless treated every device frame not marked
+  synthetic as real: it replaced `RealFrame` with empty placement scratch and
+  cleared the source-camera reference via `EndRealFrame`. A later Full or Reduced
+  sample without an intervening Step therefore lost its grass even with an
+  unchanged camera and a finished, nonempty asynchronous cull. Cull lateness alone
+  does not empty the current slot; losing the frame's reference makes it unmatchable.
+- **Fix:** `GrassSampleFrames` distinguishes an executed real sample, an executed
+  synthetic sample and a snapshot-only presentation. Only an executed real sample
+  replaces the reference. A real empty Step still clears it, and scene changes
+  still discard placements, cameras and the old cull. Default and Fine share this
+  bookkeeping; their shaders, budgets, draw distances, FPS and gameplay semantics
+  do not change. The new sample bookkeeping allocates nothing.
+- **Age:** the faulty predicate arrived in `4bff1219` (2026-11-06) and is present
+  unchanged in the 0.2.8 (`8d9ff2a3`), 0.2.9 (`386f9737`) and 0.2.10
+  (`c52dab3b`) trees. It is not evidence of a new 0.2.10 regression.
+- **Host regression:** `SnapshotOnlyFramesKeepGrassAcrossLateCullsAndFullReducedSamples`
+  consumes actual cull instance bytes/ranges through the current placement/camera
+  lookup, with previous/later slots, three-frame worker latency, Full/Reduced/Dropped
+  samples, both styles, a real empty Step and a scene change. The old predicate
+  produces zero visible grass after drops; the sample-aware predicate retains the
+  same visible grass. This is CPU consumer coverage, not a GPU or console result.
+- **Manual limit:** no console validation of this fix has been performed. To attribute
+  the reported blinking, retain a synchronized frame-by-frame capture of the exact
+  planter/Ranch-floor camera with presentation kind, source/placement availability,
+  cull frame/slot/area, matching identities and range counts. Check Full and Reduced
+  recovery after a dropped snapshot, plus a real empty Step and scene transition.
+  Do not label the user-visible blinking or the separate pale Navi streak resolved
+  from the host regression alone.
+
 
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism
