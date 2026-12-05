@@ -6470,6 +6470,33 @@ Measured (`switch-logs/interp1`, fps60, scale 2, 8.5 min): `heap_arena_mb` 631 â
   `tail_ms` and queue submission counts are not UI-only render measurements.
 
 
+### Discrete native light controls in interpolated pictures (2026-12-05)
+- Report: brief black flashes of Link, chests and grass while targeting a Big Skulltula
+  in the Deku Tree's first area and charging a spin attack. The reporter could not
+  provide a 60 Hz capture; this scenario is sufficient to guide console testing.
+- Proven defect: recovered CMB light-direction W lanes are equality selectors, not
+  continuous values. Interpolating a handoff `(1,0) -> (0,1)` produces `(0.5,0.5)`;
+  neither matches the enable reference, so both direct and ambient contributions
+  disappear between lit endpoints. Native shader recognition follows MOV/CMP
+  instructions; the reconstruction makes the same equality test.
+- `oot3d_native_pica_visual_frame.cpp` now uses matching, available recovered surface
+  metadata rather than fixed register numbers. Selectors and their equality reference
+  remain discrete. Direction/diffuse/ambient tuples interpolate only when enabled at
+  both endpoints; otherwise the current tuple is retained because disabled payloads
+  may be zero or stale. Selector-only preservation was insufficient for that case.
+  Exact endpoints are preserved. Native 30 Hz rendering, shaders, fragment LUT rules,
+  hooks, cadence and user settings are unchanged; the reference semantic contract
+  receives the same correction.
+- Consumer regressions cover activation/removal, equally lit handoffs, changing
+  references, zero/stale inactive data, relocated layouts and metadata admission,
+  unrelated lanes, endpoints, direct/full/prepared paths and randomized equivalence.
+- Attribution limit: no console evidence yet ties the reported Skulltula/spin flashes
+  to an actual enable transition. Native cuttable CMB bushes may share the corrected
+  mesh path. Generated deko3d grass instead decodes independent native XYZ/RGB light
+  records and does not test W; it cannot inherit the reader's lost ambient/reference.
+  Do not claim the entire grass/Navi report fixed. Test 30 versus 60 and Native versus
+  Per-pixel at the same action; correlate actual draw/frame kinds and light tuples.
+
 ### Per-GL-program heap on Mesa 26 (2026-10-17)
 - With Mesa 26 the heap grows ~6â€“8 MB per new PICA program (20.1: ~1.5 MB). Mesa 26 converts the
   GLSL to NIR already in `glCompileShader` and keeps that NIR in the shader object; since the shaders
