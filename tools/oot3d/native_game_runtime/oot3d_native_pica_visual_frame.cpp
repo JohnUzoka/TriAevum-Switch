@@ -2153,7 +2153,30 @@ void InterpolateVisualVertexUniforms(
     alpha = std::clamp(alpha, 0.0F, 1.0F);
     const auto& before = previous.VertexShader.Uniforms.Floats;
     const auto& after = current.VertexShader.Uniforms.Floats;
+    const auto& previousProgram = previous.VertexShader.TemporalProgram;
+    const auto& currentProgram = current.VertexShader.TemporalProgram;
+    const auto* surface = currentProgram ? currentProgram->Hooks.SurfaceProgram() : nullptr;
+    const auto* previousSurface = previousProgram ? previousProgram->Hooks.SurfaceProgram() : nullptr;
+    if (!previousSurface || !surface || *previousSurface != *surface) surface = nullptr;
+    if (surface && alpha == 0.0F) {
+        for (const auto index : surface->LightDirectionUniforms)
+            if (!IsContinuousVertexUniform(index)) vertexUniforms.Floats[index][3] = before[index][3];
+        const auto reference = surface->LightEnabledValue;
+        if (!IsContinuousVertexUniform(reference.Uniform))
+            vertexUniforms.Floats[reference.Uniform][reference.Component] = before[reference.Uniform][reference.Component];
+    }
     const bool endpoint = alpha == 0.0F || alpha == 1.0F;
+    uint32_t continuousLightMask = 0U;
+    if (surface && !endpoint) {
+        const auto reference = surface->LightEnabledValue;
+        const bool beforeLit = (previous.VertexShader.Uniforms.BooleanMask & (1U << surface->LightingBooleanUniform)) != 0;
+        const bool afterLit = (current.VertexShader.Uniforms.BooleanMask & (1U << surface->LightingBooleanUniform)) != 0;
+        for (size_t slot = 0; slot < surface->LightDirectionUniforms.size(); ++slot) {
+            const auto first = surface->LightDirectionUniforms[slot];
+            if (beforeLit && afterLit && before[first][3] == before[reference.Uniform][reference.Component] &&
+                after[first][3] == after[reference.Uniform][reference.Component]) continuousLightMask |= 1U << slot;
+        }
+    }
     // `vertexUniforms` starts as the current draw's. An unchanged row keeps
     // its value bit for bit (x + (x - x) * alpha is x, and a non-finite x is
     // kept), except -0.0 strictly between the endpoints (-0 + +0 is +0).
@@ -2168,14 +2191,33 @@ void InterpolateVisualVertexUniforms(
     for (size_t index = 0; index < vertexUniforms.Floats.size(); ++index) {
         if (!IsContinuousVertexUniform(index)) continue;
         if (unchanged(index)) continue;
-        for (size_t component = 0; component < 4; ++component)
+        const bool lightDirection = surface && (index == surface->LightDirectionUniforms[0] ||
+            index == surface->LightDirectionUniforms[1] || index == surface->LightDirectionUniforms[2]);
+        const bool enabledValue = surface && index == surface->LightEnabledValue.Uniform;
+        bool currentLightPayload = false;
+        if (surface && !endpoint && continuousLightMask != 7U) {
+            for (size_t slot = 0; slot < surface->LightDirectionUniforms.size(); ++slot) {
+                const size_t first = surface->LightDirectionUniforms[slot];
+                if (!(continuousLightMask & (1U << slot)) && index >= first && index - first < 3U) {
+                    currentLightPayload = true;
+                    break;
+                }
+            }
+        }
+        if (currentLightPayload) continue;
+        for (size_t component = 0; component < 4; ++component) {
+            // Native equality selectors are discrete. A disabled source's
+            // direction/diffuse/ambient payload is unconsumed (zero or stale),
+            // not a valid interpolation endpoint. Switch its complete tuple
+            // with the branch, while sources enabled at both ends stay smooth.
+            const bool selector = (lightDirection && component == 3U) ||
+                (enabledValue && component == surface->LightEnabledValue.Component);
             vertexUniforms.Floats[index][component] = alpha == 0.0F ? before[index][component]
-                : alpha == 1.0F ? after[index][component]
+                : alpha == 1.0F || selector ? after[index][component]
                 : InterpolateFinite(before[index][component],after[index][component],alpha);
+        }
     }
     if (!(alpha > 0.0F && alpha < 1.0F)) return;
-    const auto& previousProgram = previous.VertexShader.TemporalProgram;
-    const auto& currentProgram = current.VertexShader.TemporalProgram;
     if (previousProgram && currentProgram) {
         const auto previousTranslations = DescribeOot3dTextureTranslations(
             previousProgram->CmbTextureCoordinates, before, previous.VertexShader.Uniforms.BooleanMask,
