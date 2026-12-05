@@ -7212,6 +7212,39 @@ temple entry had `no shared placement 2` too.
   colour. Each switch regrows the grass around Link within a moment; `deko3d.txt` has a
   `grass: style=...` line. Compare the performance overlay at the same spot.
 
+#### Fine collision geometry correction (12/04, 0.2.10 reports)
+- Reports include visual glitches with Fine on the castle approach and Lon Lon Ranch.
+  The Ranch clip at 23 s also contains a long pale polygon across the path near Link's
+  head; this geometry correction is **not proof of a fix for that separate streak**.
+- A concrete Fine-only geometry regression is in `grass_fine_common.glsl`:
+  `grass_near_blade_point` combined the PC curve's `y = t - 0.35 t³` with test.9's
+  straight-blade sag `-0.3 |lean|² t²`. A single collider contributes bend 1.5; at
+  the tip this makes height `0.65 - 0.3 × 1.5² = -0.025` of the blade, below its
+  root and therefore depth-occluded by the opaque ground. Random near-blade lean can
+  deepen it. Default's undrooped tip at that bend is still 0.325 of its height.
+- Restore the PC's `grass_blade_position` semantics: the curve alone controls y;
+  wind/interaction bend displaces xz. Fine tuft vertices likewise no longer add a
+  second sag, and use the row parameter t for `grass_bend_profile`, not the already
+  drooped card height. No clamp, input special case, per-frame allocation, or extra
+  render pass. Fine's density, blade dimensions, curve/twist and interaction reach
+  stay; Default's six compiled stages and the Fine tuft stage stay byte-identical.
+  Regenerate `gfx_deko3d_grass_dksh.h` with the existing `deko3d_grass/gen.py`/uam.
+- `test_grass_lod.py` executes the near blade function and the tuft consumer's
+  position expressions for every near/far mesh row at the real Fine heights and
+  collider bends. It checks nonnegative root-relative height, bend-invariant y and
+  PC xz displacement. The old sag fails those height checks, and its drooped-y bend
+  fails the tuft displacement check; regenerated-stage snapshots also protect Default.
+- Scope limits: this does not add surface collision for blades leaning into a slope
+  or wall, or masks for road overlays (not present in the initial Fine port). PICA
+  draws after grass rebind shaders, all vertex attributes/buffers and native uniforms,
+  blend/depth/rasterizer/viewport/scissor; inspection found no missing cached-state
+  restoration in that path. The pale path streak still needs its own causal diagnosis.
+- Console scenario: Fine + Grass detail Levels, walk slowly around Link's feet on
+  the castle grass and next to Epona at the Ranch; collided blades should retain their
+  PC droop above the root instead of folding through the ground. Separately check the
+  reported pale streak/Navi wings and camera turns by the planter. Host geometry
+  checks are not console/GPU verification.
+
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism
 (`guest_overrides.json`, `apply_guest_overrides.py`, `oot3d_native_guest_overrides.cpp`), all with
