@@ -1064,6 +1064,9 @@ private:
   // its render-thread milliseconds so far.
   uint8_t renderFrameKind = 0U;
   double renderFrameCpuMs = 0.0;
+  // Completed host-overlay work; render thread writes, perf windows exchange.
+  std::atomic<uint64_t> uiRenderNanoseconds{0U};
+  std::atomic<uint64_t> uiRenderDraws{0U};
   double lastSwapMs = 0.0;
   // The transfer and namespace of the last presented visual sample: a
   // dropped in-between frame presents it again.

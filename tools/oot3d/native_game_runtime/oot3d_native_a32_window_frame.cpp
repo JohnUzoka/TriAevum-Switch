@@ -1575,10 +1575,24 @@ bool NativeA32WindowSession::RunFrame() {
       const Oot3dNativeGame::HostStallScope stall("ui render", oot3d::ui::UiSubsystemName(subsystem));
       struct UiCost {
         double &Total;
+        std::atomic<uint64_t> &Nanoseconds;
+        std::atomic<uint64_t> &Draws;
+        const oot3d::ui::N64UiFast3dRenderer &Renderer;
+        uint64_t DrawsBefore;
         std::chrono::steady_clock::time_point Start =
             std::chrono::steady_clock::now();
-        ~UiCost() { Total += SecondsSince(Start) * 1000.0; }
-      } uiCost{renderFrameCpuMs};
+        ~UiCost() {
+          const double milliseconds = SecondsSince(Start) * 1000.0;
+          Total += milliseconds;
+#if defined(__SWITCH__)
+          Nanoseconds.fetch_add(static_cast<uint64_t>(milliseconds * 1.0e6),
+                                std::memory_order_relaxed);
+          Draws.fetch_add(Renderer.Stats().draw_calls - DrawsBefore,
+                         std::memory_order_relaxed);
+#endif
+        }
+      } uiCost{renderFrameCpuMs, uiRenderNanoseconds, uiRenderDraws, n64UiRenderer,
+               n64UiRenderer.Stats().draw_calls};
       if (!n64UiRenderer.Render(primitives, width, height, canvasMode,
                                 std::move(prepared), &renderError)) {
         throw std::runtime_error("integrated N64 UI presentation failed: " +
@@ -2742,6 +2756,12 @@ bool NativeA32WindowSession::RunFrame() {
              << " start_lock_wait=" << perFrame(untimed.StartLockWait, previousUntimed.StartLockWait);
         previousUntimed = untimed;
       }
+      // Completed render-thread UI work, not game-thread build/queue time.
+      perf << " ui_render: ui_render_ms="
+           << static_cast<double>(uiRenderNanoseconds.exchange(0U, std::memory_order_relaxed)) /
+                  (1.0e6 * hostFrames)
+           << " ui_draw_calls="
+           << static_cast<double>(uiRenderDraws.exchange(0U, std::memory_order_relaxed)) / hostFrames;
       // Totals of a Mesa built with the Horizon shader cache (absent from
       // the stock devkitPro library, hence weak).
       if (mesa_switch_get_stats != nullptr) {

@@ -1540,6 +1540,8 @@ void WriteNativeA32WindowRuntimeSummary(const NativeA32WindowSummaryInputs &in) 
                    {"native_frontend_composed_output_hits", 0U},
                    {"renderer_frames", renderer.frames},
                    {"renderer_primitives_drawn", renderer.primitives_drawn},
+                   {"renderer_draw_calls", renderer.draw_calls},
+                   {"renderer_triangles", renderer.triangles},
                    {"renderer_texture_uploads", renderer.texture_uploads},
                    {"renderer_texture_cache_hits", renderer.texture_cache_hits},
                    {"renderer_native_texture_resolves",

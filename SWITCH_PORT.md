@@ -6457,6 +6457,18 @@ Measured (`switch-logs/interp1`, fps60, scale 2, 8.5 min): `heap_arena_mb` 631 â
   uses one submission instead of nine, removing eight per-draw parameter uploads and state/shader
   bindings. Vertex bytes are unchanged. This is not a measured millisecond/FPS gain; console comparison
   belongs to integration, with the same view and version-owned texture/shader bundle.
+- `perf.txt` now separates completed host-overlay rendering from enqueue work:
+  `ui_render_ms` is elapsed time inside `N64UiFast3dRenderer::Render` per host frame,
+  including uploads or waits on that render thread; `ui_draw_calls` is actual backend
+  calls per host frame. The collector reuses the
+  existing render-cost clock sample, adding no clock reads or heap allocation.
+  Relaxed atomic counters cross the render/game-thread boundary; work completing near
+  a window boundary can be attributed to the adjacent window. These fields exclude
+  guest-drawn bubbles and world rendering, so they are not the whole SariaUI cost.
+  Final JSON also exposes `renderer_draw_calls` and `renderer_triangles` alongside
+  existing renderer totals. `ui_submit` remains build/preparation/queue time; GPU
+  `tail_ms` and queue submission counts are not UI-only render measurements.
+
 
 ### Per-GL-program heap on Mesa 26 (2026-10-17)
 - With Mesa 26 the heap grows ~6â€“8 MB per new PICA program (20.1: ~1.5 MB). Mesa 26 converts the
