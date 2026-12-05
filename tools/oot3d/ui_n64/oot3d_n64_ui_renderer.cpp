@@ -86,9 +86,9 @@ Oot3d::Renderer::UiOverlayVertex MakeVertex(
     };
 }
 
-std::array<Oot3d::Renderer::UiOverlayVertex, 6>
-BuildQuad(const UiPrimitive& primitive, float canvasWidth, float canvasHeight,
-          bool invertY) {
+void WriteQuad(std::span<Oot3d::Renderer::UiOverlayVertex, 6> vertices,
+               const UiPrimitive& primitive, float canvasWidth,
+               float canvasHeight, bool invertY) {
     const float left = primitive.destination.x;
     const float top = primitive.destination.y;
     const float right = left + primitive.destination.width;
@@ -108,14 +108,12 @@ BuildQuad(const UiPrimitive& primitive, float canvasWidth, float canvasHeight,
         return MakeVertex(x, y, uv.u, uv.v, primitive.color, canvasWidth,
                           canvasHeight, invertY);
     };
-    return {
-        vertex(left, top, corners[0]),
-        vertex(left, bottom, corners[1]),
-        vertex(right, bottom, corners[2]),
-        vertex(left, top, corners[0]),
-        vertex(right, bottom, corners[2]),
-        vertex(right, top, corners[3]),
-    };
+    vertices[0] = vertex(left, top, corners[0]);
+    vertices[1] = vertex(left, bottom, corners[1]);
+    vertices[2] = vertex(right, bottom, corners[2]);
+    vertices[3] = vertices[0];
+    vertices[4] = vertices[2];
+    vertices[5] = vertex(right, top, corners[3]);
 }
 
 } // namespace
@@ -287,6 +285,7 @@ N64UiFast3dRenderer::UploadStaged(const std::string& semanticKey,
     }
     uploaded.width = pixels.width;
     uploaded.height = pixels.height;
+    uploaded.provisional = pixels.provisional;
     ++stats_.texture_uploads;
     return &textures_.emplace(semanticKey, uploaded).first->second;
 }
@@ -612,6 +611,33 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
         return false;
     }
     const bool invertY = rendering_api_.IsUiFramebufferYInverted();
+    // The backend's raster state depends only on texture/solid, not layer:
+    // keep the stable painter order above, even across layer boundaries.
+    // Write directly into bounded scratch, without a temporary quad/copy.
+    constexpr std::size_t kBatchQuads = 16U;
+    std::array<Oot3d::Renderer::UiOverlayVertex, kBatchQuads * 6U> vertices;
+    std::size_t vertexCount = 0U;
+    std::uint32_t batchTextureId = 0U;
+    const UiTextureIdentity* batchIdentity = nullptr;
+    std::uint64_t batchRevision = 0U;
+    const auto flush = [&] {
+        if (vertexCount == 0U) return true;
+        ++stats_.draw_calls;
+        if (!rendering_api_.DrawUiTriangles(
+                std::span(vertices.data(), vertexCount), batchTextureId, error)) {
+            return false;
+        }
+        const std::size_t quads = vertexCount / 6U;
+        stats_.primitives_drawn += quads;
+        stats_.triangles += quads * 2U;
+        if (batchIdentity != nullptr) {
+            stats_.textured_draws += quads;
+        } else {
+            stats_.solid_draws += quads;
+        }
+        vertexCount = 0U;
+        return true;
+    };
 
     bool success = true;
     for (const UiPrimitive* primitive : ordered) {
@@ -620,34 +646,55 @@ bool N64UiFast3dRenderer::Render(std::span<const UiPrimitive> primitives,
         }
         const bool textured = !primitive->texture.semantic_name.empty();
         std::uint32_t textureId = 0U;
+        bool provisional = false;
+        const std::uint64_t revision =
+            textured && texture_provider_ != nullptr ? texture_provider_->Revision() : 0U;
+        // A lookup of another identity/revision may upload or invalidate a
+        // resident texture. Submit the old ID before entering that lookup.
+        const bool sameIdentity =
+            textured && batchIdentity != nullptr &&
+            primitive->texture.semantic_name == batchIdentity->semantic_name &&
+            primitive->texture.guest_resource_address == batchIdentity->guest_resource_address &&
+            primitive->texture.guest_surface_address == batchIdentity->guest_surface_address;
+        if (vertexCount != 0U &&
+            ((textured != (batchIdentity != nullptr)) ||
+             (textured && (!sameIdentity || revision != batchRevision)))) {
+            if (!flush()) return false;
+        }
         if (textured) {
             bool held = false;
             const ResidentTexture* texture = ResolveTexture(
                 primitive->texture, error, &held);
             if (held) {
                 ++stats_.held_draws;
+                if (!flush()) return false;
                 continue;
             }
             if (texture == nullptr) {
+                if (!flush()) return false;
                 success = false;
                 continue;
             }
             textureId = texture->renderer_id;
+            provisional = texture->provisional;
         }
-        const auto vertices =
-            BuildQuad(*primitive, canvasWidth, canvasHeight, invertY);
-        if (!rendering_api_.DrawUiTriangles(vertices, textureId, error)) {
+        if (vertexCount != 0U && textureId != batchTextureId && !flush()) {
             return false;
         }
-        ++stats_.primitives_drawn;
-        ++stats_.draw_calls;
-        stats_.triangles += 2U;
-        if (textured) {
-            ++stats_.textured_draws;
-        } else {
-            ++stats_.solid_draws;
+        batchTextureId = textureId;
+        batchIdentity = textured ? &primitive->texture : nullptr;
+        batchRevision = revision;
+        WriteQuad(std::span<Oot3d::Renderer::UiOverlayVertex, 6>(
+                      vertices.data() + vertexCount, 6U),
+                  *primitive, canvasWidth, canvasHeight, invertY);
+        vertexCount += 6U;
+        // Provisional pixels must never remain queued through a later
+        // resolve that could replace them with their final payload.
+        if ((provisional || vertexCount == vertices.size()) && !flush()) {
+            return false;
         }
     }
+    if (!flush()) return false;
     return success;
 }
 

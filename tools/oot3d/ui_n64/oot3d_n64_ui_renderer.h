@@ -211,6 +211,7 @@ class N64UiFast3dRenderer {
         std::uint32_t renderer_id = 0;
         std::uint16_t width = 0;
         std::uint16_t height = 0;
+        bool provisional = false;
     };
 
     const ResidentTexture* ResolveTexture(const UiTextureIdentity& identity,
