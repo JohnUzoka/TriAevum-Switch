@@ -78,11 +78,17 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'const bool topScreenMenuHold = Oot3dNativeGame::ResolveTopScreenMenuHold\(.*?'
           r'ResolveInBetweenSource\(\s*cadenceGovernor\.DropsInBetween\(\), topScreenMenuHold\);\s*'
-          r'auto level =\s*inBetweenSource == Oot3dNativeGame::InBetweenSource::Governor\s*'
-          r'\? interpolationPacing\.Decide\(\)',
-          "oot3d_top_screen_menu_cadence_tests",
-          forbid=r'cadenceGovernor\.DropsInBetween\(\)\s*\?\s*Oot3dNativeGame::InterpolatedSampleLevel::Dropped'
-                 r'\s*:\s*interpolationPacing\.Decide\(\)'),
+          r'auto level = Oot3dNativeGame::DecideRatePacingInBetween\(\s*'
+          r'topScreenMenuHold, interpolationPacing, cadenceGovernor\)',
+          "oot3d_top_screen_menu_cadence_tests; oot3d_native_cadence_governor_tests "
+          "(TestTransitionLockRecoversFromStaleFullCost)"),
+    Guard("adaptive cadence could keep an entry's Full/Step estimate forever: locked in-between "
+          "frames must reach the measured recovery decision even after the entry window expires",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'\(interpolationPacing\.InEntry\(\) \|\| cadenceGovernor\.DropsInBetween\(\)\).*?'
+          r'interpolationPacing\.SetEntryWork\(entryWork\);.*?'
+          r'DecideRatePacingInBetween\(\s*topScreenMenuHold, interpolationPacing, cadenceGovernor\)',
+          "oot3d_native_cadence_governor_tests (TestTransitionLockRecoversFromStaleFullCost)"),
     Guard("a piece of a button showed left of the Save/Quit prompt: System is drawn in the centred page "
           "viewport (0, 40, 480, 320), clipped to the lower screen's 320 columns",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp",
@@ -982,7 +988,7 @@ GUARDS = [
     Guard("FPS switched live: every governor starts over at the new rate (no lock, estimate or interval of the old one)",
           "tools/oot3d/native_game_runtime/oot3d_native_cadence_governor.h",
           r'void Configure\(const Fps60ModeConfig &config, double refreshMs\) noexcept \{.*?'
-          r'mHasPresent = false;.*?mOverheadEmaMs = 0\.0;\s+\}',
+          r'mHasPresent = false;.*?mOverheadEmaMs = 0\.0;\s+mRecoveryProbeBudgetMs = 0\.0;\s+\}',
           test="oot3d_native_cadence_governor_tests (TestLiveRateSwitchMatchesFreshStart, TestLiveRateSwitchFirstPresents)"),
     Guard("FPS switched live: the in-between governor forgets the step cost of the old rate",
           "tools/oot3d/native_game_runtime/oot3d_native_interpolation_pacing.h",

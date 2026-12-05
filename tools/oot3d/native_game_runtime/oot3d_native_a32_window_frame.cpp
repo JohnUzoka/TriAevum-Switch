@@ -405,9 +405,10 @@ void NativeA32WindowSession::FinishRenderFrameCost() {
 #if defined(__SWITCH__)
   holdMs = static_cast<double>(Fast::Deko3dTakeRenderHoldMicros()) / 1000.0;
   // And the entry work still running (HD pack decodes, grass placements):
-  // the governor probes 60 again soon after it ends. Asked only in an
-  // entry window (one pack mutex a frame there).
-  if (interpolationPacing.Config().EntryRecover && interpolationPacing.InEntry() &&
+  // the governor probes 60 again soon after it ends. A cadence lock also
+  // needs this signal after its entry decision window has expired.
+  if (interpolationPacing.Config().EntryRecover &&
+      (interpolationPacing.InEntry() || cadenceGovernor.DropsInBetween()) &&
       Fast::Deko3dRendererSelected()) {
     entryWork = Fast::Deko3dEntryWorkPending();
     interpolationPacing.SetEntryWork(entryWork);
@@ -4467,18 +4468,16 @@ void NativeA32WindowSession::PresentVisualFrame(
                   false, visualInterpolationAlpha);
           // Paced: the in-between frame at full or reduced resolution, or
           // dropped (the step image again) when the pair would not fit.
-          // config/fps60_mode: at the locked 30 every in-between frame is
-          // dropped (the step image again); otherwise the per-frame
+          // config/fps60_mode: at the locked 30 the step image again, except
+          // for a bounded full-cost recovery probe; otherwise the per-frame
           // governor (which drops single frames only in legacy). With a
           // TopScreen pause page up, the step image again without asking
           // the governor: the menu at its own cadence
           // (oot3d_top_screen_menu_cadence.h).
           const auto inBetweenSource = Oot3dNativeGame::ResolveInBetweenSource(
               cadenceGovernor.DropsInBetween(), topScreenMenuHold);
-          auto level =
-              inBetweenSource == Oot3dNativeGame::InBetweenSource::Governor
-                  ? interpolationPacing.Decide()
-                  : Oot3dNativeGame::InterpolatedSampleLevel::Dropped;
+          auto level = Oot3dNativeGame::DecideRatePacingInBetween(
+              topScreenMenuHold, interpolationPacing, cadenceGovernor);
           if (level == Oot3dNativeGame::InterpolatedSampleLevel::Dropped) {
             if (lastPresentedVisual.has_value() &&
                 picaPresentationScheduler.HasSnapshot(

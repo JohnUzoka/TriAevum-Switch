@@ -62,7 +62,7 @@ void TestParseMode() {
   CHECK(clamped.GameMargin == Fps60ModeConfig{}.GameMargin);
   CHECK(clamped.MissWindow == 4U);
   CHECK(clamped.LockMisses <= clamped.MissWindow);
-  // Options without a mode: adaptive.
+  // Options without a mode preserve legacy.
   CHECK(ParseFps60Mode("misses=4").LockMisses == 4U);
   CHECK(ParseFps60Mode("misses=4").Mode == Fps60Mode::Legacy);
 }
@@ -369,6 +369,134 @@ void TestPerFrameGovernorWithoutDrop() {
     CHECK(level != InterpolatedSampleLevel::Dropped);
     governor.ObserveInterpolated(level, 19.0);
   }
+}
+
+// The render consumer, not just ObservePresent in isolation: a locked
+// cadence skips the normal decision, so only the shared consumer helper can
+// request a real full replay. GPU feedback arrives two step pairs later.
+struct TransitionRecoveryRig {
+  InterpolationPacingGovernor Pacing;
+  DynamicResolutionController Resolution;
+  NativeCadenceGovernor Cadence;
+  double Now = 0.0;
+  double PendingFullMs = 0.0;
+  uint32_t FeedbackLeft = 0U;
+  uint32_t LockedDraws = 0U;
+
+  TransitionRecoveryRig() {
+    RatePacingConfig config;
+    config.Cadence = AdaptiveConfig();
+    ConfigureRatePacing(60U, config, Pacing, Resolution, Cadence);
+    Pacing.NoteEntry();
+    Pacing.SetEntryWork(true);
+    Pacing.ObserveStep(20.0);
+    Pacing.ObserveInterpolated(InterpolatedSampleLevel::Full, 26.0);
+    Present(PresentedPicture::Step, 1U);
+    FeedGamePairs(Cadence, 40.0, 64);
+    for (int miss = 0; miss < 3; ++miss)
+      Present(PresentedPicture::Step, 2U);
+    CHECK(Cadence.DropsInBetween());
+    CHECK(Cadence.RecoveryProbeBudgetMs() == 0.0);
+  }
+
+  void Present(PresentedPicture picture, uint32_t refreshes) {
+    Now += static_cast<double>(refreshes) * kRefreshMs / 1000.0;
+    Cadence.ObservePresent(picture, Now,
+                          Pacing.StepCostMs() +
+                              Pacing.Estimate(InterpolatedSampleLevel::Full));
+  }
+
+  void Pair(double gameMs, double stepMs, double fullMs, bool pause = false) {
+    if (FeedbackLeft != 0U && --FeedbackLeft == 0U)
+      Pacing.ObserveInterpolated(InterpolatedSampleLevel::Full, PendingFullMs);
+    FeedGamePairs(Cadence, gameMs, 1);
+    Pacing.ObserveStep(stepMs);
+    Present(PresentedPicture::Step, 1U);
+    const bool locked = Cadence.DropsInBetween();
+    const auto level = DecideRatePacingInBetween(pause, Pacing, Cadence);
+    if (level == InterpolatedSampleLevel::Full) {
+      if (locked) {
+        ++LockedDraws;
+        CHECK(FeedbackLeft == 0U); // no second probe awaiting feedback
+        PendingFullMs = fullMs;
+        FeedbackLeft = 2U;
+        CHECK(Cadence.DropsInBetween()); // a guess never withdraws the lock
+      } else {
+        Pacing.ObserveInterpolated(level, fullMs);
+      }
+      Present(PresentedPicture::InBetween, 1U);
+    } else {
+      CHECK(level == InterpolatedSampleLevel::Dropped);
+      Present(PresentedPicture::Repeat, 1U);
+    }
+  }
+};
+
+void TestTransitionLockRecoversFromStaleFullCost() {
+  TransitionRecoveryRig rig;
+  const auto age = rig.Pacing.RatioAge(InterpolatedSampleLevel::Full);
+  const auto below = rig.Pacing.Stats().EntryBelowDecisions;
+  // Pause holds bypass pacing: no probe and no entry/ratio-clock advance.
+  for (int pair = 0; pair < 120; ++pair)
+    rig.Pair(20.0, 14.0, 14.0, true);
+  CHECK(rig.LockedDraws == 0U && rig.Cadence.DropsInBetween());
+  CHECK(rig.Pacing.RatioAge(InterpolatedSampleLevel::Full) == age);
+  CHECK(rig.Pacing.Stats().EntryBelowDecisions == below);
+  // Even after the entry window expires, known pending work blocks probes.
+  for (int pair = 0; pair < 400; ++pair)
+    rig.Pair(20.0, 14.0, 14.0);
+  CHECK(!rig.Pacing.InEntry());
+  CHECK(rig.LockedDraws == 0U && rig.Cadence.DropsInBetween());
+  // The stale ratio (1.3) predicts 32.2 ms: above adaptive's 30 ms return
+  // limit forever in the old skip branch, despite an actual 28 ms pair.
+  CHECK(rig.Pacing.StepCostMs() +
+            rig.Pacing.Estimate(InterpolatedSampleLevel::Full) > 30.0);
+  rig.Pacing.SetEntryWork(false);
+  for (int pair = 0; pair < 120; ++pair)
+    rig.Pair(20.0, 14.0, 14.0);
+  CHECK(!rig.Cadence.DropsInBetween());
+  CHECK(rig.LockedDraws == 1U);
+  CHECK(rig.Pacing.Stats().Probes == 1U);
+  CHECK(rig.Cadence.Stats().LockChanges == 2U);
+  const auto drawn = rig.Pacing.Stats().FullFrames;
+  for (int pair = 0; pair < 300; ++pair)
+    rig.Pair(20.0, 14.0, 14.0);
+  CHECK(rig.Pacing.Stats().FullFrames == drawn + 300U);
+  CHECK(!rig.Cadence.DropsInBetween());
+  CHECK(rig.Cadence.Config().Mode == Fps60Mode::Adaptive);
+}
+
+void TestTransitionRecoveryDoesNotForceExpensiveSixty() {
+  for (const bool gameOverload : {false, true}) {
+    TransitionRecoveryRig rig;
+    rig.Pacing.SetEntryWork(false);
+    for (int pair = 0; pair < 600; ++pair)
+      rig.Pair(gameOverload ? 40.0 : 20.0, gameOverload ? 14.0 : 20.0, 26.0);
+    CHECK(rig.Cadence.DropsInBetween());
+    CHECK(rig.LockedDraws == 0U);
+    CHECK(rig.Cadence.Stats().LockChanges == 1U);
+  }
+  // A cheap step does not prove a cheap full replay. Failed real probes
+  // keep 30 and back off to one per eight seconds, not continuous 60.
+  TransitionRecoveryRig rig;
+  rig.Pacing.SetEntryWork(false);
+  for (int pair = 0; pair < 600; ++pair)
+    rig.Pair(20.0, 14.0, 24.0);
+  CHECK(rig.Cadence.DropsInBetween());
+  CHECK(rig.LockedDraws >= 2U && rig.LockedDraws <= 5U);
+  CHECK(rig.Pacing.Stats().FailedProbes == rig.LockedDraws);
+  CHECK(rig.Pacing.ProbeIntervalNow(false) == 240U);
+  CHECK(rig.Cadence.Stats().LockChanges == 1U);
+  // Later genuine headroom still recovers without a setting toggle, even
+  // after that back-off. Drain any measurement of the previous heavy view.
+  for (int pair = 0; pair < 3; ++pair)
+    rig.Pair(20.0, 14.0, 24.0);
+  const auto attempts = rig.LockedDraws;
+  for (int pair = 0; pair < 250; ++pair)
+    rig.Pair(20.0, 14.0, 14.0);
+  CHECK(!rig.Cadence.DropsInBetween());
+  CHECK(rig.LockedDraws == attempts + 1U);
+  CHECK(rig.Cadence.Stats().LockChanges == 2U);
 }
 
 // --- simulation ---------------------------------------------------------
@@ -1187,6 +1315,8 @@ int main(int argc, char **argv) {
   TestStrictAndLegacyNeverLock();
   TestGamePairEstimate();
   TestPerFrameGovernorWithoutDrop();
+  TestTransitionLockRecoversFromStaleFullCost();
+  TestTransitionRecoveryDoesNotForceExpensiveSixty();
   TestSimulationLightStaysAtSixty();
   TestSimulationNearTheLimitKeepsTheAverage();
   TestSimulationOverloadedLocksThirty();

@@ -111,4 +111,17 @@ inline void ConfigureRatePacing(uint32_t rateHz, const RatePacingConfig &config,
   interpolation.SetDropAllowed(cadence.PerFrameDropAllowed());
 }
 
+// The consumer's in-between choice. Explicit 30 and Enhanced60 never enter
+// this path; pause-held pictures bypass both governors. Adaptive remains
+// locked while a bounded full replay re-measures stale recovery evidence.
+[[nodiscard]] inline InterpolatedSampleLevel DecideRatePacingInBetween(
+    bool pauseHold, InterpolationPacingGovernor &interpolation,
+    const NativeCadenceGovernor &cadence) noexcept {
+  if (pauseHold)
+    return InterpolatedSampleLevel::Dropped;
+  if (cadence.DropsInBetween())
+    return interpolation.DecideCadenceLocked(cadence.RecoveryProbeBudgetMs());
+  return interpolation.Decide();
+}
+
 } // namespace Oot3dNativeGame
