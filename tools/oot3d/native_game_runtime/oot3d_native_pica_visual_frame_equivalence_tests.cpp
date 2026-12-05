@@ -132,6 +132,16 @@ struct Scene {
         auto cmb = std::make_shared<Oot3dPicaTemporalVertexProgram>();
         cmb->AffineLayout = kOot3dCmbAffineLayout;
         cmb->CmbTextureCoordinates = {true, true, true};
+        auto& surface = cmb->Hooks.Surface;
+        surface.ViewNormalTemporary = 14;
+        surface.LightingBooleanUniform = 9;
+        surface.DiffuseUniform = 8;
+        surface.AmbientUniform = 9;
+        surface.TintBooleanUniform = 5;
+        surface.TintInputRegister = 2;
+        surface.TintScale = {90, 2};
+        surface.LightEnabledValue = {93, 1};
+        surface.LightDirectionUniforms = {80, 83, 86};
         CmbProgram = cmb;
         PlainProgram = std::make_shared<Oot3dPicaTemporalVertexProgram>();
         for (size_t i = 0; i < 48; ++i) {
@@ -246,6 +256,14 @@ struct Scene {
         u.Floats[93] = {0, 1, 2, 3};
         u.Floats[95] = {3, 4, 5, 32};
         for (size_t row : {10U, 11U, 14U, 15U, 17U, 18U}) u.Floats[row] = {1, 0, 0, 0};
+        // Native source handoffs exercise discrete equality selectors in
+        // every preparation/matching path, alongside continuous directions.
+        for (size_t slot = 0; slot < 3; ++slot) {
+            const size_t first = 80 + 3 * slot;
+            u.Floats[first] = {std::sin(Camera), -std::cos(Camera), 0, Frame % 3 == slot ? 1.0F : 0.0F};
+            u.Floats[first + 1] = {.2F, .2F, .2F, 0};
+            u.Floats[first + 2] = {.4F, .4F, .4F, 0};
+        }
         plan.FragmentShader.Uniforms.TevConstants[0] = {0.5F, 0.5F, 0.5F, 1.0F};
         return plan;
     }

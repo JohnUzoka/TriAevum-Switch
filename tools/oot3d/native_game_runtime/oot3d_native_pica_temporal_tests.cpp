@@ -3,6 +3,9 @@
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_typed_gameplay_bridge.h"
 #include "recomp/a32_runtime.h"
+#include "fast/renderer3ds/pica_surface_lighting.h"
+#include <cmath>
+#include <cstring>
 #include <array>
 #include <iostream>
 #include <stdexcept>
@@ -11,7 +14,148 @@ using namespace Oot3dNativeGame;
 static void Require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
 }
+static void TestDiscreteNativeLightSelectors() {
+    using namespace Fast::Renderer3ds;
+    // The actual CMB contract and a relocated recovered layout: no slot
+    // numbers or comparison-reference lanes may be inferred by the sampler.
+    for (const uint8_t first : {uint8_t{80}, uint8_t{50}}) {
+        auto program = std::make_shared<Oot3dPicaTemporalVertexProgram>();
+        auto& surface = program->Hooks.Surface;
+        surface.ViewNormalTemporary = 14;
+        surface.LightingBooleanUniform = 9;
+        surface.DiffuseUniform = 8;
+        surface.AmbientUniform = 9;
+        surface.TintBooleanUniform = 5;
+        surface.TintInputRegister = 2;
+        surface.TintScale = {90, 2};
+        surface.LightEnabledValue = first == 80 ? PicaVertexUniformComponent{93, 1}
+                                               : PicaVertexUniformComponent{70, 2};
+        surface.LightDirectionUniforms = {first, uint8_t(first + 3), uint8_t(first + 6)};
+        Require(surface.Available(), "native lighting contract unavailable");
+        for (const auto masks : {std::array<uint32_t, 2>{1, 3}, {3, 1}, {1, 2}, {1, 1}})
+        for (const int inactivePayload : {0, 1, 2}) {
+            Oot3dPicaVulkanDrawPlan before;
+            before.VertexShader.StateKey = 17;
+            before.VertexShader.TemporalProgram = program;
+            auto& uniforms = before.VertexShader.Uniforms;
+            uniforms.BooleanMask = 1U << surface.LightingBooleanUniform;
+            uniforms.Floats[8] = uniforms.Floats[9] = {1, 1, 1, 1};
+            uniforms.Floats[93] = {0, 1, 2, 3};
+            const auto reference = surface.LightEnabledValue;
+            uniforms.Floats[reference.Uniform][reference.Component] = 1;
+            for (size_t slot = 0; slot < 3; ++slot) {
+                const auto direction = surface.LightDirectionUniforms[slot];
+                uniforms.Floats[direction] = {0, -1, 0, masks[0] & (1U << slot) ? 1.0F : 0.0F};
+                uniforms.Floats[direction + 1] = {.2F, .2F, .2F, .2F};
+                uniforms.Floats[direction + 2] = {.4F, .4F, .4F, .4F};
+            }
+            auto after = before;
+            // Last case changes the comparison reference itself while the
+            // sole source remains enabled. Keeping only .w still loses it.
+            const float enabledAfter = masks[0] == masks[1] ? 2.0F : 1.0F;
+            after.VertexShader.Uniforms.Floats[reference.Uniform][reference.Component] = enabledAfter;
+            for (size_t slot = 0; slot < 3; ++slot) {
+                const auto direction = surface.LightDirectionUniforms[slot];
+                after.VertexShader.Uniforms.Floats[direction] = {
+                    .5F, -.5F, 0, masks[1] & (1U << slot) ? enabledAfter : 0.0F};
+                after.VertexShader.Uniforms.Floats[direction + 1][3] = .6F;
+            }
+            for (auto* plan : {&before, &after}) {
+                const uint32_t mask = masks[plan == &before ? 0 : 1];
+                for (size_t slot = 0; slot < 3; ++slot) {
+                    if ((mask & (1U << slot)) || inactivePayload == 0) continue;
+                    const auto direction = surface.LightDirectionUniforms[slot];
+                    plan->VertexShader.Uniforms.Floats[direction] = inactivePayload == 1
+                        ? std::array<float, 4>{0, 0, 0, 0} : std::array<float, 4>{-11, 23, -37, 0};
+                    plan->VertexShader.Uniforms.Floats[direction + 1] =
+                        plan->VertexShader.Uniforms.Floats[direction + 2] = inactivePayload == 1
+                            ? std::array<float, 4>{} : std::array<float, 4>{.9F, .7F, .6F, .8F};
+                }
+            }
+            // Off->on, on->off, roster swap: both native endpoints remain
+            // lit. In the old roster midpoint both equality flags were .5;
+            // no source/ambient was admitted, hence a black native response.
+            const auto check = [&](const Oot3dPicaVertexUniformState& sampled, float alpha) {
+                const auto native = ReadPicaNativeSurfaceLighting(program->Hooks, sampled.BooleanMask,
+                    {reinterpret_cast<const uint8_t*>(sampled.Floats.data()), sizeof(sampled.Floats)});
+                const uint32_t expectedMask = masks[alpha == 0 ? 0 : 1];
+                Require(native.has_value() && native->DirectSlotMask == expectedMask,
+                        "interpolated equality selector lost or duplicated native light");
+                uint32_t active = 0;
+                for (size_t slot = 0; slot < 3; ++slot) active += (expectedMask >> slot) & 1U;
+                for (size_t channel = 0; channel < 3; ++channel)
+                    Require(std::abs(native->ResolvedAmbient[channel] - .4F * active) < 1e-6F,
+                            "native light handoff flashed black ambient");
+                Require(native->ResolvedAmbient[3] == 0.0F, "native ambient padding became a color channel");
+                for (size_t row = 0; row < sampled.Floats.size(); ++row) {
+                    for (size_t component = 0; component < 4; ++component) {
+                        const bool selector = (component == 3 && (row == surface.LightDirectionUniforms[0] ||
+                            row == surface.LightDirectionUniforms[1] || row == surface.LightDirectionUniforms[2])) ||
+                            (row == reference.Uniform && component == reference.Component);
+                        bool heldPayload = false;
+                        for (size_t slot = 0; slot < 3; ++slot) {
+                            const size_t direction = surface.LightDirectionUniforms[slot];
+                            if (row >= direction && row - direction < 3 && !(masks[0] & masks[1] & (1U << slot)))
+                                heldPayload = alpha > 0 && alpha < 1;
+                        }
+                        const float a = before.VertexShader.Uniforms.Floats[row][component];
+                        const float b = after.VertexShader.Uniforms.Floats[row][component];
+                        const float expected = selector || heldPayload ? (alpha == 0 ? a : b)
+                            : row < 89 || row == 90 || row == 91 ? a + (b - a) * alpha : b;
+                        Require(std::abs(sampled.Floats[row][component] - expected) < 1e-6F,
+                                "selector policy changed unrelated continuous components");
+                    }
+                }
+                if (alpha == 0 || alpha == 1) {
+                    const auto& endpoint = (alpha == 0 ? before : after).VertexShader.Uniforms.Floats;
+                    Require(std::memcmp(sampled.Floats.data(), endpoint.data(), sizeof(endpoint)) == 0,
+                            "native selector endpoint changed bits");
+                }
+            };
+            for (const float alpha : {0.0F, 1.0F / 3, .5F, 2.0F / 3, 1.0F}) {
+                Oot3dPicaVulkanDrawPlan draw;
+                Require(InterpolateOot3dPicaVisualDraw(before, after, alpha, draw), "native light draw sample failed");
+                check(draw.VertexShader.Uniforms, alpha);
+                Oot3dPicaVisualFrame previous, current;
+                previous.Sequence = 1; current.Sequence = 2;
+                previous.Draws = {before}; current.Draws = {after};
+                Oot3dPicaVisualFrameSample full;
+                Require(SampleOot3dPicaVisualFrame(previous, current, alpha, full) && full.MatchedDraws == 1,
+                        "native light full-frame sample failed");
+                check(full.Draws[0].VertexShader.Uniforms, alpha);
+                Oot3dPicaPreparedVisualTransition transition;
+                Oot3dPicaVisualFrameViewSample view;
+                Require(transition.Prepare(previous, current) && transition.Sample(previous, current, alpha, view),
+                        "native light prepared sample failed");
+                check(view.Draws[0].VertexUniforms ? *view.Draws[0].VertexUniforms
+                    : view.Draws[0].BasePlan->VertexShader.Uniforms, alpha);
+            }
+            // Missing, unavailable or mismatched recovered contracts must
+            // retain legacy scalar sampling, rather than guess .w semantics.
+            for (int admission = 0; admission < 3; ++admission) {
+                auto unknownBefore = before, unknownAfter = after;
+                if (admission == 0) unknownBefore.VertexShader.TemporalProgram.reset();
+                else {
+                    auto other = std::make_shared<Oot3dPicaTemporalVertexProgram>(*program);
+                    if (admission == 1) other->Hooks.Surface = {};
+                    else other->Hooks.Surface.LightDirectionUniforms[0]++;
+                    unknownBefore.VertexShader.TemporalProgram = std::move(other);
+                }
+                Oot3dPicaVulkanDrawPlan unknown;
+                Require(InterpolateOot3dPicaVisualDraw(unknownBefore, unknownAfter, .5F, unknown),
+                        "metadata admission changed draw compatibility");
+                const auto direction = surface.LightDirectionUniforms[0];
+                const float a = before.VertexShader.Uniforms.Floats[direction][3];
+                const float b = after.VertexShader.Uniforms.Floats[direction][3];
+                Require(unknown.VertexShader.Uniforms.Floats[direction][3] == a + (b - a) * .5F,
+                        "native selector policy changed an unproven producer");
+            }
+        }
+    }
+}
+
 int main() {
+    TestDiscreteNativeLightSelectors();
     NativeA32Memory memory;
     std::string error;
     Require(memory.MapRegion({"cursor",0x0054C000U,0x1000U,true,false,{}}, &error), "map cursor");
