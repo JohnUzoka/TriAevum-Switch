@@ -2,7 +2,7 @@
 // style"): the PC grass's blade (upstream TriAevum's grass_blade_shape.h, its
 // preset's shape and evaluate_wind) as Gustavo Henrique Rocha ported it to
 // deko3d in TriAevum-Switch v1.0.3 (f0ce6d09, 0d83b373, 740353e4); his code,
-// unchanged. Pasted after grass_lod_common.glsl by grass_lod_fine_vsh.glsl
+// with the PC bend semantics restored. Pasted after grass_lod_common.glsl by grass_lod_fine_vsh.glsl
 // and grass_tuft_vsh.glsl (GRASS_FINE); the default style never includes it.
 
 // The near draw's single blades (GRASS_LOD_NEAR) are the PC's curved blade
@@ -93,15 +93,14 @@ float grass_near_twist(float t, float signedRandom) {
     return GRASS_NEAR_SHAPE.w * signedRandom * t * t;
 }
 
-// A single blade's point at height t and side: test.9's blade (root corners
-// at -+1.32 half widths along its facing, the tip leaning by `lean` and lower
-// by 0.3 |lean|^2) bent along the PC curve, its width narrowing as the PC's
-// (1 - 0.75 t, none at the tip) and turning by the twist.
+// A single blade's point at height t and side: the PC curve supplies the
+// droop; wind and interactions displace xz only, as grass_blade_position in
+// grass_shader_sources.cpp. Do not add test.9's straight-blade vertical sag:
+// together with the curve's droop it pushes collided tips below their root.
 vec3 grass_near_blade_point(vec3 root, vec2 facing, float halfWidth, float height, vec2 lean,
                             float phase, float signedRandom, float t, float side) {
     vec3 position = root + grass_near_blade_shape(t, phase, signedRandom, facing) * height;
     position.xz += lean * (height * grass_bend_profile(t));
-    position.y -= dot(lean, lean) * height * 0.3 * t * t;
     float twist = grass_near_twist(t, signedRandom);
     float c = cos(twist);
     float s = sin(twist);

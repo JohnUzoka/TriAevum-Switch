@@ -1666,6 +1666,17 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'state\.Settings\.Appearance\.TextureColorInfluence = state\.PresetTextureColorInfluence;\s+'
           r'Oot3d::ApplyGrassSwitchProfile\(state\.Profile, state\.Settings\);'),
+    # --- 12/04: Fine inherited test.9 sag in addition to the PC curve's droop ---
+    Guard("Fine collision bend must not push the PC curve below its root with a second vertical sag",
+          "tools/oot3d/deko3d_grass/grass_fine_common.glsl",
+          r'position\.xz \+= lean \* \(height \* grass_bend_profile\(t\)\);',
+          test="test_grass_lod.py (test_collision_bend_keeps_every_near_row_above_its_root)",
+          forbid=r'position\.y\s*-='),
+    Guard("Fine tuft bend uses the mesh row, not the already-drooped height, and adds no vertical sag",
+          "tools/oot3d/deko3d_grass/grass_lod_fine_vsh.glsl",
+          r'position\.xz \+= bend \* \(height \* grass_bend_profile\(rowSide\.x\)\);',
+          test="test_grass_lod.py (test_tuft_collision_uses_the_row_not_the_drooped_height)",
+          forbid=r'position\.y\s*-='),
     Guard("grass flickered in the Forest Temple entrance: new signatures must not erase a twin's rule "
           "(it stays until the texture is resolved again)",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_texture_twins.cpp",

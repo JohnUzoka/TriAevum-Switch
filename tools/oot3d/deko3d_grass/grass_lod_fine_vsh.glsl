@@ -2,9 +2,9 @@
 // deko3d grass, config/grass_lod on, "Fine" grass style
 // (config/grass_style = fine; SWITCH_PORT.md "Grass style"): the PC grass's
 // curved blade as Gustavo Henrique Rocha ported it in TriAevum-Switch v1.0.3
-// (his grass_lod_vsh.glsl of f0ce6d09, 0d83b373, 740353e4, unchanged); the
-// default style is grass_lod_vsh.glsl. The blades of the tufts
-// grass_tuft_vsh.glsl (GRASS_FINE) prepared this frame. No instancing: vertex v is vertex
+// (his grass_lod_vsh.glsl of f0ce6d09, 0d83b373, 740353e4, with the PC bend
+// semantics restored); the default style is grass_lod_vsh.glsl.
+// Reads tufts that grass_tuft_vsh.glsl (GRASS_FINE) prepared this frame. No instancing: vertex v is vertex
 // v % n of blade (v / n) % blades of tuft v / (n x blades) (vertices of
 // several tufts share a warp), read from the tuft buffer bound at the draw's
 // first tuft. n is 6 x segments - 3 (GRASS_FAR_SEGMENTS far,
@@ -79,8 +79,9 @@ void main() {
     float x = card.x;
     float y = card.y;
     vec3 position = base + vec3(sideHalf.x, 0.0, sideHalf.y) * (x * 2.0 - 1.0) + vec3(0.0, height * y, 0.0);
-    position.xz += bend * (height * grass_bend_profile(y));
-    position.y -= dot(bend, bend) * height * 0.3 * y * y;
+    // Bend is parameterized by the row, not its already-drooped height.
+    // The PC curve owns vertical droop; interaction bend changes xz only.
+    position.xz += bend * (height * grass_bend_profile(rowSide.x));
     vec3 colour = mix(tuft.root_seed.rgb, tuft.tip_level.rgb, y);
 
 #ifdef GRASS_LOD_NEAR
