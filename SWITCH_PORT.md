@@ -48,8 +48,14 @@ real console, on the `switch-port` branch.
   vertex/fragment uniform blocks, texture handles, every vertex attribute/buffer, blend,
   color/depth/stencil state and raster/viewport/scissor state. No skipped cached rebind or
   release-specific HUD selection of these wing quads was established. The canonical
-  `EnElf_Draw` entry is `0x001D6EC4`; further binary tracing was blocked by the analysis
-  backend's PyGhidra prerequisite failure, not replaced by guessed disassembly.
+  `EnElf_Draw` entry is `0x001D6EC4`. Binary tracing now works on the retained
+  `canonical-eur-analysis.elf`: the callback supplies actor offset `0x920` times
+  255 (narrowed to signed 16 bits) to `SkelAnime_DrawWithTevOverride` at `0x00341D5C`.
+  That helper normalizes the opacity by 1/255, enables TEV constant override slot 4,
+  writes its color, then calls `SkelAnime_DrawOpa`. This establishes native opacity
+  handling, not the affected draw's TEV/fog/palette or replacement image. It does
+  not justify converting the L8 feather into an alpha-mask texture or claiming a fix.
+  The earlier PyGhidra prerequisite failure no longer blocks this targeted trace.
 - **Minimal tester evidence:** provide the affected install's `logs/` zipped (especially
   `oot3d_native_game.log`, `deko3d.txt`, `perf.txt` and `deko3d_shaders/`), its `config/`
   files and texture pack name/version/source. L3+R3 > Save states > **Save state + settings**
@@ -84,6 +90,36 @@ real console, on the `switch-port` branch.
   gameplay evidence. Warp settings live beside the launch configuration, at the
   install root (`developer-tools.json`), not in `config/`. Remember save location was
   temporarily disabled to avoid a competing file-load warp during the diagnostic boot.
+
+## Remaining legacy-60 Field drops: measured workload (2026-12-05)
+
+- This investigation is complete for the retained Field captures; it is not a fix
+  for all remaining frame drops or proof of a release regression. At stock
+  1020/307/1331 MHz, `regression-evidence/fine-stationary-perf.txt:9` records
+  46.07 presents/s but 28.87 new pictures/s: 94 native steps, no drawn in-between
+  pictures, and 57 dropped samples. The estimated full pair is 36.693 ms and the
+  reduced pair is 37.581 ms, both above the 33.333-ms legacy-60 pair budget.
+- `warp-check/evidence/ab10-perf.txt:120-127` records a settled 29.96-picture/s
+  interval with 150 steps and no in-between samples. Guest-thread execution is
+  27.48 ms/host frame, versus 17.34 ms GPU busy time and 0.00125 ms CPU fence wait;
+  actor updates remain active. Substantial guest/game work is measured, not a
+  GPU-fence stall or 150 governor-dropped in-between pictures.
+- A later interval (`ab10-perf.txt:176`) has a 32.849-ms estimated reduced pair.
+  That fits the 33.333-ms sustain threshold but not the 97% recovery threshold
+  (32.333 ms). A dropped level there is consistent with documented hysteresis,
+  not proof of failed recovery. `est_step_ms` is learned tagged GPU/render CPU
+  work, not guest CPU time; `level` is an end-of-window state, not a frame count.
+- The performance-clock adaptive captures use a different workload/configuration.
+  `open-field-perf.txt` even has zero actor updates. Neither establishes that
+  stock legacy gameplay should sustain 60, nor ranks releases or interfaces.
+  Old captures lack completed `ui_render_ms`; `ui_submit` includes build and
+  preparation, and GPU tail time is not UI-only. A release/interface comparison
+  still requires the same active gameplay viewpoint, effective settings and clocks,
+  complete version-owned bundles, and settled intervals without menus/loading.
+- Evidence paths above are relative to `~/oot3d-work/`; budget/counter semantics
+  are in `oot3d_native_interpolation_pacing.h`, `oot3d_native_rate_pacing.h`, and
+  `oot3d_native_a32_window_frame.cpp`. No new runtime pacing defect is established.
+
 
 
 ## What was fixed / added
