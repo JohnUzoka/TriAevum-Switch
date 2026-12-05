@@ -6496,6 +6496,19 @@ Measured (`switch-logs/interp1`, fps60, scale 2, 8.5 min): `heap_arena_mb` 631 â
   records and does not test W; it cannot inherit the reader's lost ambient/reference.
   Do not claim the entire grass/Navi report fixed. Test 30 versus 60 and Native versus
   Per-pixel at the same action; correlate actual draw/frame kinds and light tuples.
+- Console test (12/05, private `0.2.11-warp.2`): Normal Quest Deku Tree room 0,
+  upper walkway near an `En_St` Big Skulltula. Actual lock-on, sword charging and
+  released spin effects were captured. At 1224/461/1600 MHz, 60 Hz windows contained
+  75 native steps plus 75 full in-between frames per 150 presents, with no reduced or
+  dropped samples. The 30 Hz reference contained 150 steps and no in-between samples.
+  No black flash appeared in the limited screenshots. This is not a continuous 60 Hz
+  recording, a pre-fix hardware comparison, or proof that every reported flash is gone.
+  Host-overlay render duration was about 0.16 ms per host frame with 21 backend calls;
+  that is not total SariaUI cost and has no measured unbatched comparator here.
+  Evidence: `~/oot3d-work/warp-check/evidence/black-*.jpg` and `black-spin{60,30}-perf.txt`.
+  Original NRO/settings restored, all three saves verified unchanged, empty `fps60`
+  marker restored after the 30 Hz test, input cleared without detach, console released.
+
 
 ### Per-GL-program heap on Mesa 26 (2026-10-17)
 - With Mesa 26 the heap grows ~6â€“8 MB per new PICA program (20.1: ~1.5 MB). Mesa 26 converts the
