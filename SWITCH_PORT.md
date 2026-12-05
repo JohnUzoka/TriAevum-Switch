@@ -7294,6 +7294,15 @@ temple entry had `no shared placement 2` too.
   PC droop above the root instead of folding through the ground. Separately check the
   reported pale streak/Navi wings and camera turns by the planter. Host geometry
   checks are not console/GPU verification.
+- Console check (12/04, `0.2.11-int.1`): loaded the workshop console's file 3 into
+  Hyrule Field (`0x51`) near the Kokiri entrance, with Fine and the installed HD pack.
+  Walked over the nearby grass and retained screenshots/perf tails in
+  `~/oot3d-work/regression-evidence/`. This did not reproduce the reported Ranch streak
+  or reach the Deku Tree boss-room camera. It is not verification that those defects
+  are fixed. Fine/Default comparison runs restarted the save and had different
+  elapsed game time; do not treat them as a controlled old/new performance benchmark.
+  No in-game save was made; all three save files were verified unchanged afterward.
+
 
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism
@@ -7988,6 +7997,24 @@ Guest replacements for the hottest loops of the game's CPU renderer, in the exis
     the reporter's settings, traverse their level transition, then hold a demonstrably light view
     for 20 seconds; verify new pictures and the measured estimates recover, and verify selected30,
     pause, and steady30 split still hold their intended cadence.
+  - **Console observations (12/04, `0.2.11-int.1`):** the installed NRO hash matched the
+    test build. The original setup was Fine, legacy60, 3.00 resolution, `drs_60=full`,
+    and stock 1020/307/1331 MHz CPU/GPU/memory, not the reporter's overclocked setup.
+    Captured Hyrule Field windows retained `lock=60` while dropping/repeating pictures:
+    one window presented at 60.25 Hz but had `new_fps=30.12`. Other windows measured
+    about 17.2 ms each for step/full GPU work and 34.8 ms game pairs, exceeding a
+    33.3 ms pair budget. This is not the adaptive recovery deadlock.
+    Temporarily selecting adaptive and the game's Performance mode (1224/461/1600)
+    produced about 60 new pictures/s at the tested entrance, with 75 full in-between
+    frames per 150-present window and no locks/probes. It did not exercise a locked
+    recovery or reproduce the reporter's transition; the recovery fix's proof remains
+    the deterministic consumer regression. A later movement attempt reached Game Over;
+    its paused save-prompt FPS was excluded from gameplay evidence. No Save was selected.
+    Restored original FPS/grass/performance files, defaults ledger and `imgui.ini`;
+    verified all saves and the NRO against backups, closed the game and detached the
+    virtual controller. Overclocked reporter logs and a matched old/new scene are still
+    needed to identify a 0.2.10-specific slowdown.
+
 
 ### Lighter core 0: `config/offload_*` (2026-10-17)
 Diagnosis (`switch-logs/integ5`, session 67, CPU 1785, fps60): the game thread is the bottleneck
