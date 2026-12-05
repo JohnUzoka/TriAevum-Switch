@@ -2237,7 +2237,16 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     census 441, no observed site).
   - **Exchanges:** actions out / erase confirmation in, copy rows, overwrite, the actions' entrance
     and the other files' exit, eased on a 60 Hz presentation clock from the observed state changes.
-  - **Prompts:** host UI as the pause pages': "Select A / Back B", typing "Choose A / Clear B".
+  - **Prompts:** host UI as the pause pages': "Select A / Back B". Name entry now shows
+    "+ Go to OK", "A Choose / confirm" and "B Clear". The original EUR keyboard's
+    Start handler (`0x0043E644`) selects its OK row (5); A then performs native name
+    validation/confirmation. It does not save merely by pressing +.
+  - **Name confirmation visibility (12/05 report):** the native Cancel/OK row was below
+    the 240-unit canvas after SariaUI's inherited layout offsets (top about 245 units).
+    Move that row below the keyboard but inside the canvas, including its 5% focus
+    enlargement. Keep input and native confirmation/save semantics unchanged.
+    `TestName` checks the row against the keyboard bottom and screen bounds; the old
+    offsets fail. This also leaves the controls visible without the optional HD HUD pack.
   - **Not ported:** SariaUI's alphabetical name keyboard (own key grid in the game font, navigation
     and cursor at eight input sites, most mid-block) - the native keyboard is posed instead, without
     the box's edge fade; its 60 Hz menu timing and skipped second erase confirmation (behaviour);

@@ -252,6 +252,26 @@ void TestName() {
   Require(NameQuadPart(0) == Keyboard && NameQuadPart(8) == Cancel && NameQuadPart(12) == Okay &&
               NameQuadPart(30) == ConfirmYes && NameQuadPart(60) == NameCount,
           "the name atlas's parts");
+  // The native keyboard finishes with its Cancel/OK row. Both choices
+  // must remain on the 320x240 canvas, including their focus enlargement.
+  Presentation focused;
+  focused.Focus.fill(1.0F);
+  for (const auto &presentation : {pr, focused}) {
+    const auto keyboardEnd = NameTransform(l, presentation, Keyboard);
+    const auto kb = kNameBounds[Keyboard];
+    const float keyboardBottom = keyboardEnd.Y + kb.Y() +
+                                 (kb.Bottom - kb.Y()) * keyboardEnd.ScaleY;
+    for (const unsigned part : {Cancel, Okay}) {
+      const auto transform = NameTransform(l, presentation, part);
+      const auto bounds = kNameBounds[part];
+      const float top = transform.Y + bounds.Y() +
+                        (bounds.Top - bounds.Y()) * transform.ScaleY;
+      const float bottom = transform.Y + bounds.Y() +
+                           (bounds.Bottom - bounds.Y()) * transform.ScaleY;
+      Require(top >= keyboardBottom && bottom <= 240.0F,
+              "name Cancel/OK must stay below the keyboard and inside the screen");
+    }
+  }
 }
 
 void TestParticles() {
