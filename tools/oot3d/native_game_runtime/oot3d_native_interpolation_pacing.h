@@ -311,6 +311,7 @@ public:
     mFailedProbes = 0U;
     mStaleFailures = 0U;
     mProbingStale = false;
+    mProbePairLimitMs = 0.0;
     mEntryLeft = 0U;
     mEntryWork = false;
     mRatioAge = {};
@@ -327,13 +328,7 @@ public:
   // The level of the next in-between frame.
   [[nodiscard]] InterpolatedSampleLevel Decide() noexcept {
     const auto preferred = PreferredLevel();
-    // The entry window counts in-between decisions (NoteEntry).
-    const bool entry = mEntryLeft != 0U;
-    if (entry)
-      --mEntryLeft;
-    // Decisions since each level's ratio was last measured (a stale ratio).
-    for (auto &age : mRatioAge)
-      age = age < UINT32_MAX ? age + 1U : age;
+    const bool entry = AdvanceDecision();
     const auto decided = [&](InterpolatedSampleLevel level, bool probe) {
       if (entry && level != preferred)
         ++mStats.EntryBelowDecisions;
@@ -391,10 +386,7 @@ public:
     // up once (at once if it was never measured), unless it clearly cannot
     // fit. A probe's cost arrives some frames later (GPU timestamps): one at
     // a time, and one whose cost never came expires.
-    if (mProbing.has_value() && ++mProbeAge > 8U) {
-      mProbing.reset();
-      mProbingStale = false;
-    }
+    ExpireProbe();
     if (chosen != preferred && !mProbing.has_value()) {
       auto probe = static_cast<InterpolatedSampleLevel>(index(chosen) - 1U);
       if (probe == InterpolatedSampleLevel::Reduced && !mReducedAvailable)
@@ -425,6 +417,7 @@ public:
           mRatioAge[index(probe)] = 0U;
           mProbing = probe;
           mProbeAge = 0U;
+          mProbePairLimitMs = mConfig.RecoverFraction * budget;
           return decided(probe, true);
         }
       }
@@ -434,6 +427,35 @@ public:
       mStaleFailures = 0U;
     }
     return decided(chosen, false);
+  }
+
+  // Adaptive's locked 30 used to bypass Decide completely: no full draw,
+  // no ageing or probe, so an entry's high Full/Step ratio could prevent
+  // recovery forever. Keep showing the step except for one measured full
+  // probe, after the cadence has proven its hold/calm/game-thread budget.
+  // Equal-cost replays must fit before probing; a failed measurement backs
+  // off on the normal schedule, judged against the cadence's stricter limit.
+  [[nodiscard]] InterpolatedSampleLevel
+  DecideCadenceLocked(double pairLimitMs) noexcept {
+    if (AdvanceDecision())
+      ++mStats.EntryBelowDecisions;
+    ExpireProbe();
+    ++mBelowPreferred;
+    const double limit = std::min(
+        pairLimitMs, mConfig.RecoverFraction * mDecisionBudgetMs);
+    if (mProbing.has_value() || mEntryWork || !(mStepCostMs > 0.0) ||
+        !(limit > 0.0) || 2.0 * mStepCostMs > limit ||
+        mBelowPreferred < ProbeIntervalNow(false)) {
+      return InterpolatedSampleLevel::Dropped;
+    }
+    mBelowPreferred = 0U;
+    mProbing = InterpolatedSampleLevel::Full;
+    mProbingStale = false;
+    mProbeAge = 0U;
+    mProbePairLimitMs = limit;
+    mRatioAge[static_cast<size_t>(InterpolatedSampleLevel::Full)] = 0U;
+    ++mStats.Probes;
+    return InterpolatedSampleLevel::Full;
   }
 
   // A scene entry (render thread, before the new scene's first frame): the
@@ -568,8 +590,7 @@ public:
       mRatioAge[index] = 0U;
       // Judged as the next decision will: a probe whose pair does not fit
       // with the recovery margin leaves the level below (a failed probe).
-      if (mStepCostMs + Estimate(level) <=
-          mConfig.RecoverFraction * mDecisionBudgetMs) {
+      if (mStepCostMs + Estimate(level) <= mProbePairLimitMs) {
         mFailedProbes = 0U;
         mStaleFailures = 0U;
       } else {
@@ -614,6 +635,24 @@ public:
   }
 
 private:
+  // Both drawn and cadence-held decisions advance the same entry/ratio
+  // clock. A pause-held frame never calls either decision path.
+  bool AdvanceDecision() noexcept {
+    const bool entry = mEntryLeft != 0U;
+    if (entry)
+      --mEntryLeft;
+    for (auto &age : mRatioAge)
+      age = age < UINT32_MAX ? age + 1U : age;
+    return entry;
+  }
+
+  void ExpireProbe() noexcept {
+    if (mProbing.has_value() && ++mProbeAge > 8U) {
+      mProbing.reset();
+      mProbingStale = false;
+    }
+  }
+
   static double Average(double average, double sample) noexcept {
     if (average <= 0.0)
       return sample;
@@ -650,6 +689,7 @@ private:
   // flight is one.
   uint32_t mStaleFailures = 0U;
   bool mProbingStale = false;
+  double mProbePairLimitMs = 0.0;
   uint32_t mEntryLeft = 0U;
   bool mEntryWork = false; // SetEntryWork
   // Decisions since each level's ratio was measured (StaleRatio).

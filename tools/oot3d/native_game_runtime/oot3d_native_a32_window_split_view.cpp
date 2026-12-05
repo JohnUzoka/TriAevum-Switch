@@ -1035,7 +1035,11 @@ bool NativeA32WindowSession::PresentSplitViewDelayed(std::vector<Oot3dNativeGame
   } else {
     inputs.InBetweenDue = splitViewInBetweenDue && splitViewTransition.Ready() &&
                           splitViewPrevious.has_value() && splitViewLatest.has_value();
-    inputs.Hold = menuHold || cadenceGovernor.DropsInBetween() ||
+    // A recovery probe must time both interpolated halves, not just player
+    // 1 with player 2 held. Explicit split lock30 uses the direct path.
+    const bool recoveryProbe =
+        renderFrameKind == static_cast<uint8_t>(Oot3dNativeGame::RenderFrameKind::Full);
+    inputs.Hold = menuHold || (cadenceGovernor.DropsInBetween() && !recoveryProbe) ||
                   interpolationPacing.Level() == Oot3dNativeGame::InterpolatedSampleLevel::Dropped;
   }
   auto show = Cadence::Resolve(inputs);

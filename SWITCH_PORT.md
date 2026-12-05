@@ -7853,6 +7853,59 @@ Guest replacements for the hottest loops of the game's CPU renderer, in the exis
   "Textures jump and come back" defect: not reproduced; candidates were the 18 lock switches and the host
   frames with two refreshes or with zero (repeat) from the 30 loop, which no longer exist.
 
+- **Transition recovery (12/04, 0.2.10 report; latent adaptive bug, not yet identified in tester logs):**
+  the 0.2.9 → 0.2.10 delta does not change cadence or interpolation pacing. A scene entry opens
+  `InterpolationPacingGovernor::NoteEntry`, but deliberately retains the measured step/Full ratios;
+  only a presentation-rate/split-rate reconfiguration resets budgets and learned costs. Under
+  `adaptive`, a transition can teach a high Full/Step ratio and lock the cadence. The render consumer
+  then skipped `Decide` and all full in-between draws: neither ratio age nor probes advanced. A light
+  steady step of 14 ms with a retained 1.3 ratio predicts a 32.2 ms pair forever, over adaptive's
+  30 ms return limit, even if the actual steady pair is 14 + 14 = 28 ms. The separate legacy entry/stale
+  probes cannot run inside that skip branch. Additional rendering/entry cost can expose this old bug;
+  without the reporter's logs it is not established as their release-specific cause.
+  - `DecideRatePacingInBetween` now keeps the cadence locked while `DecideCadenceLocked` re-measures
+    one actual full in-between replay. The hold, calm period and game-thread budget must already fit,
+    entry work must be finished, and two equal-cost step replays must fit both the cadence GPU margin
+    and interpolation return budget. A successful measured pair permits the existing unlock; a failed
+    pair leaves 30 intact and backs off from 2 to 4 to at most 8 seconds with default settings. Only
+    one probe awaits GPU feedback at a time. Known entry-work status continues to update during a
+    lock even after the 300-decision entry window expires. At interpolated split 60 with `lock30=off`,
+    a probe draws both interpolated halves so the cost includes player 2; split's normal steady30
+    direct path is unchanged. No allocations or extra scene matching are added to held frames.
+  - **Modes:** default/selected `legacy` never enters the cadence lock and keeps its existing
+    full/reduced/drop recovery; `strict60` never locks. `Enhanced60` is a separate 60 Hz simulation,
+    not the Switch menu's interpolated60 and not this in-between consumer. Explicit30 and split's
+    `lock30=on` remain Original30 with legacy cadence; no user FPS setting is changed. Pause-held
+    frames bypass both decision paths, do not probe, and do not age the pacing entry/ratio clock.
+  - **Legitimate30 counterexamples:** a sustained game pair above 92% of 33.3 ms, a step whose
+    equal-cost pair exceeds the 90% GPU return limit, or an actually expensive full replay (14 ms
+    step + 24 ms full = 38 ms) must not be forced to60. The last case gets bounded failed probes,
+    not continuous interpolation; once it genuinely becomes 14 + 14 ms it can recover without a toggle.
+  - **Deterministic coverage:** `oot3d_native_cadence_governor_tests` drives the shared render-consumer
+    branch through transition → lock → pause → pending entry work beyond its window → light steady
+    workload, with full GPU feedback two pairs late; exactly one locked probe restores sustainable60.
+    Sustained game/GPU overload never probes, an expensive full replay stays30 with bounded backed-off
+    probes, and later real headroom still recovers. Existing `triaevum_presentation_clock_tests` covers
+    selected30, split join/leave restoring the player's unchanged choice, and Enhanced60;
+    `oot3d_top_screen_menu_cadence_tests` covers pause source routing. The source guard ties the tested
+    decision to the real window consumer and the post-window pending-work signal.
+  - **Tester evidence needed:** retain the complete `logs/perf.txt`, `oot3d_native_game.log`, `hitches.txt` and
+    `spikes.txt` (when enabled) from before the transition through at least 20 seconds of a light
+    stationary view, without toggling FPS. Record CPU/GPU clocks and the unchanged FPS, grass,
+    resolution/`drs_60`, interpolation settings and `config/fps60_mode` text. In perf windows compare
+    `cadence: fps60_mode`, `rate_hz`, `split_lock30`, `lock`, `lock_changes`, `lock30_ms`, `hold_s`,
+    `late_steps`, `game_pair_ms`, `game_pair_p90_ms`; `fps` versus `new_fps`, `guest_fps`,
+    `step_frames`, `interp_frames`, `interp_reduced`, `interp_dropped`, `menu_held`; `est_step_ms`,
+    `est_full_ms`, `pair_budget_ms`, `decision_budget_ms`, `gpu_timer`, `gpu_ms_step/full`,
+    `rt_ms_step/full`, `rt_wait_ms_step/full`, `probes`, `failed_probes`, `probe_interval`,
+    `entries`, `entry_work_frames`, `held_frames` and `held_ms`, together with the logged scene/room.
+    `fps60_mode=legacy` or `rate_hz=30 split_lock30=1` rules out this adaptive deadlock; real busy
+    costs or recurring late steps justify continued30. The old logs42 and compressed video cadence
+    cannot identify this tester's current governor state. Manual console check (not run here): keep
+    the reporter's settings, traverse their level transition, then hold a demonstrably light view
+    for 20 seconds; verify new pictures and the measured estimates recover, and verify selected30,
+    pause, and steady30 split still hold their intended cadence.
+
 ### Lighter core 0: `config/offload_*` (2026-10-17)
 Diagnosis (`switch-logs/integ5`, session 67, CPU 1785, fps60): the game thread is the bottleneck
 (`game_cpu` 68/81/85% in stretches at 57–60 / 45–57 / <45 fps; render 39%, plans 20%). Outside the

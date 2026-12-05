@@ -27,8 +27,7 @@
 // The governors are the production ones; only the threads and the clock are
 // simulated. Deterministic (fixed seed).
 
-#include "oot3d_native_cadence_governor.h"
-#include "oot3d_native_interpolation_pacing.h"
+#include "oot3d_native_rate_pacing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -307,13 +306,9 @@ struct Result {
       ++result.Steps;
     } else if (hasStepPicture) {
       // In-between host frame.
-      bool drop = false;
-      if (mode == Fps60Mode::Adaptive && cadence.DropsInBetween()) {
-        drop = true;
-      } else {
-        pacing.SetDropAllowed(cadence.PerFrameDropAllowed());
-        drop = pacing.Decide() == InterpolatedSampleLevel::Dropped;
-      }
+      pacing.SetDropAllowed(cadence.PerFrameDropAllowed());
+      const bool drop = DecideRatePacingInBetween(false, pacing, cadence) ==
+                        InterpolatedSampleLevel::Dropped;
       if (drop) {
         kind = RenderFrameKind::Dropped;
         rtMs = 0.15;
