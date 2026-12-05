@@ -72,6 +72,19 @@ real console, on the `switch-port` branch.
   continuous logging or a new hook. This was not implemented; it would intentionally hitch
   once, with memory/I/O proportional to those two frames. No speculative runtime correction
   or fabricated regression was made.
+- **Targeted private console session (12/05):** enabled the existing developer tools in
+  `0.2.11-warp.1`, without changing the normal NRO. The warp catalog's Ranch entrance
+  `0x0157` reached `0x63:spot20`; Gohma entrance `0x040F` reached `0x11:ydan_boss`.
+  Captured Fine grass near the Ranch entrance and walked/turned there. No long pale
+  streak was reproduced in those samples; the Malon/Epona camera from the report was
+  not matched. In Gohma's room, reached the blue exit warp and captured gameplay near
+  it, but Navi's reported close-up wing pose was not obtained. These observations do
+  not resolve the wing corruption or prove the Ranch streak fixed. Evidence is in
+  `~/oot3d-work/warp-check/evidence/`. Never use the paused developer menu's FPS as
+  gameplay evidence. Warp settings live beside the launch configuration, at the
+  install root (`developer-tools.json`), not in `config/`. Remember save location was
+  temporarily disabled to avoid a competing file-load warp during the diagnostic boot.
+
 
 ## What was fixed / added
 
@@ -2238,7 +2251,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   - **Exchanges:** actions out / erase confirmation in, copy rows, overwrite, the actions' entrance
     and the other files' exit, eased on a 60 Hz presentation clock from the observed state changes.
   - **Prompts:** host UI as the pause pages': "Select A / Back B". Name entry now shows
-    "+ Go to OK", "A Choose / confirm" and "B Clear". The original EUR keyboard's
+    "OK +", "A Choose / confirm" and "B Clear". The original EUR keyboard's
     Start handler (`0x0043E644`) selects its OK row (5); A then performs native name
     validation/confirmation. It does not save merely by pressing +.
   - **Name confirmation visibility (12/05 report):** the native Cancel/OK row was below
@@ -2247,6 +2260,11 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     enlargement. Keep input and native confirmation/save semantics unchanged.
     `TestName` checks the row against the keyboard bottom and screen bounds; the old
     offsets fail. This also leaves the controls visible without the optional HD HUD pack.
+  - **Console proof (12/05):** a private build used an isolated temporary save folder.
+    Both buttons and the lower-right shortcut were visible; + highlighted OK, A opened
+    the native "Is this name OK?" dialog, and A on Yes created only the temporary file.
+    Screenshots are in `~/oot3d-work/warp-check/evidence/name-*.jpg`. The initial tested
+    hint included "(then A)"; the final shorter "OK +" wording was requested afterwards.
   - **Not ported:** SariaUI's alphabetical name keyboard (own key grid in the game font, navigation
     and cursor at eight input sites, most mid-block) - the native keyboard is posed instead, without
     the box's edge fade; its 60 Hz menu timing and skipped second erase confirmation (behaviour);

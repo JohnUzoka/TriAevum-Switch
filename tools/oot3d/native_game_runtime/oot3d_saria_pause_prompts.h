@@ -26,7 +26,7 @@
 //  - the page arrows: Items "<right> > Map" at the right edge, Map
 //    "< <left> Items" at the left;
 //  - the file select (file_select.h Prompts): "Select A" and "Back B"
-//    stacked at the bottom right; name entry also shows "+ Go to OK".
+//    stacked at the bottom right; name entry also shows the OK shortcut.
 //  - the song list (ocarina.h Prompts, oot3d_saria_songs.h): "Songs +" over
 //    "Back B" in the list, "Cancel B" in the notes;
 //  - the Game Over menu (its SavePrompts with select_only): "A Select" at
@@ -222,7 +222,7 @@ inline constexpr std::array<Prompt, 2> kFilesColumn{{
     {{{{Glyph::Round, "B"}, {}}}, "Back", true},
 }};
 inline constexpr std::array<Prompt, 3> kNameColumn{{
-    {{{{Glyph::Round, "+"}, {}}}, "Go to OK", true},
+    {{{{Glyph::Round, "+"}, {}}}, "OK", true},
     {{{{Glyph::Round, "A"}, {}}}, "Choose / confirm", true},
     {{{{Glyph::Round, "B"}, {}}}, "Clear", true},
 }};
