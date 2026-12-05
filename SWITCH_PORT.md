@@ -6434,6 +6434,30 @@ Measured (`switch-logs/interp1`, fps60, scale 2, 8.5 min): `heap_arena_mb` 631 â
   the UI renderer no longer allocates per frame (insertion sort instead of `stable_sort`, quad
   in `std::array`, texture key and scratch vectors retained).
 
+### Consecutive UI quad batching (2026-12-05)
+- `oot3d_n64_ui_renderer.cpp` submits consecutive quads of the same finalized texture (or solid
+  state) together, at most 16 quads/96 vertices in 3 KiB of stack scratch. Stable layer sorting and
+  painter order are unchanged; layer does not select raster state in the UI backend contract.
+  Tint/alpha remain per vertex, with no HUD layout, shader, texture-quality or backend API changes.
+- Quad vertices are written directly into the batch span, without building and copying a temporary
+  six-vertex quad. The two repeated triangle corners reuse the four computed corner vertices.
+  Batching adds no heap allocation; the existing retained ordering/key scratch and texture preparation
+  are unchanged. Texture resolves/cache-hit counters still record actual lookups.
+- Flush before a different guest/semantic texture identity or provider revision is looked up, before
+  solid/textured transitions, and at held/failed textures. Provisional quads submit immediately rather
+  than remaining queued through a later resolve. Prepared replacement payloads invalidate old texture
+  IDs before rendering starts. Backend draw failures propagate; `draw_calls` counts backend calls
+  (including a failed call), while primitive/triangle counts cover successfully submitted quads.
+- Consumer regressions in `oot3d_n64_ui_renderer_tests`: translucent overlap pixels and stable layers,
+  A/B/A texture order, held/failed boundaries, relocated guest surfaces, no deleted texture used during
+  provisional/final/revision replacement, exact viewport/UV/quarter-turn geometry with both framebuffer
+  Y directions, nine outlined-glyph quads in one submission, and 257 glyph quads losslessly in bounded
+  batches. Existing texture tests count consumed quads instead of pinning one backend call per quad.
+- Operational count proof: one finalized outlined glyph still supplies 54 vertices/18 triangles but
+  uses one submission instead of nine, removing eight per-draw parameter uploads and state/shader
+  bindings. Vertex bytes are unchanged. This is not a measured millisecond/FPS gain; console comparison
+  belongs to integration, with the same view and version-owned texture/shader bundle.
+
 ### Per-GL-program heap on Mesa 26 (2026-10-17)
 - With Mesa 26 the heap grows ~6â€“8 MB per new PICA program (20.1: ~1.5 MB). Mesa 26 converts the
   GLSL to NIR already in `glCompileShader` and keeps that NIR in the shader object; since the shaders
