@@ -23,6 +23,56 @@ real console, on the `switch-port` branch.
   (the translated logic costs ~25–30 ms per step at 1785 MHz). CPU work in progress.
 - Recommended in sys-clk: CPU 1785 MHz and memory 1600 MHz.
 
+## Navi wings report in 0.2.10 (2026-12-04; unresolved)
+
+- **Evidence:** all 151 decoded frames of `2026120412462601.mp4` were inspected. The scene is
+  the Deku Tree boss room beside the blue exit warp; the close wings have bright segmented
+  feather-like strips. At 23 s in `2026120320032200-C6B0FC078008A5EE27F5C921D850E88D.mp4`,
+  Lon Lon Ranch has a long pale streak from beside Link's head across the path. Its ownership
+  is not established by the compressed clip; do not count it as grass geometry or as a
+  confirmed Navi draw. The recording's 30 Hz is not a measurement of game FPS.
+- **Release scope:** `386f9737` (0.2.9) to `c52dab3b` (released 0.2.10) changes Fine grass
+  and the HD HUD, not the native PICA draw, texture decoder or temporal interpolation.
+  The HD B change keeps a host `UiPrimitive` with owner `0x005D4A8C`, quad 35 and role
+  `TouchControl` (`IsSariaSwordCopy`); it does not select a world draw by quad count.
+  The removed guest sword mesh borrowed the HUD's material/sampler, not an actor's.
+  This delta alone does not establish when the wing defect began.
+- **Canonical asset facts:** locally extracted EUR `zelda_keep.zar` contains
+  `elf/model/elf_fly_mdl_info.cmb` and `elf/Anim/elf_fly_soft_anim_tbl_info.csab`.
+  Its wings are four rigid quads attached to bones 4, 8, 12 and 16 of a 17-bone skeleton.
+  `acto_navi_feath` is a 32x64 L8 texture, not an alpha-mask texture; the material has
+  linear/repeat sampling, additive RGB `SRC_ALPHA + ONE`, depth test `LESS`, depth writes
+  off and alpha test off. Forcing an alpha cutoff, ordinary alpha blending or depth writes
+  would change this intentional native material rather than prove a correction.
+- **Renderer tracing:** after `DrawGrass`, `RecordPicaDraw` binds both native shader stages,
+  vertex/fragment uniform blocks, texture handles, every vertex attribute/buffer, blend,
+  color/depth/stencil state and raster/viewport/scissor state. No skipped cached rebind or
+  release-specific HUD selection of these wing quads was established. The canonical
+  `EnElf_Draw` entry is `0x001D6EC4`; further binary tracing was blocked by the analysis
+  backend's PyGhidra prerequisite failure, not replaced by guessed disassembly.
+- **Minimal tester evidence:** provide the affected install's `logs/` zipped (especially
+  `oot3d_native_game.log`, `deko3d.txt`, `perf.txt` and `deko3d_shaders/`), its `config/`
+  files and texture pack name/version/source. L3+R3 > Save states > **Save state + settings**
+  can retain this game moment in a new `savestates/` file without using the game's Save.
+  Current savestates deliberately do not retain the presented previous/latest visual frames.
+  At the same camera, turn **HD textures (texture pack)** off in Video; then restore it and
+  try **FPS: 30**. The first narrows replacement-image involvement; the second removes the
+  in-between samples but also changes dynamic resolution and grass reach, so neither is a
+  root-cause proof. Restore the player's settings afterwards. Grass **Off** requires a
+  close/reopen; **Fine/Default** style changes live. No console check was run here.
+- **Deeper capture:** the existing `--pica-semantic-trace <path.jsonl>` launch option records
+  native draw actor identity, shader sources, texture hashes/formats/samplers, geometry
+  samples and output-merger registers. It is not a config-file switch. On Switch, any custom
+  launch arguments replace the automatic argument list, so adding that option alone is not
+  a valid diagnostic launch. Retain the normal manifest/resource/UI/control/timing arguments
+  and append it only in a separately prepared diagnostic launch. The trace omits complete
+  vertex/index/texture bytes and generated in-between draw uniforms. If those are required,
+  a temporary one-shot gate can use the existing `EncodeOot3dPicaVisualReplayState` serializer
+  on the renderer's previous/latest frames after draining: one flagged copy/write, not
+  continuous logging or a new hook. This was not implemented; it would intentionally hitch
+  once, with memory/I/O proportional to those two frames. No speculative runtime correction
+  or fabricated regression was made.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):
