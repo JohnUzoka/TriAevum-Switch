@@ -254,6 +254,8 @@ class N64UiFast3dRenderer {
     // Per-frame scratch (storage kept between frames).
     std::vector<const UiPrimitive*> ordered_scratch_;
     std::string key_scratch_;
+    // Preparing and rendering run on different threads; never share scratch.
+    std::string prepare_key_scratch_;
     N64UiRendererStats stats_;
 };
 

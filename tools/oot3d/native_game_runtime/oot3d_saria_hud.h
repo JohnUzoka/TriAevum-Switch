@@ -194,6 +194,19 @@ template <typename M> std::optional<U32> Read(M &m, U32 address) {
 
 template <typename M, std::size_t N> bool ReadFloats(M &m, U32 address, std::array<float, N> &values) {
   if (!Pointer(address, static_cast<U32>(N * 4U))) return false;
+  // Reuse the memory's multi-word path: one page/permission check, with the
+  // same ordered word loads. Trapped or page-crossing ranges still use the
+  // checked reads below, including their deferred-read and fault behavior.
+  if constexpr (requires { m.ReadWordsFast(address, static_cast<U32 *>(nullptr), U32{N}); }) {
+    std::array<U32, N> words;
+    if (m.ReadWordsFast(address, words.data(), static_cast<U32>(N))) {
+      for (std::size_t i = 0; i < N; ++i) {
+        values[i] = std::bit_cast<float>(words[i]);
+        if (!std::isfinite(values[i]) || std::abs(values[i]) > 100000.0F) return false;
+      }
+      return true;
+    }
+  }
   for (std::size_t i = 0; i < N; ++i) {
     const auto word = Read(m, address + static_cast<U32>(i * 4U));
     if (!word) return false;

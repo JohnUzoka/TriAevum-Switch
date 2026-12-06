@@ -406,17 +406,18 @@ Oot3dNativeUiLifecycleBridge::BuildTopScreenPresentation(
   if (mTopScreenUiAtlasAvailable) shiftUiAtlas.semantic_name = kTopScreen30UiAtlasSemantic;
   if (compositorGateKnown && compositorGate.Draw &&
       mTopScreenConfig.RenderHud) {
-    std::uint32_t pulsePhase = 0U;
-    (void)mMemory.Read32(0x0050AF8CU, &pulsePhase);
-    // TopScreen's compositor reads current native state, not the set of UI
-    // callbacks reached in this host refresh. Read after guest work, alongside
-    // the live quad streams below; do not advance lifecycle/input state here.
-    const NativeA32UiMemoryReader reader(mMemory);
-    const auto capture = oot3d::ui::CaptureOot3dUiState(reader, mRoots);
-    const auto content = oot3d::ui::BuildOot3dUiHudContent(capture.state);
-    if (!saria)
+    oot3d::ui::UiHudContentSnapshot content{};
+    if (!saria) {
+      std::uint32_t pulsePhase = 0U;
+      (void)mMemory.Read32(0x0050AF8CU, &pulsePhase);
+      // Only the Single Screen health/magic consumers use this projection.
+      // SariaUI reads their live native quad streams in AppendNativeHud.
+      const NativeA32UiMemoryReader reader(mMemory);
+      const auto capture = oot3d::ui::CaptureOot3dUiState(reader, mRoots);
+      content = oot3d::ui::BuildOot3dUiHudContent(capture.state);
       (void)AppendTopScreenHealthPresentation(
           content, *texture, static_cast<std::uint8_t>(pulsePhase), output);
+    }
     TopScreenTouchDynamicState touchState;
     std::string touchStateError;
     if (ReadTopScreenTouchDynamicState(mMemory, &touchState,

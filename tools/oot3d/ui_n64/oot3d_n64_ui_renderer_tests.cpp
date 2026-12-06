@@ -137,6 +137,54 @@ void TestPreparedTextures() {
             "Release kept prepared UI texture keys");
 }
 
+// Shared semantics do not make relocated sources/surfaces interchangeable;
+// each frame also reads its current primitive visibility, not scratch from
+// the preceding preparation or another subsystem's empty preparation.
+void TestPreparedTextureRelocation() {
+    using namespace oot3d::ui;
+    std::vector<UiPrimitive> primitives(5U, TexturedPrimitive("oot3d/native/atlas"));
+    for (auto& primitive : primitives) {
+        primitive.texture.guest_resource_address = 0x08100000U;
+        primitive.texture.guest_surface_address = 0x20100000U;
+    }
+    primitives[2].texture.guest_surface_address += 0x1000U;
+    primitives[3].texture.guest_resource_address += 0x1000U;
+    primitives[4].texture.guest_surface_address += 0x2000U;
+    primitives[4].visible = false;
+    CountingProvider provider;
+    RecordingBackend backend;
+    N64UiFast3dRenderer renderer(backend, &provider);
+    const auto frame = [&] {
+        std::string error;
+        Require(renderer.Render(primitives, 400U, 240U,
+                                N64UiCanvasMode::NativeTopScreen400x240,
+                                renderer.PrepareTextures(primitives), &error),
+                "relocated texture rendering failed");
+    };
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 2U, 3U}),
+            "distinct native sources/surfaces drew an earlier texture");
+    const auto stableStreamCount = backend.streams.size();
+    backend.drawnTextures.clear();
+    backend.streams.clear();
+    Require(renderer.PrepareTextures({}).empty(), "empty preparation produced textures");
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 2U, 3U}) &&
+                backend.streams.size() == stableStreamCount && backend.created == 3U,
+            "unchanged native identities did not keep their resident textures");
+    primitives[1].texture.guest_surface_address += 0x3000U;
+    primitives[4].visible = true;
+    backend.drawnTextures.clear();
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 4U, 2U, 3U, 5U}),
+            "relocated or newly visible primitives reused stale preparation");
+    renderer.Release();
+    backend.drawnTextures.clear();
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({6U, 7U, 8U, 9U, 10U}),
+            "released native textures were not prepared again");
+}
+
 class SizingBackend final : public Oot3d::Renderer::UiRenderBackend {
   public:
     bool PrepareUiOverlay(const Oot3d::Renderer::UiOverlayViewport&,
@@ -843,6 +891,7 @@ int main() {
                 archiveIdentity.semantic_name,
             "archive texture cache identity unexpectedly changed");
     TestPreparedTextures();
+    TestPreparedTextureRelocation();
     std::cout << "oot3d_n64_ui_renderer_tests: ok\n";
     return 0;
 }
