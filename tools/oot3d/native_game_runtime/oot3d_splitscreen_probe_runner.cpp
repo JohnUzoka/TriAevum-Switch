@@ -278,7 +278,7 @@ void SplitScreenProbeRunner::Run() {
             write(text);
         }
         const auto refreshStart = Clock::now();
-        const uint64_t framesBefore = mView != nullptr ? mView->ReadStats().FramesClosed : 0U;
+        const uint64_t framesBefore = mClient != nullptr && mView != nullptr ? mView->ReadClosedFrameCount() : 0U;
         if (!instance->RunRefresh(input, &error)) {
             failed = true;
             break;
@@ -290,7 +290,7 @@ void SplitScreenProbeRunner::Run() {
         const auto afterStart = Clock::now();
         const NativeHeadlessGuestView view = instance->ReadGuestView();
         if (mClient != nullptr)
-            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore,
+            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadClosedFrameCount() != framesBefore,
                                   view);
         const auto finished = Clock::now();
         const double ms = MillisecondsBetween(begin, finished);

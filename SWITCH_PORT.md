@@ -9936,6 +9936,14 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     (`oot3d_native_pica_list_walk_tests`, `oot3d_native_capture_delta_tests`,
     `oot3d_native_pica_plan_build_tests`); guard "player 2's draws went through every legacy
     capture and plan path".
+- **P2 frame-boundary checks without full statistics (12/05).** The runner now reads
+  `NativeGuestPicaView::ReadClosedFrameCount` before/after its refresh instead of two
+  full `ReadStats` snapshots. Each read is the existing relaxed atomic counter;
+  no plan-pool/worker-queue mutexes or unrelated statistics are collected. Without
+  a client, the unused pre-refresh read is skipped. Full diagnostic windows retain
+  `ReadStats`. `oot3d_splitscreen_probe_tests` passed and the changed runner compiled
+  for Switch. No measured FPS gain or attribution to shop/wall-impact lag is claimed.
+
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

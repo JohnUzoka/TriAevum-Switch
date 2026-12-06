@@ -26,7 +26,7 @@
 // of plans and decode there, 21% of the core, both players in Kokiri Forest,
 // splitperf2). Without it, the instance's thread builds them serially.
 //
-// Threads: TakeFrames and ReadStats are for any thread (the session's game
+// Threads: TakeFrames, ReadClosedFrameCount and ReadStats are for any thread (the session's game
 // thread takes the frames once per host frame and hands them to its render
 // thread); everything else belongs to the instance's thread.
 
@@ -133,6 +133,9 @@ class NativeGuestPicaView {
     // After a refresh: a new transfer into the guest's top framebuffer closes
     // the frames it completes.
     void CloseFrames(const NativeA32CtrHostServices& host);
+    [[nodiscard]] uint64_t ReadClosedFrameCount() const noexcept {
+        return mFramesClosed.load(std::memory_order_relaxed);
+    }
 
     struct Frames {
         std::vector<Oot3dPicaVisualFrame> Closed;  // oldest first
