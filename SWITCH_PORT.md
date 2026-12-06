@@ -122,6 +122,47 @@ real console, on the `switch-port` branch.
 
 
 
+
+## Kokiri stock-clock release comparison (2026-12-05)
+
+- Published 0.2.6, 0.2.8, 0.2.9 and 0.2.10 were each installed with their own
+  NRO, both shader packs and resources, with every upload hash-verified.
+  The same retained Kokiri state (`state-2026-12-05_12-08-16.oot3dsav`, SHA-256
+  `093fef3e76dbf67ced9269a2851f38dcd5e5abb87f7dfcea3027201f2b71bf6f`) was loaded
+  without settings. Native player position is (-546.308, 67.987, 57.581), scene
+  `0x55:spot04`, room 0. The shared conditions were Single Screen, Default grass,
+  legacy 60 and actual 1020/307/1331 MHz clocks. The shared interface fields were
+  retained; only the newer `free_camera_zoom_percent` key was omitted for 0.2.6's
+  strict parser, after preserving the original JSON for restoration.
+- Each row selects the final four active-gameplay 150-host-frame windows, excluding
+  menu/loading intervals. Times are per host frame; `ui_submit` includes UI build,
+  preparation and queue work, not completed UI rendering.
+
+| Release | New pictures/s | Full / reduced / dropped in-between pictures | Guest ms | UI submit ms |
+|---|---:|---:|---:|---:|
+| 0.2.6 | 60.01 | 1 / 299 / 0 | 12.66 | 0.681 |
+| 0.2.8 | 59.99 | 1 / 299 / 0 | 12.63 | 0.711 |
+| 0.2.9 | 60.00 | 1 / 299 / 0 | 12.55 | 0.715 |
+| 0.2.10 | 59.98 | 2 / 298 / 0 | 12.56 | 0.738 |
+
+- Every row also contains 300 native steps. Presentation FPS was likewise about
+  60. These are mostly reduced in-between pictures, not full-quality interpolated
+  60. This stationary view does not establish a release FPS regression or a
+  causal millisecond improvement from the small timing differences.
+- Evidence: `~/oot3d-work/warp-check/evidence/kokiri-final{06,08,09,10}-single.jpg`
+  and matching `-perf.txt` files. Different-view, startup and paused-menu captures
+  from the earlier attempts are not used in this comparison.
+- The exact-view SariaUI comparison is not complete. The retained Saria-compatible
+  state (`11-59-24`) is actually Hyrule Field (`0x51`); the Kokiri state's RomFS
+  service view is rejected under SariaUI. Neither bypassing that check nor counting
+  title-screen/other-scene FPS is valid. A Saria-compatible Kokiri state with matching
+  position/camera is required before assigning this view's cost to the interface.
+- Console cleanup completed: original NRO (`8f331723...`), shader/resource assets,
+  settings including the original interface JSON and empty `fps60` marker, imgui.ini
+  and savestate preferences restored/hash-verified; all three saves verified unchanged.
+  Temporary state folder archived locally and removed from SD, app closed, input
+  cleared without detach/pairing, console lock released.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):
