@@ -163,6 +163,94 @@ real console, on the `switch-port` branch.
   Temporary state folder archived locally and removed from SD, app closed, input
   cleared without detach/pairing, console lock released.
 
+## Same-point interface cost attribution (2026-12-07)
+
+The retained `warp-check/evidence/ui-point-{saria,single}-gameplay-perf.txt` captures use the
+same native Kokiri warp point and stock clocks. Means below use each capture's final four
+150-host-frame windows; times are milliseconds per host frame unless stated otherwise.
+
+| Metric | SariaUI | Single Screen |
+|---|---:|---:|
+| Host presentations/s | 43.49 | 60.00 |
+| Guest refreshes/s | 59.56 | 60.00 |
+| Guest CPU ms per guest refresh | 13.569 | 12.608 |
+| Host UI build | 1.056 | 0.344 |
+| Host UI texture preparation | 0.680 | 0.325 |
+| Host UI submission, including build/preparation/queue | 1.777 | 0.680 |
+| Completed host UI rendering | 0.200 | 0.110 |
+| Host UI backend calls/frame | 21 | 8 |
+
+Guest CPU per refresh is `guest_ms * fps / guest_fps`; comparing unnormalized guest ms per
+presentation would conflate execution cost with the different refresh/presentation ratios.
+The extra measured host-overlay work is primarily build/preparation, not completed rendering
+or kernel-lock contention (`ui_lock_waits=0` in these windows). Guest-drawn SariaUI bubbles and
+world work are outside `ui_render_ms`; this is not attribution of the entire FPS difference.
+Consecutive quad batching and texture-key/resolve deduplication are already implemented; this
+comparison is not a before/after speedup measurement. Further shortcuts need a narrower
+build/preparation profile rather than assuming all SariaUI work is redundant.
+
+## Retained hard-hang and wall-impact evidence (2026-12-07)
+
+- The HOME/screenshot failure remains unresolved. `warp-check/evidence/freeze-game-final.log`
+  stops at 00:31:22.304, but `freeze-splitscreen_probe.txt` retains P2 refreshes through
+  `t=524.6`, then a normal runner end and instance closure in 13.5 ms. [INFERENCE, aligning
+  the shared join clock with runner elapsed time] P2 continued roughly 16 seconds beyond
+  the game-log cutoff. That cutoff is not proof that every thread stopped then, and does
+  not contradict the user's observed HOME failure.
+- The last completed performance window records GPU busy time separately from acquire wait;
+  the combined `gpu_ms` is not GPU execution. Existing logs establish heavy guest/CPU work,
+  not a terminal GPU fault or a lock owner/waiter chain. Rate-limiting rejected block messages
+  reduces logging work but does not diagnose the hard hang.
+- Both normal finish and exception teardown stop the watchdog before destroying the split
+  probe and rendering. The missing final watchdog report therefore cannot exclude a teardown
+  failure; the retained data does not establish one either. Attribution needs a contemporaneous
+  game/render/logger/watchdog PC and wait-ownership capture, including teardown state, that
+  remains retrievable if SD logging fails.
+- Historical sword-wall slowdown windows show guest/frontend pressure, but contain no
+  timestamped impact markers. The native wall-impact hook is `0x002BA158`; an event-correlated
+  profile is needed to distinguish impact collision/effects/audio from concurrent guest work.
+  Join warm-up measurements and the successful copied-hit test do not answer that question.
+
+
+
+
+## Private 0.3.0-rc.1 qualification (2026-12-07)
+
+- Local artifacts: `~/oot3d-work/release-candidate/0.3.0-rc.1/`, with matching NRO/ELF,
+  shader/resources, build provenance and `console-verification.json`. The normal-root NRO is
+  SHA-256 `488574b9e29f746fc817774395802f9c609967d60a9fd650ee5b3d6a84c8137a`.
+  Only CMake version and developer capability changed from test.4; developer tools are OFF.
+  The existing whole-AOT archive/closure was retained. This is build 0, not public OTA metadata;
+  nothing was published and the normal console install was not replaced.
+- The console ran an isolated derivative in `/switch/ootrc01`: all 125 root-literal changes were
+  confined to `.rodata`, executable text and unrelated bytes were identical to the candidate.
+  Its manifest read the existing game data, while save/config/cache writes stayed private.
+  Cold boot, copied file 3 and active-save P2 joining reached gameplay. Two actual P2 slingshot
+  hits on scene 0/room 0, row 13 reached idle P1 as native HP `2 -> 1 -> 0`.
+- HOME responded with both guests active; system Close returned to HOME. That system-close run
+  did not leave a native runner shutdown receipt, so it is not proof of graceful worker teardown.
+  The earlier test.4 session separately exited through its own menu and recorded P2 closure in
+  1.4 ms. Neither observation establishes the old hard hang's root cause or proves it fixed.
+- A controlled RC input window was recorded at 1224/461/1600 MHz, split lock30 on, without a
+  world HD pack. Means use complete interior 150-frame windows:
+
+  | Phase | Host FPS | Guest CPU ms/host frame |
+  |---|---:|---:|
+  | Idle before | 30.000 | 25.25 |
+  | Repeated attack requests | 29.999 | 25.02 |
+  | Idle after | 30.000 | 24.94 |
+
+  An initial native wall-contact spark was observed; 22 attack requests were timestamped, but
+  subsequent impact callbacks were not counted. Automatic camera/recoil changed the view.
+  These windows do not reproduce the historical lag or clear its room-3/HD-texture conditions.
+- All 23 real save/backup files, 49 config payloads and four root preferences were verified
+  byte-identical after restoration. Sphaira config/playlog were restored byte-for-byte, all 74
+  owned test entries were removed, input was cleared, and the console was left at HOME with no
+  title running and the lock released. No controller pairing/detach or new title installation.
+  Evidence: `~/oot3d-work/warp-check/unattended-20261207-135605/` and `evidence/unattended-rc-*`.
+- Still unverified: physical P2 gyro/rumble, tester-dependent visual reports, the old hard hang,
+  and final public-release metadata/source qualification. Do not describe those as fixed.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):
@@ -1103,7 +1191,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   samples> valid=<polls with a gyro> restarts=<stall restarts> physical_aim=<polls whose aim used the
   physical gyro> guest_gyro=<on|off: the game's EnableGyroscopeLow> guest_ring=<gyro samples written
   to the game's HID ring> guest_nonzero=<of them, not all zero>` (`SwitchMotionLog`,
-  `oot3d_switch_motion.h`; the guest counts from `oot3d_guest_motion_telemetry.h`). At the first
+  `oot3d_switch_motion.h`; enable state and counts come from that player's own CTR host). At the first
   poll, on a change of pad, wanted, available or running sensor, start result or the game's gyro
   enable (at most one a second), and every 60 s while the sensor is wanted or the game's ring moves.
 - **Reading it:** `wanted=0` with `pad` other than 0: gameplay reads another SDL pad, which has no
@@ -1113,6 +1201,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   `guest_gyro=off` while aiming in first person: the game never asked for the gyro; `guest_ring`
   moving with `guest_nonzero=0`: zero rates reached the game.
 - **Test:** `oot3d_switch_motion_tests` (TestMotionLog).
+- **P2 fault isolation:** `motion: player=2 controller=<joined controller>` records raw six-axis,
+  converted, mapped, final and that instance's guest-ring rates, with sensor handle/start results,
+  sampling number/attributes, baseline/stale/empty reads, motion ownership and View eligibility.
+  Startup/state-change receipts and five-second active windows are bounded; existing reads supply
+  the diagnostics. P1/P2 counters and gyro enable state are independent, including savestate restore.
+  This corrects telemetry attribution; it does not claim the reported physical aiming failure is fixed.
 
 ### Gyro with detached Joy-Cons (player log, 0.2.5, 11/13)
 - **Seen:** the player of the 11/12 gyro report sent `logs/oot3d_native_game.log` (sessions 11/08-11/13; official
@@ -2021,8 +2115,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     seen at 0x00441F28 (its fade site 1, 0x00441F44, is past the loading gate, re-checked), and the
     map models' material alpha fades out and back in.
   - **Rumble** (`oot3d_saria_rumble.h`, `oot3d_saria_rumble_output.cpp`; from `rumble.h`,
-    `rumble_hooks.h`, `fishing_rumble.h`): L3+R3 > HUD > Interface > Rumble (SariaUI),
-    `config/saria_rumble`, live. Its 22 event sites: 13 are past their block start in EUR, each hooked
+    `rumble_hooks.h`, `fishing_rumble.h`): L3+R3 > Controls > Rumble (P1 and P2),
+    `config/saria_rumble` retained, live in Single Screen and SariaUI. Its 22 event sites: 13 are past their block start in EUR, each hooked
     at its block start (straight-line blocks; the values the site reads computed from the block-start
     state: the stored r7 of the bomb, the action and 120.0 literals, the fish hook's
     s0 = 120 + length x s20/s28); damage at Health_ChangeBy. Motors: libnx
@@ -2040,18 +2134,23 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     (`rumble: player 1's controllers (bits) N: D vibration device(s) ready, R refused`). Test:
     `oot3d_splitscreen_probe_tests` (TestPlayerOneRumble); guards.
     *Player 2's rumble (11/30, `p2rumble`):* player 2 had none (its instance ran no rumble hooks).
-    Instance 2 now runs the `saria_rumble` group (`kPlayerTwoHookSources`) and Health_ChangeBy
+    Instance 2 now installs the rumble group and Health_ChangeBy independently of its interface
     (gameplay_options' gate, for damage) into its own `SariaRumble::Runtime`
     (`SplitScreenPlayerTwo::Rumble`), reading its own guest memory on its thread; the damage
     multiplier stays player 1's there (`ScaleDamage` false: player 2's damage unchanged). The session
     samples it each frame into `sariaRumbleTwoOutput` (`Output{2}`: no handheld) for
     `SplitScreenJoin::PlayerTwoRumbleControllers` (the controller that joined, while Booting,
     Revealing, Playing; none from Covering on, which stops its motors; a new join sets them up again).
-    Player 1's never reaches player 2's controller and vice versa; L3+R3 > HUD > Interface > Rumble
-    covers both. Log: `rumble: player 2's controllers (bits) N: D vibration device(s) ready, R
-    refused` at each join/leave, `rumble: player 2: <event> amplitude A ... to controller N` (first 64
+    Player 1's never reaches player 2's controller and vice versa; the Controls rumble toggle
+    covers both without requiring P1's SariaUI. Log: `rumble: player 2's controllers (bits) N: D vibration device(s) ready, R
+    refused` when motor targets initialize/release, `rumble: player 2: <event> amplitude A ... to controller N` (first 64
     events of each join). Census unchanged (no new PC). Test: `oot3d_splitscreen_probe_tests`
     (TestPlayerTwoRumble); guards.
+    *Controls cutover (12/06):* the old Interface-only checkbox and P1-interface output gate are
+    removed. Cold zero-amplitude output does not initialize motors. `TestPlayerTwoRumble` passed;
+    the real ImGui Controls widget passed off→on→off with matching live state and persisted flag
+    (`triaevum_f1_settings_smoke --controls`, 271 assertions). Physical Switch motor acceptance
+    remains pending; host output counters are not tactile proof.
   - **Hooks:** 27 more gates, all existing block starts (census 410): no observed site, the program
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
@@ -2536,10 +2635,129 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   scene; eventChkInf, itemGetInf, infTable, with the randomizer's ignore list); item slots 0-17
   (gained, or Fairy Ocarina -> Ocarina of Time, Hookshot -> Longshot) through `Item_Give`
   (0x00376A78), which also fills the item menu; upgrades by the higher level. Never shared:
-  health, magic, rupees, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
+  health, magic, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
   trade items. Scene flags apply in any gameplay frame (save and live copies); the rest only with
   the pause closed and `Gameplay_InCsMode` 0. A join (or a file load, or a savestate) sends a
   snapshot; each receiver merges the union.
+- **One shared rupee wallet** (`oot3d_lan_wallet.h`, `oot3d_native_wallet.h`): the host seeds it
+  from its CURRENT native balance when sharing starts; joining/copying a saved P2 slot adopts
+  that balance, never adds the copied wallet. Native rupee events are host-authoritative
+  epoch/player-generation/connection-nonce/sequence transactions on the reliable channel (protocol 2), or the
+  same per-session mutex-protected authority for linked worlds. Reservations guard native
+  affordability and shop can-buy workflows BEFORE reward side effects; competing last-money
+  purchases use the title's normal insufficient-money branch. Both native HUD/save halfwords
+  project the committed balance; the signed animation accumulator is retired, not income.
+  Read-only shop previews never reserve money. Accepted prices remain reserved across native
+  resource waits; only verified native price-owner returns cancel unused reservations. Standard
+  shop and En_Dns can-buy results commit before item offers, preserving native refusal workflows.
+  Wallet upgrades retain native 99/200/500 caps. An explicit host file/world/savestate reset
+  starts a NEW epoch from its restored, already-debited balance; all linked peers adopt that
+  reset. A peer-local reload adopts the live authority, never reseeds/donates a copied wallet.
+  Small versioned `runtime.wallet_prepaid_rupees` receipts retain epoch/player/sequence and
+  native purchase source: matching delayed callbacks cannot charge twice, and unrelated minigame
+  charges cannot consume their receipts. Receipts use the actual accepted transaction identity
+  even when a newer epoch arrives in the same poll. Session closure projects the last committed
+  number once; copied/queued HUD fields are never another earning. Persistent chest/collectible
+  currency uses verified flags, not ghost pickup physics. Old ambiguous states without wallet
+  metadata are refused while sharing; peer receipts from old epochs are refused before guest
+  restore. Departures cancel reservations; rejoining gets a new generation. P2's writer stays
+  independent; active-saved-slot joins still use the LAST SAVED disk copy.
+- **Mido gate completion:** a remote event or join snapshot that applies the native Kokiri
+  completion bit (`SaveContext +0xEEC`, bit4) queues a checked actor refresh. Only the initial child
+  Kokiri branch is eligible; the refresh waits through dialogue, cutscenes, targeting and other
+  Player interaction references. A natively initialized completed-state replacement is validated
+  before retiring the old NPC and its validated owned fairy. Unsafe/read-failure frames retain pending work;
+  world/scene/load resets discard stale work. Worn equipment is untouched. This reproduces native
+  re-entry placement at a safe boundary, not shared walking or a synchronized cutscene. Logs
+  distinguish completion application from successful native re-entry initialization.
+  Sword/shield ownership alone is not the native gate-completion event and does not change the
+  other player's worn equipment. The old cached blocking branch explains why a room re-entry
+  could help after completion; the checked replacement explicitly reproduces that initialization.
+  Source and existing consumer regressions cover this distinction; this is not a new console
+  acceptance claim for Mido.
+- **Bounded native puzzles** (`oot3d_lan_puzzles.h`; console status below):
+  - Cobwebs (`BgYdanSp`, actor `0x0036`) support floor subtype 0 and wall subtype 1, preserving
+    their decoded removal/control switches and original modifier bits. Native init rewrites params;
+    matching therefore uses scene/setup/room and validated original spawn/home/rotation/decoded-params
+    identity, never an actor pointer, list order, ghost/world position or switch flag alone. Ambiguous
+    identities defer explicitly; a floor web made global (`room=-1`) retains its original-room lifetime.
+  - A sequenced, actually observed native burn start is distinct from completed removal and join
+    reconciliation. Native ignition sets the removal flag immediately, initializes the 45-update burn,
+    and leaves animation, collision and destruction to native code. A removal snapshot cannot replace
+    a queued ignition with an immediate generic kill. Mid-burn joins initialize a new native owner
+    when needed and reconcile the remaining timer; locally completed lifetimes are not resurrected
+    by late starts. Floor breaking is distinguished from burning, not replayed as burning/physics.
+  - Floor buttons (`ObjSwitch`, actor `0x012A`) support ordinary/rusty physical types 0/1 and native
+    behaviors 0–3, including the retail Deku water button `0xC200`. Timed, silent and camera bits
+    remain native; eye/crystal types and floor behavior 4 are not claimed as button consumers.
+    Console follow-up (12/07): the user confirmed the eye-marked door was already unlocked
+    despite different eye appearances. Shared scene flags and native eye presentation are distinct:
+    `Supported` excludes eye types, and `ReadActors` admits only the verified floor action graph.
+    Unification needs a separately verified native-eye consumer of the shared switch flag, not
+    replayed projectiles, another unlock or treating eye actors as floor buttons. No eye-visual fix
+    has been implemented or verified.
+    LQv2 carries real local contact and cutscene-hold reports per peer/lifetime. The native update
+    receives their combined contact only within its verified scope; the floor return restores local
+    collision input. Ghost poses never create occupancy, and projected input is never reported as
+    local contact. One player leaving cannot release another's hold; final release keeps native
+    nine-update grace. Combined edge history prevents a second occupant from toggling twice.
+  - Timed physical phase is independent of its flag: native delay starts the water switch, and a
+    down button can remain down after water resets. Joining that clear-flag/down state cannot
+    rearm another interval. Native press/release initialization owns collision and presentation;
+    no forced scale or permanent pinning. Peer room/scene/death departure removes its contacts.
+  - Switches 0–31 are durable scene progress. Switches 32–63 use `PlayState +0x222C` as live-only
+    room/world state, never OR-ed into durable save snapshots. Native puzzle state is separately
+    sequenced and lifetime-bound across room/scene changes, death/load, duplicate/reordered messages
+    and joins. An unsequenced progress union does not reassert a supported consumer's reset.
+    Safe lower-screen/cutscene and Player-interaction boundaries remain in place; existing chest,
+    item, door and Mido refreshes remain separate. Continuous moving-block physics (shared pushing,
+    riders) is not implemented. Deterministic host regressions passed (`oot3d_lan_puzzles_tests`).
+    On Switch (12/07), the user confirmed the Deku water-button path worked with both players
+    in the water room. Other button families and rejoin/death variants were not separately verified.
+- **Settled moving blocks** (`oot3d_lan_settled_blocks.h`, `oot3d_native_settled_*.h`, 0.3.0): a
+  block one player finishes moving (push, fall, slide, lift/land, rise) commits its settled
+  transform; the host's first proposal per revision wins (`LB` v1, reliable). Each receiver applies
+  it only at native idle, rebuilds its own dynamic collision (vertices, planes, query lists), model
+  matrix and previous transform; sender pointers, collision slots and models never cross worlds.
+  Families: ObjOshihiki 0–7, BgGndIceblock, BgIceObjects, BgHeavyBlock (incl. scene-100 fixed
+  landing, Init-suppressed retirement), all 12 BgSpot15Rrbox crates, ObjHsblock type 1, BgYdanHasi
+  type 2. Static, bobbing, sensor and song-visibility actors are classified, not shared. Identity
+  is the original spawn row, kept across native home mutation; savestates carry
+  `runtime.settled_block_provenance` v2, and an older state without it is refused while sharing.
+  Tests: `oot3d_lan_settled_blocks_tests` and the four `oot3d_native_settled_*_tests`.
+  The block hook reports ineligible (failed/ambiguous/unsupported) identities on every block update;
+  the game log now gets that line only for a new non-zero result. On the console (12/07, Deku B1
+  room 3, one ObjOshihiki with `ambiguous=1`) it was written 30/s per player in the room, each line
+  opening, writing and closing the SD log, for ~5 minutes before a full app hang (HOME dead,
+  screenshots failing, no `hang.txt` record). The hang's cause is not established; evidence:
+  `~/oot3d-work/warp-check/evidence/freeze-*`.
+- **Copied accepted enemy hits** (`oot3d_copied_enemy_hits.h`, LAN protocol 4): local native
+  damage and death proceed unchanged; accepted player-origin hits are copied over the reliable lane to a
+  matching original scene/room/quest/setup/spawn-row enemy in the recipient's loaded room.
+  Hits while away are missed: there is no catch-up, shared HP/death ledger, or reward gate.
+  Each world keeps native drops and rupee pickups independently; AI, movement, stuns and
+  enemy-generated collateral damage stay local. Ambiguous runtime spawns, mixed/unknown attack
+  origins and unsupported matches stay native/unshared, without aborting.
+  Received hits use native damage/death continuations, not generic actor deletion. Session endings
+  discard pending hits but retain valid original spawn bindings for drop-in joins. Savestate loads
+  also invalidate bindings; a native room reload is needed before those restored enemies can share
+  hits again. Saves carry no enemy receipt.
+  Focused host checks passed: `oot3d_copied_enemy_hits_tests`, `oot3d_splitscreen_probe_tests`,
+  `oot3d_lan_session_tests`, `oot3d_native_a32_savestate_tests`.
+  Initial room population is also an original-spawn source: native `0x452240` calls
+  Actor_Spawn at `0x4522C0` with row r4, next row r5, index r6 and Play r9. The original
+  UpdateAll queue uses another ABI; recognizing only that queue left initial Deku Babas
+  unshareable. The caller, table bounds, row ID/params and exact row pointer are validated;
+  no home/position or actor-list matching is used. A regression covers both spawn paths.
+  Console proof (12/07, `0.3.0-test.3`, NRO `50cfe427…`): P2 sword hits on scene 0/room 0,
+  original row 13 (Deku Baba), reached idle P1 as native HP `2 -> 1 -> 0`, with native death
+  in both views. P2 moved afterward and HOME responded; no copied native failure or crash
+  was observed. Evidence: `~/oot3d-work/warp-check/evidence/copied3e-*`. This is not a
+  hardware claim for every boss or a diagnosis of the earlier HOME-blocking freeze.
+  Follow-up water-room proof (12/07, scene 0/room 5, original row 0): P1's spider hits at
+  13:06:44 and 13:06:53 reached P2 as native HP `2 -> 1 -> 0` through continuation
+  `0x001BA45C`, while P2 stayed in the room. Evidence: `~/oot3d-work/warp-check/evidence/water4-button-spider.log`.
+  The user also reported seeing the box move; its collision was not separately measured.
 - **Ghosts** (`oot3d_link_ghost.h`): an EnSda actor (0x013A, empty functions; its init data made
   NPC, 0x73C bytes) driven from existing hooks: spawn and `SkelAnime_InitLink` from Player_Update
   (0x001E1B54), `SkelAnime_DrawOpa` at the actor draw return (0x002D6314), `SkelAnime_Free2` at
@@ -5404,6 +5622,14 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   scene environment from `SnapshotForRendering()` each frame. Off: the variant code is not reached
   (`ResolvePicaProgram` checks the mode once per draw), the native shader keys and the pack's existing
   entries are unchanged, and nothing new runs on the game thread.
+- **Kokiri performance, 12/06:** the reporter's current newer build showed about 30 new pictures/s
+  with either interface, versus about 60 in 0.2.0. The captured newer trace stayed at 60 Hz/normal
+  simulation speed but dropped every in-between image; `split_lock30=0`, Step GPU about 25.6 ms.
+  The reporter then changed the newer build to Native lighting and reported about 60 at the same
+  spot. This identifies the optional per-pixel workload as the limiting factor in that comparison,
+  not the earlier Saria-only sample. The Native result is user-reported FPS; no newer Native GPU
+  timing was captured. Keep the reporter's Native preference; do not restore an older Per-pixel
+  backup over it. This is a diagnostic finding, not a measured per-pixel optimization gain.
 - **Toon:** upstream's Toon "PICA material" banding (`pica_toon_shader.cpp`, default style: 4 bands,
   shadow tint, rim) as a text mutation of the draw's GLSL 4.3 fragment text: the toon declarations
   (constants baked in, no extra uniform block) before `main()` and one banding line before the depth.
@@ -9495,16 +9721,42 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     off, 0x2F: 60.00, +0, 10.1 ms, 8 waits; second core on, 0x2F: 60.00, +0/+4, 10.7 ms, 20 waits
     (max 105 ms); on, 0x2D (indoors only): 59.97, 3 waits; on, `core=2` (indoors): 53.9 fps,
     +246 logic/+992 render hitches, 185 waits. The default stays 0x2D on core 1.
-- **The setting: L3+R3 > Game > Split screen (11/29, `oot3d_split_screen_panel.cpp`).**
-  `config/split_screen` replaces `config/splitscreen_probe`: `split=on|off` (default off),
-  `p2file=own|1|2|3` (player 2's own files in savedata-p2, or a copy of player 1's file N made
-  again at each start in savedata-p2-copy, so player 2 never writes player 1's saves),
-  `fill=` (default zoom; tall since 11/30), `link=` (default on), `controllers=`. The defaults are now the real
-  ones (`mode=view input=pad pad=2 minutes=0`); the other words stay as test words and the panel
-  keeps them when it rewrites the file. Read at start: a change applies at the next start. While
-  linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
-  no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
-  TestSettingText, TestFileCopy).
+- **The setting: L3+R3 > Game > Split screen (`oot3d_split_screen_panel.cpp`).**
+  `config/split_screen`: `split=on|off` (default on), `p2file=active|own`
+  (missing source defaults to `active`; explicit `own` is preserved; legacy `p2file=1|2|3` reads as
+  `active` and the panel rewrites it so. 12/07, user request: the manual copy, three identical files on
+  a file screen, is gone; P2 starts on P1's last-saved active file or plays its own files),
+  `lock30=on|off`, and hidden `fill=`, `link=`, `controllers=` words. The panel keeps hidden/test words.
+  At the accepted join on P1's thread, posted save writes are drained, then gameplay, game mode,
+  SaveContext's **s32 active slot 0..2** and Normal/Master Quest bank are validated and captured.
+  Active copy takes the **LAST SAVED disk file**, not unsaved gameplay serialization or a live process
+  clone. Source and destination are independent bank-local slots: Normal source N maps to private
+  Normal slot 0 (`save00.bin`); MQ source N maps to private MQ slot 0 (`save03.bin`); only that slot is
+  written. P2's own files
+  stay untouched; `savedata-p2-copy` has its own writer, never aliases P1's folder, and is refreshed at join.
+  Missing/invalid slots, corrupt/unavailable files and boot failures stop the join with a visible
+  settings-panel error and a detailed game-log reason, **never an own-file fallback**. Existing shared
+  progress still applies; this does not create shared save/world authority or fix controller reconnection.
+  `oot3d_native_saved_join.h` drives the original title/variant selector, asynchronous validated catalog,
+  selected-file start/fade/cleanup and normal gameplay transition with guarded native HID. The canonical
+  catalog ABI is `0x00447170()`; selected load is `0x0044737C(FileChoose*, bankLocalSlot)`. Native state 10
+  calls selected load after UI cleanup; there are no gameMode/fileNum/PC/gameplay-pointer completion writes.
+  The HID driver holds presses across four 60 Hz refreshes, then releases: the former
+  one-refresh pulse could miss every 30 Hz menu poll. Active-save joins stay behind the
+  joining cover until native gameplay, even past the generic reveal fallback timeout;
+  title/file-menu loading remains native but is not shown as a player choice. Console proof
+  (12/07): one A joined P2 from P1's file 3; `copied3d-join-*.jpg` shows Joining then gameplay.
+  Own-file selection uses P2's **separate SariaFilesRuntime**, its own hooks, projection,
+  dispatcher, guest memory, animation/call continuations, input and half-screen prompts. Only immutable
+  art is shared with P1. Changes apply at the next join; controller seats and the existing in-process link
+  remain unchanged. Behavioral regressions: `oot3d_splitscreen_probe_tests` (policy, active capture, MQ
+  mapping, corrupt/unavailable copy, async one-shot boot) and `oot3d_saria_file_select_tests` (UI isolation).
+  - *Console failure in 0.3.0-test.2 (12/07):* every active join stopped at once with `saved-file join
+    stopped: copy directory is configured as P2's own files`. libnx's fsdev `stat` zeroes `st_dev` and
+    `st_ino` for every path, so `std::filesystem::equivalent()` reported `savedata-p2` and
+    `savedata-p2-copy` (and P1's `savedata`) as the same directory. `SameSaveDirectory`
+    (`oot3d_splitscreen_probe.h`) compares the lexical sdmc paths on the Switch; the desktop also checks
+    filesystem identity. Host tests cannot reproduce zero inodes; acceptance is a console join.
 - **Drop-in join (11/29, `oot3d_split_screen_join.h`, `oot3d_native_a32_window_split_view.cpp`).**
   With split screen on and player 2's controller (`input=pad`, the default), the halves are placed
   from the start and player 2's half shows a dark tinted panel (deep teal over blue-black, a soft
@@ -9543,7 +9795,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     closed in X ms heap_arena_mb=`), the render thread forgets its frames (scheduler, snapshot,
     pinned copies) and releases its HUD's textures, and only then do player 2 (its LAN session
     leaves the link) and player 1's link end (`LanMultiplayer::Unlink`: Wi-Fi play back). Player
-    2's copy save (`p2file=N`) is made again at each join; player 1's files are never written.
+    2's captured copy save (`p2file=active`) is made again at each join; player 1's files are never written.
   - Each join's view numbers its completions from its own base (2^40 + (join − 1)·2^36), so copy
     versions an earlier join left in the renderer are never hit. `LanMultiplayer::Link` now
     leaves and closes any session before replacing its transport (the old session sent through

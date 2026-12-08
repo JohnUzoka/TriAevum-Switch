@@ -8,9 +8,11 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -30,7 +32,7 @@ std::optional<Json>& TitleGrassRules() {
 }
 
 template <typename Enum>
-using EnumNames = std::initializer_list<std::pair<Enum, std::string_view>>;
+using EnumNames = std::type_identity_t<std::span<const std::pair<Enum, std::string_view>>>;
 
 template <typename Enum>
 std::string_view EnumName(Enum value, EnumNames<Enum> names) {
@@ -53,18 +55,18 @@ bool ParseEnum(std::string_view value, EnumNames<Enum> names, Enum& output) {
     return false;
 }
 
-constexpr EnumNames<GraphicsPreset> kPresetNames{
+constexpr std::pair<GraphicsPreset, std::string_view> kPresetNames[]{
     {GraphicsPreset::Authentic, "Authentic"},
     {GraphicsPreset::Enhanced, "Enhanced"},
     {GraphicsPreset::Toon, "Toon"},
     {GraphicsPreset::Custom, "Custom"},
 };
-constexpr EnumNames<WindowMode> kWindowNames{
+constexpr std::pair<WindowMode, std::string_view> kWindowNames[]{
     {WindowMode::Windowed, "Windowed"},
     {WindowMode::Borderless, "Borderless"},
     {WindowMode::ExclusiveFullscreen, "ExclusiveFullscreen"},
 };
-constexpr EnumNames<AntiAliasingMode> kAaNames{
+constexpr std::pair<AntiAliasingMode, std::string_view> kAaNames[]{
     {AntiAliasingMode::Off, "Off"},
     {AntiAliasingMode::Fxaa, "FXAA"},
     {AntiAliasingMode::Smaa1x, "SMAA1x"},
@@ -72,107 +74,107 @@ constexpr EnumNames<AntiAliasingMode> kAaNames{
     {AntiAliasingMode::Taa, "TAA"},
     {AntiAliasingMode::Upscaler, "Upscaler"},
 };
-constexpr EnumNames<FrameRateMode> kFrameRateNames{
+constexpr std::pair<FrameRateMode, std::string_view> kFrameRateNames[]{
     {FrameRateMode::Original30, "Original30"},
     {FrameRateMode::Interpolated2x, "Interpolated2x"},
     {FrameRateMode::Interpolated3x, "Interpolated3x"},
     {FrameRateMode::Uncapped, "Uncapped"},
     {FrameRateMode::Interpolated2x, "Fixed60"},
 };
-constexpr EnumNames<PointShadowMode> kPointShadowNames{
+constexpr std::pair<PointShadowMode, std::string_view> kPointShadowNames[]{
     {PointShadowMode::Off, "Off"},
     {PointShadowMode::CubeMaps, "CubeMaps"},
 };
-constexpr EnumNames<DirectionalShadowMode> kDirectionalShadowNames{
+constexpr std::pair<DirectionalShadowMode, std::string_view> kDirectionalShadowNames[]{
     {DirectionalShadowMode::Off, "Off"},
     {DirectionalShadowMode::VirtualShadowMaps, "VirtualShadowMaps"},
 };
-constexpr EnumNames<GlobalIlluminationMode> kGlobalIlluminationNames{
+constexpr std::pair<GlobalIlluminationMode, std::string_view> kGlobalIlluminationNames[]{
     {GlobalIlluminationMode::Off, "Off"},
     {GlobalIlluminationMode::BrixelizerGi, "BrixelizerGI"},
     {GlobalIlluminationMode::ScreenSpace, "ScreenSpaceGI"},
 };
-constexpr EnumNames<GlobalIlluminationResolution> kGlobalIlluminationResolutionNames{
+constexpr std::pair<GlobalIlluminationResolution, std::string_view> kGlobalIlluminationResolutionNames[]{
     {GlobalIlluminationResolution::Half, "Half"},
     {GlobalIlluminationResolution::Quarter, "Quarter"},
 };
-constexpr EnumNames<AmbientOcclusionMode> kAoNames{
+constexpr std::pair<AmbientOcclusionMode, std::string_view> kAoNames[]{
     {AmbientOcclusionMode::Off, "Off"},
     {AmbientOcclusionMode::Gtao, "GTAO"},
     {AmbientOcclusionMode::Cacao, "CACAO"},
     {AmbientOcclusionMode::Mxao, "MXAO"},
 };
-constexpr EnumNames<MxaoEstimator> kMxaoMethodNames{
+constexpr std::pair<MxaoEstimator, std::string_view> kMxaoMethodNames[]{
     {MxaoEstimator::GroundTruth, "GroundTruth"},
     {MxaoEstimator::SolidAngle, "SolidAngle"},
     {MxaoEstimator::VisibilityBitmask, "VisibilityBitmask"},
     {MxaoEstimator::VisibilityBitmaskSolidAngle, "VisibilityBitmaskSolidAngle"},
 };
-constexpr EnumNames<MxaoNormalSource> kMxaoNormalNames{
+constexpr std::pair<MxaoNormalSource, std::string_view> kMxaoNormalNames[]{
     {MxaoNormalSource::Depth, "Depth"},
     {MxaoNormalSource::Renderer, "Renderer"},
     {MxaoNormalSource::Geometry, "Geometry"},
 };
-constexpr EnumNames<AoTextureRelief> kAoReliefNames{
+constexpr std::pair<AoTextureRelief, std::string_view> kAoReliefNames[]{
     {AoTextureRelief::Off, "Off"},
     {AoTextureRelief::Subtle, "Subtle"},
     {AoTextureRelief::Medium, "Medium"},
     {AoTextureRelief::Strong, "Strong"},
 };
-constexpr EnumNames<ReflectionMode> kReflectionNames{
+constexpr std::pair<ReflectionMode, std::string_view> kReflectionNames[]{
     {ReflectionMode::Off, "Off"},
     {ReflectionMode::HiZ, "HiZ"},
     {ReflectionMode::FidelityFxSssr, "FidelityFXSSSR"},
 };
-constexpr EnumNames<ToonMode> kToonNames{
+constexpr std::pair<ToonMode, std::string_view> kToonNames[]{
     {ToonMode::Off, "Off"},
     {ToonMode::PostProcessPreview, "PostProcessPreview"},
     {ToonMode::PicaMaterial, "PicaMaterial"},
 };
-constexpr EnumNames<SurfaceLightingMode> kSurfaceLightingNames{
+constexpr std::pair<SurfaceLightingMode, std::string_view> kSurfaceLightingNames[]{
     {SurfaceLightingMode::Native, "Native"},
     {SurfaceLightingMode::PerPixel, "PerPixel"},
     {SurfaceLightingMode::PerPixelPbr, "PerPixelPBR"},
     {SurfaceLightingMode::NativePbr, "NativePBR"},
 };
-constexpr EnumNames<GrassQuality> kGrassQualityNames{
+constexpr std::pair<GrassQuality, std::string_view> kGrassQualityNames[]{
     { GrassQuality::Off, "Off" },   { GrassQuality::Low, "Low" },       { GrassQuality::Medium, "Medium" },
     { GrassQuality::High, "High" }, { GrassQuality::Custom, "Custom" },
 };
-constexpr EnumNames<GrassMaskMode> kGrassMaskModeNames{ { GrassMaskMode::Automatic, "Automatic" },
+constexpr std::pair<GrassMaskMode, std::string_view> kGrassMaskModeNames[]{ { GrassMaskMode::Automatic, "Automatic" },
                                                         { GrassMaskMode::Custom, "Custom" },
                                                         { GrassMaskMode::Off, "Off" } };
-constexpr EnumNames<GrassSampleChannel> kGrassChannelNames{
+constexpr std::pair<GrassSampleChannel, std::string_view> kGrassChannelNames[]{
     { GrassSampleChannel::Red, "Red" },
     { GrassSampleChannel::Green, "Green" },
     { GrassSampleChannel::Blue, "Blue" },
     { GrassSampleChannel::Alpha, "Alpha" },
     { GrassSampleChannel::Luminance, "Luminance" },
 };
-constexpr EnumNames<GrassWrapOverride> kGrassWrapNames{
+constexpr std::pair<GrassWrapOverride, std::string_view> kGrassWrapNames[]{
     {GrassWrapOverride::Material, "Material"},
     {GrassWrapOverride::Clamp, "Clamp"},
     {GrassWrapOverride::Repeat, "Repeat"},
     {GrassWrapOverride::Mirror, "Mirror"},
 };
-constexpr EnumNames<ReflectionMaterialProfile> kMaterialProfileNames{
+constexpr std::pair<ReflectionMaterialProfile, std::string_view> kMaterialProfileNames[]{
     {ReflectionMaterialProfile::Water, "Water"},
     {ReflectionMaterialProfile::Metal, "Metal"},
     {ReflectionMaterialProfile::Polished, "Polished"},
     {ReflectionMaterialProfile::Custom, "Custom"},
 };
-constexpr EnumNames<UpscalerProvider> kUpscalerProviderNames{
+constexpr std::pair<UpscalerProvider, std::string_view> kUpscalerProviderNames[]{
     {UpscalerProvider::Nis, "NIS"},
     {UpscalerProvider::Fsr, "FSR"},
     {UpscalerProvider::Xess, "XeSS"},
     {UpscalerProvider::Dlss, "DLSS"},
 };
-constexpr EnumNames<DlssModel> kDlssModelNames{
+constexpr std::pair<DlssModel, std::string_view> kDlssModelNames[]{
     {DlssModel::Default, "Default"},
     {DlssModel::Transformer, "Transformer"},
     {DlssModel::Cnn, "CNN"},
 };
-constexpr EnumNames<UpscalerQuality> kUpscalerQualityNames{
+constexpr std::pair<UpscalerQuality, std::string_view> kUpscalerQualityNames[]{
     {UpscalerQuality::Native, "Native"},
     {UpscalerQuality::UltraQuality, "UltraQuality"},
     {UpscalerQuality::Quality, "Quality"},

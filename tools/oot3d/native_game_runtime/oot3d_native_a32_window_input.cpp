@@ -4,7 +4,6 @@
 #if defined(__SWITCH__)
 #include "fast/oot3d/debug_menu.h"
 #include "oot3d_game_log.h"
-#include "oot3d_guest_motion_telemetry.h"
 #include "oot3d_host_menu_touch.h"
 #include "oot3d_switch_controller_applet.h"
 #include "oot3d_switch_motion.h"
@@ -275,6 +274,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
                    bool topScreenUiProfile,
                    bool topScreenFreeCameraEnabled,
                    Oot3dNativeGame::NativeControlConfigRuntime &controls,
+                   [[maybe_unused]] const Oot3dNativeGame::NativeA32CtrHostServices &hostServices,
                    const Oot3dNativeGame::NativeAimProfileTransform
                        &aimTransform,
                    double samplePeriodSeconds,
@@ -597,14 +597,13 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
       (config.NativeAimSource == NativeMotionSource::ControllerGyroscope ||
        config.NativeAimSource == NativeMotionSource::ControllerMotion ||
        (config.NativeAimSource == NativeMotionSource::Automatic && !pollingState.VirtualMotion.Active));
-  const auto &guestMotion = GuestMotion();
+  const auto guestMotion = hostServices.HidRuntimeProfile();
   if (auto line = MotionLog().Observe(
           {motionWanted, selectedController.InstanceId, availableMotion, switchMotion.Running,
            switchMotion.StartResult, switchMotion.SamplesAdded, switchMotion.Motion.GyroscopeValid,
            switchMotion.Restarted, physicalAim,
-           guestMotion.GyroscopeEnabled.load(std::memory_order_relaxed),
-           guestMotion.GyroscopeSamples.load(std::memory_order_relaxed),
-           guestMotion.NonzeroGyroscopeSamples.load(std::memory_order_relaxed), config.GyroJoyCon},
+           hostServices.HidGyroscopeEnabled(), guestMotion.GyroscopeSamplesWritten,
+           guestMotion.NonzeroGyroscopeSamplesWritten, config.GyroJoyCon},
           armTicksToNs(armGetSystemTick()) / 1000U))
     WriteGameLog(std::move(*line));
 #endif

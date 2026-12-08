@@ -241,6 +241,19 @@ void TestFsFailuresAndRestore() {
             object["file_offset"] = 1U;
     Require(!f.Host.RestoreState(snapshot, f.Process, &error),
             "restore accepted mismatched RomFS view");
+    Require(error.find("Saved RomFS: offset=1 size=4") != std::string::npos &&
+                error.find("Current RomFS: offset=0 size=4") != std::string::npos,
+            "RomFS offset rejection omitted the saved/current numeric evidence");
+    for (auto &object : snapshot["kernel_objects"])
+        if (object["type"] == "client_session:file:romfs") {
+            object["file_offset"] = 0U;
+            object["file_size"] = 5U;
+        }
+    Require(!f.Host.RestoreState(snapshot, f.Process, &error),
+            "restore accepted a changed RomFS service-view size");
+    Require(error.find("Saved RomFS: offset=0 size=5") != std::string::npos &&
+                error.find("Current RomFS: offset=0 size=4") != std::string::npos,
+            "RomFS size rejection omitted the saved/current numeric evidence");
     f.Read(f.Rom, 0U, 4U);
     Require(f.Word(1) == 0U, "failed restore changed live state");
     auto closedBefore = fs.Storage.Closes;

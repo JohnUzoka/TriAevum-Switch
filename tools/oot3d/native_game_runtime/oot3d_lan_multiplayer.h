@@ -11,8 +11,13 @@
 #include "oot3d_lan_lobby.h"
 #include "oot3d_lan_overlay.h"
 #include "oot3d_lan_progress.h"
+#include "oot3d_copied_enemy_hits.h"
+#include "oot3d_native_room_spawns.h"
+#include "oot3d_lan_puzzles.h"
+#include "oot3d_lan_settled_blocks.h"
 #include "oot3d_lan_session.h"
 #include "oot3d_lan_socket.h"
+#include "oot3d_native_wallet.h"
 #include "oot3d_link_ghost.h"
 
 #include <array>
@@ -118,6 +123,24 @@ public:
   void Tick(NativeA32Process &process);
   // A savestate replaced guest memory: progress takes it as the new baseline.
   void OnSavestateLoaded();
+  LanWallet::Receipt WalletReceipt() const noexcept { return mWalletEvents.SavedReceipt(); }
+  bool WalletCaptureSafe() const noexcept {
+    return mWalletEvents.CaptureSafe() && mPuzzles.CaptureSafe() && mCopiedEnemyHits->CaptureSafe();
+  }
+  bool PrepareWalletSave(NativeA32Memory &memory);
+  bool ValidateWalletReceipt(const std::optional<LanWallet::Receipt> &receipt, std::string *error);
+  void RestoreWalletReceipt(const std::optional<LanWallet::Receipt> &receipt, NativeA32Process &process);
+  // Native currency hooks run with the guest stopped. Linked worlds share
+  // the session's authority; Wi-Fi requests use the existing reliable lane.
+  void ShareWalletAuthority(LanMultiplayer &host);
+  void OnWalletHook(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, NativeA32Memory &memory);
+  void OnButtonHook(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, NativeA32Memory &memory);
+  void OnSettledBlockHook(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, NativeA32Memory &memory);
+  LanSettledBlocks::Receipt BlockReceipt(NativeA32Memory &memory);
+  LanSettledBlocks::CaptureStatus PrepareBlockSave(NativeA32Memory &memory, std::string *error);
+  bool ValidateBlockReceipt(const LanSettledBlocks::Receipt *receipt, std::string *error) const;
+  void RestoreBlockReceipt(const LanSettledBlocks::Receipt *receipt, NativeA32Process &process);
+  std::optional<std::uint32_t> OnCopiedEnemyHitHook(std::uint32_t pc, oot3d::recomp::a32::GuestState &state, NativeA32Memory &memory);
   // The ghost runtime, once the window has made it (before the first Tick).
   void AttachGhosts(LinkGhostRuntime *ghosts) noexcept { mGhosts = ghosts; }
 
@@ -138,6 +161,12 @@ private:
   void HandleEvents(const std::vector<Lan::Event> &events);
   void RememberPlayer(std::uint8_t player);
   void SyncProgress(NativeA32Process &process);
+  void SyncWallet(NativeA32Memory &memory, const LanProgress::SceneView &view);
+  void TrackWalletContext(const LanProgress::SceneView &view, bool restored = false);
+  LanWallet::TransactionResult WalletTransaction(LanWallet::Op operation, std::uint16_t amount, std::uint64_t reward);
+  void PublishWallet(const LanWallet::Reply &reply);
+  void FinishWalletAuthority();
+  void ApplyWalletClosure(NativeA32Memory &memory);
   void SyncGhosts(NativeA32Process &process);
   // The overlay's camera and tags of this frame.
   void UpdateTags(NativeA32Process &process);
@@ -155,6 +184,25 @@ private:
   std::unique_ptr<Lan::Transport> mTransport;
   std::unique_ptr<Lan::Session> mSession;
   LanProgress::ProgressSync mProgress;
+  NativeRoomSpawns::Catalog mRoomSpawns;
+  LanPuzzles::Sync mPuzzles{mRoomSpawns};
+  LanSettledBlocks::Sync mSettledBlocks{mRoomSpawns};
+  const LanSettledBlocks::State *mInitializingBlock = nullptr; // synchronous NEW-owner initialization only
+  std::uint32_t mInitializingBlockActor = 0U;
+  // The last ineligible counts logged: the hook runs on every block update,
+  // so only a new non-zero result is written (a per-frame repeat flooded the SD log).
+  LanSettledBlocks::Counts mSettledIneligibleLogged;
+  std::unique_ptr<CopiedEnemyHits::Runtime> mCopiedEnemyHits = std::make_unique<CopiedEnemyHits::Runtime>();
+  std::shared_ptr<LanWallet::Authority> mWalletAuthority = std::make_shared<LanWallet::Authority>();
+  LanWallet::State mWalletState;
+  LanWallet::NativeEvents mWalletEvents;
+  std::optional<LanWallet::Reply> mWalletReply;
+  std::optional<LanWallet::Receipt> mWalletRestoreReceipt;
+  std::optional<LanWallet::State> mWalletFinalProjection;
+  bool mOwnsWalletAuthority = false, mWalletRequestInFlight = false;
+  std::uint32_t mWalletEpoch = 0U;
+  bool mWalletReload = false, mWalletGameplay = false;
+  std::uint16_t mWalletScene = 0xFFFFU;
   std::vector<std::uint32_t> mKnownHosts;
   std::array<std::optional<LinkGhostPose>, Lan::kMaxPlayers> mRemotePoses{};
   // Ticks since each pose arrived: a player who stopped sending (title, file

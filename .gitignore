@@ -471,3 +471,7 @@ _packages
 /clang-format
 /clang-format.exe
 *.o2r
+
+# LAN runtime state written beside the NRO on the console; never in the repo
+/lan_known_hosts
+/lan_last_host

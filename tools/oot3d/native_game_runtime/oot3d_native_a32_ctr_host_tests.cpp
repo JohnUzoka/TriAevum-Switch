@@ -218,6 +218,92 @@ void TestBoundedSvcEventHistory() {
             "full SVC history opt-in did not retain the complete trace");
 }
 
+void TestIndependentGuestGyroscopes() {
+    const oot3d::recomp::a32::Registry registry{};
+    NativeA32CtrHostServices first(MakeConfig()), second(MakeConfig());
+    NativeA32Process firstProcess(registry, first), secondProcess(registry, second);
+    NativeA32Memory firstMemory, secondMemory;
+    GuestState firstState{}, secondState{};
+    const auto initialize = [&](NativeA32CtrHostServices& host, NativeA32Process& process,
+                                NativeA32Memory& memory, GuestState& state) {
+        std::string error;
+        Require(memory.MapRegion({"tls", 0x1FF82000, 0x1000, true, false, {}}, &error), error);
+        NativeA32HostContext context{process, 0};
+        state.thread_pointer = 0x1FF82000;
+        constexpr std::array<uint8_t, 5> port{'s', 'r', 'v', ':', 0};
+        Require(memory.WriteBytes(0x1FF82100, port), "two-host srv port");
+        state.r[1] = 0x1FF82100;
+        Require(host.HandleSvc(0x2D, state, memory, context).Action == NativeA32HostAction::Resume,
+                "two-host srv connection");
+        const uint32_t srv = state.r[1];
+        Require(memory.Write32(0x1FF82080, 0x00010002), "two-host registration request");
+        state.r[0] = srv;
+        Require(host.HandleSvc(0x32, state, memory, context).Action == NativeA32HostAction::Resume,
+                "two-host registration");
+        Require(memory.Write32(0x1FF82080, 0x00050100) &&
+                memory.Write32(0x1FF82084, 0x3A646968) && memory.Write32(0x1FF82088, 0x52455355) &&
+                memory.Write32(0x1FF8208C, 8), "two-host HID request");
+        state.r[0] = srv;
+        Require(host.HandleSvc(0x32, state, memory, context).Action == NativeA32HostAction::Resume,
+                "two-host HID connection");
+        uint32_t session = 0, shared = 0;
+        Require(memory.Read32(0x1FF8208C, &session) && session != 0 &&
+                memory.Write32(0x1FF82080, 0x000A0000), "two-host HID handles request");
+        state.r[0] = session;
+        Require(host.HandleSvc(0x32, state, memory, context).Action == NativeA32HostAction::Resume &&
+                memory.Read32(0x1FF8208C, &shared), "two-host HID handles");
+        state.r[0] = shared;
+        state.r[1] = 0x10002000;
+        state.r[2] = 1;
+        state.r[3] = 0x10000000;
+        Require(host.HandleSvc(0x1F, state, memory, context).Action == NativeA32HostAction::Resume,
+                "two-host HID mapping");
+        return session;
+    };
+    const uint32_t firstSession = initialize(first, firstProcess, firstMemory, firstState);
+    const uint32_t secondSession = initialize(second, secondProcess, secondMemory, secondState);
+    const auto command = [](NativeA32CtrHostServices& host, NativeA32Process& process,
+                            NativeA32Memory& memory, GuestState& state, uint32_t session, uint32_t request) {
+        NativeA32HostContext context{process, 0};
+        Require(memory.Write32(0x1FF82080, request), "two-host gyro command");
+        state.r[0] = session;
+        Require(host.HandleSvc(0x32, state, memory, context).Action == NativeA32HostAction::Resume,
+                "two-host gyro command response");
+    };
+    NativeA32HidState motion;
+    motion.GyroscopeValid = true;
+    motion.GyroscopeDegreesPerSecond = {10, -20, 30};
+    command(second, secondProcess, secondMemory, secondState, secondSession, 0x00130000);
+    Require(!first.HidGyroscopeEnabled() && second.HidGyroscopeEnabled(), "P2 enabled P1 gyro");
+    Require(second.AdvanceHidToCurrentTick(secondMemory, motion).GyroscopeSamplesWritten == 1 &&
+            first.AdvanceHidToCurrentTick(firstMemory, motion).GyroscopeSamplesWritten == 0,
+            "independent guest enable did not gate ring writes");
+    Require(first.HidRuntimeProfile().GyroscopeSamplesWritten == 0 &&
+            first.HidRuntimeProfile().NonzeroGyroscopeSamplesWritten == 0 &&
+            second.HidRuntimeProfile().GyroscopeSamplesWritten == 1 &&
+            second.HidRuntimeProfile().NonzeroGyroscopeSamplesWritten == 1,
+            "P2 gyro samples contaminated P1 profile");
+    uint16_t ring = 0;
+    Require(secondMemory.Read16(0x10002178, &ring) && static_cast<int16_t>(ring) == 144 &&
+            firstMemory.Read16(0x10002178, &ring) && ring == 0, "two guests shared gyro ring memory");
+    command(first, firstProcess, firstMemory, firstState, firstSession, 0x00130000);
+    Require(first.AdvanceHidToCurrentTick(firstMemory, {}).GyroscopeSamplesWritten == 1 &&
+            first.HidRuntimeProfile().NonzeroGyroscopeSamplesWritten == 0,
+            "zero ring sample counted as nonzero");
+    command(first, firstProcess, firstMemory, firstState, firstSession, 0x00140000);
+    Require(!first.HidGyroscopeEnabled() && second.HidGyroscopeEnabled(), "P1 disabled P2 gyro");
+    const auto saved = second.CaptureState();
+    second.AdvanceSystemTicks(NativeA32CtrHostServices::HidGyroscopeUpdateTicks);
+    Require(second.AdvanceHidToCurrentTick(secondMemory, motion).GyroscopeSamplesWritten == 1,
+            "P2 ring did not advance independently");
+    std::string error;
+    Require(second.RestoreState(saved, secondProcess, &error) &&
+            second.HidRuntimeProfile().GyroscopeSamplesWritten == 1 &&
+            second.HidRuntimeProfile().NonzeroGyroscopeSamplesWritten == 1 &&
+            first.HidRuntimeProfile().GyroscopeSamplesWritten == 1,
+            "per-guest gyro profile did not survive state restore");
+}
+
 } // namespace
 
 void TestGuestAccessWatch() {
@@ -1992,6 +2078,7 @@ void RunAllTests() {
     const auto motionProfile = host.HidRuntimeProfile();
     Require(motionProfile.AccelerometerSamplesWritten == 1U &&
                 motionProfile.GyroscopeSamplesWritten == 1U &&
+                motionProfile.NonzeroGyroscopeSamplesWritten == 1U &&
                 motionProfile.NextAccelerometerIndex == 1U &&
                 motionProfile.NextGyroscopeIndex == 1U,
             "native HID motion profile lost producer state");
@@ -2367,6 +2454,7 @@ int main() {
         for (const bool asyncSaves : {false, true}) {
             gFastSvc = fastSvc;
             gAsyncSaves = asyncSaves;
+            TestIndependentGuestGyroscopes();
             RunAllTests();
         }
     }

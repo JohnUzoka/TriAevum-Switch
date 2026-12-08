@@ -1162,7 +1162,7 @@ bool NativeA32WindowSession::RunFrame() {
                          hostGuiVisible,
                          nativeCandidateDispatch.TopScreenUiProfile,
                          activeTopScreenConfig.FreeCameraEnabled,
-                         *controlConfigRuntime, aimProfileTransform,
+                         *controlConfigRuntime, *hostServicesStorage, aimProfileTransform,
                          presentationElapsedSeconds,
                          guestRefreshesDue != 0U,
                          nativeControlPollingState,
@@ -1406,9 +1406,8 @@ bool NativeA32WindowSession::RunFrame() {
     inputConsumerDiagnostics.Observe(process.Memory(), frameCount);
   }
 
-  // SariaUI's rumble (oot3d_saria_rumble.h): this frame's amplitude to the
-  // motors of player 1's controllers, and its first events in the game log.
-  if (sariaInterface) {
+  // Each game's rumble reaches only that player's assigned controller.
+  {
     const auto line = sariaRumbleOutput.Present(sariaRumble.Sample(), splitPlayerOneRumble);
     if (!line.empty()) Oot3dNativeGame::WriteGameLog(line);
     if (const auto last = sariaRumble.TakeLast(); last && sariaRumble.Requests() <= 64U)
@@ -1436,6 +1435,8 @@ bool NativeA32WindowSession::RunFrame() {
                                       std::to_string(last->Value.Decay) + (last->Override ? " (override)" : "") +
                                       " to controller " + std::to_string(splitPlayerTwoPad));
     }
+  }
+  if (sariaInterface) {
     // Once a minute: whether its HUD runs and what it drew.
     if (frameCount % 3600U == 600U)
       Oot3dNativeGame::WriteGameLog(
@@ -5539,6 +5540,7 @@ void NativeA32WindowSession::DrawPlayerTwoSariaPrompts() {
   const auto prompts = splitPlayerTwo->NewestSariaPrompts();
   const auto area = SariaPromptArea(true);
   DrawSariaPrompts(prompts.Pause, prompts.PauseOpacity, area);
+  DrawSariaPrompts(prompts.Files, 1.0F, area);
   DrawSariaSongsVignette(prompts.Vignette, area);
   DrawSariaPrompts(prompts.Songs, prompts.SongsOpacity, area);
 }

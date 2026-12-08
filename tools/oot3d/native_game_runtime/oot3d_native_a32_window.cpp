@@ -249,8 +249,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
                       : *options.JoyConTest == Oot3dNativeGame::NativeJoyConSide::Left
                           ? std::string(" joycon_test=left")
                           : std::string(" joycon_test=right")) +
-                     (options.PlayerTwoFile == 0U ? " p2file=own"
-                                                  : " p2file=" + std::to_string(options.PlayerTwoFile)) +
+                     std::string(options.PlayerTwoFile == 0U ? " p2file=own" : " p2file=active") +
                      (options.LockThirty ? " lock30=on" : " lock30=off") +
                      (options.Offload ? " offload_split=1" : " offload_split=0");
   for (const auto &word : rejected) line += " rejected=" + word;
@@ -309,11 +308,25 @@ void NativeA32WindowSession::OpenSplitLog() {
 void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   const auto started = std::chrono::steady_clock::now();
   OpenSplitLog();
+  splitJoinControl->SaveFailed.store(false, std::memory_order_release);
+  splitOptions.SaveFailed = &splitJoinControl->SaveFailed;
+  splitOptions.SavedJoin.reset();
+  if (splitOptions.PlayerTwoFile != 0U) {
+    // The accepted join runs on P1's thread. Drain posted saves, not an
+    // unsaved-game serialization, then capture the bank and s32 active slot.
+    if (hostServicesStorage) hostServicesStorage->DrainSaveWrites();
+    splitOptions.SavedJoin = Oot3dNativeGame::CaptureNativeSavedJoin(
+        processStorage->Memory(), Oot3dNativeGame::ReadNativeGuestView(processStorage->Memory()));
+    if (!splitOptions.SavedJoin) {
+      splitJoinControl->SaveFailed.store(true, std::memory_order_release);
+      WriteSplitScreenLine("splitscreen_probe: saved-file join refused: P1 has no validated gameplay slot/bank");
+    }
+  }
   const auto &options = splitOptions;
   Oot3dNativeGame::NativeHeadlessInstanceConfig instance;
   instance.Manifest = *manifest;
-  // p2file=N: the instance's thread copies player 1's file N first (the
-  // runner's playerOneSaves) and boots on the copy.
+  // p2file=active: the instance's thread copies player 1's last-saved active
+  // file first (the runner's playerOneSaves) and boots on the copy.
   instance.SaveDataDirectory = saveDataDirectory.parent_path() / options.SaveFolder;
   instance.RomFsOverlay = romFsOverlay;
   instance.SystemLanguage = languageSettings->SystemId();
@@ -340,6 +353,7 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   if (sariaInterface) {
     playerTwo.Saria = SplitHudSariaLayout(view);
     playerTwo.SariaPauseArt = &sariaPause;
+    playerTwo.SariaFilesArt = &sariaFiles;
     playerTwo.SariaPreviewViewScale = SplitPreviewViewScale(view, splitFill);
     playerTwo.SariaZoomPreviewViewScale =
         SplitPreviewViewScale(view, Oot3dNativeGame::SplitScreenProbeOptions::Fill::Zoom);
@@ -355,6 +369,8 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
   playerTwo.PadNumber = options.Pad;
   playerTwo.JoyConTest = options.JoyConTest;
   playerTwo.Controls = controlConfigRuntime;
+  if (options.PlayerTwoFile == Oot3dNativeGame::kSplitScreenActiveSavedFile)
+    playerTwo.ActiveSavedJoin = options.SavedJoin;
   // The in-process LAN link (link=on): player 1's session hosts it, player
   // 2's joins; a new wire at each join. Player 2's reads no settings (no SD
   // card access on this thread: LanMultiplayer::CreateLinked).
@@ -366,11 +382,13 @@ void NativeA32WindowSession::BootSplitScreenPlayerTwo() {
         std::move(link[1]),
         Oot3dNativeGame::Lan::Address{Oot3dNativeGame::Lan::InProcessLinkIp(0), Oot3dNativeGame::Lan::kDefaultGamePort},
         "P2");
+    playerTwo.Lan->ShareWalletAuthority(*lanMultiplayer);
   }
   const auto playerTwoStart = std::chrono::steady_clock::now();
   // Its hooks go on the instance's config on the instance's thread
   // (SplitScreenProbeClient::Install), as the p2file= copy is made there.
-  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr)
+  if (playerTwo.TopScreen || playerTwo.Pad || playerTwo.TallPresentation.has_value() || playerTwo.Lan != nullptr ||
+      playerTwo.ActiveSavedJoin.has_value())
     splitPlayerTwo = std::make_unique<SplitScreenPlayerTwo>(std::move(playerTwo));
   splitPlayerTwoFillsLogged = 0U;
   const auto threadStart = std::chrono::steady_clock::now();

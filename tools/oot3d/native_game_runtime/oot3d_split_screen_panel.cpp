@@ -29,14 +29,18 @@ public:
                        "leaves, and the screen is whole again. Off: other controllers are never offered the join.");
     DrawPlayerTwo();
     ImGui::BeginDisabled(!setting.On);
-    static constexpr const char *kFiles[] = {"Their own files", "A copy of your file 1", "A copy of your file 2",
-                                             "A copy of your file 3"};
-    int file = setting.PlayerTwoFile;
+    static constexpr const char *kFiles[] = {"Copy your active saved file (default)", "Their own files"};
+    int file = setting.PlayerTwoFile == 0U ? 1 : 0;
     if (ImGui::Combo("Player 2's file", &file, kFiles, IM_ARRAYSIZE(kFiles)))
-      setting.PlayerTwoFile = static_cast<uint8_t>(file);
-    ImGui::TextWrapped("Their own files are kept apart from yours (savedata-p2). A copy of one of yours is made "
-                       "again each time player 2 joins; player 2 never writes your files. Applies at the next "
-                       "join.");
+      setting.PlayerTwoFile = file == 0 ? kSplitScreenActiveSavedFile : 0U;
+    ImGui::TextWrapped("Default: copy your active Normal/Master Quest slot's LAST SAVED disk file, then start it "
+                       "without another file choice. Already-posted saves finish first. Unsaved position and "
+                       "gameplay are not cloned or saved for this join; existing shared progress still applies. "
+                       "Copies use a private folder and writer; player 2 never writes your files. Their own "
+                       "files stay untouched (savedata-p2); they choose one on the file screen. Next join only.");
+    if (mJoin && mJoin->SaveFailed.load(std::memory_order_acquire))
+      ImGui::TextWrapped("Saved-file join could not complete. No own-file fallback was used. Check that your active "
+                         "file has been saved and is available; the game log names the failure.");
     ImGui::Checkbox("Steady 30 FPS while split", &setting.LockThirty);
     ImGui::TextWrapped("While player 2 plays, both halves show a steady 30 frames a second, every picture held "
                        "the same time, instead of 60 that comes and goes; the game's speed is the same. Your FPS "

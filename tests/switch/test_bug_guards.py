@@ -2959,7 +2959,7 @@ GUARDS = [
           r'#if defined\(OOT3D_WHOLE_AOT_PRODUCT_MODE\)\s+'
           r'// A gate runs only where the title module starts a block\.\s+'
           r'const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints\(\);.*?'
-          r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);\s+'
+          r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);.*?'
           r'if \(sariaInterface\) \{\s+required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaTitleHookPcs\.begin\(\),.*?'
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaHudHookPcs\.begin\(\),.*?'
           r'for \(const uint32_t pc : required\).*?'
@@ -3823,8 +3823,9 @@ GUARDS = [
           r'mSixAxis\.emplace\(mConfig\.PadNumber\);.*?'
           r'config\.GyroscopeBiasDegreesPerSecond = \{\};.*?'
           r'!Oot3dNativeGame::AimUsesControllerMotion\(config\.NativeAimSource\).*?'
-          r'mSixAxis->Read\(Oot3dNativeGame::SelectPlayerTwoSensor\(mPad->Motion, config\.GyroJoyCon\), off, true\);.*?'
-          r'host\.ControllerMotion = motion\.Motion;\s*#endif\s*'
+          r'SelectPlayerTwoSensor\(mPad->Motion, config\.GyroJoyCon\);\s+'
+          r'auto motion = mSixAxis->Read\(sensor, off, true\);.*?'
+          r'host\.ControllerMotion = motion\.Motion;.*?#endif\s*'
           r'auto frame = Oot3dNativeGame::MapNativeControlInput\(config, host, mAim, &mRightStick, true, &mMotion\);',
           "oot3d_switch_motion_tests (TestPlayerTwoSensor)"),
     Guard("player 2's gyro reads player 2's npad alone (never No1 for another controller, never the handheld), and "
@@ -3937,13 +3938,6 @@ GUARDS = [
           r'mNumberJob\.wait_for\(std::chrono::seconds\(0\)\) == std::future_status::ready.*?'
           r'mNumberJob = std::async\(std::launch::async, build\);',
           forbid=r'\.detach\(\)'),
-    Guard("split screen's p2file=N never copied player 1's file on the console (11/30): devkitA64's "
-          "std::filesystem::copy_file fails on the SD card ('Function not implemented'), so player 2 got "
-          "savedata-p2's empty slots instead. The copy is a stream write read back and compared",
-          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
-          r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
-          r'.*?if \(copied != bytes\)',
-          "oot3d_splitscreen_probe_tests (p2file copy)"),
     Guard("split screen's player 2 had no SariaUI bubbles, A or B (shud.1, 11/30): its HUD draws carried no "
           "composition, so the renderer drew SariaUI's HUD view on the old canvas above the half. Player 2 runs "
           "the pica_composition hooks with its own tracker, its UI spans only reaching the renderer",
@@ -4110,9 +4104,9 @@ GUARDS = [
           "Health_ChangeBy (damage) into its own mixer on its own guest memory, without player 1's damage multiplier",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
           r'"saria_hud",\s+"saria_rumble",.*?'
-          r'if \(mConfig\.Saria\.has_value\(\)\) \{\s+'
-          r'mBlockEntryPcs\.push_back\(Oot3dNativeGame::SariaRumble::kHealthChangePc\);\s+'
-          r'mProjection\.SariaRumble = &mSariaRumble;\s+mProjection\.ScaleDamage = false;',
+          r'mProjection\.SariaRumble = &mSariaRumble;\s+'
+          r'mProjection\.ScaleDamage = false;\s+'
+          r'mBlockEntryPcs\.push_back\(Oot3dNativeGame::SariaRumble::kHealthChangePc\);',
           test="oot3d_splitscreen_probe_tests (TestPlayerTwoRumble)"),
     Guard("rumble: player 2's mixer goes to player 2's controller alone while it plays (none once it leaves)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",

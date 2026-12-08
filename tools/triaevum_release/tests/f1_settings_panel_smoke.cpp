@@ -1,7 +1,9 @@
 #include "fast/oot3d/graphics_settings_window.h"
 #include "fast/oot3d/graphics_settings_runtime.h"
 #include "fast/oot3d/graphics_settings_persistence.h"
+#include "fast/oot3d/debug_menu.h"
 #include "oot3d_native_controls_settings_panel.h"
+#include "oot3d_saria_rumble.h"
 #include "oot3d_top_screen_settings_panel.h"
 #include "oot3d_game_language_panel.h"
 #include "oot3d_savestate_panel.h"
@@ -66,6 +68,7 @@ bool showPanel = true;
 constexpr uint64_t firstTextureHash = 0xA100U;
 constexpr uint64_t secondTextureHash = 0xB200U;
 ImVec2 size(760.0F, 680.0F);
+ImVec2 actualDisplaySize{};
 void Frame(bool logText = false) {
     if (updateTextureObservations) {
         auto& catalog = TextureCatalogRuntime::Instance();
@@ -74,8 +77,8 @@ void Frame(bool logText = false) {
     }
     items.clear();
     auto& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(std::max(1280.0F, size.x + 16.0F),
-                            std::max(720.0F, size.y + 16.0F));
+    io.DisplaySize = actualDisplaySize.x > 0.0F ? actualDisplaySize :
+        ImVec2(std::max(1280.0F, size.x + 16.0F), std::max(720.0F, size.y + 16.0F));
     io.DeltaTime = 1.0F / 60.0F;
     ImGui::NewFrame();
     if (showPanel) {
@@ -93,6 +96,7 @@ void Frame(bool logText = false) {
         EndGraphicsSettingsPreviews(); // Same close boundary as the host F1 window.
     }
     DrawDisplayConfirmation();
+    DrawHostNotice();
     ImGui::Render();
     Check(GImGui->DisabledStackSize == 0, "unbalanced disabled scope");
     Check(GImGui->ColorStack.Size == 0 && GImGui->StyleVarStack.Size == 0,
@@ -219,6 +223,10 @@ void AllCapabilities(bool available) {
 
 void CheckControlPersistence() {
     using namespace Oot3dNativeGame;
+    auto& rumble = SariaRumbleEnabled();
+    const bool priorRumble = rumble.load();
+    struct RestoreRumble { bool Prior; ~RestoreRumble() { SariaRumbleEnabled().store(Prior); } } restoreRumble{priorRumble};
+    rumble.store(false);
     const auto root = std::filesystem::temp_directory_path() /
         ("triaevum-controls-smoke-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     Check(std::filesystem::create_directory(root), "could not create isolated config fixture");
@@ -228,6 +236,11 @@ void CheckControlPersistence() {
     InstallGraphicsSettingsPanelTabs({CreateNativeControlsSettingsPanel(controls, top)});
     size = ImVec2(760, 680);
     Click("Controls");
+    Click("Rumble (P1 and P2)");
+    Check(rumble.load() && ReadSariaRumble(root), "Controls rumble did not enable live output and persist its setting");
+    Click("Rumble (P1 and P2)");
+    Check(!rumble.load() && !ReadSariaRumble(root), "Controls rumble did not disable output and remove its setting");
+    std::cout << "Controls rumble: off -> on -> off; live state and saved setting agree\n";
     Click("Devices");
     Click("Keyboard");
     Click("Revert changes");
@@ -284,6 +297,8 @@ void CheckControlPersistence() {
 // with its default, the listing that picks the state F8 loads, and status.
 void CheckSavestatePanel() {
     using namespace Oot3dNativeGame;
+    const auto previousSize = size;
+    size = ImVec2(760, 1100);
     const auto root = std::filesystem::temp_directory_path() /
         ("triaevum-savestates-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto defaultFolder = root / "exe" / "savestates";
@@ -335,6 +350,132 @@ void CheckSavestatePanel() {
     library->Report(false, "Load failed: this state was saved with 60 Hz gameplay");
     Frame(true);
     Check(loggedPanelText.find("60 Hz gameplay") != std::string::npos, "failure status not visible");
+
+    // The actual error consumer: long unbroken paths and a multiline tail,
+    // with the viewport smaller than the old fixed browser/dialog size.
+    std::string completeError = "Load failed: sdmc:/" + std::string(1200, 'p') + ".oot3dsav\n";
+    for (int line = 0; line < 120; ++line)
+        completeError += "Diagnostic line " + std::to_string(line) + ": retained original detail\n";
+    completeError += "FINAL ERROR DETAIL";
+    library->Report(false, completeError);
+    Frame(); Frame();
+    Click("Details");
+    actualDisplaySize = ImVec2(640, 480);
+    size = ImVec2(624, 464);
+    Frame(); Frame(true);
+    Check(library->LastOutcome()->Message == completeError && !library->LastOutcome()->Success,
+          "details presentation changed the original failure");
+    Check(loggedPanelText.find("FINAL ERROR DETAIL") != std::string::npos,
+          "details discarded the multiline message tail");
+    const auto detailsWindow = []() -> ImGuiWindow* {
+        for (auto* window : GImGui->Windows)
+            if (window->Active && std::string_view(window->Name).find("##SavestateDetailsText") != std::string_view::npos)
+                return window;
+        throw std::runtime_error("details scroll area missing");
+    };
+    auto* details = detailsWindow();
+    auto* modal = details->ParentWindow;
+    Check(modal->Pos.x >= 0.0F && modal->Pos.y >= 0.0F &&
+              modal->Pos.x + modal->Size.x <= 640.0F && modal->Pos.y + modal->Size.y <= 480.0F,
+          "details modal exceeded the actual viewport");
+    Check(details->ScrollMax.y > 0.0F && details->ScrollMax.x == 0.0F,
+          "long/path-heavy details did not wrap into a vertical scroll area");
+    Check(Find("Previous page").Disabled && !Find("Next page").Disabled,
+          "initial page controls were wrong");
+    const float firstScroll = details->Scroll.y;
+    auto& io = ImGui::GetIO();
+    const auto previousConfigFlags = io.ConfigFlags;
+    const auto previousBackendFlags = io.BackendFlags;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    io.AddKeyEvent(ImGuiKey_GamepadDpadUp, true); Frame();
+    io.AddKeyEvent(ImGuiKey_GamepadDpadUp, false); Frame();
+    io.AddKeyEvent(ImGuiKey_GamepadFaceDown, true); Frame();
+    io.AddKeyEvent(ImGuiKey_GamepadFaceDown, false); Frame(); Frame();
+    Check(detailsWindow()->Scroll.y > firstScroll,
+          "controller navigation and A did not activate the next-page control");
+    Click("Next page");
+    Frame(); // SetScrollY is applied at the next BeginChild.
+    Check(detailsWindow()->Scroll.y > firstScroll, "next page did not scroll the actual error consumer");
+    const float beforePrevious = detailsWindow()->Scroll.y;
+    Click("Previous page");
+    Frame();
+    Check(detailsWindow()->Scroll.y < beforePrevious, "previous page did not scroll back");
+    for (int page = 0; !Find("Next page").Disabled && page < 100; ++page) {
+        Click("Next page");
+        Frame();
+    }
+    Check(Find("Next page").Disabled && detailsWindow()->Scroll.y >= detailsWindow()->ScrollMax.y,
+          "the full error tail was unreachable with page controls");
+    // An identical repeated failure is still a new outcome, not a stale
+    // scrolled-to-the-bottom dialog; a later success also replaces its text.
+    library->Report(false, completeError);
+    Frame(); Frame();
+    Check(detailsWindow()->Scroll.y == 0.0F, "repeated failure retained stale scroll position");
+    library->Report(true, "State loaded: replacement outcome");
+    Frame(); Frame(true);
+    Check(loggedPanelText.find("replacement outcome") != std::string::npos &&
+              loggedPanelText.find("FINAL ERROR DETAIL") == std::string::npos,
+          "open details retained a previous outcome after a new result");
+    io.AddKeyEvent(ImGuiKey_GamepadFaceRight, true); Frame();
+    io.AddKeyEvent(ImGuiKey_GamepadFaceRight, false); Frame(); Frame();
+    io.ConfigFlags = previousConfigFlags;
+    io.BackendFlags = previousBackendFlags;
+    Check(std::none_of(items.begin(), items.end(), [](const auto& item) { return item.second.Label == "Next page"; }),
+          "controller B did not close details");
+    actualDisplaySize = {};
+    size = ImVec2(760, 1100);
+    Frame(); Frame();
+    Click("Details");
+    Check(detailsWindow()->Scroll.y == 0.0F, "reopened details did not start at the beginning");
+    showPanel = false; Frame();
+    showPanel = true; Frame(); Frame();
+    Check(std::none_of(items.begin(), items.end(), [](const auto& item) { return item.second.Label == "Next page"; }),
+          "closing and reopening the menu resurrected the old details modal");
+    Click("Details"); Click("Close");
+    Click("Browse...##SavestateFolder");
+    EditText("##SavestateBrowsePath", older.string().c_str());
+    Click("Go");
+    Click("Details");
+    Check(detailsWindow()->ParentWindow->ParentWindow != nullptr,
+          "browser error details replaced rather than nested inside the browser");
+    Click("Close");
+    Click("Cancel");
+    Click("Browse...##SavestateFolder");
+    showPanel = false; Frame();
+    showPanel = true; Frame(); Frame();
+    Check(std::none_of(items.begin(), items.end(), [](const auto& item) { return item.second.Label == "Go"; }),
+          "closing and reopening the menu resurrected the old browser modal");
+
+    // A passive notice now wraps within the viewport and still cannot take
+    // controller/mouse focus from gameplay.
+    actualDisplaySize = ImVec2(640, 480);
+    showPanel = false;
+    PostHostNotice("Load failed.\nDetails: F1 > Game > Save states > Details", true);
+    DebugMenuOpenFlag().store(true, std::memory_order_relaxed);
+    Frame(); Frame();
+    auto* coveredNotice = ImGui::FindWindowByName("##TriAevumHostNotice");
+    Check(!coveredNotice || !coveredNotice->Active, "passive notice occluded the console menu");
+    DebugMenuOpenFlag().store(false, std::memory_order_relaxed);
+    Frame(); Frame();
+    auto* notice = ImGui::FindWindowByName("##TriAevumHostNotice");
+    Check(notice && notice->Active && notice->Pos.x + notice->Size.x <= 640.0F &&
+              notice->Pos.y + notice->Size.y <= 480.0F && (notice->Flags & ImGuiWindowFlags_NoInputs) != 0,
+          "failure notice overflowed or took game input");
+    Check(notice->Pos.y >= 240.0F && std::abs(notice->Pos.x + notice->Size.x - 624.0F) < 1.0F &&
+              std::abs(notice->Pos.y + notice->Size.y - 464.0F) < 1.0F,
+          "passive notice was not bottom-right anchored clear of the top-left FPS overlay");
+    DebugMenuOpenFlag().store(true, std::memory_order_relaxed);
+    Frame();
+    Check(!notice->Active, "a visible notice still occluded a newly opened console menu");
+    DebugMenuOpenFlag().store(false, std::memory_order_relaxed);
+    PostHostNotice(std::string(600, 'x'), false);
+    Frame(); Frame();
+    Check(notice->ContentSize.x <= notice->Size.x && notice->Pos.x + notice->Size.x <= 640.0F,
+          "unrelated path-heavy notice was not wrapped");
+    showPanel = true;
+    actualDisplaySize = {};
+    size = previousSize;
     SavestateLibrary reopened(root / "config" / "savestates.json", defaultFolder);
     Check(reopened.LastState() == newer, "last state was not remembered");
     InstallGraphicsSettingsPanelTabs({});
@@ -1305,6 +1446,12 @@ int main(int argc, char** argv) try {
     int width, height;
     ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     Frame(); Frame();
+    if (argc == 2 && std::string_view(argv[1]) == "--controls") {
+        CheckControlPersistence();
+        std::cout << "Controls surface: " << assertions << " assertions passed\n";
+        ImGui::DestroyContext();
+        return 0;
+    }
 
     if (argc == 2 && std::string_view(argv[1]) == "--grass-masks") {
         auto& bridge = GrassSceneBridge::Instance();
@@ -1430,6 +1577,13 @@ int main(int argc, char** argv) try {
         CheckSceneEnvironment();
         ImGui::DestroyContext();
         std::cout << "F1 scene environment smoke passed: " << assertions << " assertions\n";
+        return 0;
+    }
+
+    if (argc == 2 && std::string_view(argv[1]) == "--savestates") {
+        CheckSavestatePanel();
+        ImGui::DestroyContext();
+        std::cout << "F1 savestates smoke passed: " << assertions << " assertions\n";
         return 0;
     }
 

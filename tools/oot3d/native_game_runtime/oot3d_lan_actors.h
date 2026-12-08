@@ -58,6 +58,26 @@ inline constexpr std::uint16_t kDoorShutter = 0x002EU;
 inline constexpr std::uint32_t kDoorShutterUnlockTimer = 0x1C6U;
 inline constexpr std::uint16_t kDoorSwitchFlagMask = 0x3FU;
 
+// EUR ActorInit records 0x0052C524/0x005230A4 and native consumers:
+// EnMd_Init 0x0016604C, EnMd_Update 0x001B736C, talk 0x00342714,
+// Actor_Delete 0x002DA114, ocarina acceptance 0x00105BD0, fairy 0x00129FAC.
+inline constexpr std::uint16_t kEnMd = 0x016DU;
+inline constexpr std::uint32_t kNpcCategory = 4U;
+inline constexpr std::uint32_t kActorInit = 0x134U;
+inline constexpr std::uint32_t kActorParent = 0x124U;
+inline constexpr std::uint32_t kActorChild = 0x128U;
+inline constexpr std::uint32_t kEnMdUpdate = 0x001B736CU;
+inline constexpr std::uint32_t kEnMdAction = 0x3F4U;
+inline constexpr std::uint32_t kEnMdBlockingAction = 0x00105BD0U;
+inline constexpr std::uint32_t kEnMdCompletedAction = 0x00370CF4U;
+inline constexpr std::uint32_t kEnMdTalkState = 0x450U;
+inline constexpr std::uint32_t kAcceptedTalkFlag = 0x100U;
+inline constexpr std::uint16_t kEnElf = 0x0018U;
+inline constexpr std::uint16_t kNpcFairyParams = 3U;
+inline constexpr std::uint32_t kEnElfUpdate = 0x001D732CU;
+inline constexpr std::uint32_t kPlayPlayer = 0x20ACU;
+inline constexpr std::array<std::uint32_t, 3> kPlayerInteractionActors{0x16F8U, 0x172CU, 0x1740U};
+
 struct SpawnRequest {
   std::uint32_t Play = 0U;
   std::uint16_t Id = 0U;
@@ -158,6 +178,191 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
     ++counts.DoorsUnlocked;
   }
   return counts;
+}
+
+enum class MidoGateRefreshOutcome : std::uint8_t { Deferred, NotNeeded, Refreshed, Failed };
+struct MidoGateRefreshResult {
+  MidoGateRefreshOutcome Outcome = MidoGateRefreshOutcome::Deferred;
+  const char *Reason = "not idle";
+  std::uint32_t Actor = 0U;
+  std::uint32_t Replacement = 0U;
+  std::uint32_t FairyRetired = 0U;
+};
+
+template <typename Memory> bool CanRetireActor(Memory &memory, std::uint32_t actor) {
+  std::uint32_t flags = 0U;
+  return memory.Read32(actor + kActorFlags, &flags) && memory.IsWritable(actor + kActorFlags, 4U) &&
+         memory.IsWritable(actor + kActorUpdate, 4U) && memory.IsWritable(actor + kActorDraw, 4U);
+}
+
+// The same three writes as Actor_Kill; normal guest update/destruction still
+// owns unlinking, collider/model teardown and freeing. A receipt needs all
+// writes and the killed state read back, not merely an attempted operation.
+template <typename Memory> bool RetireActor(Memory &memory, std::uint32_t actor) {
+  std::uint32_t flags = 0U, update = 1U, draw = 1U, after = 1U;
+  return memory.Read32(actor + kActorFlags, &flags) && memory.Write32(actor + kActorDraw, 0U) &&
+         memory.Write32(actor + kActorUpdate, 0U) && memory.Write32(actor + kActorFlags, flags & ~1U) &&
+         memory.Read32(actor + kActorUpdate, &update) && update == 0U &&
+         memory.Read32(actor + kActorDraw, &draw) && draw == 0U &&
+         memory.Read32(actor + kActorFlags, &after) && after == (flags & ~1U);
+}
+
+template <typename Memory> bool ReadOwnedMidoFairy(Memory &memory, std::uint32_t actor, std::uint32_t *fairy) {
+  if (!memory.Read32(actor + kActorChild, fairy)) return false;
+  if (*fairy == 0U) return true; // the native fairy spawn can fail independently
+  std::uint16_t id = 0U, params = 0U;
+  std::uint32_t parent = 0U, update = 0U, init = 0U;
+  return memory.Read16(*fairy + kActorId, &id) && id == kEnElf &&
+         memory.Read16(*fairy + kActorParams, &params) && params == kNpcFairyParams &&
+         memory.Read32(*fairy + kActorParent, &parent) && parent == actor &&
+         memory.Read32(*fairy + kActorInit, &init) && init == 0U &&
+         memory.Read32(*fairy + kActorUpdate, &update) && (update == kEnElfUpdate || update == 0U);
+}
+
+template <typename Memory> bool RetireMidoWithFairy(Memory &memory, std::uint32_t actor) {
+  std::uint32_t fairy = 0U;
+  if (!ReadOwnedMidoFairy(memory, actor, &fairy) || !CanRetireActor(memory, actor) ||
+      (fairy != 0U && !CanRetireActor(memory, fairy)))
+    return false;
+  return (fairy == 0U || RetireActor(memory, fairy)) && RetireActor(memory, actor);
+}
+
+// Only the initial Kokiri completion branch. `idle` includes the native
+// Gameplay_InCsMode predicate and lower-screen page gate. Spawn must use
+// Actor_Spawn's final initialize argument = 1, so EnMd_Init runs on a NEW
+// object through the native lifecycle before the old object is retired.
+// This reproduces re-entry placement, not the remote walking/cutscene.
+template <typename Memory, typename Spawn>
+MidoGateRefreshResult RefreshMidoGate(Memory &memory, const LanProgress::SceneView &view, bool idle, Spawn &&spawn) {
+  MidoGateRefreshResult result;
+  if (!view.Gameplay || view.Scene != LanProgress::kKokiriForestScene) {
+    result.Outcome = MidoGateRefreshOutcome::NotNeeded;
+    result.Reason = "not the Kokiri Forest gate";
+    return result;
+  }
+  if (!idle) return result;
+  std::uint32_t age = 0U, quest = 0U, player = 0U, playerUpdate = 0U;
+  std::uint16_t completion = 0U, later = 0U, house = 0U, health = 0U, playerId = 0xFFFFU;
+  result.Reason = "progress or Player unavailable";
+  if (!memory.Read32(LanProgress::kSaveContext + 4U, &age) ||
+      !memory.Read32(LanProgress::kSaveContext + 0xBCU, &quest) ||
+      !memory.Read16(LanProgress::kSaveContext + LanProgress::kMidoGateCompletionOffset, &completion) ||
+      !memory.Read16(LanProgress::kSaveContext + 0xEEEU, &later) ||
+      !memory.Read16(LanProgress::kSaveContext + 0xEF4U, &house))
+    return result;
+  // EnMd_Init: the Emerald returns Mido to his blocking/story branch; later
+  // flags remove him from the forest. None of those branches is replaced.
+  if (age == 0U || (completion & 0x10U) == 0U || (quest & 0x00040000U) != 0U ||
+      (later & 0x1000U) != 0U || (house & 1U) != 0U) {
+    result.Outcome = MidoGateRefreshOutcome::NotNeeded;
+    result.Reason = "native initial completion branch no longer applies";
+    return result;
+  }
+  if (!memory.Read16(LanProgress::kSaveContext + 0x44U, &health) || health == 0U ||
+      !memory.Read32(view.Play + kPlayPlayer, &player) || player == 0U ||
+      !memory.Read16(player + kActorId, &playerId) || playerId != 0U ||
+      !memory.Read32(player + kActorUpdate, &playerUpdate) || playerUpdate == 0U)
+    return result;
+  std::array<std::uint32_t, kPlayerInteractionActors.size()> references{};
+  for (std::size_t index = 0U; index < references.size(); ++index)
+    if (!memory.Read32(player + kPlayerInteractionActors[index], &references[index])) return result;
+  std::uint32_t actor = 0U;
+  if (!memory.Read32(view.Play + kPlayActorContext + kActorContextFirst + 8U * kNpcCategory, &actor)) return result;
+  for (std::uint32_t walked = 0U; actor != 0U && walked < kActorWalkLimit; ++walked) {
+    std::uint16_t id = 0U, talk = 0U;
+    std::uint32_t next = 0U, init = 0U, update = 0U, action = 0U, flags = 0U;
+    result.Reason = "NPC list unavailable";
+    if (!memory.Read16(actor + kActorId, &id) || !memory.Read32(actor + kActorNext, &next)) return result;
+    if (id != kEnMd) {
+      actor = next;
+      continue;
+    }
+    result.Actor = actor;
+    result.Reason = "Mido native state unavailable or initializing";
+    if (!memory.Read32(actor + kActorInit, &init) || init != 0U ||
+        !memory.Read32(actor + kActorUpdate, &update))
+      return result;
+    if (update == 0U) {
+      actor = next;
+      continue;
+    }
+    if (update != kEnMdUpdate || !memory.Read32(actor + kEnMdAction, &action)) return result;
+    if (action != kEnMdBlockingAction) {
+      actor = next;
+      continue; // already following his own native completion/action path
+    }
+    result.Reason = "Mido interaction active or unavailable";
+    if (!memory.Read16(actor + kEnMdTalkState, &talk) || talk != 0U ||
+        !memory.Read32(actor + kActorFlags, &flags) || (flags & kAcceptedTalkFlag) != 0U)
+      return result;
+    std::uint32_t fairy = 0U;
+    result.Reason = "owned fairy unavailable or unvalidated";
+    if (!ReadOwnedMidoFairy(memory, actor, &fairy)) return result;
+    for (const std::uint32_t reference : references) {
+      if (reference == actor || (fairy != 0U && reference == fairy)) {
+        result.Reason = "Player references Mido or his fairy";
+        return result;
+      }
+    }
+    result.Reason = "actor retirement unavailable";
+    if (!CanRetireActor(memory, actor) || (fairy != 0U && !CanRetireActor(memory, fairy))) return result;
+    SpawnRequest request{.Play = view.Play, .Id = kEnMd};
+    std::uint8_t room = 0U;
+    result.Reason = "native spawn identity unavailable";
+    if (!memory.Read16(actor + kActorParams, &request.Params) || !memory.Read8(actor + kActorRoom, &room)) return result;
+    for (std::uint32_t axis = 0U; axis < 3U; ++axis) {
+      std::uint32_t position = 0U;
+      std::uint16_t rotation = 0U;
+      if (!memory.Read32(actor + kActorHomePosition + 4U * axis, &position) ||
+          !memory.Read16(actor + kActorHomeRotation + 2U * axis, &rotation))
+        return result;
+      request.Position[axis] = std::bit_cast<float>(position);
+      request.Rotation[axis] = static_cast<std::int16_t>(rotation);
+    }
+    result.Outcome = MidoGateRefreshOutcome::Failed;
+    result.Reason = "native spawn failed";
+    const std::uint32_t replacement = spawn(request);
+    result.Replacement = replacement;
+    if (replacement == 0U || replacement == actor) return result;
+    std::uint16_t replacementId = 0U;
+    std::uint32_t replacementFairy = 0U;
+    result.Reason = "native replacement did not initialize the completed branch";
+    if (!memory.Read16(replacement + kActorId, &replacementId) || replacementId != kEnMd) return result;
+    if (!memory.Read32(replacement + kActorInit, &init) || init != 0U ||
+        !memory.Read32(replacement + kActorUpdate, &update) || update != kEnMdUpdate ||
+        !memory.Read32(replacement + kEnMdAction, &action) || action != kEnMdCompletedAction ||
+        !ReadOwnedMidoFairy(memory, replacement, &replacementFairy)) {
+      RetireMidoWithFairy(memory, replacement);
+      return result;
+    }
+    result.Reason = "replacement room write failed";
+    std::uint8_t actualRoom = 0U;
+    if (!memory.Write8(replacement + kActorRoom, room) ||
+        !memory.Read8(replacement + kActorRoom, &actualRoom) || actualRoom != room ||
+        (replacementFairy != 0U && (!memory.Write8(replacementFairy + kActorRoom, room) ||
+                                   !memory.Read8(replacementFairy + kActorRoom, &actualRoom) || actualRoom != room))) {
+      RetireMidoWithFairy(memory, replacement);
+      return result;
+    }
+    result.Reason = "old actor retirement failed";
+    // EnElf's follower reads its parent's update pointer. Retire this
+    // validated child BEFORE NPC destruction can free the old parent.
+    if ((fairy != 0U && !RetireActor(memory, fairy)) || !RetireActor(memory, actor)) {
+      RetireMidoWithFairy(memory, replacement);
+      return result;
+    }
+    result.FairyRetired = fairy;
+    result.Outcome = MidoGateRefreshOutcome::Refreshed;
+    result.Reason = "native re-entry completion initialized";
+    return result;
+  }
+  if (actor != 0U) {
+    result.Reason = "NPC walk limit reached";
+    return result;
+  }
+  result.Outcome = MidoGateRefreshOutcome::NotNeeded;
+  result.Reason = "no stale blocking Mido";
+  return result;
 }
 
 } // namespace Oot3dNativeGame::LanActors

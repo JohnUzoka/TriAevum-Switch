@@ -401,7 +401,10 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
   in.Disconnected = !waiting && !(pads.Connected & Join::PadBit(splitPlayerTwoPad));
   in.Off = !on;
   in.MenuLeave = splitJoinControl->LeaveRequested.exchange(false, std::memory_order_acq_rel);
+  // Active-save joins must stay covered even past the generic reveal timeout.
+  // Their title and file menu are loading steps, not choices for the player.
   in.Shown = splitScreenProbe != nullptr &&
+             (splitOptions.PlayerTwoFile == 0U || splitScreenProbe->InScene()) &&
              splitReveal.Ready(in.Now, splitViewStats.Frames.load(std::memory_order_relaxed) > splitViewFramesAtJoin,
                                splitScreenProbe->InScene(),
                                splitViewStats.TexturesSettled.load(std::memory_order_relaxed));
@@ -448,7 +451,7 @@ void NativeA32WindowSession::UpdateSplitScreenJoin(bool hostGuiVisible) {
                                                "drop-in turned off", "its thread stopped"};
     if (after == Join::Phase::Revealing) {
       std::snprintf(text, sizeof(text),
-                    "splitscreen_probe: join %u: its title %.2f s after A; the panel fades out (draws that waited "
+                    "splitscreen_probe: join %u: its scene %.2f s after A; the panel fades out (draws that waited "
                     "for their textures behind it: %llu)",
                     splitJoin.Joins(), in.Now - splitJoinStartedAt,
                     static_cast<unsigned long long>(splitViewStats.DeferredDraws.load(std::memory_order_relaxed) -

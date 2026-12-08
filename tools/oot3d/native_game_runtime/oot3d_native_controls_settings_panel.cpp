@@ -3,6 +3,7 @@
 #include "oot3d_native_controls_settings_panel.h"
 #include "oot3d_saria_pause_buttons.h"
 #include "oot3d_top_screen_control_widgets.h"
+#include "oot3d_saria_rumble.h"
 #include "fast/oot3d/config_writer.h"
 
 #include <imgui.h>
@@ -214,6 +215,8 @@ class NativeControlsSettingsPanel final
       mSariaPauseButtons = ReadSariaPauseButtons(mConfigDirectory);
       LiveSariaPauseButtons().store(mSariaPauseButtons, std::memory_order_relaxed);
     }
+    if (mConfigDirectory.empty() && mControls && !mControls->Path().empty())
+      mConfigDirectory = mControls->Path().parent_path();
   }
 
   [[nodiscard]] const char* Label() const noexcept override {
@@ -227,6 +230,18 @@ class NativeControlsSettingsPanel final
     const auto frameStartTopDraft = mTopDraft;
 
     DrawProfile();
+    bool rumble = SariaRumbleEnabled().load(std::memory_order_relaxed);
+    ImGui::BeginDisabled(mConfigDirectory.empty());
+    if (ImGui::Checkbox("Rumble (P1 and P2)", &rumble)) {
+      mRumbleError = !SaveSariaRumble(mConfigDirectory, rumble);
+      if (!mRumbleError) SariaRumbleEnabled().store(rumble, std::memory_order_relaxed);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip(mConfigDirectory.empty() ? "No configuration path available for saving rumble." :
+                        "Live in either interface. Each player's events vibrate only their assigned controller. "
+                        "Switch Lite's built-in controls have no rumble motor.");
+    if (mRumbleError) ImGui::TextWrapped("Could not write config/%s.", kSariaRumbleConfigName);
     if (ImGui::BeginTabBar("##ControlSections")) {
       const auto section = [&](const char* label, auto draw) {
         if (ImGui::BeginTabItem(label)) {
@@ -849,6 +864,7 @@ class NativeControlsSettingsPanel final
   std::shared_ptr<TopScreenUiConfigRuntime> mTopScreen;
   std::filesystem::path mConfigDirectory;
   bool mFreeCameraSmoothing = true;
+  bool mRumbleError = false;
   SariaPauseButtons mSariaPauseButtons = SariaPauseButtons::Triggers;
   NativeControlConfig mControlDraft;
   TopScreenUiConfig mTopDraft;

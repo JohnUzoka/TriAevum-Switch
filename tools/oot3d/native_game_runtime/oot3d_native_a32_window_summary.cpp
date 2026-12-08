@@ -1034,6 +1034,7 @@ void WriteNativeA32WindowRuntimeSummary(const NativeA32WindowSummaryInputs &in) 
                     hid.AccelerometerSamplesWritten},
                    {"gyroscope_samples_written",
                     hid.GyroscopeSamplesWritten},
+                   {"nonzero_gyroscope_samples_written", hid.NonzeroGyroscopeSamplesWritten},
                    {"event_batches_signaled", hid.EventBatchesSignaled},
                    {"last_sample_tick", hid.LastSampleTick},
                    {"last_buttons", hid.LastButtons},

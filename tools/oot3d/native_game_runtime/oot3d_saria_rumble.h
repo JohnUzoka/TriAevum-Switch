@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 
-// SariaUI interface (oot3d_saria_interface.h): rumble. Ported from SariaUI's
-// rumble.h, rumble_hooks.h and fishing_rumble.h (tgacquin/oot3d-sariaui
+// Controller rumble, ported from SariaUI's rumble.h, rumble_hooks.h and
+// fishing_rumble.h (tgacquin/oot3d-sariaui
 // 40703bf5, GPL-2.0-or-later): zeldaret/oot's player rumble requests (bonks,
 // blocked and rebounding hits, wall hits, arrows, the hookshot, landings,
 // shocks, the Shard of Agony, bomb blasts, the hammer and hookshot sounds,
 // damage) and the fishing pond's, each an envelope (amplitude, hold, decay in
 // 60 Hz retraces) mixed as N64 sys_rumble.c does, sent to the Switch
 // controllers' motors with libnx HID vibration (Pro Controller, Joy-Con; a
-// Switch Lite has none). L3+R3 > HUD > Interface > Rumble
-// (config/saria_rumble); off, nothing is requested or sent.
+// Switch Lite has none). L3+R3 > Controls > Rumble (P1 and P2)
+// (config/saria_rumble, retained setting); off, nothing is requested or sent.
 //
 // SariaUI replaces one instruction per site; 13 of its 22 sites are past the
 // start of their block in the EUR code, so each is hooked at its block start

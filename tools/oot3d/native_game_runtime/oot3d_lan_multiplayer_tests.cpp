@@ -13,6 +13,7 @@
 #include "oot3d_tunic_colors.h"
 
 #include <bit>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -84,8 +85,10 @@ bool TickUntilConnected(LanMultiplayer &one, LanMultiplayer &two, NativeA32Proce
 std::unique_ptr<LanMultiplayer> Join(LanMultiplayer &one) {
   auto link = Lan::CreateInProcessLink();
   one.Link(std::move(link[0]), std::nullopt, "P1");
-  return LanMultiplayer::CreateLinked(std::move(link[1]),
-                                      Lan::Address{Lan::InProcessLinkIp(0), Lan::kDefaultGamePort}, "P2");
+  auto two = LanMultiplayer::CreateLinked(std::move(link[1]),
+                                        Lan::Address{Lan::InProcessLinkIp(0), Lan::kDefaultGamePort}, "P2");
+  two->ShareWalletAuthority(one);
+  return two;
 }
 
 void TestSplitScreenJoin() {
@@ -290,12 +293,100 @@ void TestSplitScreenTunicColors() {
   std::filesystem::remove_all(config, error);
 }
 
+void TestSharedNativeWallet() {
+  const oot3d::recomp::a32::Registry registry{};
+  NoServices services;
+  NativeA32Process processOne(registry, services, NativeA32GuestWindowClaim::Leave);
+  NativeA32Process processTwo(registry, services, NativeA32GuestWindowClaim::Leave);
+  MapGameplay(processOne.Memory(), 0U);
+  MapGameplay(processTwo.Memory(), 0U);
+  Require(processOne.Memory().Write16(LanWallet::kRupees, 25U) &&
+      processTwo.Memory().Write16(LanWallet::kRupees, 80U) &&
+      processTwo.Memory().Write16(LanWallet::kAccumulator, 10U), "independent native/copied balances");
+  LanMultiplayer one(std::filesystem::path{});
+  auto two = Join(one);
+  Require(TickUntilConnected(one, *two, processOne, processTwo), "wallet sessions connected");
+  const auto balances = [&](std::uint16_t expected) {
+    std::uint16_t a = 0U, b = 0U, pending = 1U;
+    Require(processOne.Memory().Read16(LanWallet::kRupees, &a) &&
+        processTwo.Memory().Read16(LanWallet::kRupees, &b) && a == expected && b == expected,
+        "both real native balances are the committed host wallet");
+    Require(processTwo.Memory().Read16(LanWallet::kAccumulator, &pending) && pending == 0U,
+        "copied queued rupee animation is retired, not income");
+  };
+  one.Tick(processOne); two->Tick(processTwo);
+  balances(25U);
+  oot3d::recomp::a32::GuestState creditOne{}, creditTwo{};
+  creditOne.r[0] = 5U; creditTwo.r[0] = 10U;
+  one.OnWalletHook(LanWallet::kChangeBy, creditOne, processOne.Memory());
+  two->OnWalletHook(LanWallet::kChangeBy, creditTwo, processTwo.Memory());
+  Require(creditOne.r[0] == 0U && creditTwo.r[0] == 0U, "native event queues cannot echo committed credits");
+  one.Tick(processOne); two->Tick(processTwo);
+  balances(40U);
+  processTwo.Memory().Write16(LanWallet::kRupees, 80U);
+  two->OnSavestateLoaded(); two->Tick(processTwo); one.Tick(processOne);
+  balances(40U); // copied/client state never reseeds host authority
+  processOne.Memory().Write16(LanWallet::kRupees, 7U);
+  one.OnSavestateLoaded(); one.Tick(processOne); two->Tick(processTwo);
+  balances(7U);
+  two.reset(); one.Unlink();
+  Require(processTwo.Memory().Write16(LanWallet::kRupees, 13U), "P2 guest remains independently writable");
+  std::uint16_t hostBalance = 0U;
+  Require(processOne.Memory().Read16(LanWallet::kRupees, &hostBalance) && hostBalance == 7U,
+      "P2 writer/memory never aliases P1");
+}
+
+void TestReliableNativeWallet() {
+  const oot3d::recomp::a32::Registry registry{};
+  NoServices services;
+  NativeA32Process processOne(registry, services, NativeA32GuestWindowClaim::Leave);
+  NativeA32Process processTwo(registry, services, NativeA32GuestWindowClaim::Leave);
+  MapGameplay(processOne.Memory(), 0U); MapGameplay(processTwo.Memory(), 0U);
+  processOne.Memory().Write16(LanWallet::kRupees, 20U);
+  processTwo.Memory().Write16(LanWallet::kRupees, 80U);
+  LanMultiplayer one(std::filesystem::path{}), two(std::filesystem::path{});
+  one.RequestHost(); one.Tick(processOne);
+  Require(one.Snapshot().State == Lan::SessionState::Host, "reliable wallet host");
+  two.RequestJoin("127.0.0.1:" + std::to_string(one.Snapshot().Port));
+  Require(TickUntilConnected(one, two, processOne, processTwo), "network wallet peers connected");
+  // Welcome and the wallet authority snapshot are separate reliable messages.
+  for (unsigned tick = 0U; tick < 8U; ++tick) { one.Tick(processOne); two.Tick(processTwo); }
+  oot3d::recomp::a32::GuestState h{}, g{};
+  h.r[0] = 20U; g.r[0] = 20U;
+  one.OnWalletHook(0x001CD160U, h, processOne.Memory());
+  h.r[0] = static_cast<std::uint32_t>(-20);
+  one.OnWalletHook(LanWallet::kChangeBy, h, processOne.Memory());
+  // The client still holds the old 20-rupee snapshot when it attempts its
+  // purchase; reliable authority, not its cached native counter, decides.
+  std::atomic_bool done = false;
+  std::thread guardedGuest([&] {
+    two.OnWalletHook(0x001CD160U, g, processTwo.Memory());
+    done.store(true, std::memory_order_release);
+  });
+  // Only the host runs while the client's native affordability branch is
+  // stopped waiting for its reliable reservation result.
+  while (!done.load(std::memory_order_acquire)) {
+    one.Tick(processOne);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  guardedGuest.join();
+  Require(g.r[0] < 20U, "reliable guest loser cannot grant last-money reward");
+  for (unsigned tick = 0U; tick < 8U; ++tick) { one.Tick(processOne); two.Tick(processTwo); }
+  std::uint16_t a = 1U, b = 1U;
+  Require(processOne.Memory().Read16(LanWallet::kRupees, &a) &&
+      processTwo.Memory().Read16(LanWallet::kRupees, &b) && a == 0U && b == 0U,
+      "reliable committed debit projects to both native HUDs");
+  one.RequestLeave(); two.RequestLeave(); one.Tick(processOne); two.Tick(processTwo);
+}
+
 } // namespace
 
 int main() {
   TestSplitScreenJoin();
   TestTagCamera();
   TestSplitScreenTunicColors();
+  TestSharedNativeWallet();
+  TestReliableNativeWallet();
   std::printf("oot3d_lan_multiplayer_tests: ok\n");
   return 0;
 }

@@ -14,6 +14,21 @@ void ApplyNativeWidescreenProjectionPolicy(
     uint32_t pc, oot3d::recomp::a32::GuestState &state,
     oot3d::recomp::a32::MemoryBus &memory, void *user) {
   auto &runtime = *static_cast<NativeWidescreenProjectionState *>(user);
+  if (runtime.Wallet != nullptr && runtime.TraceMemory != nullptr && Oot3dNativeGame::LanWallet::HookPc(pc))
+    runtime.Wallet->OnWalletHook(pc, state, *runtime.TraceMemory);
+  if (runtime.Wallet != nullptr && runtime.TraceMemory != nullptr && Oot3dNativeGame::LanPuzzles::ButtonHookPc(pc))
+    runtime.Wallet->OnButtonHook(pc, state, *runtime.TraceMemory);
+  if (runtime.Wallet != nullptr && runtime.TraceMemory != nullptr && Oot3dNativeGame::LanSettledBlocks::HookPc(pc))
+    runtime.Wallet->OnSettledBlockHook(pc, state, *runtime.TraceMemory);
+  if (runtime.Wallet != nullptr && runtime.TraceMemory != nullptr) {
+    if (const auto exitPc = runtime.Wallet->OnCopiedEnemyHitHook(pc, state, *runtime.TraceMemory)) {
+#if defined(OOT3D_NATIVE_DIRECT_AOT_PLUGIN)
+      Oot3dNativeGame::Oot3dWholeAotPluginObservableExit(*exitPc, state);
+#else
+      Oot3dNativeGame::Oot3dWholeAotExitAt(*exitPc, state);
+#endif
+    }
+  }
   // Link ghosts (oot3d_link_ghost.h), before every other observer: a native
   // call issued here leaves the graph at once and returns to this pc, where
   // the caller's registers come back and the policy goes on as for a plain

@@ -46,7 +46,7 @@
 
 namespace Oot3dNativeGame::Lan {
 
-inline constexpr std::uint8_t kProtocolVersion = 1;
+inline constexpr std::uint8_t kProtocolVersion = 4; // copied accepted enemy hits; no enemy authority protocol
 inline constexpr std::uint16_t kDiscoveryPort = 47130;
 inline constexpr std::uint16_t kDefaultGamePort = 47131;
 inline constexpr int kMaxPlayers = 4;
@@ -219,6 +219,17 @@ public:
   std::optional<Address> PlayerAddress(std::uint8_t id) const;
   std::uint32_t SessionId() const { return mSessionId; }
   std::uint8_t MaxPlayers() const { return mMaxPlayers; }
+  // The hello nonce is the client's connection identity, including after an
+  // id is reused. In-process authority must use the same identity as UDP.
+  std::uint32_t LocalConnectionToken() const noexcept {
+    return mState == SessionState::Host ? mSessionId : mNonce;
+  }
+  std::uint32_t PlayerConnectionToken(std::uint8_t player) const noexcept {
+    if (player == mLocalId) return LocalConnectionToken();
+    if (mState == SessionState::Host && player < mLinks.size() && mLinks[player]) return mLinks[player]->Nonce;
+    if (mState == SessionState::Client && player == 0U) return mSessionId;
+    return 0U;
+  }
   std::uint16_t LocalPort() const; // the game socket's port, 0 when Idle
 
 private:

@@ -54,6 +54,16 @@ struct SwitchSixAxisSample {
   std::array<float, 3> Acceleration{};
   std::array<float, 3> AngularVelocity{};
   bool Connected = false;
+  std::uint32_t Attributes = 0;
+};
+
+// Captured during the existing LIFO read, never by a second sensor read.
+struct SwitchSixAxisRead {
+  std::size_t Count = 0;
+  std::size_t SamplesAdded = 0;
+  SwitchSixAxisSample Newest;
+  bool Baseline = false;
+  bool Stale = false;
 };
 
 // Switch frame -> 3DS frame (cross-checked against yuzu, Ryujinx, Akira and
@@ -99,7 +109,7 @@ class SwitchMotionAccumulator {
   // Entries with a sampling number above the last one seen are added, oldest
   // first. Returns how many were added.
   std::size_t Observe(std::span<const SwitchSixAxisSample> newestFirst,
-                      std::uint64_t nowMicroseconds) noexcept;
+                      std::uint64_t nowMicroseconds, SwitchSixAxisRead *diagnostic = nullptr) noexcept;
 
   // This poll's motion: the mean since the last consumed poll, or the last
   // reported value when nothing arrived since then. The timestamp only
@@ -245,6 +255,52 @@ enum class SwitchPlayerTwoMotionEvent : std::uint8_t { Ready, StartFailed, Stopp
                                                     const SwitchPlayerTwoSensor &sensor, std::uint32_t number,
                                                     std::uint32_t result, const char *why);
 
+// P2's complete input path, sampled on its own thread before and after the
+// guest refresh. Numeric storage only; vectors below are the latest values.
+struct SwitchMotionDiagnosticState {
+  std::uint32_t Controller = 0;
+  std::uint32_t Style = 0;
+  std::uint32_t PadAttributes = 0;
+  int Sideways = -1; // -1 upright, 0 left, 1 right
+  bool ControllerEnabled = false;
+  NativeMotionSource AimSource = NativeMotionSource::Automatic;
+  float GyroscopeSensitivity = 1.0F;
+  float AccelerometerSensitivity = 1.0F;
+  bool InvertX = false;
+  bool InvertY = false;
+  bool InFocus = false;
+  bool HandleValid = false;
+  std::uint32_t Handle = 0;
+  std::uint32_t HandleResult = 0;
+  std::uint32_t RestartStopResult = 0;
+  std::uint32_t RestartStartResult = 0;
+  bool Stale = false;
+  bool ReadPresent = false;
+  bool Connected = false;
+  bool ConvertedValid = false;
+  bool MappedValid = false;
+  bool FinalValid = false;
+  ThreeDsRecomp::Input::VirtualMotionState::Owner Owner = ThreeDsRecomp::Input::VirtualMotionState::Owner::None;
+  bool VirtualActive = false;
+  bool PhysicalBase = false;
+  bool RingMapped = false;
+  std::uint32_t GameMode = UINT32_MAX;
+  bool PageOpen = false;
+  bool ViewEligible = false;
+  bool operator==(const SwitchMotionDiagnosticState &) const = default;
+};
+
+struct SwitchMotionDiagnostics {
+  SwitchMotionDiagnosticState State;
+  SwitchSixAxisRead Read;
+  ThreeDsRecomp::Input::MotionObservation Converted;
+  ThreeDsRecomp::Input::HidState Mapped;
+  ThreeDsRecomp::Input::HidState Final;
+  std::array<std::int16_t, 3> LastRing{};
+  std::uint32_t RingIndex = 0;
+  std::uint64_t ViewActivations = 0;
+};
+
 // One input poll as the game log's motion line counts it.
 struct SwitchMotionLogSample {
   // PollSwitchMotion's `wanted`: controller enabled, SDL pad 0 selected and
@@ -264,25 +320,27 @@ struct SwitchMotionLogSample {
   bool Restarted = false;
   // The aim the game got this poll came from the physical gyro.
   bool PhysicalAim = false;
-  // The guest's side (oot3d_guest_motion_telemetry.h): the game's
-  // EnableGyroscopeLow state and its gyro ring's running totals.
+  // This guest instance's own HID profile and EnableGyroscopeLow state.
   bool GuestGyroscopeEnabled = false;
   std::uint64_t GuestGyroscopeSamples = 0;
   std::uint64_t GuestNonzeroGyroscopeSamples = 0;
   // aim.gyro_joycon: the Joy-Con of a dual pair the sensor follows.
   NativeGyroJoyCon GyroJoyCon = NativeGyroJoyCon::Right;
+  std::optional<SwitchMotionDiagnostics> Diagnostics;
 };
 
-// The game log's "motion:" line. A line at the first poll and whenever the
-// pad, the wanted state, the available or running sensor, the start result,
-// the game's gyro enable or aim.gyro_joycon change; otherwise one every
-// IntervalMicroseconds while the sensor is wanted or the game's gyro ring
-// moves. Counts cover the polls since the previous line, so a change line's
-// counts belong to the state of the line before it. Game thread only; no
-// allocation unless a line is due.
+// Each instance owns its log. P1 uses the default minute interval; P2 uses
+// five seconds and adds the fixed-size diagnostic path above. Startup and
+// state changes also emit, bounded to one change line per second. Counters
+// cover all polls since the preceding line (including this poll); state and
+// vectors are this poll's, while peaks cover the whole window. Ring deltas
+// use this instance's profile and rebase on a guest state load. No allocation
+// unless a line is due; called only on the owning instance's game thread.
 class SwitchMotionLog {
  public:
   static constexpr std::uint64_t IntervalMicroseconds = 60'000'000;
+  explicit SwitchMotionLog(std::uint64_t intervalMicroseconds = IntervalMicroseconds) noexcept
+      : mIntervalMicroseconds(intervalMicroseconds) {}
 
   [[nodiscard]] std::optional<std::string> Observe(const SwitchMotionLogSample &sample,
                                                    std::uint64_t nowMicroseconds);
@@ -296,6 +354,7 @@ class SwitchMotionLog {
     std::uint32_t StartResult = 0;
     bool GuestGyroscopeEnabled = false;
     NativeGyroJoyCon GyroJoyCon = NativeGyroJoyCon::Right;
+    std::optional<SwitchMotionDiagnosticState> DiagnosticState;
     bool operator==(const Key &) const = default;
   };
   bool mStarted = false;
@@ -307,8 +366,18 @@ class SwitchMotionLog {
   std::uint64_t mValidPolls = 0;
   std::uint64_t mRestarts = 0;
   std::uint64_t mPhysicalAimPolls = 0;
-  std::uint64_t mGuestSamplesAtWindowStart = 0;
-  std::uint64_t mGuestNonzeroAtWindowStart = 0;
+  std::uint64_t mIntervalMicroseconds;
+  std::uint64_t mGuestSamplesSeen = 0;
+  std::uint64_t mGuestNonzeroSeen = 0;
+  std::uint64_t mGuestSamples = 0;
+  std::uint64_t mGuestNonzero = 0;
+  std::uint64_t mEmptyReads = 0;
+  std::uint64_t mBaselines = 0;
+  std::uint64_t mStalePolls = 0;
+  std::uint64_t mMappedValidPolls = 0;
+  std::uint64_t mFinalValidPolls = 0;
+  // Absolute axis peaks: raw rps, converted/mapped/final dps, ring int16.
+  std::array<std::array<float, 3>, 5> mPeaks{};
 };
 
 #if defined(__SWITCH__)
@@ -356,6 +425,16 @@ class SwitchPlayerTwoMotion {
     // Another sensor (or a restart): the caller re-aligns its pose
     // (VirtualMotionState::ResetSensor).
     bool SensorChanged = false;
+    SwitchSixAxisRead Read;
+    SwitchMotionSource Running = SwitchMotionSource::None;
+    bool InFocus = false;
+    bool HandleValid = false;
+    std::uint32_t Handle = 0;
+    std::uint32_t HandleResult = 0;
+    std::uint32_t StartResult = 0;
+    bool Restarted = false;
+    std::uint32_t RestartStopResult = 0;
+    std::uint32_t RestartStartResult = 0;
     // For the game log (SwitchPlayerTwoMotionLine); empty unless something
     // changed.
     std::vector<std::string> Lines;
@@ -375,6 +454,10 @@ class SwitchPlayerTwoMotion {
   // (libnx aborts on a handle of an invalid style index).
   std::uint32_t mHandle = 0;
   bool mHandleValid = false;
+  std::uint32_t mHandleResult = 0;
+  std::uint32_t mStartResult = 0;
+  std::uint32_t mRestartStopResult = 0;
+  std::uint32_t mRestartStartResult = 0;
   bool mHadData = false;
   bool mAnnounced = false;
   std::uint64_t mStartedMicroseconds = 0;
