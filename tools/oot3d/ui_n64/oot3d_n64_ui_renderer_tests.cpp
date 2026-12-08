@@ -1,6 +1,7 @@
 #include "oot3d_n64_ui_renderer.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -23,23 +24,44 @@ void Require(bool condition, std::string_view message) {
 
 class RecordingBackend final : public Oot3d::Renderer::UiRenderBackend {
   public:
-    bool PrepareUiOverlay(const Oot3d::Renderer::UiOverlayViewport&,
+    bool PrepareUiOverlay(const Oot3d::Renderer::UiOverlayViewport& value,
                           std::string*) override {
+        viewport = value;
         return true;
     }
-    bool IsUiFramebufferYInverted() const noexcept override { return false; }
+    bool IsUiFramebufferYInverted() const noexcept override { return inverted; }
     uint32_t CreateUiTexture(std::span<const uint8_t>, uint16_t, uint16_t,
                              std::string*) override {
-        return ++created;
+        live.insert(++created);
+        events.push_back({'C', created});
+        return created;
     }
-    void DeleteUiTexture(uint32_t) noexcept override {}
-    bool DrawUiTriangles(std::span<const Oot3d::Renderer::UiOverlayVertex>,
-                         uint32_t textureId, std::string*) override {
+    void DeleteUiTexture(uint32_t id) noexcept override {
+        live.erase(id);
+        events.push_back({'X', id});
+    }
+    bool DrawUiTriangles(std::span<const Oot3d::Renderer::UiOverlayVertex> vertices,
+                         uint32_t textureId, std::string* error) override {
+        Require(textureId == 0U || live.contains(textureId),
+                "a submission used a deleted UI texture");
         drawnTextures.push_back(textureId);
+        streams.emplace_back(vertices.begin(), vertices.end());
+        events.push_back({'D', textureId});
+        if (streams.size() == failDrawAt) {
+            if (error != nullptr) *error = "backend draw failed";
+            return false;
+        }
         return true;
     }
+    struct Event { char kind; uint32_t texture; };
     uint32_t created = 0;
+    bool inverted = false;
+    std::size_t failDrawAt = 0U;
+    Oot3d::Renderer::UiOverlayViewport viewport;
+    std::unordered_set<uint32_t> live;
+    std::vector<Event> events;
     std::vector<uint32_t> drawnTextures;
+    std::vector<std::vector<Oot3d::Renderer::UiOverlayVertex>> streams;
 };
 
 class CountingProvider final : public oot3d::ui::UiTextureProvider {
@@ -115,6 +137,54 @@ void TestPreparedTextures() {
             "Release kept prepared UI texture keys");
 }
 
+// Shared semantics do not make relocated sources/surfaces interchangeable;
+// each frame also reads its current primitive visibility, not scratch from
+// the preceding preparation or another subsystem's empty preparation.
+void TestPreparedTextureRelocation() {
+    using namespace oot3d::ui;
+    std::vector<UiPrimitive> primitives(5U, TexturedPrimitive("oot3d/native/atlas"));
+    for (auto& primitive : primitives) {
+        primitive.texture.guest_resource_address = 0x08100000U;
+        primitive.texture.guest_surface_address = 0x20100000U;
+    }
+    primitives[2].texture.guest_surface_address += 0x1000U;
+    primitives[3].texture.guest_resource_address += 0x1000U;
+    primitives[4].texture.guest_surface_address += 0x2000U;
+    primitives[4].visible = false;
+    CountingProvider provider;
+    RecordingBackend backend;
+    N64UiFast3dRenderer renderer(backend, &provider);
+    const auto frame = [&] {
+        std::string error;
+        Require(renderer.Render(primitives, 400U, 240U,
+                                N64UiCanvasMode::NativeTopScreen400x240,
+                                renderer.PrepareTextures(primitives), &error),
+                "relocated texture rendering failed");
+    };
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 2U, 3U}),
+            "distinct native sources/surfaces drew an earlier texture");
+    const auto stableStreamCount = backend.streams.size();
+    backend.drawnTextures.clear();
+    backend.streams.clear();
+    Require(renderer.PrepareTextures({}).empty(), "empty preparation produced textures");
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 2U, 3U}) &&
+                backend.streams.size() == stableStreamCount && backend.created == 3U,
+            "unchanged native identities did not keep their resident textures");
+    primitives[1].texture.guest_surface_address += 0x3000U;
+    primitives[4].visible = true;
+    backend.drawnTextures.clear();
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({1U, 4U, 2U, 3U, 5U}),
+            "relocated or newly visible primitives reused stale preparation");
+    renderer.Release();
+    backend.drawnTextures.clear();
+    frame();
+    Require(backend.drawnTextures == std::vector<uint32_t>({6U, 7U, 8U, 9U, 10U}),
+            "released native textures were not prepared again");
+}
+
 class SizingBackend final : public Oot3d::Renderer::UiRenderBackend {
   public:
     bool PrepareUiOverlay(const Oot3d::Renderer::UiOverlayViewport&,
@@ -128,9 +198,15 @@ class SizingBackend final : public Oot3d::Renderer::UiRenderBackend {
         return static_cast<uint32_t>(widths.size());
     }
     void DeleteUiTexture(uint32_t id) noexcept override { deleted.push_back(id); }
-    bool DrawUiTriangles(std::span<const Oot3d::Renderer::UiOverlayVertex>,
+    bool DrawUiTriangles(std::span<const Oot3d::Renderer::UiOverlayVertex> vertices,
                          uint32_t textureId, std::string*) override {
-        drawn.push_back(textureId);
+        Require(std::find(deleted.begin(), deleted.end(), textureId) == deleted.end(),
+                "a draw used a deleted UI texture");
+        // Record the consumer's quads, not the old one-call-per-quad layout.
+        Require(vertices.size() % 6U == 0U, "an incomplete quad was submitted");
+        for (std::size_t index = 0; index < vertices.size(); index += 6U) {
+            drawn.push_back(textureId);
+        }
         return true;
     }
     std::vector<uint16_t> widths;
@@ -517,10 +593,256 @@ void TestPrepareAhead() {
     }
 }
 
+// Sample submitted triangles with source-alpha blending, off the shared diagonal.
+std::array<float, 4> OverlapPixel(const RecordingBackend& backend) {
+    using Oot3d::Renderer::UiOverlayVertex;
+    const float x = -0.99F, y = 0.975F;
+    const auto edge = [](const UiOverlayVertex& a, const UiOverlayVertex& b, float px, float py) {
+        return (b.X - a.X) * (py - a.Y) - (b.Y - a.Y) * (px - a.X);
+    };
+    std::array<float, 4> pixel{};
+    for (const auto& stream : backend.streams) {
+        for (std::size_t index = 0; index < stream.size(); index += 3U) {
+            const auto& a = stream[index];
+            const auto& b = stream[index + 1U];
+            const auto& c = stream[index + 2U];
+            const float area = edge(a, b, c.X, c.Y);
+            if (edge(a, b, x, y) / area <= 0.0F || edge(b, c, x, y) / area <= 0.0F ||
+                edge(c, a, x, y) / area <= 0.0F) continue;
+            pixel[0] = a.Red * a.Alpha + pixel[0] * (1.0F - a.Alpha);
+            pixel[1] = a.Green * a.Alpha + pixel[1] * (1.0F - a.Alpha);
+            pixel[2] = a.Blue * a.Alpha + pixel[2] * (1.0F - a.Alpha);
+            pixel[3] = a.Alpha + pixel[3] * (1.0F - a.Alpha);
+        }
+    }
+    return pixel;
+}
+
+void TestTranslucentPainterOrder() {
+    using namespace oot3d::ui;
+    std::vector<UiPrimitive> primitives(3U, TexturedPrimitive(""));
+    primitives[0].layer = 2U;
+    primitives[0].color = {1.0F, 0.0F, 0.0F, 0.5F};
+    primitives[1].layer = 1U;
+    primitives[1].color = {0.0F, 1.0F, 0.0F, 0.5F};
+    primitives[2].layer = 2U;
+    primitives[2].color = {0.0F, 0.0F, 1.0F, 0.5F};
+    RecordingBackend backend;
+    N64UiFast3dRenderer renderer(backend);
+    Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240),
+            "translucent UI batching failed");
+    Require(backend.streams.size() == 1U && backend.streams[0].size() == 18U &&
+                OverlapPixel(backend) == std::array<float, 4>{0.25F, 0.125F, 0.5F, 0.875F},
+            "batching changed stable layers, painter order or vertex tint/alpha");
+    Require(renderer.Stats().draw_calls == 1U && renderer.Stats().primitives_drawn == 3U &&
+                renderer.Stats().solid_draws == 3U && renderer.Stats().triangles == 6U,
+            "solid batching changed primitive or submission statistics");
+}
+
+void TestTextureAndMissingBoundaries() {
+    using namespace oot3d::ui;
+    const std::vector<UiPrimitive> primitives = {
+        TexturedPrimitive("oot3d/native/a"), TexturedPrimitive("oot3d/native/a"),
+        TexturedPrimitive("oot3d/native/b"), TexturedPrimitive("oot3d/native/a"),
+        TexturedPrimitive("oot3d/native/a")};
+    CountingProvider provider;
+    RecordingBackend backend;
+    N64UiFast3dRenderer renderer(backend, &provider);
+    Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240),
+            "alternating UI textures failed");
+    Require(backend.drawnTextures == std::vector<uint32_t>{1U, 2U, 1U} &&
+                backend.streams[0].size() == 12U && backend.streams[1].size() == 6U &&
+                backend.streams[2].size() == 12U,
+            "A/B/A texture order was reordered or consecutive quads were lost");
+    Require(backend.events[1].kind == 'D' && backend.events[1].texture == 1U &&
+                backend.events[2].kind == 'C' && backend.events[2].texture == 2U,
+            "a new texture lookup ran before the old texture was submitted");
+    Require(provider.calls == 2 && renderer.Stats().texture_cache_hits == 3U,
+            "batching fabricated texture resolves or cache hits");
+    const std::vector<UiPrimitive> broken = {
+        primitives[0], TexturedPrimitive("oot3d/native/broken"), primitives[0]};
+    std::string error;
+    Require(!renderer.Render(broken, 400, 240, N64UiCanvasMode::NativeTopScreen400x240, &error) &&
+                error == "broken payload" && backend.streams.size() == 5U &&
+                backend.streams[3].size() == 6U && backend.streams[4].size() == 6U,
+            "a failed texture did not separate batches or propagate its error");
+    PreparedUiTextures prepared(1U);
+    prepared[0].key = "oot3d/native/held";
+    prepared[0].held = true;
+    const std::vector<UiPrimitive> held = {
+        primitives[0], TexturedPrimitive("oot3d/native/held"), primitives[0]};
+    Require(renderer.Render(held, 400, 240, N64UiCanvasMode::NativeTopScreen400x240,
+                            std::move(prepared)) && renderer.Stats().held_draws == 1U &&
+                backend.streams.size() == 7U && backend.streams[5].size() == 6U &&
+                backend.streams[6].size() == 6U,
+            "a held texture did not separate batches or was drawn");
+    std::vector<UiPrimitive> relocated(2U, primitives[0]);
+    relocated[0].texture.guest_surface_address = 0x20100000U;
+    relocated[1].texture.guest_surface_address = 0x20101000U;
+    Require(renderer.Render(relocated, 400, 240, N64UiCanvasMode::NativeTopScreen400x240) &&
+                backend.created == 4U && backend.drawnTextures[7] == 3U &&
+                backend.drawnTextures[8] == 4U,
+            "different guest surfaces were batched as one texture");
+}
+
+void TestBatchViewportAndUvs() {
+    using namespace oot3d::ui;
+    struct Case { N64UiCanvasMode mode; float width, height; uint32_t y, viewportHeight; };
+    const std::array cases = {
+        Case{N64UiCanvasMode::NativeTopScreen400x240, 400.0F, 240.0F, 60U, 480U},
+        Case{N64UiCanvasMode::Widescreen16x9, 1280.0F / 3.0F, 240.0F, 75U, 450U},
+        Case{N64UiCanvasMode::Widescreen16x9FullHeight, 1280.0F / 3.0F, 320.0F, 0U, 600U}};
+    for (const auto& test : cases) {
+        for (bool inverted : {false, true}) {
+            RecordingBackend backend;
+            backend.inverted = inverted;
+            CountingProvider provider;
+            N64UiFast3dRenderer renderer(backend, &provider);
+            renderer.SetViewportOriginX(123U);
+            std::vector<UiPrimitive> primitives(2U, TexturedPrimitive("oot3d/native/a"));
+            for (auto& primitive : primitives) {
+                primitive.destination = {test.width / 4.0F, test.height / 4.0F,
+                                         test.width / 4.0F, test.height / 4.0F};
+                primitive.uv = {0.25F, 0.125F, 0.5F, 0.25F};
+                primitive.color = {0.25F, 0.5F, 0.75F, 0.5F};
+            }
+            primitives[1].uv_quarter_turn = true;
+            Require(renderer.Render(primitives, 800, 600, test.mode), "batched UV rendering failed");
+            Require(backend.viewport.X == 123U && backend.viewport.Y == test.y &&
+                        backend.viewport.Width == 800U && backend.viewport.Height == test.viewportHeight,
+                    "batching changed the fitted viewport or split-screen origin");
+            Require(backend.streams.size() == 1U && backend.streams[0].size() == 12U,
+                    "normal and quarter-turn quads did not share the same texture batch");
+            const std::array<float, 6> xs = {-0.5F, -0.5F, 0.0F, -0.5F, 0.0F, 0.0F};
+            const std::array<float, 6> ys = {0.5F, 0.0F, 0.0F, 0.5F, 0.0F, 0.5F};
+            const std::array<float, 6> us = {0.25F, 0.25F, 0.75F, 0.25F, 0.75F, 0.75F};
+            const std::array<float, 6> vs = {0.125F, 0.375F, 0.375F, 0.125F, 0.375F, 0.125F};
+            const std::array<float, 6> rotatedUs = {0.25F, 0.75F, 0.75F, 0.25F, 0.75F, 0.25F};
+            const std::array<float, 6> rotatedVs = {0.375F, 0.375F, 0.125F, 0.375F, 0.125F, 0.125F};
+            for (std::size_t quad = 0; quad < 2U; ++quad) {
+                for (std::size_t index = 0; index < 6U; ++index) {
+                    const auto& vertex = backend.streams[0][quad * 6U + index];
+                    Require(vertex.X == xs[index] && vertex.Y == (inverted ? -ys[index] : ys[index]) &&
+                                vertex.U == (quad ? rotatedUs[index] : us[index]) &&
+                                vertex.V == (quad ? rotatedVs[index] : vs[index]) &&
+                                vertex.Red == 0.25F && vertex.Green == 0.5F &&
+                                vertex.Blue == 0.75F && vertex.Alpha == 0.5F,
+                            "batched geometry, UV crop/quarter-turn or tint changed");
+                }
+            }
+        }
+    }
+}
+
+void TestOutlinedGlyphAndBoundedBatches() {
+    using namespace oot3d::ui;
+    for (std::size_t count : {9U, 257U}) {
+        std::vector<UiPrimitive> primitives(count, TexturedPrimitive("oot3d/native/glyphs"));
+        for (std::size_t index = 0; index < count; ++index) {
+            primitives[index].destination.x = float(index % 16U) * 8.0F;
+            primitives[index].uv = {float(index % 16U) / 16.0F, 0.25F, 1.0F / 16.0F, 0.125F};
+            primitives[index].color = {index + 1U == count ? 1.0F : 0.0F, 0.25F, 0.5F,
+                                       float(index % 4U + 1U) / 4.0F};
+            if (count == 9U) {
+                const std::array<float, 9> dx = {-1, 0, 1, -1, 1, -1, 0, 1, 0};
+                const std::array<float, 9> dy = {-1, -1, -1, 0, 0, 1, 1, 1, 0};
+                primitives[index].destination.x = 32.0F + dx[index];
+                primitives[index].destination.y = 32.0F + dy[index];
+                primitives[index].uv.x = 0.0F;
+                primitives[index].color = index == 8U ? UiColor{1, 1, 1, 1}
+                                                      : UiColor{0, 0, 0, 0.75F};
+            }
+        }
+        CountingProvider provider;
+        RecordingBackend backend;
+        N64UiFast3dRenderer renderer(backend, &provider);
+        Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240),
+                "large glyph batching failed");
+        Require(backend.streams.size() == (count + 15U) / 16U,
+                "the nine-quad glyph did not use one submission, or the batch bound changed");
+        std::size_t quad = 0U;
+        for (const auto& stream : backend.streams) {
+            Require(!stream.empty() && stream.size() <= 96U && stream.size() % 6U == 0U,
+                    "a UI batch exceeded fixed scratch or contained a partial quad");
+            for (std::size_t index = 0; index < stream.size(); index += 6U, ++quad) {
+                const auto& primitive = primitives[quad];
+                for (std::size_t corner = 0; corner < 6U; ++corner) {
+                    const auto& vertex = stream[index + corner];
+                    const bool right = corner == 2U || corner == 4U || corner == 5U;
+                    const bool bottom = corner == 1U || corner == 2U || corner == 4U;
+                    const float x = primitive.destination.x + (right ? 8.0F : 0.0F);
+                    const float y = primitive.destination.y + (bottom ? 8.0F : 0.0F);
+                    Require(vertex.X == x / 400.0F * 2.0F - 1.0F &&
+                                vertex.Y == 1.0F - y / 240.0F * 2.0F &&
+                                vertex.U == primitive.uv.x + (right ? primitive.uv.width : 0.0F) &&
+                                vertex.V == 0.25F + (bottom ? 0.125F : 0.0F) &&
+                                vertex.Red == primitive.color.red && vertex.Green == primitive.color.green &&
+                                vertex.Blue == primitive.color.blue && vertex.Alpha == primitive.color.alpha,
+                            "bounded glyph batching lost, duplicated or changed a vertex");
+                }
+            }
+        }
+        Require(quad == count && renderer.Stats().primitives_drawn == count &&
+                    renderer.Stats().textured_draws == count && renderer.Stats().triangles == count * 2U &&
+                    renderer.Stats().draw_calls == backend.streams.size(),
+                "bounded batches changed primitive/triangle counts or fabricated submissions");
+    }
+}
+
+void TestReplacementBatchLifetime() {
+    using namespace oot3d::ui;
+    const std::vector<UiPrimitive> primitives(9U, TexturedPrimitive("oot3d/native/a"));
+    PackProvider provider;
+    RecordingBackend backend;
+    N64UiFast3dRenderer renderer(backend, &provider);
+    Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240) &&
+                backend.streams.size() == 9U,
+            "provisional quads remained queued across later texture lookups");
+    provider.ready = true;
+    for (std::uint32_t poll = 1; poll < kUiProvisionalPollInterval; ++poll)
+        Require(renderer.PrepareTextures(primitives).empty(), "a provisional texture was polled too soon");
+    Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240) &&
+                backend.streams.size() == 10U && backend.streams.back().size() == 54U &&
+                backend.drawnTextures.back() == 2U && !backend.live.contains(1U),
+            "final pixels did not replace provisional pixels before the finalized batch");
+    ++provider.revision;
+    Require(renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240) &&
+                backend.streams.size() == 11U && backend.drawnTextures.back() == 3U &&
+                backend.live.size() == 1U && !backend.live.contains(2U),
+            "a provider revision drew a superseded resident texture");
+}
+
+void TestBatchDrawErrors() {
+    using namespace oot3d::ui;
+    const std::vector<UiPrimitive> primitives = {
+        TexturedPrimitive("oot3d/native/a"), TexturedPrimitive("oot3d/native/b"),
+        TexturedPrimitive("oot3d/native/a")};
+    for (std::size_t failure : {1U, 2U, 3U}) {
+        CountingProvider provider;
+        RecordingBackend backend;
+        backend.failDrawAt = failure;
+        N64UiFast3dRenderer renderer(backend, &provider);
+        std::string error;
+        Require(!renderer.Render(primitives, 400, 240, N64UiCanvasMode::NativeTopScreen400x240, &error) &&
+                    error == "backend draw failed" && backend.streams.size() == failure &&
+                    renderer.Stats().draw_calls == failure &&
+                    renderer.Stats().primitives_drawn == failure - 1U,
+                "a boundary/final batch draw failure was suppressed or rendering continued");
+        Require(failure != 1U || backend.created == 1U,
+                "a failing boundary flush still entered the next texture lookup");
+    }
+}
+
 } // namespace
 
 int main() {
     using namespace oot3d::ui;
+    TestTranslucentPainterOrder();
+    TestTextureAndMissingBoundaries();
+    TestBatchViewportAndUvs();
+    TestOutlinedGlyphAndBoundedBatches();
+    TestReplacementBatchLifetime();
+    TestBatchDrawErrors();
     TestProvisionalTextures();
     TestHeldFirstDraws();
     TestRevisionResolvesAreSpread();
@@ -569,6 +891,7 @@ int main() {
                 archiveIdentity.semantic_name,
             "archive texture cache identity unexpectedly changed");
     TestPreparedTextures();
+    TestPreparedTextureRelocation();
     std::cout << "oot3d_n64_ui_renderer_tests: ok\n";
     return 0;
 }

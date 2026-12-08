@@ -237,9 +237,8 @@ void NativeA32WindowSession::Setup() {
       sariaHud.SetLayout(Oot3dNativeGame::SariaHud::Resolve(sariaUserLayout));
     }
     Fast::Oot3d::GlWideHudView().store(sariaInterface && Fast::Deko3dRendererSelected());
-    // Its rumble (oot3d_saria_rumble.h): L3+R3 > HUD > Interface > Rumble.
-    Oot3dNativeGame::SariaRumbleEnabled().store(sariaInterface &&
-                                                Oot3dNativeGame::ReadSariaRumble(configDirectory));
+    // Controller rumble is live in Controls, independently of the interface.
+    Oot3dNativeGame::SariaRumbleEnabled().store(Oot3dNativeGame::ReadSariaRumble(configDirectory));
     Oot3dNativeGame::WriteGameLog(std::string("interface: ") + (sariaInterface ? "saria" : "single_screen") +
                                   " (L3+R3 > HUD > Interface, config/interface_saria)" +
                                   (Oot3dNativeGame::SariaRumbleEnabled().load() ? ", rumble on" : ""));
@@ -587,10 +586,10 @@ void NativeA32WindowSession::Setup() {
   blockEntryHookOptions.ExtendedDiagnostics = launch.ExtendedDiagnostics;
   blockEntryHookOptions.HdFonts = hdFontsLoaded;
   blockEntryHookOptions.SariaInterface = sariaInterface;
+  widescreenProjection.SariaRumble = &sariaRumble;
   if (sariaInterface) {
     widescreenProjection.SariaTitle = &sariaTitle;
     widescreenProjection.SariaHud = &sariaHud;
-    widescreenProjection.SariaRumble = &sariaRumble;
     widescreenProjection.SariaPause = &sariaPause;
     widescreenProjection.SariaFiles = &sariaFiles;
     widescreenProjection.SariaSongs = &sariaSongs;
@@ -828,13 +827,13 @@ void NativeA32WindowSession::Setup() {
     std::sort(sortedEntries.begin(), sortedEntries.end());
     std::string missing;
     std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs();
+    required.insert(required.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
+                    Oot3dNativeGame::SariaRumble::kHookPcs.end());
     if (sariaInterface) {
       required.insert(required.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
                       Oot3dNativeGame::kSariaTitleHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
                       Oot3dNativeGame::kSariaHudHookPcs.end());
-      required.insert(required.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
-                      Oot3dNativeGame::SariaRumble::kHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
                       Oot3dNativeGame::kSariaPauseHookPcs.end());
       required.insert(required.end(), Oot3dNativeGame::kSariaMapsHookPcs.begin(),
@@ -1174,6 +1173,17 @@ void NativeA32WindowSession::Setup() {
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameplaySettingsPanel(gameConfig));
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateTunicColorsPanel(gameConfig));
   lanMultiplayer = std::make_shared<Oot3dNativeGame::LanMultiplayer>(gameConfig);
+  widescreenProjection.Wallet = lanMultiplayer.get();
+  savestateCompatibility.WalletReceiptUser = lanMultiplayer.get();
+  savestateCompatibility.ValidateWalletReceipt = [](const std::optional<Oot3dNativeGame::LanWallet::Receipt> &receipt,
+                                                    void *user, std::string *error) {
+    return static_cast<Oot3dNativeGame::LanMultiplayer *>(user)->ValidateWalletReceipt(receipt, error);
+  };
+  savestateCompatibility.BlockProvenanceUser = lanMultiplayer.get();
+  savestateCompatibility.ValidateBlockProvenance = [](const Oot3dNativeGame::LanSettledBlocks::Receipt *receipt,
+                                                     void *user, std::string *error) {
+    return static_cast<Oot3dNativeGame::LanMultiplayer *>(user)->ValidateBlockReceipt(receipt, error);
+  };
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateLanMultiplayerPanel(lanMultiplayer));
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig, splitJoinControl));
 #if defined(__SWITCH__)
@@ -1674,6 +1684,13 @@ void NativeA32WindowSession::Setup() {
             process, hostServices, picaFrontend, submissionQueue, dspHle,
             &ioResult, &error)) {
       throw std::runtime_error("native savestate load failed: " + error);
+    }
+    if (lanMultiplayer) {
+      lanMultiplayer->OnSavestateLoaded();
+      lanMultiplayer->RestoreWalletReceipt(restoredRuntime.WalletReceiptAvailable ?
+          std::optional(restoredRuntime.WalletReceipt) : std::nullopt, process);
+      lanMultiplayer->RestoreBlockReceipt(restoredRuntime.BlockProvenanceAvailable ? &restoredRuntime.BlockProvenance : nullptr,
+                                          process);
     }
     ApplyLoadedSavestateSettings(restoredRuntime, launch.LoadStateWithSettings);
     if (restoredRuntime.HostSettingsAvailable)

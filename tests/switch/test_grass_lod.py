@@ -14,8 +14,8 @@ grass_lod_common.glsl runs on the CPU (glsl_eval.py, binary32) and these tests c
   - the tuft pass's lit root and tip colours, interpolated by the height, give
     grass_vsh.glsl's per-vertex colour (its lines run as they are in the file).
 
-  - the Fine grass style (config/grass_style = fine): its stages are TriAevum-Switch v1.0.3's
-    compiled shaders, its blades the PC's curve and wind (GrassFine*).
+  - the Fine grass style (config/grass_style = fine): its blades the PC's curve and wind;
+    collisions preserve that curve's height, including every near and far mesh row.
 
     python3 tests/switch/test_grass_lod.py
 """
@@ -263,13 +263,19 @@ vec3 new_colour(vec4 ground, float y) {{
 HEADER = REPO / "runtime/three_ds_recomp/include/fast/oot3d/grass_instance_stream.h"
 PC_SHADERS = REPO / "runtime/three_ds_recomp/src/fast/oot3d/grass_shader_sources.cpp"
 DKSH = REPO / "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass_dksh.h"
-# sha256 of the stages gen.py compiles for Fine: equal to TriAevum-Switch v1.0.3's
-# kGrassTuftVertexDksh, kGrassLodFarVertexDksh and kGrassLodNearVertexDksh (its
-# gfx_deko3d_grass_dksh.h, bba20ce7): the same uam output as the release.
-FINE_DKSH_SHA256 = {
+# Compiled shader snapshots: Default's six stages and the Fine tuft stage
+# stay byte-for-byte unchanged; the Fine blade stages restore the PC's bend
+# semantics (the behavioral tests below execute their geometry).
+DKSH_SHA256 = {
+    "kGrassVertexDksh": "27006cb106f7f78345165e0a50295092cb696dae8d93986867beb7b982d1e8e8",
+    "kGrassFragmentDksh": "cb3481dc50bcddf327f9509fd5ba4bee3d5b9d56760221a7dfd3ed460623a21c",
+    "kGrassFragmentDepthDksh": "ed7dd24aca8f7d53713542be961ebb8b09fd78bc2832368a0c6f01304db93997",
+    "kGrassTuftVertexDksh": "aa14d25d5ba95deff730de302a9e5f39e58e6bb498103b4401283a9eca65cd4e",
+    "kGrassLodFarVertexDksh": "05e5fc5f2fdd9e9c5a7594673f41909bbe7ad73c3a8bdd09851f3262def6208c",
+    "kGrassLodNearVertexDksh": "ae73a414d53465f3b8383d1355ef43f775b8ef1b58f7151f21d26aa3c0b8f7da",
     "kGrassFineTuftVertexDksh": "2572010ab86109ce59b7c723b8d2756ca50e0945b0c1c7537b2f628ff12d713a",
-    "kGrassFineLodFarVertexDksh": "6cca4fcfb4c3818797a7dcb390b841bcd10260580cb226bcba1ae7732792c3c2",
-    "kGrassFineLodNearVertexDksh": "4fc76659b1694a2498f4bd9854bda3f0bfc7a918a2aff55170553d7fd3fbbc1e",
+    "kGrassFineLodFarVertexDksh": "671bd9c4bd4b3303f47fb67fce7e15ec193a868be9f55fc3d1fc2db59445ef84",
+    "kGrassFineLodNearVertexDksh": "4fec260dade3b9602bddf62043ee0cdd2269e8a3960a00679670eb4f9aa2364a",
 }
 
 
@@ -330,9 +336,9 @@ def pc_wind(position, phase, seconds, direction, strength, speed, spatial_scale,
 class GrassFineStages(unittest.TestCase):
     """What gen.py compiled for Fine, and how the C++ draws it."""
 
-    def test_the_fine_stages_are_the_releases(self):
+    def test_compiled_stages_match_the_geometry_snapshots(self):
         text = DKSH.read_text()
-        for name, digest in FINE_DKSH_SHA256.items():
+        for name, digest in DKSH_SHA256.items():
             body = re.search(rf"inline constexpr uint8_t {name}\[\d+\] = \{{([^}}]*)\}}", text).group(1)
             data = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-f]{2}", body))
             self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
@@ -431,7 +437,7 @@ class GrassFineBlade(unittest.TestCase):
                 self.assertAlmostEqual(a, b, delta=2.0e-5)
             self.assertAlmostEqual(self.program.call("grass_near_twist", t, signed_random), want_twist, delta=2.0e-5)
 
-    def test_root_and_tip_are_test9s_blade_ends_plus_the_curve(self):
+    def test_root_and_tip_are_the_pc_blade_ends(self):
         shape = pc_preset_shape()
         rng = random.Random(15)
         for _ in range(200):
@@ -451,7 +457,7 @@ class GrassFineBlade(unittest.TestCase):
             curve, _ = pc_blade_shape(1.0, phase, signed_random, facing, shape)
             got = self.program.call("grass_near_blade_point", *args, 1.0, 0.0).c
             want = [root.c[0] + (lean[0] + curve[0]) * height,
-                    root.c[1] + height * (1.0 - 0.3 * (lean[0] ** 2 + lean[1] ** 2)) - shape[1] * height,
+                    root.c[1] + height * curve[1],
                     root.c[2] + (lean[1] + curve[2]) * height]
             for a, b in zip(got, want):
                 self.assertAlmostEqual(a, b, delta=1.0e-3)
@@ -469,6 +475,50 @@ class GrassFineBlade(unittest.TestCase):
                 self.assertAlmostEqual(got[0], centre + (tip - centre) * t + curve * t * t + side * half_base * width,
                                        delta=2.0e-6)
                 self.assertAlmostEqual(got[1], tip_y * (t - droop * t * t * t), delta=2.0e-6)
+
+    def test_collision_bend_keeps_every_near_row_above_its_root(self):
+        # One collider contributes 1.5 at its centre; the stream's jitter
+        # can add another 0.175 on either axis. The old extra sag made the
+        # tip -0.025 * height even with (1.5, 0), below the opaque ground.
+        root = Vec([0.0, 0.0, 0.0])
+        facing = Vec([1.0, 0.0])
+        for height in (3.84, 6.255):  # Fine's actual generated height range
+            for lean in ((1.5, 0.0), (1.675, 0.175), (-0.175, -1.675)):
+                for k in range(6 * self.segments - 3):
+                    t, side = self.row_side(k, self.segments)
+                    args = (root, facing, 0.9, f32(height), Vec(list(lean)), 0.7, -0.3, t, side)
+                    point = self.program.call("grass_near_blade_point", *args).c
+                    unbent = self.program.call("grass_near_blade_point", *args[:4], Vec([0.0, 0.0]),
+                                                *args[5:]).c
+                    self.assertGreaterEqual(point[1], 0.0, (height, lean, k))
+                    self.assertEqual(point[1], unbent[1], "the PC bend must not add vertical sag")
+                    for component, bend in ((0, lean[0]), (2, lean[1])):
+                        displacement = bend * height * t * (0.65 + 0.35 * t)
+                        self.assertAlmostEqual(point[component] - unbent[component], displacement, delta=3e-6)
+
+    def test_tuft_collision_uses_the_row_not_the_drooped_height(self):
+        # Execute the consumer's position expressions, not a second copy of
+        # them. In particular y is the PC's drooped height, not the bend's t.
+        shader = (GRASS / "grass_lod_fine_vsh.glsl").read_text()
+        position = re.search(r"    vec3 position = .*?(?=    vec3 colour =)", shader, re.S).group(0)
+        source = (GRASS / "grass_fine_common.glsl").read_text() + """
+vec3 test_tuft_position(vec3 base, vec2 sideHalf, float height, float x, float y,
+                        vec2 bend, vec2 rowSide) {
+""" + position + """
+    return position;
+}
+"""
+        program = Program(source)
+        for segments in (self.segments, fine_segments("FAR", "Far")[0]):
+            for top in (0.85, 1.15):
+                for k in range(6 * segments - 3):
+                    t, side = self.row_side(k, segments)
+                    x, y = self.program.call("grass_tuft_xy", 0.5, 0.084, 0.5, top, 0.2, t, side).c
+                    point = program.call("test_tuft_position", Vec([0.0, 0.0, 0.0]), Vec([4.5, 0.0]),
+                                         6.255, x, y, Vec([0.0, 1.6]), Vec([t, side])).c
+                    self.assertGreaterEqual(point[1], 0.0, (segments, top, k))
+                    self.assertAlmostEqual(point[1], 6.255 * y, delta=1e-6)
+                    self.assertAlmostEqual(point[2], 1.6 * 6.255 * t * (0.65 + 0.35 * t), delta=3e-6)
 
 
 class GrassFineMotion(unittest.TestCase):
@@ -516,7 +566,7 @@ class GrassFineMotion(unittest.TestCase):
         tops = [self.program.call("grass_blade_top", f32((i + 0.5) / 1000.0)) for i in range(1000)]
         self.assertAlmostEqual(sum(tops) / len(tops), 1.0, delta=1e-4)
         lod = (GRASS / "grass_lod_fine_vsh.glsl").read_text()
-        self.assertIn("position.xz += bend * (height * grass_bend_profile(y));", lod)
+        self.assertIn("position.xz += bend * (height * grass_bend_profile(rowSide.x));", lod)
         self.assertEqual(lod.count("grass_blade_top(random.z)"), 2, "the tuft's card and the single blade")
 
 

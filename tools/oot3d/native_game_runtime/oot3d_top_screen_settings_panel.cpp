@@ -1,6 +1,5 @@
 #include "oot3d_top_screen_settings_panel.h"
 #include "oot3d_saria_interface.h"
-#include "oot3d_saria_rumble.h"
 
 #include <imgui.h>
 
@@ -130,15 +129,6 @@ private:
     if (mSaria != mBootSaria) ImGui::TextUnformatted("Restart required.");
     if (mInterfaceError)
       ImGui::TextWrapped("Could not write config/%s.", kSariaInterfaceConfigName);
-    // SariaUI's rumble (oot3d_saria_rumble.h): live once SariaUI is running.
-    bool rumble = ReadSariaRumble(mConfig);
-    if (ImGui::Checkbox("Rumble (SariaUI)", &rumble)) {
-      mRumbleError = !SaveSariaRumble(mConfig, rumble);
-      if (mBootSaria) SariaRumbleEnabled().store(rumble);
-    }
-    ImGui::TextWrapped("Bonks, hits, landings, the Shard of Agony (its icon and sound then stay off), bombs and "
-                       "fishing, on a Pro Controller or Joy-Con (a Switch Lite has no motor).");
-    if (mRumbleError) ImGui::TextWrapped("Could not write config/%s.", kSariaRumbleConfigName);
   }
   void DrawHud() {
     ImGui::SeparatorText("HUD");
@@ -185,7 +175,6 @@ private:
   bool mBootSaria = false;
   bool mSaria = false;
   bool mInterfaceError = false;
-  bool mRumbleError = false;
   TopScreenUiConfig mDraft;
   std::uint64_t mObservedRevision = 0U;
   bool mInitialized = false;

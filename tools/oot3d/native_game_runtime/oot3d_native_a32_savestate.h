@@ -11,6 +11,8 @@
 #include "oot3d/renderer/pica_render_backend.h"
 #include "oot3d_native_frame_rate.h"
 #include "../ui_topscreen/oot3d_top_screen_projection_state.h"
+#include "oot3d_lan_wallet.h"
+#include "oot3d_lan_settled_blocks.h"
 
 namespace Oot3dNativeGame {
 
@@ -31,6 +33,12 @@ struct NativeA32SavestateCompatibility {
     // setting): a state is refused before anything is restored when it was
     // saved at the other rate. Unset skips the check.
     std::optional<GameplayTimingMode> GameplayTiming;
+    // Optional game-thread preflight: validates a saved prepaid currency
+    // continuation against the active authority before any guest restore.
+    bool (*ValidateWalletReceipt)(const std::optional<LanWallet::Receipt>&, void*, std::string*) = nullptr;
+    void* WalletReceiptUser = nullptr;
+    bool (*ValidateBlockProvenance)(const LanSettledBlocks::Receipt*, void*, std::string*) = nullptr;
+    void* BlockProvenanceUser = nullptr;
 };
 
 // Host-side TopScreen routing survives across guest refreshes even though it
@@ -100,6 +108,10 @@ struct NativeA32SavestateRuntimeState {
     // never depends on it.
     bool HostSettingsAvailable = false;
     std::string HostSettingsJson;
+    bool WalletReceiptAvailable = false;
+    LanWallet::Receipt WalletReceipt;
+    bool BlockProvenanceAvailable = false;
+    LanSettledBlocks::Receipt BlockProvenance;
 };
 
 struct NativeA32SavestateIoResult {

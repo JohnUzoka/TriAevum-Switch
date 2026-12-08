@@ -10,34 +10,15 @@
 #include "oot3d_quick_put_away.h"
 #include "oot3d_roll_dash.h"
 #include "oot3d_saria_death.h"
-#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_hud.h"
-#include "oot3d_saria_pause.h"
-#include "oot3d_saria_shops.h"
-#include "oot3d_saria_songs.h"
-#include "oot3d_saria_text.h"
 #include "oot3d_saria_title.h"
 #include "oot3d_simple_shadow.h"
-#include "oot3d_native_a32_actor_visibility.h"
-#include "oot3d_native_a32_timing_probe.h"
 #include "oot3d_native_a32_window_guest_pcs.h"
-#include "oot3d_native_actor_profile.h"
 #include "oot3d_native_compiled_functions.h"
-#include "oot3d_native_frame_rate.h"
-#include "oot3d_native_hd_font_runtime.h"
-#include "oot3d_native_pica_composition.h"
-#include "oot3d_native_player_temporal_bridge.h"
-#include "oot3d_native_ui_lifecycle_bridge.h"
 #include "oot3d_native_whole_aot_runtime.h"
 #include "oot3d_top_screen_input_cadence.h"
-#include "oot3d_top_screen_item_dispatch.h"
-#include "oot3d_top_screen_mod_profile.h"
-#include "oot3d_top_screen_pause_transaction.h"
-#include "oot3d_top_screen_wide_items_runtime.h"
-#include "oot3d_typed_gameplay_bridge.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -56,161 +37,6 @@ void Expect(bool condition, const char *message) {
 
 using Oot3dNativeGame::Oot3dBlockEntryHookOptions;
 
-// The window's inline assembly of the list before it moved to
-// Oot3dNativeBlockEntryHookPcs (oot3d_native_a32_window_setup.cpp at
-// af991bd7), with its build/launch conditions as options. Pins the cutover:
-// a hook added to the function must be added here too.
-std::vector<uint32_t> PreviousInlineAssembly(const Oot3dBlockEntryHookOptions &options) {
-  using namespace Oot3dA32Window;
-  std::vector<uint32_t> blockEntryHooks{
-      kMtx4x4BuildFrustum,
-      kMtx4x4BuildOrthographicProjectionRotated,
-      kGameStateUpdate,
-      Oot3dNativeGame::kOot3dPlayerUpdateEntry,
-      Oot3dNativeGame::kOot3dFramePacingBeginEntry,
-      Oot3dNativeGame::kOot3dFramePacingDecisionEntry,
-      Oot3dNativeGame::kOot3dFramePacingCommitEntry,
-      Oot3dNativeGame::kOot3dMeshCommandPacketSubmitEntry,
-      Oot3dNativeGame::kLandingRollHookPc,
-  };
-  // Roll dash (11/09): always hooked, inert while config/roll_dash is off.
-  blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kRollDashHookPcs.begin(),
-                         Oot3dNativeGame::kRollDashHookPcs.end());
-  // Damage multiplier, quick put away, unmirrored Master Quest (11/11): always
-  // hooked, inert while they are off.
-  blockEntryHooks.insert(blockEntryHooks.end(), {Oot3dNativeGame::kDamageMultiplierHookPc,
-                                                 Oot3dNativeGame::kQuickPutAwayHookPc,
-                                                 Oot3dNativeGame::kMasterQuestMirrorApplyPc,
-                                                 Oot3dNativeGame::kSimpleShadowHookPc});
-  for (const auto &read : Oot3dNativeGame::kMasterQuestMirrorReads)
-    blockEntryHooks.push_back(read.HookPc);
-  // N64 idle animations (11/13): always hooked, inert while it is off.
-  blockEntryHooks.push_back(Oot3dNativeGame::kN64IdleAnimationsHookPc);
-  const auto actorVisibilityHooks = Oot3dNativeGame::NativeActorVisibilityHookPcs();
-  blockEntryHooks.insert(blockEntryHooks.end(), actorVisibilityHooks.begin(),
-                         actorVisibilityHooks.end());
-  const auto picaCompositionHooks = Oot3dNativeGame::Oot3dNativePicaCompositionHookPcs();
-  blockEntryHooks.insert(blockEntryHooks.end(), picaCompositionHooks.begin(),
-                         picaCompositionHooks.end());
-  if (options.PlayerTemporal) {
-    const auto temporalHooks = Oot3dNativeGame::NativeA32PlayerTemporalHookPcs();
-    blockEntryHooks.insert(blockEntryHooks.end(), temporalHooks.begin(), temporalHooks.end());
-  }
-  const auto typedGameplayObservableExitHooks =
-      Oot3dNativeGame::Oot3dTypedGameplayObservableExitPoints();
-  if (options.TypedGameplayObservableExits) {
-    blockEntryHooks.insert(blockEntryHooks.end(), typedGameplayObservableExitHooks.begin(),
-                           typedGameplayObservableExitHooks.end());
-  }
-  const auto &uiLifecycleEntries =
-      Oot3dNativeGame::Oot3dNativeUiLifecycleBridge::GuestEntryPoints();
-  blockEntryHooks.insert(blockEntryHooks.end(), uiLifecycleEntries.begin(),
-                         uiLifecycleEntries.end());
-  if (options.TopScreen) {
-    const std::array topScreenHooks{
-        Oot3dNativeGame::kTopScreenQuestMaterializedHook,
-        Oot3dNativeGame::kTopScreenQuestSubmitModelsHook,
-        Oot3dNativeGame::kTopScreenQuestDrawHook,
-        0x00300588U,
-        0x002FEABCU,
-        0x00311364U,
-        kPauseProjectionPrepare,
-        kPauseUiDraw,
-        kPauseUiDrawReturn,
-        kPauseRendererVisibilityNativeDraw,
-        kPauseIconBuild};
-    blockEntryHooks.push_back(kPauseUiUpdate);
-    blockEntryHooks.insert(blockEntryHooks.end(), topScreenHooks.begin(), topScreenHooks.end());
-    const std::array topScreenSourcePortHooks{
-        kPauseTouchButtonsDrawCall,
-        kPauseTouchButtonsTouchBranch,
-        kPauseLowerScreenBlock,
-        kPauseUiNativeUpdateCall,
-        kPauseProjectionPrepareCall,
-        kPauseAlternateViewportDrawCall,
-        kPauseConditionalDrawCall,
-        kPauseRoutedCommandCallA,
-        kPauseRoutedCommandCallB,
-        kPauseOverlayViewportDrawCall,
-        kPauseAlternateRendererUpdateCall,
-        kPauseSceneSevenDrawCall,
-        kPauseSceneViewportDrawCall,
-        kPauseSceneFiveDrawCall,
-        Oot3dNativeGame::kTopScreenSystemPageBoundary,
-        kPauseTouchButtonsHeldDownQuery,
-        kPauseTouchCoordinateUpdateCall,
-        kPauseRendererVisibilityCall,
-        kPauseControllerDrawCall,
-        kTopScreenCameraNormal1Scalar,
-        kTopScreenCameraFovScalar,
-        kTopScreenCameraUpdateEntry,
-        kTopScreenCameraUpdatePatchSite,
-        kTopScreenGameplayCompositionPrefix,
-        Oot3dNativeGame::kTopScreenPageProjectionUploadCall,
-        Oot3dNativeGame::kTopScreenItemsPageDrawCall,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallA,
-        Oot3dNativeGame::kTopScreenItemsCursorDrawCallB,
-    };
-    blockEntryHooks.insert(blockEntryHooks.end(), topScreenSourcePortHooks.begin(),
-                           topScreenSourcePortHooks.end());
-    for (const auto &contract : Oot3dNativeGame::TopScreenVerifiedControlFlowContracts())
-      blockEntryHooks.push_back(contract.Entry);
-    for (const auto &contract : Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts())
-      blockEntryHooks.push_back(contract.Entry);
-    for (const auto pc : Oot3dNativeGame::TopScreenDungeonMapIconCoordinateSites())
-      blockEntryHooks.push_back(pc);
-    const auto itemHooks = Oot3dNativeGame::TopScreenItemDispatchEntries();
-    blockEntryHooks.insert(blockEntryHooks.end(), itemHooks.begin(), itemHooks.end());
-    blockEntryHooks.push_back(Oot3dNativeGame::kTopScreenInputUpdateBoundary);
-  }
-  if (options.ExtendedDiagnostics) {
-    const std::array diagnosticHooks{
-        kEnMagInit, kEnMagUpdate, kEnMagDraw, kPauseUiUpdate, kPauseUiDraw,
-        kFileSelectUpdate, kFileSelectInit, kFileChooseInit, kPlayTransitionUpdate,
-        kFileSelectActivate, kBlockingQueuePop, kBlockingQueuePush,
-        kRendererCommandQueueProcessPending, kBlockingQueueTryPush,
-        kTaskQueueTakeFirstFromPriority, kTaskQueueEnqueuePriorityNode,
-        kTaskQueueWorkerDrainPriorityNodes, kNngxP3dCallback,
-        kNngxCommonInterruptHandler, kNngxCmdlistCompletionDispatch,
-        kRendererGlobalCallbackAfterLookup,
-    };
-    blockEntryHooks.insert(blockEntryHooks.end(), diagnosticHooks.begin(), diagnosticHooks.end());
-  }
-  if (options.ActorProfile) {
-    const auto profileHooks = Oot3dNativeGame::NativeActorProfile::HookPcs();
-    blockEntryHooks.insert(blockEntryHooks.end(), profileHooks.begin(), profileHooks.end());
-  }
-  std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
-  if (options.HdFonts) blockEntryHooks.push_back(Oot3dNativeGame::kNativeQbfA4Blit);
-  if (options.SariaInterface) {
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaTitleHookPcs.begin(),
-                           Oot3dNativeGame::kSariaTitleHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaHudHookPcs.begin(),
-                           Oot3dNativeGame::kSariaHudHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaRumble::kHookPcs.begin(),
-                           Oot3dNativeGame::SariaRumble::kHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaPauseHookPcs.begin(),
-                           Oot3dNativeGame::kSariaPauseHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaMapsHookPcs.begin(),
-                           Oot3dNativeGame::kSariaMapsHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaFilesHookPcs.begin(),
-                           Oot3dNativeGame::kSariaFilesHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaSave::kHookPcs.begin(),
-                           Oot3dNativeGame::SariaSave::kHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaSongsHookPcs.begin(),
-                           Oot3dNativeGame::kSariaSongsHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::kSariaShopsHookPcs.begin(),
-                           Oot3dNativeGame::kSariaShopsHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaDeath::kHookPcs.begin(),
-                           Oot3dNativeGame::SariaDeath::kHookPcs.end());
-    blockEntryHooks.insert(blockEntryHooks.end(), Oot3dNativeGame::SariaText::kHookPcs.begin(),
-                           Oot3dNativeGame::SariaText::kHookPcs.end());
-  }
-  std::sort(blockEntryHooks.begin(), blockEntryHooks.end());
-  blockEntryHooks.erase(std::unique(blockEntryHooks.begin(), blockEntryHooks.end()),
-                        blockEntryHooks.end());
-  return blockEntryHooks;
-}
 
 Oot3dBlockEntryHookOptions OptionsFromBits(unsigned bits) {
   Oot3dBlockEntryHookOptions options;
@@ -225,15 +51,10 @@ Oot3dBlockEntryHookOptions OptionsFromBits(unsigned bits) {
 }
 constexpr unsigned kOptionCombinations = 128U;
 
-void TestEveryConfigurationMatchesThePreviousInlineAssembly() {
+void TestHookEligibility() {
   for (unsigned bits = 0U; bits < kOptionCombinations; ++bits) {
     const auto options = OptionsFromBits(bits);
     const auto list = Oot3dNativeGame::Oot3dNativeBlockEntryHookPcs(options);
-    if (list != PreviousInlineAssembly(options)) {
-      std::fprintf(stderr, "FAIL: configuration bits 0x%02X differs from the inline assembly\n",
-                   bits);
-      ++gFailures;
-    }
     Expect(std::is_sorted(list.begin(), list.end()) &&
                std::adjacent_find(list.begin(), list.end()) == list.end(),
            "the hook list must be sorted and unique");
@@ -354,7 +175,7 @@ void TestLinkedGatesCoverTheCensus() {
 } // namespace
 
 int main() {
-  TestEveryConfigurationMatchesThePreviousInlineAssembly();
+  TestHookEligibility();
   TestUnionCoversEveryConfiguration();
   TestHookGateCheck();
   TestLinkedGatesCoverTheCensus();

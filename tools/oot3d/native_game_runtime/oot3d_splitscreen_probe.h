@@ -23,10 +23,10 @@
 // keeps every other word (the hidden and test words below):
 //   split=on|off  drop-in split screen (default on); headless and scripted
 //                 input: player 2 starts with the game
-//   p2file=own|1|2|3  player 2's files: its own (savedata-p2, default), or a
-//                 copy of player 1's file N, made at each join in
-//                 savedata-p2-copy (as each of its three files; player 2
-//                 never writes player 1's saves)
+//   p2file=active|own  default: copy P1's active LAST SAVED slot and
+//                 start it normally, in its Normal/MQ bank; own: P2's own
+//                 files (legacy 1|2|3 read as active). Copies use savedata-p2-copy and a
+//                 private writer, never P1's files or unsaved process state.
 //   lock30=on|off  Steady 30 FPS while split (default on): from the join
 //                 until player 2 has left both halves present as 30 FPS
 //                 does, then the player's own FPS (config/fps60,
@@ -111,6 +111,7 @@
 
 #include "oot3d_native_a32_input.h"
 #include "oot3d_native_headless_instance.h"
+#include "oot3d_native_saved_join.h"
 
 #include <array>
 #include <atomic>
@@ -133,8 +134,12 @@ struct SplitScreenProbeOptions {
     // split=: drop-in on (input=pad); player 2 starts with the game
     // (headless, scripted input).
     bool On = true;
-    // p2file=: 0 = player 2's own files, 1-3 = a copy of player 1's file N.
-    uint8_t PlayerTwoFile = 0U;
+    // p2file=: 0 own, 4 P1's active last-saved slot.
+    uint8_t PlayerTwoFile = kSplitScreenActiveSavedFile;
+    // Immutable join capture, not a config word. No source is guessed.
+    std::optional<NativeSavedJoinSelection> SavedJoin;
+    // Session-owned status, outliving the runner; not a config word.
+    std::atomic<bool>* SaveFailed = nullptr;
     // lock30=: both halves at a steady 30 FPS while player 2 is in.
     bool LockThirty = true;
     uint32_t Minutes = 0U;
@@ -233,7 +238,7 @@ class SplitScreenProbeWindow {
 
 // config/split_screen (the panel's file), beside the game's other settings.
 inline constexpr const char* kSplitScreenConfigName = "split_screen";
-// p2file=N: the copy of player 1's file N, beside savedata.
+// p2file=active: the copy of player 1's last-saved active file, beside savedata.
 inline constexpr const char* kSplitScreenFileCopyFolder = "savedata-p2-copy";
 
 // The file's text in `configDirectory` (desktop: the variable's, when set),
@@ -244,12 +249,17 @@ std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& co
 // `setting`; every other word kept as it is.
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting);
 
-// p2file=N: player 1's file N (savedata/save0{N-1}.bin) copied as each of
-// player 2's three files into `copyDirectory`; false (and `error`) when
-// player 1 has no such file or a copy failed.
+// Whether two save directories are the same writer. Lexical on every
+// platform; the desktop also checks filesystem identity (links). The
+// Switch's fsdev reports st_dev = st_ino = 0 for every path, so there
+// std::filesystem::equivalent() calls any two existing paths the same.
+bool SameSaveDirectory(const std::filesystem::path& first, const std::filesystem::path& second);
+
+// Copy the captured bank/slot into private slot 0 of that bank. Refuses unavailable,
+// corrupt or aliased source/destination files; never falls back to own files.
 bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
-                                   const std::filesystem::path& copyDirectory, uint8_t file,
-                                   std::string* error);
+                                   const std::filesystem::path& copyDirectory,
+                                   const NativeSavedJoinSelection& selection, std::string* error);
 
 // The game's side of the instance (the session, mode=view), called on the
 // probe's thread; it outlives the runner's thread.
@@ -267,6 +277,9 @@ class SplitScreenProbeClient {
     // (input=idle|menu|save; none with input=pad, where the client reads
     // player 2's controller).
     virtual NativeA32HidState Input(NativeHeadlessInstance& instance, const NativeA32HidState& scripted) = 0;
+    // Automatic saved-file boot failure, surfaced by the runner as a stopped
+    // join. Empty during boot or after successful normal gameplay loading.
+    [[nodiscard]] virtual std::string_view BootError() const noexcept = 0;
     // input=pad: player 2's controller drives the instance (pad=1: from the
     // hand-off on). The runner writes logs/splitscreen_probe.txt's
     // "pad live" line when it first does.
@@ -286,12 +299,10 @@ class AsyncLineWriter;
 // runner). `join`: player 2's join this run (1 for the first; the drop-in
 // panel boots one instance per join): each join's view numbers its
 // completions from its own base. `client` may be null (headless, scripted
-// input). `playerOneSaves`: player 1's save folder; with p2file=N the thread
-// first copies its file N for player 2 (CopyPlayerOneFileForPlayerTwo, into
-// kSplitScreenFileCopyFolder beside it) and boots on the copy, or on the
-// instance's own folder when that fails. `viewOptions`: player 1's capture
-// and plan choices for the mode=view instance's draws. The game thread only
-// starts it.
+// input). `playerOneSaves`: P1's save folder; copy mode uses the immutable
+// SavedJoin captured after draining already-posted P1 writes. Copy/validation
+// failure stops this join, never switches to P2's own files. `viewOptions`:
+// P1's capture and plan choices. Only the game thread starts the runner.
 class SplitScreenProbeRunner {
   public:
     SplitScreenProbeRunner(SplitScreenProbeOptions options, NativeHeadlessInstanceConfig instance,
@@ -314,8 +325,8 @@ class SplitScreenProbeRunner {
     // Its thread is over (stopped, out of minutes or failed to boot): the
     // client is no longer called and the instance is gone.
     [[nodiscard]] bool Finished() const noexcept { return mFinished.load(std::memory_order_acquire); }
-    // Its game has loaded a scene (the title's, a file's): what it draws
-    // from then on is more than the boot's black and loading frames.
+    // Its displayable scene is ready. Active-save joins wait for gameplay so
+    // the joining cover hides the automatically driven title and file menu.
     [[nodiscard]] bool InScene() const noexcept { return mInScene.load(std::memory_order_acquire); }
 
   private:

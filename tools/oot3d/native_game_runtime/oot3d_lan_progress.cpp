@@ -100,7 +100,7 @@ void UnionEvents(const Save &local, const Save &remote, std::vector<Event> &even
     if (cls.Rule == ByteRule::Ignore) continue;
     const std::uint8_t gained = static_cast<std::uint8_t>(remote[offset] & ~local[offset] & cls.Mask);
     for (std::uint8_t bit = 0; bit < 8U; ++bit)
-      if ((gained >> bit) & 1U) events.push_back({EventType::BitSet, offset, bit, 0U});
+      if ((gained >> bit) & 1U) events.push_back({EventType::BitSet, offset, bit, 1U}); // snapshot provenance
   }
   for (std::uint8_t slot = 0; slot < kSharedItemSlots; ++slot)
     if (ItemBetter(slot, local[kItemsOffset + slot], remote[kItemsOffset + slot]))
@@ -157,6 +157,10 @@ std::vector<std::uint8_t> ProgressSync::DetectFrom(const Save &current, const Sc
     // A file load, scene change or reset: the save and live copies move as a
     // whole; take them as they are.
     const bool firstOfGameplay = !mHasBaseline;
+    if (!(view == mView)) {
+      mMidoGateRefreshPending = false;
+      mMidoGateCompletionApplied.reset();
+    }
     mBaseline = current;
     mView = view;
     mHasBaseline = true;
@@ -213,6 +217,9 @@ void ProgressSync::Reset() noexcept {
   mQueue.clear();
   mPendingSnapshots.clear();
   mLiveSets.clear();
+  mPuzzleSwitchMask = 0U;
+  mMidoGateCompletionApplied.reset();
+  mMidoGateRefreshPending = false;
 }
 
 bool ProgressSync::IsSceneFlag(std::uint16_t offset) noexcept {

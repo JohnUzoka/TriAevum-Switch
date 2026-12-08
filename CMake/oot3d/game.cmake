@@ -320,6 +320,64 @@ add_executable(oot3d_lan_progress_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_lan_progress_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_lan_progress_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
+# Host-authoritative currency events and guarded native purchase consumers.
+add_executable(oot3d_lan_wallet_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_wallet_tests.cpp
+)
+target_compile_features(oot3d_lan_wallet_tests PRIVATE cxx_std_20)
+target_link_libraries(oot3d_lan_wallet_tests PRIVATE oot3d_native_a32_process)
+oot3d_target_defaults(oot3d_lan_wallet_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# Copied accepted hits: wire identity and native continuation coverage.
+add_executable(oot3d_copied_enemy_hits_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp)
+target_compile_features(oot3d_copied_enemy_hits_tests PRIVATE cxx_std_20)
+target_link_libraries(oot3d_copied_enemy_hits_tests PRIVATE oot3d_native_a32_process)
+oot3d_target_defaults(oot3d_copied_enemy_hits_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+add_executable(oot3d_lan_settled_blocks_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_settled_blocks_tests.cpp
+)
+target_compile_features(oot3d_lan_settled_blocks_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_lan_settled_blocks_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+add_executable(oot3d_native_settled_ice_blocks_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_native_settled_ice_blocks_tests.cpp
+)
+target_compile_features(oot3d_native_settled_ice_blocks_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_native_settled_ice_blocks_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+add_executable(oot3d_native_settled_heavy_blocks_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_native_settled_heavy_blocks_tests.cpp
+)
+target_compile_features(oot3d_native_settled_heavy_blocks_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_native_settled_heavy_blocks_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+add_executable(oot3d_native_settled_crates_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_native_settled_crates_tests.cpp
+)
+target_compile_features(oot3d_native_settled_crates_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_native_settled_crates_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+add_executable(oot3d_native_settled_other_blocks_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_native_settled_other_blocks_tests.cpp
+)
+target_compile_features(oot3d_native_settled_other_blocks_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_native_settled_other_blocks_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
+# Bounded native web/button consumers: wire ordering, room lifetime,
+# original spawn identity, native transition frames and collision ownership.
+add_executable(oot3d_lan_puzzles_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_puzzles_tests.cpp
+)
+target_compile_features(oot3d_lan_puzzles_tests PRIVATE cxx_std_20)
+oot3d_target_defaults(oot3d_lan_puzzles_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # LAN multiplayer on screen (oot3d_lan_overlay.h): the activity feed's item
 # names and timing, the name tags' projection with the game's camera.
 add_executable(oot3d_lan_overlay_tests EXCLUDE_FROM_ALL
@@ -349,6 +407,7 @@ oot3d_target_defaults(oot3d_lan_session_tests FOLDER Tests)
 # game's ghost of the other player in that player's tunic colours.
 add_executable(oot3d_lan_multiplayer_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
+    tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
@@ -726,6 +785,9 @@ set_property(TARGET oot3d_native_a32_actor_visibility_tests PROPERTY FOLDER Test
 # --sparse-block-entries; tests/switch/run.sh runs --check), and its tests.
 set(OOT3D_BLOCK_ENTRY_HOOK_SOURCES
     tools/oot3d/native_game_runtime/oot3d_native_block_entry_hooks.cpp
+    tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
+    tools/oot3d/native_game_runtime/oot3d_lan_socket.cpp
     tools/oot3d/native_game_runtime/oot3d_actor_visibility_policy.cpp
     tools/oot3d/native_game_runtime/oot3d_native_a32_actor_visibility.cpp
     tools/oot3d/native_game_runtime/oot3d_top_screen_wide_items_runtime.cpp
@@ -749,6 +811,9 @@ foreach(target oot3d_block_entry_hook_census oot3d_native_block_entry_hooks_test
         oot3d_native_ui_lifecycle_bridge
         oot3d_ui_topscreen)
     target_compile_options(${target} PRIVATE "${WARNING_OVERRIDE}")
+    if (WIN32)
+        target_link_libraries(${target} PRIVATE ws2_32 iphlpapi)
+    endif()
     if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
         target_compile_definitions(${target} PRIVATE NOMINMAX)
         set_property(TARGET ${target} PROPERTY
@@ -852,6 +917,7 @@ if (TARGET oot3d_native_a32_aot OR TARGET oot3d_native_whole_aot OR
         tools/oot3d/native_game_runtime/oot3d_lan_progress.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_lobby.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_multiplayer.cpp
+        tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
         tools/oot3d/native_game_runtime/oot3d_lan_panel.cpp
         tools/oot3d/native_game_runtime/oot3d_split_screen_panel.cpp
         tools/oot3d/native_game_runtime/oot3d_top_screen_link_ext.cpp

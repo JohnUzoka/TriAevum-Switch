@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -117,7 +118,7 @@ void TestTransfers() {
 
 void TestOptions() {
     const auto defaults = ParseSplitScreenProbeOptions("");
-    Require(defaults.On && defaults.PlayerTwoFile == 0U && defaults.Minutes == 0U && defaults.LogSeconds == 5U &&
+    Require(defaults.On && defaults.PlayerTwoFile == kSplitScreenActiveSavedFile && defaults.Minutes == 0U && defaults.LogSeconds == 5U &&
                 defaults.HostCores == SplitScreenProbeOptions::Cores::Core1 &&
                 defaults.Script == SplitScreenProbeOptions::Input::Pad &&
                 defaults.SaveFolder == "savedata-p2" &&
@@ -172,15 +173,16 @@ void TestOptions() {
     Require(rejected.size() == 20U && bad.Minutes == 0U && bad.SaveFolder == "savedata" + std::string("-p2") &&
                 bad.Pad == 0U && bad.Priority == 0U &&
                 bad.Holding == SplitScreenProbeOptions::Controllers::Separate && bad.Link && bad.On &&
-                bad.PlayerTwoFile == 0U && bad.Presentation == SplitScreenProbeOptions::Mode::View &&
+                bad.PlayerTwoFile == kSplitScreenActiveSavedFile && bad.Presentation == SplitScreenProbeOptions::Mode::View &&
                 bad.Layout == SplitScreenProbeOptions::Fill::Tall,
             "malformed words keep the defaults and are named");
     rejected.clear();
     const auto on = ParseSplitScreenProbeOptions("split=on p2file=3", &rejected);
-    Require(rejected.empty() && on.On && on.PlayerTwoFile == 3U &&
+    Require(rejected.empty() && on.On && on.PlayerTwoFile == kSplitScreenActiveSavedFile &&
+                UpdateSplitScreenSettingText("split=on p2file=3\n", on) == "split=on p2file=active lock30=on\n" &&
                 ParseSplitScreenProbeOptions("p2file=2 p2file=own").PlayerTwoFile == 0U &&
                 !ParseSplitScreenProbeOptions("split=on split=off").On,
-            "split=on|off, p2file=own|1|2|3");
+            "split=on|off, p2file=active|own; legacy p2file=3 reads and is rewritten as active");
     rejected.clear();
     Require(defaults.LockThirty && ParseSplitScreenProbeOptions("split=on p2file=own").LockThirty &&
                 ParseSplitScreenProbeOptions("lock30=on", &rejected).LockThirty &&
@@ -195,16 +197,22 @@ void TestOptions() {
                 rejected.empty() && !ParseSplitScreenProbeOptions("joycon_test=up", &rejected).JoyConTest &&
                 rejected.size() == 1U,
             "joycon_test=left|right (test word)");
+    const auto explicitOwn = ParseSplitScreenProbeOptions("p2file=own fill=zoom");
+    Require(explicitOwn.PlayerTwoFile == 0U &&
+                ParseSplitScreenProbeOptions(UpdateSplitScreenSettingText("p2file=own fill=zoom", explicitOwn)).PlayerTwoFile == 0U &&
+                ParseSplitScreenProbeOptions("split=on").PlayerTwoFile == kSplitScreenActiveSavedFile &&
+                ParseSplitScreenProbeOptions("p2file=active").PlayerTwoFile == kSplitScreenActiveSavedFile,
+            "missing source defaults active; explicit own survives");
 }
 
 // The panel's words (split=, p2file=, lock30=) replace theirs; the hidden
 // words (fill=, link=, controllers=) and the test words stay as they are.
 void TestSettingText() {
     SplitScreenProbeOptions setting;
-    Require(UpdateSplitScreenSettingText("", setting) == "split=on p2file=own lock30=on\n",
+    Require(UpdateSplitScreenSettingText("", setting) == "split=on p2file=active lock30=on\n",
             "the panel's words from nothing");
     setting.On = false;
-    setting.PlayerTwoFile = 2U;
+    setting.PlayerTwoFile = 0U;
     setting.LockThirty = false;
     // Not the panel's: written as the file has them.
     setting.Layout = SplitScreenProbeOptions::Fill::Letterbox;
@@ -212,12 +220,12 @@ void TestSettingText() {
     const std::string text = UpdateSplitScreenSettingText(
         "minutes=0 mode=view fill=tall input=menu split=on\tpriority=0x2F link=off lock30=on controllers=joycons\n",
         setting);
-    Require(text == "split=off p2file=2 lock30=off minutes=0 mode=view fill=tall input=menu priority=0x2F link=off "
+    Require(text == "split=off p2file=own lock30=off minutes=0 mode=view fill=tall input=menu priority=0x2F link=off "
                     "controllers=joycons\n",
             "hidden and test words kept, the panel's replaced");
     std::vector<std::string> rejected;
     const auto parsed = ParseSplitScreenProbeOptions(text, &rejected);
-    Require(rejected.empty() && !parsed.On && parsed.PlayerTwoFile == 2U && !parsed.LockThirty &&
+    Require(rejected.empty() && !parsed.On && parsed.PlayerTwoFile == 0U && !parsed.LockThirty &&
                 parsed.Layout == SplitScreenProbeOptions::Fill::Tall && !parsed.Link &&
                 parsed.Holding == SplitScreenProbeOptions::Controllers::JoyCons &&
                 parsed.Script == SplitScreenProbeOptions::Input::Menu && parsed.Priority == 0x2FU,
@@ -245,7 +253,7 @@ void TestTallFill() {
     // An existing file: no fill word reads as tall (and the panel adds none);
     // a chosen fill=zoom stays zoom through the panel's rewrite.
     SplitScreenProbeOptions setting;
-    setting.PlayerTwoFile = 1U;
+    setting.PlayerTwoFile = 0U;
     const std::string bare = UpdateSplitScreenSettingText("split=on p2file=own\n", setting);
     Require(bare.find("fill=") == std::string::npos && ParseSplitScreenProbeOptions(bare).Layout == Fill::Tall,
             "no fill word: tall, and none written");
@@ -284,32 +292,223 @@ void TestTallFill() {
     Require(SplitScreenFillName(Fill::Letterbox) == "letterbox", "letterbox's word");
 }
 
-// p2file=N: player 1's file N as each of player 2's files, in its own folder.
+std::array<uint8_t, kJoinSavedBytes> SavedBytes(uint8_t marker = 1U) {
+    std::array<uint8_t, kJoinSavedBytes> bytes{};
+    bytes[0x2EU] = 2U;
+    bytes[0x123U] = marker;
+    const uint16_t crc = NativeSavedFileChecksum(bytes);
+    bytes[0x14D8U] = crc & 0xFFU;
+    bytes[0x14D9U] = crc >> 8U;
+    return bytes;
+}
+
+struct SavedJoinMemory {
+    std::map<uint32_t, uint32_t> Words;
+    std::map<uint32_t, uint8_t> Bytes;
+    bool Read32(uint32_t address, uint32_t* value) {
+        const auto it = Words.find(address);
+        if (it == Words.end()) return false;
+        *value = it->second;
+        return true;
+    }
+    bool Read8(uint32_t address, uint8_t* value) {
+        const auto it = Bytes.find(address);
+        if (it == Bytes.end()) return false;
+        *value = it->second;
+        return true;
+    }
+    void Bank(bool mq) {
+        Bytes[kJoinQuestBank] = mq ? 0xBEU : 0U;
+        Bytes[kJoinQuestBank + 0x1FU] = mq ? 0xEFU : 0U;
+        Bytes[kJoinSaveContext + 0x0EU] = mq;
+    }
+    void Catalog(unsigned file, const auto& bytes) {
+        Words[0x0055BEA8U + file * 4U] = 1U;
+        for (unsigned i = 0U; i < bytes.size(); ++i) Bytes[0x0055BEC0U + file * kJoinCatalogStride + i] = bytes[i];
+    }
+};
+
+SavedJoinMemory JoinMemory(bool mq = false) {
+    SavedJoinMemory memory;
+    // A canonical native image and completed FileChoose initialization,
+    // used as input data, not assertions about source wiring.
+    memory.Words = {{0x00447170U, 0xE92D4FF0U}, {0x0044737CU, 0xE92D47F0U},
+        {0x0042FB0CU, 0xEB005D97U}, {0x004310B0U, 0xEB0058B1U},
+        {0x00447360U, kJoinQuestBank}, {0x0044751CU, kJoinQuestBank},
+        {0x00447378U, 0x0055BEA8U}, {0x00447520U, 0x0055BEA8U}, {0x00447374U, 0x571U},
+        {0x08400004U, 0x0045D038U}, {0x00504FB0U, 3U}, {0x00504FB4U, 0U}, {0x00504FB8U, 0U},
+        {kJoinSaveContext + 0x14DCU, 0U}, {kJoinSaveContext + 0x14E4U, 0U}};
+    memory.Bank(mq);
+    memory.Catalog(mq ? 3U : 0U, SavedBytes());
+    return memory;
+}
+
+NativeHeadlessGuestView JoinGameplay() { return {0U, 0x08400000U, 3U, 85, 0, true}; }
+NativeHeadlessGuestView JoinFileChoose() { return {1U, 0x08400000U, 5U, -1, -1, true}; }
+
+void TestSavedJoinCapture() {
+    auto memory = JoinMemory();
+    const auto gameplay = JoinGameplay();
+    for (uint32_t slot = 0U; slot < 3U; ++slot) {
+        memory.Words[kJoinSaveContext + 0x14DCU] = slot;
+        const auto captured = CaptureNativeSavedJoin(memory, gameplay);
+        Require(captured && captured->SourceSlot == slot && captured->DestinationSlot == 0U &&
+                    !captured->MasterQuest,
+                "active zero-based saved slot captured, private slot 0 independent of source number");
+    }
+    memory.Bank(true);
+    const auto mq = CaptureNativeSavedJoin(memory, gameplay);
+    memory.Words[kJoinSaveContext + 0x14DCU] = 0U;
+    Require(mq && mq->SourceFile() == 5U && mq->DestinationFile() == 3U && mq->SourceSlot == 2U,
+            "immutable MQ source slot 2 -> MQ destination slot 0 survives later P1 slot changes");
+    for (uint32_t invalid : {UINT32_MAX, 3U, 0xFFFFU, 0x80000000U}) {
+        memory.Words[kJoinSaveContext + 0x14DCU] = invalid;
+        Require(!CaptureNativeSavedJoin(memory, gameplay),
+                "invalid or signed sentinel active slot never guesses file 1");
+    }
+    memory.Words[kJoinSaveContext + 0x14DCU] = 0U;
+    Require(!CaptureNativeSavedJoin(memory, JoinFileChoose()),
+            "file-select state is not an active gameplay save");
+    memory.Bytes[kJoinSaveContext + 0x0EU] = 0U;
+    Require(!CaptureNativeSavedJoin(memory, gameplay), "bank/quest disagreement refused");
+    memory.Bank(false);
+    memory.Bytes.erase(kJoinQuestBank);
+    Require(!CaptureNativeSavedJoin(memory, gameplay), "unreadable bank refused");
+    const std::array<uint8_t, 9> crcExample{'1','2','3','4','5','6','7','8','9'};
+    Require(NativeSavedFileChecksum(crcExample) == 0xBB3DU && ValidNativeSavedFile(SavedBytes()),
+            "native CRC16/IBM and valid version-2 saved file");
+    auto badVersion = SavedBytes();
+    badVersion[0x2EU] = 1U;
+    Require(!ValidNativeSavedFile(badVersion) && !ValidNativeSavedFile(std::span<const uint8_t>(badVersion).first(16U)),
+            "unsupported and truncated saved files rejected");
+}
+
+void TestSavedJoinNativeBoot() {
+    auto memory = JoinMemory(true);
+    const auto files = JoinFileChoose();
+    NativeSavedJoinBoot boot({2U, 0U, true});
+    memory.Words[0x00504FB0U] = 1U;
+    for (uint64_t frame = 0U; frame < 600U; ++frame)
+        Require(boot.Input(memory, files, {}, frame).Buttons == 0U && !boot.Requested() && boot.Error().empty(),
+                "async native catalog load waits without duplicate load calls or input");
+    memory.Words[0x00504FB0U] = 3U;
+    Require(boot.Input(memory, files, {}, 600U).Buttons == 1U && !boot.Complete(),
+            "validated private MQ slot selected with native input, not source slot 2");
+    memory.Words[0x00504FB0U] = 7U;
+    Require(boot.Input(memory, files, {}, 612U).Buttons == 0U, "native action animation allowed to finish");
+    memory.Words[0x00504FB0U] = 8U;
+    Require(boot.Input(memory, files, {}, 624U).Buttons == 1U, "native start action accepted");
+    memory.Words[0x00504FB0U] = 10U;
+    for (uint64_t frame = 625U; frame < 1000U; ++frame)
+        Require(boot.Input(memory, files, {}, frame).Buttons == 0U && boot.Requested() && !boot.Complete(),
+                "one-shot native fade/load transition stays neutral while asynchronous work completes");
+    const auto beforeWords = memory.Words;
+    const auto beforeBytes = memory.Bytes;
+    Require(boot.Input(memory, JoinGameplay(), {}, 1000U).Buttons == 0U && boot.Complete() && boot.Error().empty() &&
+                memory.Words == beforeWords && memory.Bytes == beforeBytes,
+            "only observed normal gameplay completes boot; no gameMode/fileNum/pointer writes");
+
+    auto corrupt = JoinMemory();
+    corrupt.Bytes[0x0055BEC0U + 0x123U] ^= 1U;
+    NativeSavedJoinBoot bad({1U, 0U, false});
+    Require(bad.Input(corrupt, files, {}, 0U).Buttons == 0U && !bad.Error().empty() && !bad.Requested(),
+            "corrupt catalog never requests a selected-file load");
+    auto missing = JoinMemory();
+    missing.Words[0x0055BEA8U] = 0U;
+    NativeSavedJoinBoot unavailable({0U, 0U, false});
+    Require(unavailable.Input(missing, files, {}, 0U).Buttons == 0U && !unavailable.Error().empty(),
+            "unavailable native slot cannot start gameplay");
+    auto differentBank = JoinMemory();
+    NativeSavedJoinBoot wrongBank({2U, 0U, true});
+    Require(wrongBank.Input(differentBank, files, {}, 0U).Buttons == 0U && !wrongBank.Error().empty(),
+            "different quest bank does not silently load a Normal file");
+    auto selectorMemory = JoinMemory(true);
+    NativeSavedJoinBoot quest({2U, 0U, true});
+    NativeOmoteUraSelectorState selector{true, 0x08500000U, 1U, 0U, 1U};
+    Require(quest.Input(selectorMemory, files, selector, 0U).Buttons == 1U, "native title prompt accepted");
+    selector.Phase = 3U;
+    Require(quest.Input(selectorMemory, files, selector, 12U).Buttons == 0U, "quest panels animate normally");
+    selector.Phase = 8U;
+    Require(quest.Input(selectorMemory, files, selector, 24U).Buttons == (1U << 4U), "native right input selects MQ");
+    selector.Selection = 1U;
+    Require(quest.Input(selectorMemory, files, selector, 36U).Buttons == 1U, "native selected MQ panel confirmed");
+    // Both possible 30 Hz polling phases must see a fresh title press and
+    // its release; a one-refresh pulse at refresh%12==0 starves the odd phase.
+    for (uint64_t phase = 0U; phase < 2U; ++phase) {
+        NativeSavedJoinBoot cadence({0U, 0U, false});
+        auto cadenceMemory = JoinMemory();
+        NativeOmoteUraSelectorState title{true, 0x08500000U, 1U, 0U, 1U};
+        bool held = false, accepted = false, released = false;
+        for (uint64_t refresh = 0U; refresh < 120U; ++refresh) {
+            const auto hid = cadence.Input(cadenceMemory, files, title, refresh);
+            if (refresh % 2U != phase) continue;
+            const bool down = (hid.Buttons & 9U) != 0U;
+            accepted |= down && !held;
+            released |= accepted && !down;
+            held = down;
+        }
+        Require(accepted && released, "native 30 Hz title polling sees join presses and releases at either phase");
+    }
+    selector.Variant = 2U;
+    NativeSavedJoinBoot noMq({2U, 0U, true});
+    Require(noMq.Input(selectorMemory, files, selector, 0U).Buttons == 0U && !noMq.Error().empty(),
+            "single-version title cannot pretend MQ is available");
+    NativeSavedJoinBoot waiting({0U, 0U, false});
+    auto waitingMemory = JoinMemory();
+    Require(waiting.Input(waitingMemory, files, {}, 0U, false).Buttons == 0U && waiting.Error().empty(),
+            "unreadable selector never drives title or file selection");
+    waiting.Input(waitingMemory, files, {}, 1800U, false);
+    Require(!waiting.Error().empty() && !waiting.Complete(), "unresolved asynchronous boot fails visibly, never fakes completion");
+}
+
+// Source/destination slots belong to their Normal/MQ bank, not to P1's
+// numeric slot. Own files are untouched; unavailable/corrupt copies fail.
 void TestFileCopy() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / "oot3d_splitscreen_copy_test";
     fs::remove_all(root);
     fs::create_directories(root / "savedata");
-    {
-        std::ofstream(root / "savedata" / "save01.bin", std::ios::binary) << "file two";
-    }
+    fs::create_directories(root / "savedata-p2");
+    std::ofstream(root / "savedata-p2" / "save00.bin") << "own file";
+    const auto save = [&](const char* name, const auto& bytes) {
+        std::ofstream out(root / "savedata" / name, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    };
+    const auto read = [&](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    const auto bytes = SavedBytes();
+    save("save01.bin", bytes);
     std::string error;
-    Require(!CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 3U, &error) &&
-                error == "player 1 has no file 3" && !fs::exists(root / "copy"),
-            "a file player 1 has not: nothing copied");
-    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 2U, &error), "file 2 copied");
-    for (const char* name : {"save00.bin", "save01.bin", "save02.bin"}) {
-        std::ifstream in(root / "copy" / name, std::ios::binary);
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        Require(text == "file two", "each of player 2's files is the copy");
-    }
-    {
-        std::ofstream(root / "savedata" / "save01.bin", std::ios::binary | std::ios::trunc) << "newer";
-    }
-    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", 2U, &error), "copied again");
-    std::ifstream again(root / "copy" / "save02.bin", std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
-    Require(text == "newer", "each start copies again over player 2's changes");
+    Require(!CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", {2U, 0U, false}, &error) &&
+                !fs::exists(root / "copy"), "unavailable source: no copy or own-file fallback");
+    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", {1U, 0U, false}, &error) &&
+                read(root / "copy" / "save00.bin") ==
+                    std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) &&
+                !fs::exists(root / "copy" / "save01.bin") && !fs::exists(root / "copy" / "save02.bin"),
+            "active Normal source slot 1 copied only into private slot 0");
+    const auto mq = SavedBytes(2U);
+    save("save05.bin", mq);
+    Require(CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", {2U, 0U, true}, &error),
+            "active MQ source slot 2 copied into private MQ slot 0");
+    Require(read(root / "copy" / "save03.bin") == std::string(reinterpret_cast<const char*>(mq.data()), mq.size()) &&
+                !fs::exists(root / "copy" / "save00.bin") && !fs::exists(root / "copy" / "save01.bin") &&
+                !fs::exists(root / "copy" / "save02.bin") && !fs::exists(root / "copy" / "save04.bin") &&
+                !fs::exists(root / "copy" / "save05.bin") && read(root / "savedata-p2" / "save00.bin") == "own file",
+            "active mapping follows destination bank/slot, clears old copied catalog, preserves own files");
+    auto corrupt = mq;
+    corrupt[0x123U] ^= 1U;
+    save("save05.bin", corrupt);
+    Require(!CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", {2U, 0U, true}, &error) &&
+                read(root / "copy" / "save03.bin") == std::string(reinterpret_cast<const char*>(mq.data()), mq.size()),
+            "corrupt saved source cannot overwrite a prior private copy");
+    Require(!CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "savedata", {1U, 0U, false}, &error) &&
+                !CopyPlayerOneFileForPlayerTwo(root / "savedata", root / "copy", {255U, 0U, false}, &error),
+            "aliased writers and invalid slots are refused");
+    Require(read(root / "savedata" / "save01.bin") == std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) &&
+                read(root / "savedata-p2" / "save00.bin") == "own file",
+            "P1 and explicit P2 own files remain unchanged after every copy and rejected writer alias");
     fs::remove_all(root);
 }
 
@@ -906,17 +1105,15 @@ void TestPlayerTwoRumble() {
     // Player 2 bonks: its source only.
     two.Add({{255, 20, 150}, false, SariaRumble::Bonk});
     Require(one.Sample() == 0 && two.Sample() == 255, "two sources: player 2's event in its mixer alone");
-    const auto oneLine = oneOut.Present(one.Sample(), oneBits);
-    const auto twoLine = twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 3U));
-    Require(oneLine.rfind("rumble: player 1's controllers (bits) 2: 5 vibration device(s) ready", 0) == 0,
-            "player 1's line");
-    Require(twoLine.rfind("rumble: player 2's controllers (bits) 4: 4 vibration device(s) ready", 0) == 0,
-            "player 2's line");
-    Require(npads(oneOut.Targets()) == std::vector<std::uint32_t>{SariaRumble::kVibrationNpadHandheld, 1U, 1U, 1U, 1U},
-            "player 1's motors: the handheld and controller 2");
-    Require(npads(twoOut.Targets()) == std::vector<std::uint32_t>{2U, 2U, 2U, 2U},
-            "player 2's motors: controller 3 alone");
-    Require(oneOut.Amplitude() == 0 && twoOut.Amplitude() == 255, "player 2's bonk shakes player 2's controller only");
+    oneOut.Present(one.Sample(), oneBits);
+    twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 3U));
+    Require(oneOut.Sends() == 0U && oneOut.Targets().empty(),
+            "P2's bonk cannot initialize or vibrate P1's silent motors");
+    const auto p2Targets = twoOut.Targets();
+    Require(!p2Targets.empty() && std::all_of(p2Targets.begin(), p2Targets.end(),
+                [](const VibrationDevice& target) { return target.Npad == 2U; }),
+            "P2's bonk targets only its assigned controller");
+    Require(twoOut.Amplitude() == 255, "P2's bonk reaches its own output");
     // Player 1 is hit: its controller, not player 2's (still shaking).
     two.Reset();
     one.Add({{180, 20, 100}, false, SariaRumble::EventCount});
@@ -927,30 +1124,30 @@ void TestPlayerTwoRumble() {
     // Player 2 leaves (the panel covers its game): its motors stop (one
     // send of 0 each) and nothing more goes out, whatever its mixer holds.
     const auto sendsPlaying = twoOut.Sends();
+    const auto devicesPlaying = twoOut.Targets().size();
     two.Add({{255, 20, 150}, false, SariaRumble::Bonk});
-    const auto leftLine = twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Covering, 3U));
-    Require(leftLine.rfind("rumble: player 2's controllers (bits) 0: 0 vibration device(s) ready", 0) == 0,
-            "leaving: player 2's devices released");
-    Require(twoOut.Sends() == sendsPlaying + 4U && twoOut.Targets().empty(), "leaving: its 4 devices stopped");
+    twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Covering, 3U));
+    Require(twoOut.Sends() == sendsPlaying + devicesPlaying && twoOut.Targets().empty(),
+            "leaving stops every previously assigned vibration device");
+    const auto sendsStopped = twoOut.Sends();
     twoOut.Present(two.Sample(), PlayerTwoRumbleControllers(Phase::Closing, 3U));
-    Require(twoOut.Sends() == sendsPlaying + 4U, "left: nothing sent");
+    Require(twoOut.Sends() == sendsStopped, "left: no further vibration sent");
     // The session drops the instance (Rumble gone) and presents 0 to none.
-    Require(twoOut.Present(0, 0U).empty() && twoOut.Sends() == sendsPlaying + 4U, "gone: nothing sent");
+    twoOut.Present(0, 0U);
+    Require(twoOut.Sends() == sendsStopped, "gone: no further vibration sent");
 
     // A new join with a lone Joy-Con on controller 1: its own new mixer,
     // its one-motor device among controller 1's.
     SariaRumble::Runtime again;
     again.Add({{150, 10, 150}, false, SariaRumble::Projectile});
-    const auto rejoinLine = twoOut.Present(again.Sample(), PlayerTwoRumbleControllers(Phase::Booting, 1U));
-    Require(rejoinLine.rfind("rumble: player 2's controllers (bits) 1: 4 vibration device(s) ready", 0) == 0,
-            "rejoin: player 2's devices set up again");
+    twoOut.Present(again.Sample(), PlayerTwoRumbleControllers(Phase::Booting, 1U));
     const auto targets = twoOut.Targets();
     Require(npads(targets) == std::vector<std::uint32_t>{0U, 0U, 0U, 0U} &&
                 targets[2] == VibrationDevice{0U, SariaRumble::kVibrationStyleJoyLeft, 1},
             "rejoin: controller 1, a lone Joy-Con one motor");
     Require(twoOut.Amplitude() > 0, "rejoin: its events shake it");
 
-    // L3+R3 > HUD > Interface > Rumble off: both silent.
+    // Controls > Rumble off: both players' motors stop.
     enabled.store(false);
     oneOut.Present(one.Sample(), oneBits);
     twoOut.Present(again.Sample(), PlayerTwoRumbleControllers(Phase::Playing, 1U));
@@ -1524,6 +1721,8 @@ int main() {
     TestSettingText();
     TestTallFill();
     TestFileCopy();
+    TestSavedJoinCapture();
+    TestSavedJoinNativeBoot();
     TestInput();
     TestWindowLine();
     TestJoinPhases();

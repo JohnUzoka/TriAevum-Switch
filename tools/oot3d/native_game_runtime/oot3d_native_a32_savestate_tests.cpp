@@ -191,6 +191,9 @@ int main() {
             9U, 0U, 0x20000200U, 0x20000600U,
             2U, 1U, 2U, 1U, 0U, true,
             Oot3d::Renderer::PicaPresentationMode::Replace};
+    runtime.WalletReceiptAvailable = true;
+    const LanWallet::Receipt walletReceipt{42U, 1U, 7U, 0x0016CD94U, 20U, 0U};
+    runtime.WalletReceipt = walletReceipt;
     NativeA32SavestateIoResult io;
     Require(SaveNativeA32State(
                 statePath, compatibility, runtime, process, host,
@@ -325,10 +328,31 @@ int main() {
     Require(process.Memory().Write32(0x00100020U, 0xDEADBEEFU),
             "cannot mutate guest memory");
     runtime = {};
+    {
+        bool validated = false;
+        auto guarded = compatibility;
+        guarded.WalletReceiptUser = &validated;
+        guarded.ValidateWalletReceipt = [](const std::optional<LanWallet::Receipt>& receipt,
+                                           void* user, std::string* validationError) {
+            Require(receipt && receipt->Amount == 20U && receipt->Source == 0x0016CD94U &&
+                        receipt->Sequence == 7U, "wallet preflight did not receive the saved native receipt");
+            *static_cast<bool*>(user) = true;
+            *validationError = "wallet epoch rejected before guest restore";
+            return false;
+        };
+        NativeA32SavestateRuntimeState refused;
+        Require(!LoadNativeA32State(statePath, guarded, refused, process, host,
+                    picaFrontend, submissionQueue, dspHle, &io, &error), "invalid wallet epoch was not refused");
+        uint32_t untouched = 0U;
+        Require(validated && process.Memory().Read32(0x00100020U, &untouched) && untouched == 0xDEADBEEFU,
+                "wallet preflight refusal changed guest memory");
+    }
     const bool loaded = LoadNativeA32State(
                 statePath, compatibility, runtime, process, host,
                 picaFrontend, submissionQueue, dspHle, &io, &error);
     Require(loaded, error);
+    Require(runtime.WalletReceiptAvailable && runtime.WalletReceipt == walletReceipt,
+            "savestate lost prepaid wallet amount/source/transaction identity");
     uint32_t restoredWord = 0;
     Require(process.Memory().Read32(0x00100020U, &restoredWord) &&
                 restoredWord == 0x12345678U && runtime.FrameCount == 321U &&

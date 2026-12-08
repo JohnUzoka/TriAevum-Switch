@@ -1,6 +1,7 @@
 // Native A32 window session: savestate save, load and the restore of renderer and title state.
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_game_log.h"
+#include "oot3d_key_hint.h"
 #include "oot3d_ui/guest_ui_layout.h"
 #include "oot3d_ui/ui_gameplay_hud_inline_semantics.h"
 #include "fast/renderer3ds/pica_framebuffer_encode.h"
@@ -317,8 +318,21 @@ NativeA32WindowSession::SaveState(const std::filesystem::path &path, bool withSe
   if (linkGhostStorage->Pending()) return SaveStateOutcome::Deferred;
   // Simple shadow: the foot shadows run at alpha 0 until they return.
   if (simpleShadow.Pending()) return SaveStateOutcome::Deferred;
+  if (lanMultiplayer && !lanMultiplayer->WalletCaptureSafe()) return SaveStateOutcome::Deferred;
+  if (lanMultiplayer) {
+    std::string blockError;
+    const auto readiness = lanMultiplayer->PrepareBlockSave(process.Memory(), &blockError);
+    if (readiness == Oot3dNativeGame::LanSettledBlocks::CaptureStatus::Deferred) return SaveStateOutcome::Deferred;
+    if (readiness == Oot3dNativeGame::LanSettledBlocks::CaptureStatus::Failed) return FailSave(blockError);
+  }
+  if (lanMultiplayer && !lanMultiplayer->PrepareWalletSave(process.Memory()))
+    return FailSave("Could not capture the committed shared wallet.");
   const auto started = std::chrono::steady_clock::now();
   Oot3dNativeGame::NativeA32SavestateRuntimeState runtime;
+  runtime.WalletReceiptAvailable = true;
+  runtime.WalletReceipt = lanMultiplayer ? lanMultiplayer->WalletReceipt() : Oot3dNativeGame::LanWallet::Receipt{};
+  runtime.BlockProvenanceAvailable = true;
+  runtime.BlockProvenance = lanMultiplayer ? lanMultiplayer->BlockReceipt(process.Memory()) : Oot3dNativeGame::LanSettledBlocks::Receipt{};
   runtime.FrameCount = frameCount;
   runtime.RefreshTickRemainder = refreshTickRemainder;
   runtime.NextVblankTick = nextVblankTick;
@@ -541,7 +555,12 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   // loaded ghost actors (UpdateRollDash below takes its log line).
   linkGhostStorage->Reset();
   // LAN multiplayer: the loaded save is the new progress baseline.
-  if (lanMultiplayer) lanMultiplayer->OnSavestateLoaded();
+  if (lanMultiplayer) {
+    lanMultiplayer->OnSavestateLoaded();
+    lanMultiplayer->RestoreWalletReceipt(runtime.WalletReceiptAvailable ? std::optional(runtime.WalletReceipt) :
+        std::nullopt, process);
+    lanMultiplayer->RestoreBlockReceipt(runtime.BlockProvenanceAvailable ? &runtime.BlockProvenance : nullptr, process);
+  }
   // Roll dash: host state goes; the loaded memory may lack (or hold other
   // bytes in) its regions, mapped or refreshed again before guest code runs.
   rollDashStorage->Reset();
@@ -654,7 +673,18 @@ void NativeA32WindowSession::ServiceSavestateRequests() {
   const auto report = [&](bool success, std::string message) {
     std::cout << "oot3d_native_game: savestate request "
               << (success ? "succeeded" : "failed") << ": " << message << '\n';
-    Fast::Oot3d::PostHostNotice(message, !success);
+    if (!success) {
+      Oot3dNativeGame::WriteGameLog("savestate request failed: " + message);
+    }
+    // The notice never owns input. Keep it short; the complete, original
+    // outcome below stays available in the controller-navigable details view.
+    const bool saving = request->Kind == Oot3dNativeGame::SavestateRequestKind::Save;
+    const char *preview = success ? (saving ? "Save state completed.\n" : "State loaded.\n")
+                                  : (saving ? "Save state failed.\n" : "Load failed.\n");
+    Fast::Oot3d::PostHostNotice(
+        std::string(preview) + TRIAEVUM_KEY_HINT(
+            "Details: L3+R3 > Game > Save states > Details",
+            "Details: F1 > Game > Save states > Details"), !success);
     savestateLibrary->Report(success, std::move(message));
   };
   const auto fileName = [](const std::filesystem::path &path) {

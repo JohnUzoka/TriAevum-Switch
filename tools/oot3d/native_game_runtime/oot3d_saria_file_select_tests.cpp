@@ -239,6 +239,38 @@ void TestTop() {
   Require(!idle.ExecuteTop(title, state, SariaFilesRuntime::Clock::now()), "outside the file select");
 }
 
+void TestInstanceIsolation() {
+  auto firstMemory = FilesMemory(), secondMemory = FilesMemory(0U);
+  firstMemory.Words[kModel + 0x1DCU] = 0x084B0000U;
+  secondMemory.Words[kModel + 0x1DCU] = 0x084B0000U;
+  SariaFilesRuntime first, second;
+  first.SetAssets(std::vector<std::uint32_t>(512U * 256U / 8U, 0U),
+                  std::vector<std::uint32_t>(128U * 64U, 0U));
+  second.ShareArt(first);
+  Require(second.HasBackground() && second.HasParticles(), "P2 shares immutable artwork without another RomFS load");
+  oot3d::recomp::a32::GuestState firstState{}, secondState{};
+  firstState.r[4] = 0x1111U;
+  secondState.r[4] = 0x2222U;
+  Require(first.ExecuteTop(firstMemory, firstState, SariaFilesRuntime::Clock::now()) == GuestUi::kLinearAllocate &&
+              !second.ExecuteTop(secondMemory, secondState, SariaFilesRuntime::Clock::now()) &&
+              secondState.r[4] == 0x2222U && first.Prompts(firstMemory) == SariaFilesPrompts::Files &&
+              second.Prompts(secondMemory) == SariaFilesPrompts::None,
+          "P1 pending guest draw does not lend its continuation, memory or prompts to P2");
+  secondMemory.Words[kOwner + 0x10U] = 3U;
+  Require(second.ExecuteTop(secondMemory, secondState, SariaFilesRuntime::Clock::now()) == GuestUi::kLinearAllocate &&
+              secondState.r[4] == 0x2222U && second.Prompts(secondMemory) == SariaFilesPrompts::Files,
+          "P2 file UI starts its own guest draw and prompts while P1 draw remains pending");
+  first.SetAssets({}, {});
+  Require(!first.HasBackground() && second.HasBackground() && second.HasParticles(),
+          "shared art lifetime is independent of P1's runtime/assets replacement");
+  auto differs = FilesMemory();
+  differs.Words[kSariaFilesCode[0].Address] = 0U;
+  SariaFilesRuntime third;
+  third.ShareArt(second);
+  Require(!third.CodeMatches(differs) && second.CodeMatches(secondMemory),
+          "shared artwork does not share mutable per-instance code validation");
+}
+
 void TestName() {
   const Layout l;
   const Presentation pr;
@@ -252,6 +284,26 @@ void TestName() {
   Require(NameQuadPart(0) == Keyboard && NameQuadPart(8) == Cancel && NameQuadPart(12) == Okay &&
               NameQuadPart(30) == ConfirmYes && NameQuadPart(60) == NameCount,
           "the name atlas's parts");
+  // The native keyboard finishes with its Cancel/OK row. Both choices
+  // must remain on the 320x240 canvas, including their focus enlargement.
+  Presentation focused;
+  focused.Focus.fill(1.0F);
+  for (const auto &presentation : {pr, focused}) {
+    const auto keyboardEnd = NameTransform(l, presentation, Keyboard);
+    const auto kb = kNameBounds[Keyboard];
+    const float keyboardBottom = keyboardEnd.Y + kb.Y() +
+                                 (kb.Bottom - kb.Y()) * keyboardEnd.ScaleY;
+    for (const unsigned part : {Cancel, Okay}) {
+      const auto transform = NameTransform(l, presentation, part);
+      const auto bounds = kNameBounds[part];
+      const float top = transform.Y + bounds.Y() +
+                        (bounds.Top - bounds.Y()) * transform.ScaleY;
+      const float bottom = transform.Y + bounds.Y() +
+                           (bounds.Bottom - bounds.Y()) * transform.ScaleY;
+      Require(top >= keyboardBottom && bottom <= 240.0F,
+              "name Cancel/OK must stay below the keyboard and inside the screen");
+    }
+  }
 }
 
 void TestParticles() {
@@ -346,6 +398,7 @@ int main() {
   TestAtlas();
   TestUploadAndViews();
   TestTop();
+  TestInstanceIsolation();
   TestName();
   TestParticles();
   TestAssets();

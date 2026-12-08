@@ -82,6 +82,7 @@
 #include "oot3d_saria_hud.h"
 #include "oot3d_saria_hud_textures.h"
 #include "oot3d_saria_pause.h"
+#include "oot3d_saria_file_select.h"
 #include "oot3d_saria_pause_buttons.h"
 #include "oot3d_saria_pause_prompts.h"
 #include "oot3d_saria_songs.h"
@@ -227,6 +228,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
         // zoom rooms) and whether the half is fill=tall/zoom's
         // (SetSplitHalf: the page title only over the header).
         const Oot3dNativeGame::SariaPauseRuntime* SariaPauseArt = nullptr;
+        const Oot3dNativeGame::SariaFilesRuntime* SariaFilesArt = nullptr;
+        // Active-copy only: captured source/bank and actual private slot.
+        std::optional<Oot3dNativeGame::NativeSavedJoinSelection> ActiveSavedJoin;
         float SariaPreviewViewScale = 1.0F;
         float SariaZoomPreviewViewScale = 1.0F;
         bool SariaSplitHalf = false;
@@ -263,6 +267,9 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     Oot3dNativeGame::NativeA32HidState Input(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                              const Oot3dNativeGame::NativeA32HidState& scripted) override;
     [[nodiscard]] bool PadLive() const noexcept override { return mPad != nullptr; }
+    [[nodiscard]] std::string_view BootError() const noexcept override {
+        return mSavedBoot ? mSavedBoot->Error() : std::string_view{};
+    }
     // Also follows its scene for fill=tall (its thread): a new scene in or
     // out of the zoom rooms switches its frustum and item preview at once
     // (its picture is black at a scene load) and Zoomed for the render
@@ -332,6 +339,7 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     struct SariaPrompts {
         Oot3dNativeGame::SariaPausePrompts::Layout Pause;
         float PauseOpacity = 0.0F;
+        Oot3dNativeGame::SariaPausePrompts::Layout Files;
         Oot3dNativeGame::SariaPausePrompts::Layout Songs;
         float SongsOpacity = 0.0F;
         Oot3dNativeGame::SariaSongs::VignetteGrid Vignette;
@@ -384,6 +392,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
     // filters and the pages' buttons of its last input step (the prompts').
     Oot3dNativeGame::SariaPauseRuntime mSariaPause;
     Oot3dNativeGame::SariaSongsRuntime mSariaSongs;
+    Oot3dNativeGame::SariaFilesRuntime mSariaFiles;
+    std::optional<Oot3dNativeGame::NativeSavedJoinBoot> mSavedBoot;
     Oot3dNativeGame::SariaPauseMenuInput mSariaPauseMenuInput;
     Oot3dNativeGame::SariaPauseControls mSariaPauseControls;
     std::optional<Oot3dNativeGame::Oot3dNativeUiLifecycleBridge> mBridge;
@@ -413,6 +423,8 @@ class SplitScreenPlayerTwo final : public Oot3dNativeGame::SplitScreenProbeClien
 #if defined(__SWITCH__)
     // Its controller's six-axis sensor (with its pad).
     std::optional<Oot3dNativeGame::SwitchPlayerTwoMotion> mSixAxis;
+    Oot3dNativeGame::SwitchMotionLog mMotionLog{5'000'000};
+    Oot3dNativeGame::SwitchMotionLogSample mMotionLogSample;
 #endif
     std::atomic<bool> mLeaving{false};
     // No input timeline: START's latch and routing only.

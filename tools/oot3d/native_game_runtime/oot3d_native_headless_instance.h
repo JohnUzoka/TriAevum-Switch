@@ -173,6 +173,10 @@ class NativeHeadlessInstance {
     [[nodiscard]] NativeA32CtrRuntimeProfile HostProfile() const noexcept {
         return mHostServices.RuntimeProfile();
     }
+    [[nodiscard]] NativeA32CtrHidRuntimeProfile HidProfile() const noexcept {
+        return mHostServices.HidRuntimeProfile();
+    }
+    [[nodiscard]] bool GyroscopeEnabled() const { return mHostServices.HidGyroscopeEnabled(); }
     // Its save writer (the probe logs its jobs per window).
     [[nodiscard]] CtrSaveWriter::Stats SaveWrites() const { return mHostServices.SaveWriterStats(); }
     [[nodiscard]] NativeA32Process& Process() noexcept { return mProcess; }

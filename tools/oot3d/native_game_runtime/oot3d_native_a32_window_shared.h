@@ -431,6 +431,7 @@ struct NativeWidescreenProjectionState {
   // return and Actor_Destroy, run before the other observers (a call's
   // return is the block entry they see); inert with no ghost or pose.
   Oot3dNativeGame::LinkGhostRuntime *LinkGhost = nullptr;
+  Oot3dNativeGame::LanMultiplayer *Wallet = nullptr;
   // Simple shadow (oot3d_simple_shadow.h): Player_DrawFeetShadow's entry.
   Oot3dNativeGame::SimpleShadowRuntime *SimpleShadow = nullptr;
   // SariaUI interface (oot3d_saria_interface.h): its title prompt hooks and
@@ -690,6 +691,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
                    bool topScreenUiProfile,
                    bool topScreenFreeCameraEnabled,
                    Oot3dNativeGame::NativeControlConfigRuntime &controls,
+                   const Oot3dNativeGame::NativeA32CtrHostServices &hostServices,
                    const Oot3dNativeGame::NativeAimProfileTransform
                        &aimTransform,
                    double samplePeriodSeconds,

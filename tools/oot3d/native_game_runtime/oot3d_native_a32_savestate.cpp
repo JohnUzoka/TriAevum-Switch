@@ -6,6 +6,7 @@
 #include "oot3d_native_pica_frontend.h"
 #include "oot3d_native_pica_submission.h"
 #include "fast/renderer3ds/pica_guest_extent_snapshot.h"
+#include "oot3d_native_wallet.h"
 
 #include <array>
 #include <algorithm>
@@ -777,6 +778,25 @@ bool SaveNativeA32State(
             {"pica_submission", submissionQueue.CaptureState()},
             {"dsp_hle", dspHle.CaptureState()},
         };
+        if (runtime.WalletReceiptAvailable) {
+            const auto& receipt = runtime.WalletReceipt;
+            if (!LanWallet::NativeEvents::ValidReceipt(receipt)) {
+                SetError(error, "savestate prepaid wallet receipt is invalid");
+                return false;
+            }
+            document["runtime"]["wallet_prepaid_rupees"] = {
+                {"version", 1U}, {"epoch", receipt.Epoch}, {"generation", receipt.Generation},
+                {"sequence", receipt.Sequence}, {"source", receipt.Source}, {"amount", receipt.Amount},
+                {"player", receipt.Player}};
+        }
+        if (runtime.BlockProvenanceAvailable) {
+            const auto bytes = LanSettledBlocks::EncodeReceipt(runtime.BlockProvenance);
+            if (bytes.empty()) {
+                SetError(error, "savestate native block provenance is invalid");
+                return false;
+            }
+            document["runtime"]["settled_block_provenance"] = {{"version", 2U}, {"bytes", bytes}};
+        }
         if (runtime.HostSettingsAvailable) {
             auto settings = nlohmann::json::parse(
                 runtime.HostSettingsJson, nullptr, false);
@@ -1047,6 +1067,61 @@ bool LoadNativeA32State(
         }
         NativeA32SavestateRuntimeState restoredRuntime;
         const auto& encodedRuntime = document.at("runtime");
+        if (const auto saved = encodedRuntime.find("wallet_prepaid_rupees"); saved != encodedRuntime.end()) {
+            const auto number = [&](const char* name, uint64_t maximum) {
+                const auto& field = saved->at(name);
+                if (!field.is_number_unsigned() || field.get<uint64_t>() > maximum)
+                    throw std::runtime_error("savestate prepaid wallet receipt field is invalid");
+                return field.get<uint64_t>();
+            };
+            if (number("version", UINT32_MAX) != 1U) {
+                SetError(error, "savestate prepaid wallet receipt version is unsupported");
+                return false;
+            }
+            auto& receipt = restoredRuntime.WalletReceipt;
+            receipt.Epoch = number("epoch", UINT64_MAX);
+            receipt.Generation = static_cast<uint32_t>(number("generation", UINT32_MAX));
+            receipt.Sequence = static_cast<uint32_t>(number("sequence", UINT32_MAX));
+            receipt.Source = static_cast<uint32_t>(number("source", UINT32_MAX));
+            receipt.Amount = static_cast<uint16_t>(number("amount", 500U));
+            receipt.Player = static_cast<uint8_t>(number("player", 3U));
+            if (!LanWallet::NativeEvents::ValidReceipt(receipt)) {
+                SetError(error, "savestate prepaid wallet receipt is invalid");
+                return false;
+            }
+            restoredRuntime.WalletReceiptAvailable = true;
+        }
+        if (compatibility.ValidateWalletReceipt && !compatibility.ValidateWalletReceipt(
+                restoredRuntime.WalletReceiptAvailable ? std::optional(restoredRuntime.WalletReceipt) : std::nullopt,
+                compatibility.WalletReceiptUser, error)) return false;
+        if (const auto saved = encodedRuntime.find("settled_block_provenance"); saved != encodedRuntime.end()) {
+            const auto& version = saved->at("version");
+            const auto& encoded = saved->at("bytes");
+            if (!version.is_number_unsigned() || version.get<uint64_t>() != 2U || !encoded.is_array() ||
+                encoded.size() > 18U + 49U * LanSettledBlocks::kMaxBlocks) {
+                SetError(error, "savestate native block provenance format is invalid");
+                return false;
+            }
+            std::vector<uint8_t> bytes;
+            bytes.reserve(encoded.size());
+            for (const auto& byte : encoded) {
+                if (!byte.is_number_unsigned() || byte.get<uint64_t>() > UINT8_MAX) {
+                    SetError(error, "savestate native block provenance byte is invalid");
+                    return false;
+                }
+                bytes.push_back(static_cast<uint8_t>(byte.get<uint64_t>()));
+            }
+            auto receipt = LanSettledBlocks::DecodeReceipt(bytes);
+            if (!receipt) {
+                SetError(error, "savestate native block provenance is invalid");
+                return false;
+            }
+            restoredRuntime.BlockProvenance = std::move(*receipt);
+            restoredRuntime.BlockProvenanceAvailable = true;
+        }
+        if (compatibility.ValidateBlockProvenance && !compatibility.ValidateBlockProvenance(
+                restoredRuntime.BlockProvenanceAvailable ? &restoredRuntime.BlockProvenance : nullptr,
+                compatibility.BlockProvenanceUser, error)) return false;
         restoredRuntime.FrameCount =
             encodedRuntime.at("frame_count").get<uint32_t>();
         restoredRuntime.RefreshTickRemainder =

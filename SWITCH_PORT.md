@@ -23,6 +23,234 @@ real console, on the `switch-port` branch.
   (the translated logic costs ~25–30 ms per step at 1785 MHz). CPU work in progress.
 - Recommended in sys-clk: CPU 1785 MHz and memory 1600 MHz.
 
+## Navi wings report in 0.2.10 (2026-12-04; unresolved)
+
+- **Evidence:** all 151 decoded frames of `2026120412462601.mp4` were inspected. The scene is
+  the Deku Tree boss room beside the blue exit warp; the close wings have bright segmented
+  feather-like strips. At 23 s in `2026120320032200-C6B0FC078008A5EE27F5C921D850E88D.mp4`,
+  Lon Lon Ranch has a long pale streak from beside Link's head across the path. Its ownership
+  is not established by the compressed clip; do not count it as grass geometry or as a
+  confirmed Navi draw. The recording's 30 Hz is not a measurement of game FPS.
+- **Release scope:** `386f9737` (0.2.9) to `c52dab3b` (released 0.2.10) changes Fine grass
+  and the HD HUD, not the native PICA draw, texture decoder or temporal interpolation.
+  The HD B change keeps a host `UiPrimitive` with owner `0x005D4A8C`, quad 35 and role
+  `TouchControl` (`IsSariaSwordCopy`); it does not select a world draw by quad count.
+  The removed guest sword mesh borrowed the HUD's material/sampler, not an actor's.
+  This delta alone does not establish when the wing defect began.
+- **Canonical asset facts:** locally extracted EUR `zelda_keep.zar` contains
+  `elf/model/elf_fly_mdl_info.cmb` and `elf/Anim/elf_fly_soft_anim_tbl_info.csab`.
+  Its wings are four rigid quads attached to bones 4, 8, 12 and 16 of a 17-bone skeleton.
+  `acto_navi_feath` is a 32x64 L8 texture, not an alpha-mask texture; the material has
+  linear/repeat sampling, additive RGB `SRC_ALPHA + ONE`, depth test `LESS`, depth writes
+  off and alpha test off. Forcing an alpha cutoff, ordinary alpha blending or depth writes
+  would change this intentional native material rather than prove a correction.
+- **Renderer tracing:** after `DrawGrass`, `RecordPicaDraw` binds both native shader stages,
+  vertex/fragment uniform blocks, texture handles, every vertex attribute/buffer, blend,
+  color/depth/stencil state and raster/viewport/scissor state. No skipped cached rebind or
+  release-specific HUD selection of these wing quads was established. The canonical
+  `EnElf_Draw` entry is `0x001D6EC4`. Binary tracing now works on the retained
+  `canonical-eur-analysis.elf`: the callback supplies actor offset `0x920` times
+  255 (narrowed to signed 16 bits) to `SkelAnime_DrawWithTevOverride` at `0x00341D5C`.
+  That helper normalizes the opacity by 1/255, enables TEV constant override slot 4,
+  writes its color, then calls `SkelAnime_DrawOpa`. This establishes native opacity
+  handling, not the affected draw's TEV/fog/palette or replacement image. It does
+  not justify converting the L8 feather into an alpha-mask texture or claiming a fix.
+  The earlier PyGhidra prerequisite failure no longer blocks this targeted trace.
+- **Minimal tester evidence:** provide the affected install's `logs/` zipped (especially
+  `oot3d_native_game.log`, `deko3d.txt`, `perf.txt` and `deko3d_shaders/`), its `config/`
+  files and texture pack name/version/source. L3+R3 > Save states > **Save state + settings**
+  can retain this game moment in a new `savestates/` file without using the game's Save.
+  Current savestates deliberately do not retain the presented previous/latest visual frames.
+  At the same camera, turn **HD textures (texture pack)** off in Video; then restore it and
+  try **FPS: 30**. The first narrows replacement-image involvement; the second removes the
+  in-between samples but also changes dynamic resolution and grass reach, so neither is a
+  root-cause proof. Restore the player's settings afterwards. Grass **Off** requires a
+  close/reopen; **Fine/Default** style changes live. No console check was run here.
+- **Deeper capture:** the existing `--pica-semantic-trace <path.jsonl>` launch option records
+  native draw actor identity, shader sources, texture hashes/formats/samplers, geometry
+  samples and output-merger registers. It is not a config-file switch. On Switch, any custom
+  launch arguments replace the automatic argument list, so adding that option alone is not
+  a valid diagnostic launch. Retain the normal manifest/resource/UI/control/timing arguments
+  and append it only in a separately prepared diagnostic launch. The trace omits complete
+  vertex/index/texture bytes and generated in-between draw uniforms. If those are required,
+  a temporary one-shot gate can use the existing `EncodeOot3dPicaVisualReplayState` serializer
+  on the renderer's previous/latest frames after draining: one flagged copy/write, not
+  continuous logging or a new hook. This was not implemented; it would intentionally hitch
+  once, with memory/I/O proportional to those two frames. No speculative runtime correction
+  or fabricated regression was made.
+- **Targeted private console session (12/05):** enabled the existing developer tools in
+  `0.2.11-warp.1`, without changing the normal NRO. The warp catalog's Ranch entrance
+  `0x0157` reached `0x63:spot20`; Gohma entrance `0x040F` reached `0x11:ydan_boss`.
+  Captured Fine grass near the Ranch entrance and walked/turned there. No long pale
+  streak was reproduced in those samples; the Malon/Epona camera from the report was
+  not matched. In Gohma's room, reached the blue exit warp and captured gameplay near
+  it, but Navi's reported close-up wing pose was not obtained. These observations do
+  not resolve the wing corruption or prove the Ranch streak fixed. Evidence is in
+  `~/oot3d-work/warp-check/evidence/`. Never use the paused developer menu's FPS as
+  gameplay evidence. Warp settings live beside the launch configuration, at the
+  install root (`developer-tools.json`), not in `config/`. Remember save location was
+  temporarily disabled to avoid a competing file-load warp during the diagnostic boot.
+
+## Remaining legacy-60 Field drops: measured workload (2026-12-05)
+
+- This investigation is complete for the retained Field captures; it is not a fix
+  for all remaining frame drops or proof of a release regression. At stock
+  1020/307/1331 MHz, `regression-evidence/fine-stationary-perf.txt:9` records
+  46.07 presents/s but 28.87 new pictures/s: 94 native steps, no drawn in-between
+  pictures, and 57 dropped samples. The estimated full pair is 36.693 ms and the
+  reduced pair is 37.581 ms, both above the 33.333-ms legacy-60 pair budget.
+- `warp-check/evidence/ab10-perf.txt:120-127` records a settled 29.96-picture/s
+  interval with 150 steps and no in-between samples. Guest-thread execution is
+  27.48 ms/host frame, versus 17.34 ms GPU busy time and 0.00125 ms CPU fence wait;
+  actor updates remain active. Substantial guest/game work is measured, not a
+  GPU-fence stall or 150 governor-dropped in-between pictures.
+- A later interval (`ab10-perf.txt:176`) has a 32.849-ms estimated reduced pair.
+  That fits the 33.333-ms sustain threshold but not the 97% recovery threshold
+  (32.333 ms). A dropped level there is consistent with documented hysteresis,
+  not proof of failed recovery. `est_step_ms` is learned tagged GPU/render CPU
+  work, not guest CPU time; `level` is an end-of-window state, not a frame count.
+- The performance-clock adaptive captures use a different workload/configuration.
+  `open-field-perf.txt` even has zero actor updates. Neither establishes that
+  stock legacy gameplay should sustain 60, nor ranks releases or interfaces.
+  Old captures lack completed `ui_render_ms`; `ui_submit` includes build and
+  preparation, and GPU tail time is not UI-only. A release/interface comparison
+  still requires the same active gameplay viewpoint, effective settings and clocks,
+  complete version-owned bundles, and settled intervals without menus/loading.
+- Evidence paths above are relative to `~/oot3d-work/`; budget/counter semantics
+  are in `oot3d_native_interpolation_pacing.h`, `oot3d_native_rate_pacing.h`, and
+  `oot3d_native_a32_window_frame.cpp`. No new runtime pacing defect is established.
+
+
+
+
+## Kokiri stock-clock release comparison (2026-12-05)
+
+- Published 0.2.6, 0.2.8, 0.2.9 and 0.2.10 were each installed with their own
+  NRO, both shader packs and resources, with every upload hash-verified.
+  The same retained Kokiri state (`state-2026-12-05_12-08-16.oot3dsav`, SHA-256
+  `093fef3e76dbf67ced9269a2851f38dcd5e5abb87f7dfcea3027201f2b71bf6f`) was loaded
+  without settings. Native player position is (-546.308, 67.987, 57.581), scene
+  `0x55:spot04`, room 0. The shared conditions were Single Screen, Default grass,
+  legacy 60 and actual 1020/307/1331 MHz clocks. The shared interface fields were
+  retained; only the newer `free_camera_zoom_percent` key was omitted for 0.2.6's
+  strict parser, after preserving the original JSON for restoration.
+- Each row selects the final four active-gameplay 150-host-frame windows, excluding
+  menu/loading intervals. Times are per host frame; `ui_submit` includes UI build,
+  preparation and queue work, not completed UI rendering.
+
+| Release | New pictures/s | Full / reduced / dropped in-between pictures | Guest ms | UI submit ms |
+|---|---:|---:|---:|---:|
+| 0.2.6 | 60.01 | 1 / 299 / 0 | 12.66 | 0.681 |
+| 0.2.8 | 59.99 | 1 / 299 / 0 | 12.63 | 0.711 |
+| 0.2.9 | 60.00 | 1 / 299 / 0 | 12.55 | 0.715 |
+| 0.2.10 | 59.98 | 2 / 298 / 0 | 12.56 | 0.738 |
+
+- Every row also contains 300 native steps. Presentation FPS was likewise about
+  60. These are mostly reduced in-between pictures, not full-quality interpolated
+  60. This stationary view does not establish a release FPS regression or a
+  causal millisecond improvement from the small timing differences.
+- Evidence: `~/oot3d-work/warp-check/evidence/kokiri-final{06,08,09,10}-single.jpg`
+  and matching `-perf.txt` files. Different-view, startup and paused-menu captures
+  from the earlier attempts are not used in this comparison.
+- The exact-view SariaUI comparison is not complete. The retained Saria-compatible
+  state (`11-59-24`) is actually Hyrule Field (`0x51`); the Kokiri state's RomFS
+  service view is rejected under SariaUI. Neither bypassing that check nor counting
+  title-screen/other-scene FPS is valid. A Saria-compatible Kokiri state with matching
+  position/camera is required before assigning this view's cost to the interface.
+- Console cleanup completed: original NRO (`8f331723...`), shader/resource assets,
+  settings including the original interface JSON and empty `fps60` marker, imgui.ini
+  and savestate preferences restored/hash-verified; all three saves verified unchanged.
+  Temporary state folder archived locally and removed from SD, app closed, input
+  cleared without detach/pairing, console lock released.
+
+## Same-point interface cost attribution (2026-12-07)
+
+The retained `warp-check/evidence/ui-point-{saria,single}-gameplay-perf.txt` captures use the
+same native Kokiri warp point and stock clocks. Means below use each capture's final four
+150-host-frame windows; times are milliseconds per host frame unless stated otherwise.
+
+| Metric | SariaUI | Single Screen |
+|---|---:|---:|
+| Host presentations/s | 43.49 | 60.00 |
+| Guest refreshes/s | 59.56 | 60.00 |
+| Guest CPU ms per guest refresh | 13.569 | 12.608 |
+| Host UI build | 1.056 | 0.344 |
+| Host UI texture preparation | 0.680 | 0.325 |
+| Host UI submission, including build/preparation/queue | 1.777 | 0.680 |
+| Completed host UI rendering | 0.200 | 0.110 |
+| Host UI backend calls/frame | 21 | 8 |
+
+Guest CPU per refresh is `guest_ms * fps / guest_fps`; comparing unnormalized guest ms per
+presentation would conflate execution cost with the different refresh/presentation ratios.
+The extra measured host-overlay work is primarily build/preparation, not completed rendering
+or kernel-lock contention (`ui_lock_waits=0` in these windows). Guest-drawn SariaUI bubbles and
+world work are outside `ui_render_ms`; this is not attribution of the entire FPS difference.
+Consecutive quad batching and texture-key/resolve deduplication are already implemented; this
+comparison is not a before/after speedup measurement. Further shortcuts need a narrower
+build/preparation profile rather than assuming all SariaUI work is redundant.
+
+## Retained hard-hang and wall-impact evidence (2026-12-07)
+
+- The HOME/screenshot failure remains unresolved. `warp-check/evidence/freeze-game-final.log`
+  stops at 00:31:22.304, but `freeze-splitscreen_probe.txt` retains P2 refreshes through
+  `t=524.6`, then a normal runner end and instance closure in 13.5 ms. [INFERENCE, aligning
+  the shared join clock with runner elapsed time] P2 continued roughly 16 seconds beyond
+  the game-log cutoff. That cutoff is not proof that every thread stopped then, and does
+  not contradict the user's observed HOME failure.
+- The last completed performance window records GPU busy time separately from acquire wait;
+  the combined `gpu_ms` is not GPU execution. Existing logs establish heavy guest/CPU work,
+  not a terminal GPU fault or a lock owner/waiter chain. Rate-limiting rejected block messages
+  reduces logging work but does not diagnose the hard hang.
+- Both normal finish and exception teardown stop the watchdog before destroying the split
+  probe and rendering. The missing final watchdog report therefore cannot exclude a teardown
+  failure; the retained data does not establish one either. Attribution needs a contemporaneous
+  game/render/logger/watchdog PC and wait-ownership capture, including teardown state, that
+  remains retrievable if SD logging fails.
+- Historical sword-wall slowdown windows show guest/frontend pressure, but contain no
+  timestamped impact markers. The native wall-impact hook is `0x002BA158`; an event-correlated
+  profile is needed to distinguish impact collision/effects/audio from concurrent guest work.
+  Join warm-up measurements and the successful copied-hit test do not answer that question.
+
+
+
+
+## Private 0.3.0-rc.1 qualification (2026-12-07)
+
+- Local artifacts: `~/oot3d-work/release-candidate/0.3.0-rc.1/`, with matching NRO/ELF,
+  shader/resources, build provenance and `console-verification.json`. The normal-root NRO is
+  SHA-256 `488574b9e29f746fc817774395802f9c609967d60a9fd650ee5b3d6a84c8137a`.
+  Only CMake version and developer capability changed from test.4; developer tools are OFF.
+  The existing whole-AOT archive/closure was retained. This is build 0, not public OTA metadata;
+  nothing was published and the normal console install was not replaced.
+- The console ran an isolated derivative in `/switch/ootrc01`: all 125 root-literal changes were
+  confined to `.rodata`, executable text and unrelated bytes were identical to the candidate.
+  Its manifest read the existing game data, while save/config/cache writes stayed private.
+  Cold boot, copied file 3 and active-save P2 joining reached gameplay. Two actual P2 slingshot
+  hits on scene 0/room 0, row 13 reached idle P1 as native HP `2 -> 1 -> 0`.
+- HOME responded with both guests active; system Close returned to HOME. That system-close run
+  did not leave a native runner shutdown receipt, so it is not proof of graceful worker teardown.
+  The earlier test.4 session separately exited through its own menu and recorded P2 closure in
+  1.4 ms. Neither observation establishes the old hard hang's root cause or proves it fixed.
+- A controlled RC input window was recorded at 1224/461/1600 MHz, split lock30 on, without a
+  world HD pack. Means use complete interior 150-frame windows:
+
+  | Phase | Host FPS | Guest CPU ms/host frame |
+  |---|---:|---:|
+  | Idle before | 30.000 | 25.25 |
+  | Repeated attack requests | 29.999 | 25.02 |
+  | Idle after | 30.000 | 24.94 |
+
+  An initial native wall-contact spark was observed; 22 attack requests were timestamped, but
+  subsequent impact callbacks were not counted. Automatic camera/recoil changed the view.
+  These windows do not reproduce the historical lag or clear its room-3/HD-texture conditions.
+- All 23 real save/backup files, 49 config payloads and four root preferences were verified
+  byte-identical after restoration. Sphaira config/playlog were restored byte-for-byte, all 74
+  owned test entries were removed, input was cleared, and the console was left at HOME with no
+  title running and the lock released. No controller pairing/detach or new title installation.
+  Evidence: `~/oot3d-work/warp-check/unattended-20261207-135605/` and `evidence/unattended-rc-*`.
+- Still unverified: physical P2 gyro/rumble, tester-dependent visual reports, the old hard hang,
+  and final public-release metadata/source qualification. Do not describe those as fixed.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):
@@ -963,7 +1191,7 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   samples> valid=<polls with a gyro> restarts=<stall restarts> physical_aim=<polls whose aim used the
   physical gyro> guest_gyro=<on|off: the game's EnableGyroscopeLow> guest_ring=<gyro samples written
   to the game's HID ring> guest_nonzero=<of them, not all zero>` (`SwitchMotionLog`,
-  `oot3d_switch_motion.h`; the guest counts from `oot3d_guest_motion_telemetry.h`). At the first
+  `oot3d_switch_motion.h`; enable state and counts come from that player's own CTR host). At the first
   poll, on a change of pad, wanted, available or running sensor, start result or the game's gyro
   enable (at most one a second), and every 60 s while the sensor is wanted or the game's ring moves.
 - **Reading it:** `wanted=0` with `pad` other than 0: gameplay reads another SDL pad, which has no
@@ -973,6 +1201,12 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   `guest_gyro=off` while aiming in first person: the game never asked for the gyro; `guest_ring`
   moving with `guest_nonzero=0`: zero rates reached the game.
 - **Test:** `oot3d_switch_motion_tests` (TestMotionLog).
+- **P2 fault isolation:** `motion: player=2 controller=<joined controller>` records raw six-axis,
+  converted, mapped, final and that instance's guest-ring rates, with sensor handle/start results,
+  sampling number/attributes, baseline/stale/empty reads, motion ownership and View eligibility.
+  Startup/state-change receipts and five-second active windows are bounded; existing reads supply
+  the diagnostics. P1/P2 counters and gyro enable state are independent, including savestate restore.
+  This corrects telemetry attribution; it does not claim the reported physical aiming failure is fixed.
 
 ### Gyro with detached Joy-Cons (player log, 0.2.5, 11/13)
 - **Seen:** the player of the 11/12 gyro report sent `logs/oot3d_native_game.log` (sessions 11/08-11/13; official
@@ -1881,8 +2115,8 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     seen at 0x00441F28 (its fade site 1, 0x00441F44, is past the loading gate, re-checked), and the
     map models' material alpha fades out and back in.
   - **Rumble** (`oot3d_saria_rumble.h`, `oot3d_saria_rumble_output.cpp`; from `rumble.h`,
-    `rumble_hooks.h`, `fishing_rumble.h`): L3+R3 > HUD > Interface > Rumble (SariaUI),
-    `config/saria_rumble`, live. Its 22 event sites: 13 are past their block start in EUR, each hooked
+    `rumble_hooks.h`, `fishing_rumble.h`): L3+R3 > Controls > Rumble (P1 and P2),
+    `config/saria_rumble` retained, live in Single Screen and SariaUI. Its 22 event sites: 13 are past their block start in EUR, each hooked
     at its block start (straight-line blocks; the values the site reads computed from the block-start
     state: the stored r7 of the bomb, the action and 120.0 literals, the fish hook's
     s0 = 120 + length x s20/s28); damage at Health_ChangeBy. Motors: libnx
@@ -1900,18 +2134,23 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     (`rumble: player 1's controllers (bits) N: D vibration device(s) ready, R refused`). Test:
     `oot3d_splitscreen_probe_tests` (TestPlayerOneRumble); guards.
     *Player 2's rumble (11/30, `p2rumble`):* player 2 had none (its instance ran no rumble hooks).
-    Instance 2 now runs the `saria_rumble` group (`kPlayerTwoHookSources`) and Health_ChangeBy
+    Instance 2 now installs the rumble group and Health_ChangeBy independently of its interface
     (gameplay_options' gate, for damage) into its own `SariaRumble::Runtime`
     (`SplitScreenPlayerTwo::Rumble`), reading its own guest memory on its thread; the damage
     multiplier stays player 1's there (`ScaleDamage` false: player 2's damage unchanged). The session
     samples it each frame into `sariaRumbleTwoOutput` (`Output{2}`: no handheld) for
     `SplitScreenJoin::PlayerTwoRumbleControllers` (the controller that joined, while Booting,
     Revealing, Playing; none from Covering on, which stops its motors; a new join sets them up again).
-    Player 1's never reaches player 2's controller and vice versa; L3+R3 > HUD > Interface > Rumble
-    covers both. Log: `rumble: player 2's controllers (bits) N: D vibration device(s) ready, R
-    refused` at each join/leave, `rumble: player 2: <event> amplitude A ... to controller N` (first 64
+    Player 1's never reaches player 2's controller and vice versa; the Controls rumble toggle
+    covers both without requiring P1's SariaUI. Log: `rumble: player 2's controllers (bits) N: D vibration device(s) ready, R
+    refused` when motor targets initialize/release, `rumble: player 2: <event> amplitude A ... to controller N` (first 64
     events of each join). Census unchanged (no new PC). Test: `oot3d_splitscreen_probe_tests`
     (TestPlayerTwoRumble); guards.
+    *Controls cutover (12/06):* the old Interface-only checkbox and P1-interface output gate are
+    removed. Cold zero-amplitude output does not initialize motors. `TestPlayerTwoRumble` passed;
+    the real ImGui Controls widget passed off→on→off with matching live state and persisted flag
+    (`triaevum_f1_settings_smoke --controls`, 271 assertions). Physical Switch motor acceptance
+    remains pending; host output counters are not tactile proof.
   - **Hooks:** 27 more gates, all existing block starts (census 410): no observed site, the program
     unchanged. 63 EUR words for the HUD, 8 for the guest meshes, 25 for rumble are checked.
   - **Tests:** `oot3d_saria_hud_tests` (styling textures and geometry, HD cells and native-layout
@@ -2187,7 +2426,21 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
     census 441, no observed site).
   - **Exchanges:** actions out / erase confirmation in, copy rows, overwrite, the actions' entrance
     and the other files' exit, eased on a 60 Hz presentation clock from the observed state changes.
-  - **Prompts:** host UI as the pause pages': "Select A / Back B", typing "Choose A / Clear B".
+  - **Prompts:** host UI as the pause pages': "Select A / Back B". Name entry now shows
+    "OK +", "A Choose / confirm" and "B Clear". The original EUR keyboard's
+    Start handler (`0x0043E644`) selects its OK row (5); A then performs native name
+    validation/confirmation. It does not save merely by pressing +.
+  - **Name confirmation visibility (12/05 report):** the native Cancel/OK row was below
+    the 240-unit canvas after SariaUI's inherited layout offsets (top about 245 units).
+    Move that row below the keyboard but inside the canvas, including its 5% focus
+    enlargement. Keep input and native confirmation/save semantics unchanged.
+    `TestName` checks the row against the keyboard bottom and screen bounds; the old
+    offsets fail. This also leaves the controls visible without the optional HD HUD pack.
+  - **Console proof (12/05):** a private build used an isolated temporary save folder.
+    Both buttons and the lower-right shortcut were visible; + highlighted OK, A opened
+    the native "Is this name OK?" dialog, and A on Yes created only the temporary file.
+    Screenshots are in `~/oot3d-work/warp-check/evidence/name-*.jpg`. The initial tested
+    hint included "(then A)"; the final shorter "OK +" wording was requested afterwards.
   - **Not ported:** SariaUI's alphabetical name keyboard (own key grid in the game font, navigation
     and cursor at eight input sites, most mid-block) - the native keyboard is posed instead, without
     the box's edge fade; its 60 Hz menu timing and skipped second erase confirmation (behaviour);
@@ -2382,10 +2635,129 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   scene; eventChkInf, itemGetInf, infTable, with the randomizer's ignore list); item slots 0-17
   (gained, or Fairy Ocarina -> Ocarina of Time, Hookshot -> Longshot) through `Item_Give`
   (0x00376A78), which also fills the item menu; upgrades by the higher level. Never shared:
-  health, magic, rupees, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
+  health, magic, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
   trade items. Scene flags apply in any gameplay frame (save and live copies); the rest only with
   the pause closed and `Gameplay_InCsMode` 0. A join (or a file load, or a savestate) sends a
   snapshot; each receiver merges the union.
+- **One shared rupee wallet** (`oot3d_lan_wallet.h`, `oot3d_native_wallet.h`): the host seeds it
+  from its CURRENT native balance when sharing starts; joining/copying a saved P2 slot adopts
+  that balance, never adds the copied wallet. Native rupee events are host-authoritative
+  epoch/player-generation/connection-nonce/sequence transactions on the reliable channel (protocol 2), or the
+  same per-session mutex-protected authority for linked worlds. Reservations guard native
+  affordability and shop can-buy workflows BEFORE reward side effects; competing last-money
+  purchases use the title's normal insufficient-money branch. Both native HUD/save halfwords
+  project the committed balance; the signed animation accumulator is retired, not income.
+  Read-only shop previews never reserve money. Accepted prices remain reserved across native
+  resource waits; only verified native price-owner returns cancel unused reservations. Standard
+  shop and En_Dns can-buy results commit before item offers, preserving native refusal workflows.
+  Wallet upgrades retain native 99/200/500 caps. An explicit host file/world/savestate reset
+  starts a NEW epoch from its restored, already-debited balance; all linked peers adopt that
+  reset. A peer-local reload adopts the live authority, never reseeds/donates a copied wallet.
+  Small versioned `runtime.wallet_prepaid_rupees` receipts retain epoch/player/sequence and
+  native purchase source: matching delayed callbacks cannot charge twice, and unrelated minigame
+  charges cannot consume their receipts. Receipts use the actual accepted transaction identity
+  even when a newer epoch arrives in the same poll. Session closure projects the last committed
+  number once; copied/queued HUD fields are never another earning. Persistent chest/collectible
+  currency uses verified flags, not ghost pickup physics. Old ambiguous states without wallet
+  metadata are refused while sharing; peer receipts from old epochs are refused before guest
+  restore. Departures cancel reservations; rejoining gets a new generation. P2's writer stays
+  independent; active-saved-slot joins still use the LAST SAVED disk copy.
+- **Mido gate completion:** a remote event or join snapshot that applies the native Kokiri
+  completion bit (`SaveContext +0xEEC`, bit4) queues a checked actor refresh. Only the initial child
+  Kokiri branch is eligible; the refresh waits through dialogue, cutscenes, targeting and other
+  Player interaction references. A natively initialized completed-state replacement is validated
+  before retiring the old NPC and its validated owned fairy. Unsafe/read-failure frames retain pending work;
+  world/scene/load resets discard stale work. Worn equipment is untouched. This reproduces native
+  re-entry placement at a safe boundary, not shared walking or a synchronized cutscene. Logs
+  distinguish completion application from successful native re-entry initialization.
+  Sword/shield ownership alone is not the native gate-completion event and does not change the
+  other player's worn equipment. The old cached blocking branch explains why a room re-entry
+  could help after completion; the checked replacement explicitly reproduces that initialization.
+  Source and existing consumer regressions cover this distinction; this is not a new console
+  acceptance claim for Mido.
+- **Bounded native puzzles** (`oot3d_lan_puzzles.h`; console status below):
+  - Cobwebs (`BgYdanSp`, actor `0x0036`) support floor subtype 0 and wall subtype 1, preserving
+    their decoded removal/control switches and original modifier bits. Native init rewrites params;
+    matching therefore uses scene/setup/room and validated original spawn/home/rotation/decoded-params
+    identity, never an actor pointer, list order, ghost/world position or switch flag alone. Ambiguous
+    identities defer explicitly; a floor web made global (`room=-1`) retains its original-room lifetime.
+  - A sequenced, actually observed native burn start is distinct from completed removal and join
+    reconciliation. Native ignition sets the removal flag immediately, initializes the 45-update burn,
+    and leaves animation, collision and destruction to native code. A removal snapshot cannot replace
+    a queued ignition with an immediate generic kill. Mid-burn joins initialize a new native owner
+    when needed and reconcile the remaining timer; locally completed lifetimes are not resurrected
+    by late starts. Floor breaking is distinguished from burning, not replayed as burning/physics.
+  - Floor buttons (`ObjSwitch`, actor `0x012A`) support ordinary/rusty physical types 0/1 and native
+    behaviors 0–3, including the retail Deku water button `0xC200`. Timed, silent and camera bits
+    remain native; eye/crystal types and floor behavior 4 are not claimed as button consumers.
+    Console follow-up (12/07): the user confirmed the eye-marked door was already unlocked
+    despite different eye appearances. Shared scene flags and native eye presentation are distinct:
+    `Supported` excludes eye types, and `ReadActors` admits only the verified floor action graph.
+    Unification needs a separately verified native-eye consumer of the shared switch flag, not
+    replayed projectiles, another unlock or treating eye actors as floor buttons. No eye-visual fix
+    has been implemented or verified.
+    LQv2 carries real local contact and cutscene-hold reports per peer/lifetime. The native update
+    receives their combined contact only within its verified scope; the floor return restores local
+    collision input. Ghost poses never create occupancy, and projected input is never reported as
+    local contact. One player leaving cannot release another's hold; final release keeps native
+    nine-update grace. Combined edge history prevents a second occupant from toggling twice.
+  - Timed physical phase is independent of its flag: native delay starts the water switch, and a
+    down button can remain down after water resets. Joining that clear-flag/down state cannot
+    rearm another interval. Native press/release initialization owns collision and presentation;
+    no forced scale or permanent pinning. Peer room/scene/death departure removes its contacts.
+  - Switches 0–31 are durable scene progress. Switches 32–63 use `PlayState +0x222C` as live-only
+    room/world state, never OR-ed into durable save snapshots. Native puzzle state is separately
+    sequenced and lifetime-bound across room/scene changes, death/load, duplicate/reordered messages
+    and joins. An unsequenced progress union does not reassert a supported consumer's reset.
+    Safe lower-screen/cutscene and Player-interaction boundaries remain in place; existing chest,
+    item, door and Mido refreshes remain separate. Continuous moving-block physics (shared pushing,
+    riders) is not implemented. Deterministic host regressions passed (`oot3d_lan_puzzles_tests`).
+    On Switch (12/07), the user confirmed the Deku water-button path worked with both players
+    in the water room. Other button families and rejoin/death variants were not separately verified.
+- **Settled moving blocks** (`oot3d_lan_settled_blocks.h`, `oot3d_native_settled_*.h`, 0.3.0): a
+  block one player finishes moving (push, fall, slide, lift/land, rise) commits its settled
+  transform; the host's first proposal per revision wins (`LB` v1, reliable). Each receiver applies
+  it only at native idle, rebuilds its own dynamic collision (vertices, planes, query lists), model
+  matrix and previous transform; sender pointers, collision slots and models never cross worlds.
+  Families: ObjOshihiki 0–7, BgGndIceblock, BgIceObjects, BgHeavyBlock (incl. scene-100 fixed
+  landing, Init-suppressed retirement), all 12 BgSpot15Rrbox crates, ObjHsblock type 1, BgYdanHasi
+  type 2. Static, bobbing, sensor and song-visibility actors are classified, not shared. Identity
+  is the original spawn row, kept across native home mutation; savestates carry
+  `runtime.settled_block_provenance` v2, and an older state without it is refused while sharing.
+  Tests: `oot3d_lan_settled_blocks_tests` and the four `oot3d_native_settled_*_tests`.
+  The block hook reports ineligible (failed/ambiguous/unsupported) identities on every block update;
+  the game log now gets that line only for a new non-zero result. On the console (12/07, Deku B1
+  room 3, one ObjOshihiki with `ambiguous=1`) it was written 30/s per player in the room, each line
+  opening, writing and closing the SD log, for ~5 minutes before a full app hang (HOME dead,
+  screenshots failing, no `hang.txt` record). The hang's cause is not established; evidence:
+  `~/oot3d-work/warp-check/evidence/freeze-*`.
+- **Copied accepted enemy hits** (`oot3d_copied_enemy_hits.h`, LAN protocol 4): local native
+  damage and death proceed unchanged; accepted player-origin hits are copied over the reliable lane to a
+  matching original scene/room/quest/setup/spawn-row enemy in the recipient's loaded room.
+  Hits while away are missed: there is no catch-up, shared HP/death ledger, or reward gate.
+  Each world keeps native drops and rupee pickups independently; AI, movement, stuns and
+  enemy-generated collateral damage stay local. Ambiguous runtime spawns, mixed/unknown attack
+  origins and unsupported matches stay native/unshared, without aborting.
+  Received hits use native damage/death continuations, not generic actor deletion. Session endings
+  discard pending hits but retain valid original spawn bindings for drop-in joins. Savestate loads
+  also invalidate bindings; a native room reload is needed before those restored enemies can share
+  hits again. Saves carry no enemy receipt.
+  Focused host checks passed: `oot3d_copied_enemy_hits_tests`, `oot3d_splitscreen_probe_tests`,
+  `oot3d_lan_session_tests`, `oot3d_native_a32_savestate_tests`.
+  Initial room population is also an original-spawn source: native `0x452240` calls
+  Actor_Spawn at `0x4522C0` with row r4, next row r5, index r6 and Play r9. The original
+  UpdateAll queue uses another ABI; recognizing only that queue left initial Deku Babas
+  unshareable. The caller, table bounds, row ID/params and exact row pointer are validated;
+  no home/position or actor-list matching is used. A regression covers both spawn paths.
+  Console proof (12/07, `0.3.0-test.3`, NRO `50cfe427…`): P2 sword hits on scene 0/room 0,
+  original row 13 (Deku Baba), reached idle P1 as native HP `2 -> 1 -> 0`, with native death
+  in both views. P2 moved afterward and HOME responded; no copied native failure or crash
+  was observed. Evidence: `~/oot3d-work/warp-check/evidence/copied3e-*`. This is not a
+  hardware claim for every boss or a diagnosis of the earlier HOME-blocking freeze.
+  Follow-up water-room proof (12/07, scene 0/room 5, original row 0): P1's spider hits at
+  13:06:44 and 13:06:53 reached P2 as native HP `2 -> 1 -> 0` through continuation
+  `0x001BA45C`, while P2 stayed in the room. Evidence: `~/oot3d-work/warp-check/evidence/water4-button-spider.log`.
+  The user also reported seeing the box move; its collision was not separately measured.
 - **Ghosts** (`oot3d_link_ghost.h`): an EnSda actor (0x013A, empty functions; its init data made
   NPC, 0x73C bytes) driven from existing hooks: spawn and `SkelAnime_InitLink` from Player_Update
   (0x001E1B54), `SkelAnime_DrawOpa` at the actor draw return (0x002D6314), `SkelAnime_Free2` at
@@ -5250,6 +5622,14 @@ but `off`/`0`, turns it on; `verify` adds the flag-table checks.
   scene environment from `SnapshotForRendering()` each frame. Off: the variant code is not reached
   (`ResolvePicaProgram` checks the mode once per draw), the native shader keys and the pack's existing
   entries are unchanged, and nothing new runs on the game thread.
+- **Kokiri performance, 12/06:** the reporter's current newer build showed about 30 new pictures/s
+  with either interface, versus about 60 in 0.2.0. The captured newer trace stayed at 60 Hz/normal
+  simulation speed but dropped every in-between image; `split_lock30=0`, Step GPU about 25.6 ms.
+  The reporter then changed the newer build to Native lighting and reported about 60 at the same
+  spot. This identifies the optional per-pixel workload as the limiting factor in that comparison,
+  not the earlier Saria-only sample. The Native result is user-reported FPS; no newer Native GPU
+  timing was captured. Keep the reporter's Native preference; do not restore an older Per-pixel
+  backup over it. This is a diagnostic finding, not a measured per-pixel optimization gain.
 - **Toon:** upstream's Toon "PICA material" banding (`pica_toon_shader.cpp`, default style: 4 bands,
   shadow tint, rim) as a text mutation of the draw's GLSL 4.3 fragment text: the toon declarations
   (constants baked in, no extra uniform block) before `main()` and one banding line before the depth.
@@ -6357,6 +6737,82 @@ Measured (`switch-logs/interp1`, fps60, scale 2, 8.5 min): `heap_arena_mb` 631 �
   the UI renderer no longer allocates per frame (insertion sort instead of `stable_sort`, quad
   in `std::array`, texture key and scratch vectors retained).
 
+### Consecutive UI quad batching (2026-12-05)
+- `oot3d_n64_ui_renderer.cpp` submits consecutive quads of the same finalized texture (or solid
+  state) together, at most 16 quads/96 vertices in 3 KiB of stack scratch. Stable layer sorting and
+  painter order are unchanged; layer does not select raster state in the UI backend contract.
+  Tint/alpha remain per vertex, with no HUD layout, shader, texture-quality or backend API changes.
+- Quad vertices are written directly into the batch span, without building and copying a temporary
+  six-vertex quad. The two repeated triangle corners reuse the four computed corner vertices.
+  Batching adds no heap allocation; the existing retained ordering/key scratch and texture preparation
+  are unchanged. Texture resolves/cache-hit counters still record actual lookups.
+- Flush before a different guest/semantic texture identity or provider revision is looked up, before
+  solid/textured transitions, and at held/failed textures. Provisional quads submit immediately rather
+  than remaining queued through a later resolve. Prepared replacement payloads invalidate old texture
+  IDs before rendering starts. Backend draw failures propagate; `draw_calls` counts backend calls
+  (including a failed call), while primitive/triangle counts cover successfully submitted quads.
+- Consumer regressions in `oot3d_n64_ui_renderer_tests`: translucent overlap pixels and stable layers,
+  A/B/A texture order, held/failed boundaries, relocated guest surfaces, no deleted texture used during
+  provisional/final/revision replacement, exact viewport/UV/quarter-turn geometry with both framebuffer
+  Y directions, nine outlined-glyph quads in one submission, and 257 glyph quads losslessly in bounded
+  batches. Existing texture tests count consumed quads instead of pinning one backend call per quad.
+- Operational count proof: one finalized outlined glyph still supplies 54 vertices/18 triangles but
+  uses one submission instead of nine, removing eight per-draw parameter uploads and state/shader
+  bindings. Vertex bytes are unchanged. This is not a measured millisecond/FPS gain; console comparison
+  belongs to integration, with the same view and version-owned texture/shader bundle.
+- `perf.txt` now separates completed host-overlay rendering from enqueue work:
+  `ui_render_ms` is elapsed time inside `N64UiFast3dRenderer::Render` per host frame,
+  including uploads or waits on that render thread; `ui_draw_calls` is actual backend
+  calls per host frame. The collector reuses the
+  existing render-cost clock sample, adding no clock reads or heap allocation.
+  Relaxed atomic counters cross the render/game-thread boundary; work completing near
+  a window boundary can be attributed to the adjacent window. These fields exclude
+  guest-drawn bubbles and world rendering, so they are not the whole SariaUI cost.
+  Final JSON also exposes `renderer_draw_calls` and `renderer_triangles` alongside
+  existing renderer totals. `ui_submit` remains build/preparation/queue time; GPU
+  `tail_ms` and queue submission counts are not UI-only render measurements.
+
+
+### Discrete native light controls in interpolated pictures (2026-12-05)
+- Report: brief black flashes of Link, chests and grass while targeting a Big Skulltula
+  in the Deku Tree's first area and charging a spin attack. The reporter could not
+  provide a 60 Hz capture; this scenario is sufficient to guide console testing.
+- Proven defect: recovered CMB light-direction W lanes are equality selectors, not
+  continuous values. Interpolating a handoff `(1,0) -> (0,1)` produces `(0.5,0.5)`;
+  neither matches the enable reference, so both direct and ambient contributions
+  disappear between lit endpoints. Native shader recognition follows MOV/CMP
+  instructions; the reconstruction makes the same equality test.
+- `oot3d_native_pica_visual_frame.cpp` now uses matching, available recovered surface
+  metadata rather than fixed register numbers. Selectors and their equality reference
+  remain discrete. Direction/diffuse/ambient tuples interpolate only when enabled at
+  both endpoints; otherwise the current tuple is retained because disabled payloads
+  may be zero or stale. Selector-only preservation was insufficient for that case.
+  Exact endpoints are preserved. Native 30 Hz rendering, shaders, fragment LUT rules,
+  hooks, cadence and user settings are unchanged; the reference semantic contract
+  receives the same correction.
+- Consumer regressions cover activation/removal, equally lit handoffs, changing
+  references, zero/stale inactive data, relocated layouts and metadata admission,
+  unrelated lanes, endpoints, direct/full/prepared paths and randomized equivalence.
+- Attribution limit: no console evidence yet ties the reported Skulltula/spin flashes
+  to an actual enable transition. Native cuttable CMB bushes may share the corrected
+  mesh path. Generated deko3d grass instead decodes independent native XYZ/RGB light
+  records and does not test W; it cannot inherit the reader's lost ambient/reference.
+  Do not claim the entire grass/Navi report fixed. Test 30 versus 60 and Native versus
+  Per-pixel at the same action; correlate actual draw/frame kinds and light tuples.
+- Console test (12/05, private `0.2.11-warp.2`): Normal Quest Deku Tree room 0,
+  upper walkway near an `En_St` Big Skulltula. Actual lock-on, sword charging and
+  released spin effects were captured. At 1224/461/1600 MHz, 60 Hz windows contained
+  75 native steps plus 75 full in-between frames per 150 presents, with no reduced or
+  dropped samples. The 30 Hz reference contained 150 steps and no in-between samples.
+  No black flash appeared in the limited screenshots. This is not a continuous 60 Hz
+  recording, a pre-fix hardware comparison, or proof that every reported flash is gone.
+  Host-overlay render duration was about 0.16 ms per host frame with 21 backend calls;
+  that is not total SariaUI cost and has no measured unbatched comparator here.
+  Evidence: `~/oot3d-work/warp-check/evidence/black-*.jpg` and `black-spin{60,30}-perf.txt`.
+  Original NRO/settings restored, all three saves verified unchanged, empty `fps60`
+  marker restored after the 30 Hz test, input cleared without detach, console released.
+
+
 ### Per-GL-program heap on Mesa 26 (2026-10-17)
 - With Mesa 26 the heap grows ~6–8 MB per new PICA program (20.1: ~1.5 MB). Mesa 26 converts the
   GLSL to NIR already in `glCompileShader` and keeps that NIR in the shader object; since the shaders
@@ -7212,6 +7668,88 @@ temple entry had `no shared placement 2` too.
   colour. Each switch regrows the grass around Link within a moment; `deko3d.txt` has a
   `grass: style=...` line. Compare the performance overlay at the same spot.
 
+#### Fine collision geometry correction (12/04, 0.2.10 reports)
+- Reports include visual glitches with Fine on the castle approach and Lon Lon Ranch.
+  The Ranch clip at 23 s also contains a long pale polygon across the path near Link's
+  head; this geometry correction is **not proof of a fix for that separate streak**.
+- A concrete Fine-only geometry regression is in `grass_fine_common.glsl`:
+  `grass_near_blade_point` combined the PC curve's `y = t - 0.35 t³` with test.9's
+  straight-blade sag `-0.3 |lean|² t²`. A single collider contributes bend 1.5; at
+  the tip this makes height `0.65 - 0.3 × 1.5² = -0.025` of the blade, below its
+  root and therefore depth-occluded by the opaque ground. Random near-blade lean can
+  deepen it. Default's undrooped tip at that bend is still 0.325 of its height.
+- Restore the PC's `grass_blade_position` semantics: the curve alone controls y;
+  wind/interaction bend displaces xz. Fine tuft vertices likewise no longer add a
+  second sag, and use the row parameter t for `grass_bend_profile`, not the already
+  drooped card height. No clamp, input special case, per-frame allocation, or extra
+  render pass. Fine's density, blade dimensions, curve/twist and interaction reach
+  stay; Default's six compiled stages and the Fine tuft stage stay byte-identical.
+  Regenerate `gfx_deko3d_grass_dksh.h` with the existing `deko3d_grass/gen.py`/uam.
+- `test_grass_lod.py` executes the near blade function and the tuft consumer's
+  position expressions for every near/far mesh row at the real Fine heights and
+  collider bends. It checks nonnegative root-relative height, bend-invariant y and
+  PC xz displacement. The old sag fails those height checks, and its drooped-y bend
+  fails the tuft displacement check; regenerated-stage snapshots also protect Default.
+- Scope limits: this does not add surface collision for blades leaning into a slope
+  or wall, or masks for road overlays (not present in the initial Fine port). PICA
+  draws after grass rebind shaders, all vertex attributes/buffers and native uniforms,
+  blend/depth/rasterizer/viewport/scissor; inspection found no missing cached-state
+  restoration in that path. The pale path streak still needs its own causal diagnosis.
+- Console scenario: Fine + Grass detail Levels, walk slowly around Link's feet on
+  the castle grass and next to Epona at the Ranch; collided blades should retain their
+  PC droop above the root instead of folding through the ground. Separately check the
+  reported pale streak/Navi wings and camera turns by the planter. Host geometry
+  checks are not console/GPU verification.
+- Console check (12/04, `0.2.11-int.1`): loaded the workshop console's file 3 into
+  Hyrule Field (`0x51`) near the Kokiri entrance, with Fine and the installed HD pack.
+  Walked over the nearby grass and retained screenshots/perf tails in
+  `~/oot3d-work/regression-evidence/`. This did not reproduce the reported Ranch streak
+  or reach the Deku Tree boss-room camera. It is not verification that those defects
+  are fixed. Fine/Default comparison runs restarted the save and had different
+  elapsed game time; do not treat them as a controlled old/new performance benchmark.
+  No in-game save was made; all three save files were verified unchanged afterward.
+
+#### Grass blinking: snapshot-only reference loss (12/05)
+- **Video evidence, distinct from blade bend and Navi:** successive decoded frames of
+  `2026120412470301.mp4` show the castle approach grass losing whole patches at
+  frames 147–148 (4.90–4.93 s), then returning. The Ranch recording
+  `2026120320032200-C6B0FC078008A5EE27F5C921D850E88D.mp4` similarly loses the
+  floor grass at frames 691–692 and 698–699 (about 23.03–23.30 s). This is not
+  merely a change in blade curvature. These 30 FPS recordings do not identify
+  the underlying 60 Hz presentation kinds, cull slots or cameras; they do not
+  prove which source fault produced those particular missing patches.
+- **Established source fault:** a dropped in-between frame calls `PresentExisting`,
+  not `ExecuteVisualSample`, so it publishes no temporal sample and draws no new
+  grass sources. `GrassEndFrame` nevertheless treated every device frame not marked
+  synthetic as real: it replaced `RealFrame` with empty placement scratch and
+  cleared the source-camera reference via `EndRealFrame`. A later Full or Reduced
+  sample without an intervening Step therefore lost its grass even with an
+  unchanged camera and a finished, nonempty asynchronous cull. Cull lateness alone
+  does not empty the current slot; losing the frame's reference makes it unmatchable.
+- **Fix:** `GrassSampleFrames` distinguishes an executed real sample, an executed
+  synthetic sample and a snapshot-only presentation. Only an executed real sample
+  replaces the reference. A real empty Step still clears it, and scene changes
+  still discard placements, cameras and the old cull. Default and Fine share this
+  bookkeeping; their shaders, budgets, draw distances, FPS and gameplay semantics
+  do not change. The new sample bookkeeping allocates nothing.
+- **Age:** the faulty predicate arrived in `4bff1219` (2026-11-06) and is present
+  unchanged in the 0.2.8 (`8d9ff2a3`), 0.2.9 (`386f9737`) and 0.2.10
+  (`c52dab3b`) trees. It is not evidence of a new 0.2.10 regression.
+- **Host regression:** `SnapshotOnlyFramesKeepGrassAcrossLateCullsAndFullReducedSamples`
+  consumes actual cull instance bytes/ranges through the current placement/camera
+  lookup, with previous/later slots, three-frame worker latency, Full/Reduced/Dropped
+  samples, both styles, a real empty Step and a scene change. The old predicate
+  produces zero visible grass after drops; the sample-aware predicate retains the
+  same visible grass. This is CPU consumer coverage, not a GPU or console result.
+- **Manual limit:** no console validation of this fix has been performed. To attribute
+  the reported blinking, retain a synchronized frame-by-frame capture of the exact
+  planter/Ranch-floor camera with presentation kind, source/placement availability,
+  cull frame/slot/area, matching identities and range counts. Check Full and Reduced
+  recovery after a dropped snapshot, plus a real empty Step and scene transition.
+  Do not label the user-visible blinking or the separate pale Navi streak resolved
+  from the host regression alone.
+
+
 ### Mirror natives for the render loops (Profile18 items 2 and 5, 11/07)
 Guest replacements for the hottest loops of the game's CPU renderer, in the existing mechanism
 (`guest_overrides.json`, `apply_guest_overrides.py`, `oot3d_native_guest_overrides.cpp`), all with
@@ -7852,6 +8390,77 @@ Guest replacements for the hottest loops of the game's CPU renderer, in the exis
   returns with average pair ≤ 92%. In practice, today `adaptive` ≈ `strict60`. The `cadence:` counters stay.
   "Textures jump and come back" defect: not reproduced; candidates were the 18 lock switches and the host
   frames with two refreshes or with zero (repeat) from the 30 loop, which no longer exist.
+
+- **Transition recovery (12/04, 0.2.10 report; latent adaptive bug, not yet identified in tester logs):**
+  the 0.2.9 → 0.2.10 delta does not change cadence or interpolation pacing. A scene entry opens
+  `InterpolationPacingGovernor::NoteEntry`, but deliberately retains the measured step/Full ratios;
+  only a presentation-rate/split-rate reconfiguration resets budgets and learned costs. Under
+  `adaptive`, a transition can teach a high Full/Step ratio and lock the cadence. The render consumer
+  then skipped `Decide` and all full in-between draws: neither ratio age nor probes advanced. A light
+  steady step of 14 ms with a retained 1.3 ratio predicts a 32.2 ms pair forever, over adaptive's
+  30 ms return limit, even if the actual steady pair is 14 + 14 = 28 ms. The separate legacy entry/stale
+  probes cannot run inside that skip branch. Additional rendering/entry cost can expose this old bug;
+  without the reporter's logs it is not established as their release-specific cause.
+  - `DecideRatePacingInBetween` now keeps the cadence locked while `DecideCadenceLocked` re-measures
+    one actual full in-between replay. The hold, calm period and game-thread budget must already fit,
+    entry work must be finished, and two equal-cost step replays must fit both the cadence GPU margin
+    and interpolation return budget. A successful measured pair permits the existing unlock; a failed
+    pair leaves 30 intact and backs off from 2 to 4 to at most 8 seconds with default settings. Only
+    one probe awaits GPU feedback at a time. Known entry-work status continues to update during a
+    lock even after the 300-decision entry window expires. At interpolated split 60 with `lock30=off`,
+    a probe draws both interpolated halves so the cost includes player 2; split's normal steady30
+    direct path is unchanged. No allocations or extra scene matching are added to held frames.
+  - **Modes:** default/selected `legacy` never enters the cadence lock and keeps its existing
+    full/reduced/drop recovery; `strict60` never locks. `Enhanced60` is a separate 60 Hz simulation,
+    not the Switch menu's interpolated60 and not this in-between consumer. Explicit30 and split's
+    `lock30=on` remain Original30 with legacy cadence; no user FPS setting is changed. Pause-held
+    frames bypass both decision paths, do not probe, and do not age the pacing entry/ratio clock.
+  - **Legitimate30 counterexamples:** a sustained game pair above 92% of 33.3 ms, a step whose
+    equal-cost pair exceeds the 90% GPU return limit, or an actually expensive full replay (14 ms
+    step + 24 ms full = 38 ms) must not be forced to60. The last case gets bounded failed probes,
+    not continuous interpolation; once it genuinely becomes 14 + 14 ms it can recover without a toggle.
+  - **Deterministic coverage:** `oot3d_native_cadence_governor_tests` drives the shared render-consumer
+    branch through transition → lock → pause → pending entry work beyond its window → light steady
+    workload, with full GPU feedback two pairs late; exactly one locked probe restores sustainable60.
+    Sustained game/GPU overload never probes, an expensive full replay stays30 with bounded backed-off
+    probes, and later real headroom still recovers. Existing `triaevum_presentation_clock_tests` covers
+    selected30, split join/leave restoring the player's unchanged choice, and Enhanced60;
+    `oot3d_top_screen_menu_cadence_tests` covers pause source routing. The source guard ties the tested
+    decision to the real window consumer and the post-window pending-work signal.
+  - **Tester evidence needed:** retain the complete `logs/perf.txt`, `oot3d_native_game.log`, `hitches.txt` and
+    `spikes.txt` (when enabled) from before the transition through at least 20 seconds of a light
+    stationary view, without toggling FPS. Record CPU/GPU clocks and the unchanged FPS, grass,
+    resolution/`drs_60`, interpolation settings and `config/fps60_mode` text. In perf windows compare
+    `cadence: fps60_mode`, `rate_hz`, `split_lock30`, `lock`, `lock_changes`, `lock30_ms`, `hold_s`,
+    `late_steps`, `game_pair_ms`, `game_pair_p90_ms`; `fps` versus `new_fps`, `guest_fps`,
+    `step_frames`, `interp_frames`, `interp_reduced`, `interp_dropped`, `menu_held`; `est_step_ms`,
+    `est_full_ms`, `pair_budget_ms`, `decision_budget_ms`, `gpu_timer`, `gpu_ms_step/full`,
+    `rt_ms_step/full`, `rt_wait_ms_step/full`, `probes`, `failed_probes`, `probe_interval`,
+    `entries`, `entry_work_frames`, `held_frames` and `held_ms`, together with the logged scene/room.
+    `fps60_mode=legacy` or `rate_hz=30 split_lock30=1` rules out this adaptive deadlock; real busy
+    costs or recurring late steps justify continued30. The old logs42 and compressed video cadence
+    cannot identify this tester's current governor state. Manual console check (not run here): keep
+    the reporter's settings, traverse their level transition, then hold a demonstrably light view
+    for 20 seconds; verify new pictures and the measured estimates recover, and verify selected30,
+    pause, and steady30 split still hold their intended cadence.
+  - **Console observations (12/04, `0.2.11-int.1`):** the installed NRO hash matched the
+    test build. The original setup was Fine, legacy60, 3.00 resolution, `drs_60=full`,
+    and stock 1020/307/1331 MHz CPU/GPU/memory, not the reporter's overclocked setup.
+    Captured Hyrule Field windows retained `lock=60` while dropping/repeating pictures:
+    one window presented at 60.25 Hz but had `new_fps=30.12`. Other windows measured
+    about 17.2 ms each for step/full GPU work and 34.8 ms game pairs, exceeding a
+    33.3 ms pair budget. This is not the adaptive recovery deadlock.
+    Temporarily selecting adaptive and the game's Performance mode (1224/461/1600)
+    produced about 60 new pictures/s at the tested entrance, with 75 full in-between
+    frames per 150-present window and no locks/probes. It did not exercise a locked
+    recovery or reproduce the reporter's transition; the recovery fix's proof remains
+    the deterministic consumer regression. A later movement attempt reached Game Over;
+    its paused save-prompt FPS was excluded from gameplay evidence. No Save was selected.
+    Restored original FPS/grass/performance files, defaults ledger and `imgui.ini`;
+    verified all saves and the NRO against backups, closed the game and detached the
+    virtual controller. Overclocked reporter logs and a matched old/new scene are still
+    needed to identify a 0.2.10-specific slowdown.
+
 
 ### Lighter core 0: `config/offload_*` (2026-10-17)
 Diagnosis (`switch-logs/integ5`, session 67, CPU 1785, fps60): the game thread is the bottleneck
@@ -9112,16 +9721,42 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     off, 0x2F: 60.00, +0, 10.1 ms, 8 waits; second core on, 0x2F: 60.00, +0/+4, 10.7 ms, 20 waits
     (max 105 ms); on, 0x2D (indoors only): 59.97, 3 waits; on, `core=2` (indoors): 53.9 fps,
     +246 logic/+992 render hitches, 185 waits. The default stays 0x2D on core 1.
-- **The setting: L3+R3 > Game > Split screen (11/29, `oot3d_split_screen_panel.cpp`).**
-  `config/split_screen` replaces `config/splitscreen_probe`: `split=on|off` (default off),
-  `p2file=own|1|2|3` (player 2's own files in savedata-p2, or a copy of player 1's file N made
-  again at each start in savedata-p2-copy, so player 2 never writes player 1's saves),
-  `fill=` (default zoom; tall since 11/30), `link=` (default on), `controllers=`. The defaults are now the real
-  ones (`mode=view input=pad pad=2 minutes=0`); the other words stay as test words and the panel
-  keeps them when it rewrites the file. Read at start: a change applies at the next start. While
-  linked, the Multiplayer tab shows the split-screen session and no Wi-Fi controls (no search,
-  no commands, no remembered hosts). Tests: `oot3d_splitscreen_probe_tests` (TestOptions,
-  TestSettingText, TestFileCopy).
+- **The setting: L3+R3 > Game > Split screen (`oot3d_split_screen_panel.cpp`).**
+  `config/split_screen`: `split=on|off` (default on), `p2file=active|own`
+  (missing source defaults to `active`; explicit `own` is preserved; legacy `p2file=1|2|3` reads as
+  `active` and the panel rewrites it so. 12/07, user request: the manual copy, three identical files on
+  a file screen, is gone; P2 starts on P1's last-saved active file or plays its own files),
+  `lock30=on|off`, and hidden `fill=`, `link=`, `controllers=` words. The panel keeps hidden/test words.
+  At the accepted join on P1's thread, posted save writes are drained, then gameplay, game mode,
+  SaveContext's **s32 active slot 0..2** and Normal/Master Quest bank are validated and captured.
+  Active copy takes the **LAST SAVED disk file**, not unsaved gameplay serialization or a live process
+  clone. Source and destination are independent bank-local slots: Normal source N maps to private
+  Normal slot 0 (`save00.bin`); MQ source N maps to private MQ slot 0 (`save03.bin`); only that slot is
+  written. P2's own files
+  stay untouched; `savedata-p2-copy` has its own writer, never aliases P1's folder, and is refreshed at join.
+  Missing/invalid slots, corrupt/unavailable files and boot failures stop the join with a visible
+  settings-panel error and a detailed game-log reason, **never an own-file fallback**. Existing shared
+  progress still applies; this does not create shared save/world authority or fix controller reconnection.
+  `oot3d_native_saved_join.h` drives the original title/variant selector, asynchronous validated catalog,
+  selected-file start/fade/cleanup and normal gameplay transition with guarded native HID. The canonical
+  catalog ABI is `0x00447170()`; selected load is `0x0044737C(FileChoose*, bankLocalSlot)`. Native state 10
+  calls selected load after UI cleanup; there are no gameMode/fileNum/PC/gameplay-pointer completion writes.
+  The HID driver holds presses across four 60 Hz refreshes, then releases: the former
+  one-refresh pulse could miss every 30 Hz menu poll. Active-save joins stay behind the
+  joining cover until native gameplay, even past the generic reveal fallback timeout;
+  title/file-menu loading remains native but is not shown as a player choice. Console proof
+  (12/07): one A joined P2 from P1's file 3; `copied3d-join-*.jpg` shows Joining then gameplay.
+  Own-file selection uses P2's **separate SariaFilesRuntime**, its own hooks, projection,
+  dispatcher, guest memory, animation/call continuations, input and half-screen prompts. Only immutable
+  art is shared with P1. Changes apply at the next join; controller seats and the existing in-process link
+  remain unchanged. Behavioral regressions: `oot3d_splitscreen_probe_tests` (policy, active capture, MQ
+  mapping, corrupt/unavailable copy, async one-shot boot) and `oot3d_saria_file_select_tests` (UI isolation).
+  - *Console failure in 0.3.0-test.2 (12/07):* every active join stopped at once with `saved-file join
+    stopped: copy directory is configured as P2's own files`. libnx's fsdev `stat` zeroes `st_dev` and
+    `st_ino` for every path, so `std::filesystem::equivalent()` reported `savedata-p2` and
+    `savedata-p2-copy` (and P1's `savedata`) as the same directory. `SameSaveDirectory`
+    (`oot3d_splitscreen_probe.h`) compares the lexical sdmc paths on the Switch; the desktop also checks
+    filesystem identity. Host tests cannot reproduce zero inodes; acceptance is a console join.
 - **Drop-in join (11/29, `oot3d_split_screen_join.h`, `oot3d_native_a32_window_split_view.cpp`).**
   With split screen on and player 2's controller (`input=pad`, the default), the halves are placed
   from the start and player 2's half shows a dark tinted panel (deep teal over blue-black, a soft
@@ -9160,7 +9795,7 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     closed in X ms heap_arena_mb=`), the render thread forgets its frames (scheduler, snapshot,
     pinned copies) and releases its HUD's textures, and only then do player 2 (its LAN session
     leaves the link) and player 1's link end (`LanMultiplayer::Unlink`: Wi-Fi play back). Player
-    2's copy save (`p2file=N`) is made again at each join; player 1's files are never written.
+    2's captured copy save (`p2file=active`) is made again at each join; player 1's files are never written.
   - Each join's view numbers its completions from its own base (2^40 + (join − 1)·2^36), so copy
     versions an earlier join left in the renderer are never hit. `LanMultiplayer::Link` now
     leaves and closes any session before replacing its transport (the old session sent through
@@ -9594,6 +10229,14 @@ All of this is still written. Only the thread that writes the heartbeat changes.
     (`oot3d_native_pica_list_walk_tests`, `oot3d_native_capture_delta_tests`,
     `oot3d_native_pica_plan_build_tests`); guard "player 2's draws went through every legacy
     capture and plan path".
+- **P2 frame-boundary checks without full statistics (12/05).** The runner now reads
+  `NativeGuestPicaView::ReadClosedFrameCount` before/after its refresh instead of two
+  full `ReadStats` snapshots. Each read is the existing relaxed atomic counter;
+  no plan-pool/worker-queue mutexes or unrelated statistics are collected. Without
+  a client, the unused pre-refresh read is skipped. Full diagnostic windows retain
+  `ReadStats`. `oot3d_splitscreen_probe_tests` passed and the changed runner compiled
+  for Switch. No measured FPS gain or attribution to shop/wall-impact lag is claimed.
+
 
 ### Status as of 2026-10-17 (best version so far)
 - PGO (2nd collection) + lean mode + PICA plans on core 1 + render thread on core 2 + audio on its own thread.

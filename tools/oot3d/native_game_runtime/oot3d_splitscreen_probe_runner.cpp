@@ -178,23 +178,33 @@ void SplitScreenProbeRunner::Run() {
     const auto seconds = [&] {
         return std::chrono::duration<double>(Clock::now() - sessionStart).count();
     };
-    // p2file=N: a fresh copy of player 1's file N (written, read back and
-    // compared: ~85 ms on the Switch's SD card, which held the game thread
-    // at each join when it ran there); player 2's own files stay as they were.
-    if (mOptions.PlayerTwoFile != 0U && !mPlayerOneSaves.empty()) {
+    // Copy the captured LAST SAVED source into the private writer's folder.
+    // Invalid source/copy failure never silently boots P2's unrelated files.
+    if (mOptions.PlayerTwoFile != 0U) {
         const auto copyStart = Clock::now();
         const auto copy = mPlayerOneSaves.parent_path() / kSplitScreenFileCopyFolder;
         std::string copyError;
-        char text[160];
-        if (CopyPlayerOneFileForPlayerTwo(mPlayerOneSaves, copy, mOptions.PlayerTwoFile, &copyError)) {
-            mInstanceConfig.SaveDataDirectory = copy;
-            std::snprintf(text, sizeof(text), "splitscreen_probe: join %u: p2file=%u copied in %.1f ms", mJoin,
-                          static_cast<unsigned>(mOptions.PlayerTwoFile),
-                          MillisecondsBetween(copyStart, Clock::now()));
-            write(text);
-        } else {
-            write("splitscreen_probe: player 2 plays its own files: " + copyError);
+        const bool ownDirectory = mOptions.SaveFolder == kSplitScreenFileCopyFolder ||
+            SameSaveDirectory(mInstanceConfig.SaveDataDirectory, copy);
+        const bool copied = !ownDirectory && mOptions.SavedJoin && !mPlayerOneSaves.empty() &&
+            CopyPlayerOneFileForPlayerTwo(mPlayerOneSaves, copy, *mOptions.SavedJoin, &copyError);
+        if (!copied) {
+            if (copyError.empty()) copyError = ownDirectory ? "copy directory is configured as P2's own files"
+                                                            : "no validated P1 active slot/bank at join";
+            if (mOptions.SaveFailed) mOptions.SaveFailed->store(true, std::memory_order_release);
+            const auto line = "splitscreen_probe: saved-file join stopped: " + copyError;
+            write(line);
+            WriteGameLog(line);
+            return;
         }
+        mInstanceConfig.SaveDataDirectory = copy;
+        char text[224];
+        std::snprintf(text, sizeof(text),
+                      "splitscreen_probe: join %u: last-saved %s source slot %u -> private slot %u copied in %.1f ms",
+                      mJoin, mOptions.SavedJoin->MasterQuest ? "MQ" : "Normal",
+                      unsigned(mOptions.SavedJoin->SourceSlot), unsigned(mOptions.SavedJoin->DestinationSlot),
+                      MillisecondsBetween(copyStart, Clock::now()));
+        write(text);
     }
     // Player 2's hooks on its config (block entries, TopScreen source port).
     if (mClient != nullptr) mClient->Install(mInstanceConfig);
@@ -220,6 +230,8 @@ void SplitScreenProbeRunner::Run() {
         WriteGameLog(text);
     }
     if (!started) {
+        if (mOptions.PlayerTwoFile != 0U && mOptions.SaveFailed)
+            mOptions.SaveFailed->store(true, std::memory_order_release);
         write("splitscreen_probe: " + error);
         WriteGameLog("splitscreen_probe: " + error);
         return;
@@ -270,6 +282,12 @@ void SplitScreenProbeRunner::Run() {
         // Player 2's step before the refresh (its TopScreen input, guest
         // calls included): part of the refresh's time.
         if (mClient != nullptr) input = mClient->Input(*instance, input);
+        if (mClient != nullptr && !mClient->BootError().empty()) {
+            error = mClient->BootError();
+            if (mOptions.SaveFailed) mOptions.SaveFailed->store(true, std::memory_order_release);
+            failed = true;
+            break;
+        }
         if (pad && !padLive && mClient != nullptr && mClient->PadLive()) {
             padLive = true;
             char text[96];
@@ -278,7 +296,7 @@ void SplitScreenProbeRunner::Run() {
             write(text);
         }
         const auto refreshStart = Clock::now();
-        const uint64_t framesBefore = mView != nullptr ? mView->ReadStats().FramesClosed : 0U;
+        const uint64_t framesBefore = mClient != nullptr && mView != nullptr ? mView->ReadClosedFrameCount() : 0U;
         if (!instance->RunRefresh(input, &error)) {
             failed = true;
             break;
@@ -290,7 +308,7 @@ void SplitScreenProbeRunner::Run() {
         const auto afterStart = Clock::now();
         const NativeHeadlessGuestView view = instance->ReadGuestView();
         if (mClient != nullptr)
-            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadStats().FramesClosed != framesBefore,
+            mClient->AfterRefresh(*instance, mView != nullptr && mView->ReadClosedFrameCount() != framesBefore,
                                   view);
         const auto finished = Clock::now();
         const double ms = MillisecondsBetween(begin, finished);
@@ -321,7 +339,8 @@ void SplitScreenProbeRunner::Run() {
         if (core < cores.size()) ++cores[core];
 #endif
 
-        if (view.Valid && view.Scene >= 0) mInScene.store(true, std::memory_order_release);
+        if (view.Valid && view.Scene >= 0 && (!mOptions.SavedJoin || InNativeGameplay(view)))
+            mInScene.store(true, std::memory_order_release);
         if (!SameView(view, lastView)) {
             char text[256];
             std::snprintf(text, sizeof(text), "splitscreen_probe: t=%.1f refresh=%llu %s", seconds(),

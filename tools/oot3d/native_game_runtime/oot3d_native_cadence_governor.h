@@ -17,15 +17,16 @@
 // average rate.
 //
 // config/fps60_mode:
-//   adaptive (default) - the in-between frame is dropped as a whole, never
+//   adaptive (opt-in) - the in-between frame is dropped as a whole, never
 //     one here and one there: at 60 the per-frame governor may only choose
 //     full or reduced; when 60 misses refreshes repeatedly (LockMisses
 //     presents of two or more refreshes among the last MissWindow) the
 //     cadence locks at 30 for at least the hold time (2 s, doubling up to
 //     16 s when 60 failed again soon after coming back) and only returns
-//     to 60 with proven headroom: game-thread step pair (p90) within
+//     to 60 with proven headroom: recent game-thread step pair mean within
 //     GameMargin, GPU/render pair estimate within GpuMargin and no late
-//     step for MinHoldSeconds.
+//     step for MinHoldSeconds. A bounded measured full replay can refresh
+//     a stale GPU/render estimate while the cadence remains locked.
 //   strict60 - every in-between frame drawn (full or reduced), never
 //     dropped (as config/interp_pacing=0).
 //   legacy - the per-frame governor alone (draw, reduce or drop each
@@ -88,7 +89,7 @@ struct Fps60ModeConfig {
 };
 
 // "adaptive", "strict60", "legacy" (case-insensitive), then optional
-// key=value options. Unknown or empty text: adaptive with the defaults.
+// key=value options. Unknown or empty text: legacy with the defaults.
 [[nodiscard]] inline Fps60ModeConfig
 ParseFps60Mode(std::string_view text) noexcept {
   Fps60ModeConfig config;
@@ -321,6 +322,7 @@ public:
     mLastInBetweenMs = 0.0;
     mHasLastInBetween = false;
     mOverheadEmaMs = 0.0;
+    mRecoveryProbeBudgetMs = 0.0;
   }
 
   [[nodiscard]] const Fps60ModeConfig &Config() const noexcept {
@@ -337,6 +339,13 @@ public:
   }
   [[nodiscard]] double HoldSeconds() const noexcept { return mHoldSeconds; }
   [[nodiscard]] const CadenceStats &Stats() const noexcept { return mStats; }
+
+  // A locked cadence may re-measure one in-between frame only after its
+  // hold, calm period and game-thread headroom are proven. The renderer
+  // keeps the lock until the measured GPU/render pair fits this budget.
+  [[nodiscard]] double RecoveryProbeBudgetMs() const noexcept {
+    return mRecoveryProbeBudgetMs;
+  }
 
   // One host frame of the game thread: its busy ms (frame time minus the
   // waits for the renderer), the guest refreshes it ran and whether it
@@ -455,6 +464,7 @@ public:
     if (late) {
       ++mStats.LateSteps;
       mLastLate = nowSeconds;
+      mRecoveryProbeBudgetMs = 0.0;
     }
     if (mConfig.Mode != Fps60Mode::Adaptive)
       return;
@@ -484,6 +494,9 @@ public:
     const double game = GamePairMeanMs();
     const bool gameFits = game > 0.0 && game <= mConfig.GameMargin * pairBudget;
     const bool gpuFits = gpuPairMs <= mConfig.GpuMargin * pairBudget;
+    mRecoveryProbeBudgetMs = held && calm && gameFits
+                                 ? mConfig.GpuMargin * pairBudget
+                                 : 0.0;
     if (held && calm && gameFits && gpuFits)
       EnterSixty(nowSeconds);
   }
@@ -499,6 +512,7 @@ private:
     mHasThirtyBefore = true;
     mCadence = PresentCadence::Thirty;
     mThirtySince = now;
+    mRecoveryProbeBudgetMs = 0.0;
     ++mStats.LockChanges;
   }
 
@@ -508,6 +522,7 @@ private:
     mMissRing = {};
     mMissIndex = 0U;
     mMissCount = 0U;
+    mRecoveryProbeBudgetMs = 0.0;
     ++mStats.LockChanges;
   }
 
@@ -534,6 +549,7 @@ private:
   double mLastInBetweenMs = 0.0;
   bool mHasLastInBetween = false;
   double mOverheadEmaMs = 0.0;
+  double mRecoveryProbeBudgetMs = 0.0;
   CadenceStats mStats{};
 };
 

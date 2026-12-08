@@ -37,6 +37,7 @@ template <typename D> std::uint64_t Send(const D &device, float strength) {
 
 std::string Output::Present(int amplitude, std::uint8_t controllers) {
   amplitude = std::clamp(amplitude, 0, 255);
+  if (!mInitialized && amplitude == 0) return {}; // disabled: no motor setup or stop to send
   std::string line;
   if (!mInitialized || controllers != mControllers) {
     // The player's controllers changed (player 1's chosen on the title or

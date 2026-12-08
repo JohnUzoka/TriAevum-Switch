@@ -31,6 +31,10 @@
 #include "oot3d_top_screen_pause_transaction.h"
 #include "oot3d_top_screen_wide_items_runtime.h"
 #include "oot3d_typed_gameplay_bridge.h"
+#include "oot3d_native_wallet.h"
+#include "oot3d_lan_puzzles.h"
+#include "oot3d_lan_settled_blocks.h"
+#include "oot3d_copied_enemy_hits.h"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +60,10 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
                   // Landing roll (N64): the policy diverts to the game's roll setup.
                   kLandingRollHookPc,
               });
+  add("shared_wallet", LanWallet::HookPcs());
+  add("shared_buttons", LanPuzzles::kButtonHookPcs);
+  add("shared_settled_blocks", LanSettledBlocks::HookPcs());
+  add("copied_enemy_hits", CopiedEnemyHits::Runtime::HookPcs());
   // Roll dash (config/roll_dash, oot3d_roll_dash.h): always hooked, so the
   // menu turns it on at once; inert while it is off.
   add("roll_dash", kRollDashHookPcs);
@@ -177,6 +185,7 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
     add("saria_death", SariaDeath::kHookPcs);
     add("saria_text", SariaText::kHookPcs);
   }
+  else add("saria_rumble", SariaRumble::kHookPcs);
   return hooks;
 }
 

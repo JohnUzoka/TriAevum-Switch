@@ -665,9 +665,10 @@ struct Control {
     // The setting (split=, live): off, nothing is offered and a player 2
     // leaves.
     std::atomic<bool> DropIn{true};
-    // p2file= (live): 0 player 2's own files, N a copy of player 1's file N,
-    // taken at each join.
-    std::atomic<std::uint8_t> PlayerTwoFile{0U};
+    // p2file= (live): 0 own, 4 active last-saved slot.
+    // Taken at each join, never overwritten by the resolved source slot.
+    std::atomic<std::uint8_t> PlayerTwoFile{4U};
+    std::atomic<bool> SaveFailed{false};
     // lock30= (live): both halves at a steady 30 FPS while player 2 is in
     // (oot3d_native_launch_frame_rate.h SplitLockThirtyFrameRateMode).
     std::atomic<bool> LockThirty{true};

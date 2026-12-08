@@ -197,6 +197,7 @@ struct NativeA32CtrHidRuntimeProfile {
     uint32_t NextPadIndex = 0;
     uint32_t NextAccelerometerIndex = 0;
     uint32_t NextGyroscopeIndex = 0;
+    uint64_t NonzeroGyroscopeSamplesWritten = 0;
 };
 
 enum class NativeA32CtrFilesystemRoot : uint8_t {

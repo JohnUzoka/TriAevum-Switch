@@ -52,7 +52,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace Oot3dNativeGame {
@@ -104,11 +106,16 @@ public:
   // Start-up: the player's common_bg01 (ETC1 words) and the motes' atlas;
   // either may be empty (that layer is not drawn).
   void SetAssets(std::vector<U32> background, std::vector<U32> particles) {
-    mBackgroundPixels = std::move(background);
-    mParticlePixels = std::move(particles);
+    if (background.empty() && particles.empty()) mArt.reset();
+    else mArt = std::make_shared<const Art>(std::move(background), std::move(particles));
   }
-  bool HasBackground() const noexcept { return !mBackgroundPixels.empty(); }
-  bool HasParticles() const noexcept { return !mParticlePixels.empty(); }
+  // Art only: each instance keeps its own guest meshes, continuation, code
+  // validation, animation clocks and presentation state.
+  void ShareArt(const SariaFilesRuntime& source) noexcept {
+    mArt = source.mArt;
+  }
+  bool HasBackground() const noexcept { return mArt && !mArt->Background.empty(); }
+  bool HasParticles() const noexcept { return mArt && !mArt->Particles.empty(); }
   const SariaFiles::Layout &Layout() const noexcept { return mLayout; }
 
   template <typename M> bool CodeMatches(M &m) {
@@ -318,7 +325,7 @@ private:
       std::optional<U32> first;
       switch (stage) {
       case Stage::Background:
-        if (HasBackground()) first = mBackground.Begin(m, state, kSariaFilesTopPc, SariaFiles::Backgrounds(mLayout), mBackgroundPixels, mSource);
+        if (HasBackground()) first = mBackground.Begin(m, state, kSariaFilesTopPc, SariaFiles::Backgrounds(mLayout), mArt->Background, mSource);
         break;
       case Stage::Vignette:
         first = mVignette.Begin(m, state, kSariaFilesTopPc, SariaFiles::CornerVignette(mLayout.Vignette, mScreenWidth),
@@ -327,7 +334,7 @@ private:
       case Stage::Particles:
         if (HasParticles()) {
           const auto g = mParticleAnimation.Frame(mLayout.Particles, mScreenWidth, mDt);
-          first = mParticles.Begin(m, state, kSariaFilesTopPc, g, mParticlePixels, mSource);
+          first = mParticles.Begin(m, state, kSariaFilesTopPc, g, mArt->Particles, mSource);
         }
         break;
       case Stage::Shadows:
@@ -374,7 +381,12 @@ private:
   bool mWasNaming = false, mBackgroundDrew = false;
   float mNameFrames = 0.0F, mNameProgress = 1.0F, mScreenWidth = 400.0F;
   std::atomic<bool> mReplacesBackdrop{false};
-  std::vector<U32> mBackgroundPixels, mParticlePixels;
+  struct Art {
+    Art(std::vector<U32>&& background, std::vector<U32>&& particles)
+        : Background(std::move(background)), Particles(std::move(particles)) {}
+    std::vector<U32> Background, Particles;
+  };
+  std::shared_ptr<const Art> mArt;
   GuestUi::Mesh<SariaFiles::BackgroundGeometry, SariaFiles::kBackgroundWidth, SariaFiles::kBackgroundHeight, 12U> mBackground;
   GuestUi::Mesh<SariaFiles::VignetteGeometry, 8U, 8U> mVignette;
   GuestUi::Mesh<SariaFileParticles::Geometry, SariaFileParticles::kWidth, SariaFileParticles::kHeight> mParticles;

@@ -1,4 +1,5 @@
 #include "oot3d_splitscreen_probe.h"
+#include "oot3d_native_a32_ctr_save_safety.h"
 
 #include <algorithm>
 #include <charconv>
@@ -111,8 +112,9 @@ SplitScreenProbeOptions ParseSplitScreenProbeOptions(std::string_view text,
             else accepted = false;
         } else if (key == "p2file") {
             if (value == "own") options.PlayerTwoFile = 0U;
-            else if (value == "1" || value == "2" || value == "3")
-                options.PlayerTwoFile = static_cast<uint8_t>(value[0] - '0');
+            // Legacy 1|2|3 (the removed manual copy) reads as active.
+            else if (value == "active" || value == "1" || value == "2" || value == "3")
+                options.PlayerTwoFile = kSplitScreenActiveSavedFile;
             else accepted = false;
         } else if (key == "lock30") {
             if (value == "on") options.LockThirty = true;
@@ -224,8 +226,7 @@ std::optional<std::string> ReadSplitScreenConfig(const std::filesystem::path& co
 
 std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScreenProbeOptions& setting) {
     std::string out = std::string("split=") + (setting.On ? "on" : "off") + " p2file=" +
-                      (setting.PlayerTwoFile == 0U ? std::string("own")
-                                                   : std::to_string(setting.PlayerTwoFile)) +
+                      (setting.PlayerTwoFile == 0U ? "own" : "active") +
                       " lock30=" + (setting.LockThirty ? "on" : "off");
     size_t begin = 0U;
     while (begin < text.size()) {
@@ -244,40 +245,79 @@ std::string UpdateSplitScreenSettingText(std::string_view text, const SplitScree
     return out + '\n';
 }
 
-bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
-                                   const std::filesystem::path& copyDirectory, uint8_t file,
-                                   std::string* error) {
-    const auto source = saveDirectory / ("save0" + std::to_string(file - 1U) + ".bin");
+bool SameSaveDirectory(const std::filesystem::path& first, const std::filesystem::path& second) {
+    if (CtrLexicalDirectory(first) == CtrLexicalDirectory(second)) return true;
+#if defined(__SWITCH__)
+    return false;
+#else
     std::error_code code;
-    if (file < 1U || file > 3U || !std::filesystem::is_regular_file(source, code)) {
-        if (error != nullptr) *error = "player 1 has no file " + std::to_string(file);
+    return std::filesystem::equivalent(first, second, code) && !code;
+#endif
+}
+
+bool CopyPlayerOneFileForPlayerTwo(const std::filesystem::path& saveDirectory,
+                                   const std::filesystem::path& copyDirectory,
+                                   const NativeSavedJoinSelection& selection, std::string* error) {
+    const auto fail = [&](std::string text) {
+        if (error != nullptr) *error = std::move(text);
         return false;
-    }
-    // A stream copy, read back and compared: devkitA64's std::filesystem::copy_file
-    // fails on the Switch's SD card ("Function not implemented"), as in
-    // oot3d_native_a32_ctr_save_safety.cpp's CopyBytes.
-    std::string bytes;
+    };
+    if (selection.SourceSlot > 2U || selection.DestinationSlot > 2U) return fail("invalid saved-file slot");
+    std::error_code code;
+    // The Switch's sdmc:/ root is relative to std::filesystem. Reuse save
+    // safety's lexical paths; canonical()/absolute() prepend an invalid cwd.
+    const auto sourceDirectory = CtrLexicalDirectory(saveDirectory);
+    const auto targetDirectory = CtrLexicalDirectory(copyDirectory);
+    if (SameSaveDirectory(sourceDirectory, targetDirectory))
+        return fail("player 2's copy directory must be separate from player 1's saves");
+    const auto directoryStatus = std::filesystem::symlink_status(targetDirectory, code);
+    if ((code && code != std::errc::no_such_file_or_directory) || std::filesystem::is_symlink(directoryStatus))
+        return fail("player 2's copy directory must not be a symlink");
+    const auto source = sourceDirectory / ("save0" + std::to_string(selection.SourceFile()) + ".bin");
+    if (!std::filesystem::is_regular_file(source, code)) return fail("player 1's saved file is unavailable");
+    std::array<uint8_t, kJoinSavedBytes> bytes{};
     {
         std::ifstream input(source, std::ios::binary);
-        bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-        if (!input && !input.eof()) {
-            if (error != nullptr) *error = "reading " + source.string();
-            return false;
+        input.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+        if (!input || input.peek() != std::char_traits<char>::eof())
+            return fail("player 1's saved file is truncated or has an unsupported size");
+    }
+    if (!ValidNativeSavedFile(bytes))
+        return fail("player 1's saved file is corrupt or has an unsupported version");
+    std::filesystem::create_directories(targetDirectory, code);
+    if (code) return fail("creating player 2's copy directory: " + code.message());
+    // A prior join's other slots/bank and recoverable journals must not
+    // reappear at mount. Only the dedicated copy directory is touched.
+    constexpr std::array<std::string_view, 4> suffixes{"", kCtrSaveJournalTemporarySuffix,
+        kCtrSaveJournalCommittedSuffix, kCtrSaveJournalPreviousSuffix};
+    for (unsigned file = 0U; file < 6U; ++file) {
+        for (const auto suffix : suffixes) {
+            const auto target = targetDirectory / ("save0" + std::to_string(file) + ".bin" + std::string(suffix));
+            const auto status = std::filesystem::symlink_status(target, code);
+            if ((code && code != std::errc::no_such_file_or_directory) || std::filesystem::is_symlink(status) ||
+                (std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)))
+                return fail("player 2's copied catalog contains a non-private file");
         }
     }
-    std::filesystem::create_directories(copyDirectory, code);
-    for (int slot = 0; slot < 3; ++slot) {
-        const auto target = copyDirectory / ("save0" + std::to_string(slot) + ".bin");
+    for (unsigned file = 0U; file < 6U; ++file)
+        for (const auto suffix : suffixes) {
+            std::filesystem::remove(targetDirectory / ("save0" + std::to_string(file) + ".bin" + std::string(suffix)), code);
+            if (code) return fail("clearing player 2's old copied catalog: " + code.message());
+        }
+    // Stream copy: copy_file is unavailable on the Switch SD filesystem.
+    {
+        const auto target = targetDirectory / ("save0" + std::to_string(selection.DestinationFile()) + ".bin");
         {
             std::ofstream output(target, std::ios::binary | std::ios::trunc);
-            output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            output.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            output.close();
+            if (!output) return fail("writing " + target.string());
         }
         std::ifstream check(target, std::ios::binary);
-        const std::string copied{std::istreambuf_iterator<char>(check), std::istreambuf_iterator<char>()};
-        if (copied != bytes) {
-            if (error != nullptr) *error = "copying to " + target.string() + ": the copy differs from the file";
-            return false;
-        }
+        std::array<uint8_t, kJoinSavedBytes> copied{};
+        check.read(reinterpret_cast<char*>(copied.data()), copied.size());
+        if (!check || check.peek() != std::char_traits<char>::eof() || copied != bytes)
+            return fail("verifying " + target.string());
     }
     return true;
 }

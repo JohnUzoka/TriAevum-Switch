@@ -22,6 +22,7 @@ void Require(bool condition, const char* message) {
     std::exit(1);
   }
 }
+bool Contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
 
 bool Near(float a, float b, float tolerance = 1e-3F) { return std::abs(a - b) <= tolerance; }
 
@@ -194,6 +195,104 @@ void TestAccumulator() {
           "samples after a counter restart were lost");
 }
 
+void TestReadDiagnostics() {
+  SwitchMotionAccumulator accumulator;
+  SwitchSixAxisRead read;
+  std::uint64_t now = 1'000'000;
+  accumulator.Reset(now);
+  Require(accumulator.Observe({}, now, &read) == 0 && read.Count == 0 && !read.Baseline && !read.Stale,
+          "empty initial LIFO diagnostics");
+  auto sample = Sample(40, {0.1F, 0, 0});
+  sample.Attributes = 3; // connected and interpolated: neither means new
+  std::array lifo{sample};
+  Require(accumulator.Observe(lifo, now, &read) == 0 && read.Baseline && read.Count == 1 &&
+          read.Newest.SamplingNumber == 40 && read.Newest.Attributes == 3 && read.SamplesAdded == 0 &&
+          !accumulator.Take(true, now).GyroscopeValid, "baseline reported usable new motion");
+  Require(accumulator.Observe(lifo, now += 5'000, &read) == 0 && !read.Baseline && read.SamplesAdded == 0,
+          "unchanged interpolated sample counted as new");
+  lifo[0].SamplingNumber = 41;
+  Require(accumulator.Observe(lifo, now += 5'000, &read) == 1 && read.SamplesAdded == 1 && !read.Stale &&
+          accumulator.Take(true, now).GyroscopeValid, "accepted sample missing from diagnostic");
+  Require(accumulator.Observe({}, now += SwitchMotionAccumulator::StaleMicroseconds + 1, &read) == 0 &&
+          read.Count == 0 && read.Stale && !accumulator.Take(true, now).GyroscopeValid,
+          "empty stalled LIFO did not report stale motion");
+  lifo[0].SamplingNumber = 1;
+  Require(accumulator.Observe(lifo, now, &read) == 0 && read.Baseline && read.Stale,
+          "counter discontinuity counted old motion as fresh");
+  lifo[0].SamplingNumber = 2;
+  lifo[0].Connected = false;
+  Require(accumulator.Observe(lifo, now += 5'000, &read) == 0 && !read.Newest.Connected && read.Stale,
+          "disconnected LIFO produced valid samples");
+}
+
+void TestPlayerTwoDiagnosticWindows() {
+  SwitchMotionLog log(5'000'000);
+  SwitchMotionLogSample sample;
+  sample.Wanted = true;
+  sample.ControllerInstance = 2;
+  sample.Available = sample.Running = SwitchMotionSource::JoyLeft;
+  sample.Diagnostics.emplace();
+  auto &d = *sample.Diagnostics;
+  d.State.Controller = 2;
+  d.State.HandleValid = true;
+  d.State.Sideways = 0;
+  auto line = log.Observe(sample, 1'000'000);
+  Require(line && Contains(*line, "motion: player=2 reason=start") && Contains(*line, "controller=2") &&
+          Contains(*line, "empty_reads=1") && Contains(*line, "samples=0 valid=0"),
+          "never-producing P2 sensor was reported healthy at startup");
+  // Successful start but no samples: the same state still produces a bounded
+  // five-second diagnostic window, with every existing restart counted.
+  for (std::uint64_t second = 1; second <= 5; ++second) {
+    sample.Restarted = true;
+    line = log.Observe(sample, 1'000'000 + second * 1'000'000);
+    if (second < 5) Require(!line, "steady unavailable sensor logged before five seconds");
+  }
+  Require(line && Contains(*line, "reason=interval") && Contains(*line, "empty_reads=5") &&
+          Contains(*line, "restarts=5") && Contains(*line, "guest_ring=0"),
+          "never-producing sensor silently disappeared from diagnostics");
+  sample.Restarted = false;
+  sample.SamplesAdded = 1;
+  sample.GyroscopeValid = true;
+  d.Read.Count = 1;
+  d.Read.Newest = Sample(42, {0.1F, 0, 0});
+  d.Read.Newest.Attributes = 1;
+  d.Read.Baseline = true;
+  d.Converted = ConvertSwitchSixAxis(kFaceUp, {0.1F, 0, 0});
+  auto config = NativeControlDefaults();
+  config.NativeAimSource = NativeMotionSource::ControllerGyroscope;
+  config.ControllerGyroscopeSensitivity = 1.0F / 3.0F;
+  NativeControlHostInputState host;
+  host.ControllerMotion = d.Converted;
+  d.Mapped = MapNativeControlInput(config, host).Hid;
+  // Final routing is a distinct boundary, not inferred from mapped motion.
+  d.Final.GyroscopeValid = true;
+  d.Final.GyroscopeDegreesPerSecond = {4, 0, 0};
+  d.State.ConvertedValid = d.State.MappedValid = d.State.FinalValid = true;
+  d.State.ReadPresent = d.State.Connected = true;
+  sample.GuestGyroscopeEnabled = true;
+  sample.GuestGyroscopeSamples = sample.GuestNonzeroGyroscopeSamples = 1;
+  d.LastRing = {58, 0, 0};
+  d.RingIndex = 1;
+  d.State.RingMapped = true;
+  line = log.Observe(sample, 7'000'000);
+  Require(line && Contains(*line, "reason=change") && Contains(*line, "newest=42") &&
+          Contains(*line, "baselines=1") && Contains(*line, "converted_peak_dps=36,0,0") &&
+          Contains(*line, "mapped_peak_dps=12,0,0") && Contains(*line, "final_peak_dps=4,0,0") &&
+          Contains(*line, "ring_peak_raw=58,0,0") && Contains(*line, "guest_ring=1 guest_nonzero=1"),
+          "raw, converted, mapped, final, and guest ring diagnostic stages were conflated");
+  // Do not report a previously written ring entry as a current-window peak.
+  d.Read.Baseline = false;
+  sample.GuestGyroscopeSamples = sample.GuestNonzeroGyroscopeSamples = 0; // state load
+  line = log.Observe(sample, 12'000'000);
+  Require(line && Contains(*line, "guest_ring=0 guest_nonzero=0") && Contains(*line, "ring_peak_raw=0,0,0"),
+          "restored counters underflowed or old ring contents were counted as a new write");
+  d.Read.Stale = d.State.Stale = true;
+  line = log.Observe(sample, 13'000'000);
+  Require(line && Contains(*line, "reason=change") && Contains(*line, "stale=1") &&
+          Contains(*line, "stale_polls=1"), "stale-state transition missing from P2 diagnostics");
+}
+
+
 void TestCalibrationSeesFreshSamples() {
   // The fork's calibration skips observations whose timestamp did not move.
   SwitchMotionAccumulator accumulator;
@@ -222,7 +321,6 @@ void TestCalibrationSeesFreshSamples() {
           "calibration mean is not the converted bias and pose");
 }
 
-bool Contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
 
 void TestMotionLog() {
   SwitchMotionLog log;
@@ -605,8 +703,10 @@ int main() {
   TestRotationIsCoherent();
   TestAimFollowsTheConsole();
   TestAccumulator();
+  TestReadDiagnostics();
   TestCalibrationSeesFreshSamples();
   TestMotionLog();
+  TestPlayerTwoDiagnosticWindows();
   TestSourceSelector();
   TestSidewaysJoyCon();
   TestPlayerTwoSensor();

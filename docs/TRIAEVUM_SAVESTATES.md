@@ -6,7 +6,10 @@ Date: 2026-10-05. Branch `qual/windows-next`.
 
 A save state holds the **game moment only**. It loads with any internal
 resolution, output size, upscaler, effect or texture-pack setting, and with
-either UI profile.
+either UI profile when the game-data view remains identical. It still requires
+the same game identity, compatible runtime and A32 source snapshot, identical
+RomFS game data/mods, and the same simulation rate (30 or 60 Hz); loading
+"+ settings" does not bypass these checks.
 
 | Part of the file | Content | Depends on settings |
 | --- | --- | --- |
@@ -79,11 +82,30 @@ images) load through the same previous path; the paragraph above describes it.
 - **Files**: `state-YYYY-MM-DD_HH-MM-SS.oot3dsav`, with `+settings` when they
   carry settings. Saves never overwrite a file. Nothing is deleted
   automatically; the tab shows the number of states and their total size.
-- **Feedback**: each action shows a short notice outside F1 and its outcome in
-  the tab (failures in red, with the reason).
+- **Feedback**: each action shows a short notice outside F1 directing to
+  **Game > Save states > Details** (on Switch, open the menu with **L3+R3**).
+  Passive notices appear at the bottom right, clear of the top-left FPS overlay,
+  and are hidden while the console menu is open; a notice posted under the menu
+  waits until it closes before its display time starts.
+  The tab retains the complete original outcome, with failures in red.
+  **Details** opens a viewport-bounded, wrapped, vertically scrollable message;
+  **Previous page** and **Next page** work with controller selection, and **B**
+  or **Close** dismisses it. Reopening starts at the first line. A new outcome
+  updates an open outcome dialog and resets its scroll position.
 - Preferences live in `savestates.json` beside the configuration file.
-- The browser is the in-game ImGui browser (works in fullscreen and on every
-  platform), like the material editor's.
+- The browser is the in-game ImGui browser, bounded by the actual viewport
+  (works in fullscreen and on every platform), like the material editor's.
+  Folder, listing, preference and browser errors also offer complete **Details**.
+
+Verification (2026-12-07): the windowless real-ImGui fixture passed 525 assertions, including
+a 1,200-character path, 120 diagnostic lines, viewport bounds, controller paging to the final
+detail, outcome replacement and nested browser errors. Live Switch verification then displayed
+a genuine missing-file error with a 219-character filename in the complete-message dialog:
+the final `FINAL-MESSAGE.oot3dsav` suffix, wrapped text and Close control were visible within
+the 1280×720 screen. That message fitted without paging; overflow paging remains host-tested.
+Only an owned empty test file was created and removed. The request failed before restoration,
+the original selection/preferences were restored byte-for-byte, and gameplay resumed without
+a game save, state restore or restart. Screens: `~/oot3d-work/warp-check/evidence/details-live-*`.
 
 ## Settings ("+ settings")
 
@@ -113,6 +135,24 @@ Shift+F8 on a state without settings loads the moment and says so.
 A failed save is reported once and dropped. A save requested while an ocarina
 text continuation is pending is deferred to the next frame boundary.
 `runtime.json` reports `savestates.save_failure_count`.
+
+The original load/save rejection is retained in the outcome and diagnostic
+output; failed requests are also written to the game log. The passive notice
+does not take game input or attempt to display an arbitrarily long error.
+Compatibility and integrity failures remain failures; a message or settings
+choice cannot force an incompatible state to load.
+
+A RomFS service-view rejection means the state's saved file offset or size
+does not match the active game-data view. This includes generated overlays:
+Saria's controller-message table is appended at startup when the Saria
+interface is enabled, after installed disk mods, and changes the view size.
+Even when the Better Link disk mods are unchanged, a state made before that
+controller-message overlay was installed cannot resume into the new view.
+Changing graphics or the current interface menu does not reconstruct the
+service view. Restart with the same startup interface, game-data and mod
+layout used by that state, or create a new state from the currently running
+configuration. The normal game's save files are separate
+from save states.
 
 ## Command line
 
@@ -171,6 +211,16 @@ text continuation is pending is deferred to the next frame boundary.
   (names, folder, last state, persistence, newest-first listing, fixed slot).
 - F1 actual-widget smoke: the tab's buttons, listing, folder and file browser,
   default folder and status (8,639 assertions in total).
+
+## Multiplayer enemy hits
+
+Savestates store no enemy authority or enemy-origin receipt. Loading resets copied-hit
+queues and native actor provenance, so stale hits cannot apply to the restored moment.
+Only accepted player-origin hits for a proven original spawn in the currently loaded matching
+room are copied; hits while away are missed, with no catch-up. Restored enemies stay native/local
+until a normal room reload supplies fresh original-spawn provenance. Ambiguous or unsupported
+matches stay native/unshared rather than aborting. Native drops and rupee pickups remain local,
+without an enemy reward gate; stuns, movement, AI and enemy-generated collateral are not synchronized.
 
 ## Limits
 

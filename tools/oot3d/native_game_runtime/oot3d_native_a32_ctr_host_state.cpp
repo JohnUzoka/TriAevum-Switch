@@ -263,6 +263,8 @@ nlohmann::json NativeA32CtrHostServices::CaptureState() const {
            mHidRuntimeProfile.AccelerometerSamplesWritten},
           {"gyroscope_samples_written",
            mHidRuntimeProfile.GyroscopeSamplesWritten},
+          {"nonzero_gyroscope_samples_written",
+           mHidRuntimeProfile.NonzeroGyroscopeSamplesWritten},
           {"event_batches_signaled", mHidRuntimeProfile.EventBatchesSignaled},
           {"last_sample_tick", mHidRuntimeProfile.LastSampleTick},
           {"last_buttons", mHidRuntimeProfile.LastButtons},
@@ -406,11 +408,21 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
             object->SaveJournalWriter = encoded.value("save_journal_writer", uint64_t{0});
             if (isRomFsFile && (object->FileOffset != mConfig.RomFsImageOffset ||
                                 object->FileSize != RomFsServiceViewSize())) {
-                // The view size includes installed RomFS mods: a state is
-                // bound to the mods that were active when it was saved.
+                // The final view includes installed mods and runtime-generated
+                // controller-message overlays, not just the base image.
                 throw std::runtime_error(
-                    "restored RomFS service view is incompatible (the save state "
-                    "was made with different RomFS mods or game data)");
+                    std::string("restored RomFS service view is incompatible (the save state "
+                                "was made with different RomFS mods or game data)") +
+                    "\nSaved RomFS: offset=" + std::to_string(object->FileOffset) +
+                    " size=" + std::to_string(object->FileSize) +
+                    "\nCurrent RomFS: offset=" + std::to_string(mConfig.RomFsImageOffset) +
+                    " size=" + std::to_string(RomFsServiceViewSize()) +
+                    "\nRomFS includes controller-message overlays installed at startup. "
+                    "These change the game-data layout, not just graphics or UI settings."
+                    "\nChanging graphics or the current interface selection does not rebuild "
+                    "this service view. Restart with the same startup interface, game data "
+                    "and mods used by this state, including generated overlays, or create "
+                    "a new state from the currently running game.");
             }
             if (!object->FileClosed && mConfig.Filesystem != nullptr && (isRomFsFile || isSaveFile)) {
                 uint32_t openFlags = 0U;
@@ -687,6 +699,8 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
             hid.value("accelerometer_samples_written", 0ULL);
         staged.mHidRuntimeProfile.GyroscopeSamplesWritten =
             hid.value("gyroscope_samples_written", 0ULL);
+        staged.mHidRuntimeProfile.NonzeroGyroscopeSamplesWritten =
+            hid.value("nonzero_gyroscope_samples_written", 0ULL);
         staged.mHidRuntimeProfile.EventBatchesSignaled =
             hid.at("event_batches_signaled").get<uint64_t>();
         staged.mHidRuntimeProfile.LastSampleTick =

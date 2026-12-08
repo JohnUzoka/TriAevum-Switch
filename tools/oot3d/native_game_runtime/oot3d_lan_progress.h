@@ -23,8 +23,10 @@
 //   -> Ocarina of Time, Hookshot -> Longshot); bottles, trade items, boots stay
 //   per player (boots follow the equipment bits);
 // - upgrades: the higher level of each field (quiver ... nuts).
-// Never shared: health, magic, rupees, ammo, keys, equips and buttons, age,
+// Never shared by this bit ledger: health, magic, ammo, keys, equips and buttons, age,
 // position, time, heart pieces (questItems bits 24-31), Farore's Wind.
+// Currency uses the host-authoritative transaction ledger in oot3d_lan_wallet.h,
+// not save snapshots; native queued rupee animation is never a progress event.
 
 #include <array>
 #include <cstdint>
@@ -60,6 +62,12 @@ inline constexpr std::uint16_t kGsFlagsSize = 22U;
 // The live copies of the current scene's saved flags (ActorContext +0x19C):
 // save field order chest, switch, clear, collectible.
 inline constexpr std::array<std::uint32_t, 4> kLiveSceneFlagOffsets{0x2238U, 0x2228U, 0x223CU, 0x2244U};
+
+// Mido's qualifying conversation completes eventChkInf[0] bit 4. This is
+// durable global progress, not a live scene switch or equipment selection.
+inline constexpr std::uint16_t kMidoGateCompletionOffset = 0xEECU;
+inline constexpr std::uint8_t kMidoGateCompletionBit = 4U;
+inline constexpr std::uint16_t kKokiriForestScene = 0x55U;
 
 using Save = std::array<std::uint8_t, kSaveSize>;
 
@@ -101,7 +109,7 @@ struct ItemGive {
 enum class LiveFlagField : std::uint8_t { Chest, Switch, Collectible };
 struct LiveFlagSet {
   LiveFlagField Field = LiveFlagField::Chest;
-  std::uint8_t Flag = 0U; // 0..31
+  std::uint8_t Flag = 0U; // save progress: 0..31; verified native puzzle live bank: 0..63
   bool operator==(const LiveFlagSet &) const = default;
 };
 
@@ -136,6 +144,10 @@ public:
     Save current{};
     if (!view.Gameplay || !ReadView(memory, view, current)) {
       mHasBaseline = false;
+      if (!view.Gameplay) {
+        mMidoGateRefreshPending = false;
+        mMidoGateCompletionApplied.reset();
+      }
       return {};
     }
     return DetectFrom(current, view);
@@ -172,6 +184,18 @@ public:
   // call (forgotten on a scene change or Reset).
   std::vector<LiveFlagSet> TakeLiveSets() { return std::exchange(mLiveSets, {}); }
   std::size_t LiveSetsPending() const noexcept { return mLiveSets.size(); }
+  // Current-room switch consumers with sequenced native puzzle state. An
+  // unsequenced join union cannot reassert their reset or imply burn completion.
+  void SetPuzzleSwitchMask(std::uint32_t mask) noexcept { mPuzzleSwitchMask = mask; }
+  void NotifyPuzzleSwitchSet(std::uint8_t flag) { mLiveSets.push_back({LiveFlagField::Switch, flag}); }
+  // A receipt only after a changed remote completion bit was written
+  // successfully. Refresh work survives unsafe interaction frames; the caller
+  // acknowledges it only when refreshed or no longer applicable.
+  std::optional<std::uint8_t> TakeMidoGateCompletionApplied() {
+    return std::exchange(mMidoGateCompletionApplied, std::nullopt);
+  }
+  bool MidoGateRefreshPending() const noexcept { return mMidoGateRefreshPending; }
+  void CompleteMidoGateRefresh() noexcept { mMidoGateRefreshPending = false; }
 
   // Testing seam: the diff of a view built by the caller.
   std::vector<std::uint8_t> DetectFrom(const Save &current, const SceneView &view);
@@ -206,6 +230,11 @@ private:
       if (!idle && !IsSceneFlag(event.Offset)) return false;
       const ByteClass cls = ClassifySaveByte(event.Offset);
       const std::uint8_t bit = static_cast<std::uint8_t>(1U << event.A);
+      if (event.B == 1U && event.Type == EventType::BitSet && view.Scene < kSceneCount) {
+        const auto switches = kSceneFlagsOffset + kSceneFlagsStride * view.Scene + 4U;
+        if (event.Offset >= switches && event.Offset < switches + 4U &&
+            (mPuzzleSwitchMask & (1U << (8U * (event.Offset - switches) + event.A))) != 0U) return true;
+      }
       if (cls.Rule == ByteRule::Ignore || (cls.Mask & bit) == 0U ||
           (event.Type == EventType::BitClear && cls.Rule != ByteRule::Toggle))
         return true;
@@ -215,12 +244,22 @@ private:
       if (after == before) return true;
       std::uint8_t saved = 0U;
       if (!memory.Read8(kSaveContext + event.Offset, &saved)) return false;
-      memory.Write8(kSaveContext + event.Offset,
-                    set ? static_cast<std::uint8_t>(saved | bit) : static_cast<std::uint8_t>(saved & ~bit));
+      if (!memory.Write8(kSaveContext + event.Offset,
+                         set ? static_cast<std::uint8_t>(saved | bit) : static_cast<std::uint8_t>(saved & ~bit)))
+        return false;
+      if (event.Offset == kMidoGateCompletionOffset && event.A == kMidoGateCompletionBit) {
+        if (set && (saved & bit) == 0U) {
+          mMidoGateCompletionApplied = event.From;
+          mMidoGateRefreshPending = view.Scene == kKokiriForestScene;
+        } else if (!set) {
+          mMidoGateRefreshPending = false;
+        }
+      }
       if (const auto live = LiveAddress(view, event.Offset)) {
         std::uint8_t value = 0U;
-        if (memory.Read8(*live, &value))
-          memory.Write8(*live, set ? static_cast<std::uint8_t>(value | bit) : static_cast<std::uint8_t>(value & ~bit));
+        if (!memory.Read8(*live, &value) ||
+            !memory.Write8(*live, set ? static_cast<std::uint8_t>(value | bit) : static_cast<std::uint8_t>(value & ~bit)))
+          return false;
         const std::uint32_t field = (event.Offset - kSceneFlagsOffset) % kSceneFlagsStride;
         const auto flag = static_cast<std::uint8_t>((field % 4U) * 8U + event.A);
         if (set && field / 4U == 0U) mLiveSets.push_back({LiveFlagField::Chest, flag});
@@ -278,6 +317,9 @@ private:
   // select), with their senders: merged at the first gameplay frame.
   std::vector<std::pair<Save, std::uint8_t>> mPendingSnapshots;
   std::vector<LiveFlagSet> mLiveSets;
+  std::uint32_t mPuzzleSwitchMask = 0U;
+  std::optional<std::uint8_t> mMidoGateCompletionApplied;
+  bool mMidoGateRefreshPending = false;
 };
 
 } // namespace Oot3dNativeGame::LanProgress

@@ -35,7 +35,11 @@ std::string SizeText(std::uintmax_t bytes) {
 }
 
 std::string TimeText(std::filesystem::file_time_type time) {
+#if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L
   const auto system = std::chrono::clock_cast<std::chrono::system_clock>(time);
+#else
+  const auto system = std::filesystem::file_time_type::clock::to_sys(time);
+#endif
   const std::time_t seconds = std::chrono::system_clock::to_time_t(system);
   std::tm local{};
 #if defined(_WIN32)
@@ -79,14 +83,16 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
       mLibrary->Request({SavestateRequestKind::Save, true, {}});
     }
     ImGui::TextWrapped(
-        "A save state holds the game moment only and loads with any resolution and "
-        "settings. \"+ settings\" also stores graphics, TopScreen, controls and language.");
+        "A save state holds the game moment and loads with any resolution and graphics "
+        "settings, but needs the same game build, startup interface/game data/RomFS mods and simulation "
+        "rate (30 or 60 Hz). "
+        "\"+ settings\" also stores graphics, TopScreen, controls and language.");
     DrawFolder(fixedSlot);
 
     ImGui::SeparatorText("Load");
     const auto last = mLibrary->LastState();
-    ImGui::Text("Last state: %s",
-                last.has_value() ? PathText(last->filename()).c_str() : "none yet");
+    ImGui::TextWrapped("Last state: %s",
+                       last.has_value() ? PathText(last->filename()).c_str() : "none yet");
     ImGui::BeginDisabled(!last.has_value());
     if (ImGui::Button(TRIAEVUM_KEY_HINT("Load last state", "Load last state (F8)"))) {
       mLibrary->Request({SavestateRequestKind::Load, false, {}});
@@ -109,6 +115,12 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     DrawListing(fixedSlot, last);
     DrawStatus();
     DrawBrowser();
+    if (mBrowseMode == BrowseMode::None) DrawDetails();
+  }
+
+  void EndPreview() override {
+    mCloseBrowser = true;
+    mDetailsOpen = false;
   }
 
  private:
@@ -133,7 +145,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     }
     ImGui::EndDisabled();
     if (!mFolderError.empty()) {
-      ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.4F, 1.0F), "%s", mFolderError.c_str());
+      DrawMessage("Folder", mFolderError, true);
     }
   }
 
@@ -159,11 +171,11 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     ImGui::SameLine();
     if (ImGui::Button("Refresh")) RefreshListing(true);
     if (!mListError.empty()) {
-      ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.4F, 1.0F), "%s", mListError.c_str());
+      DrawMessage("Listing", mListError, true);
     }
     if (mEntries.empty()) return;
-    ImGui::TextDisabled(TRIAEVUM_KEY_HINT("Select a state to make it the one \"Load last state\" loads.",
-                                          "Select a state to make it the one F8 loads."));
+    ImGui::TextWrapped(TRIAEVUM_KEY_HINT("Select a state to make it the one \"Load last state\" loads.",
+                                         "Select a state to make it the one F8 loads."));
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
     const float height = ImGui::GetTextLineHeightWithSpacing() *
@@ -198,22 +210,103 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     if (!outcome.has_value() && preferencesError.empty()) return;
     ImGui::SeparatorText("Status");
     if (outcome.has_value()) {
-      if (outcome->Success) {
-        ImGui::TextWrapped("%s", outcome->Message.c_str());
-      } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.45F, 0.4F, 1.0F));
-        ImGui::TextWrapped("%s", outcome->Message.c_str());
-        ImGui::PopStyleColor();
+      if (mDetailsOpen && mDetailsIsOutcome && mDetailsOutcomeWhen != outcome->When) {
+        mDetailsMessage = outcome->Message;
+        mDetailsFailure = !outcome->Success;
+        mDetailsOutcomeWhen = outcome->When;
+        mDetailsResetScroll = true;
       }
+      DrawMessage("Outcome", outcome->Message, !outcome->Success, outcome->When);
     }
     if (!preferencesError.empty()) {
-      ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.4F, 1.0F), "Preferences: %s",
-                         preferencesError.c_str());
+      DrawMessage("Preferences", preferencesError, true);
     }
   }
 
+  void DrawMessage(const char* id, const std::string& message, bool failure,
+                   std::chrono::steady_clock::time_point outcomeWhen = {}) {
+    ImGui::PushID(id);
+    if (ImGui::Button("Details")) {
+      mDetailsMessage = message;
+      mDetailsFailure = failure;
+      mDetailsIsOutcome = outcomeWhen != std::chrono::steady_clock::time_point{};
+      mDetailsOutcomeWhen = outcomeWhen;
+      mDetailsOpen = true;
+      mDetailsResetScroll = true;
+      mDetailsPage = 0;
+    }
+    const float height = std::min(ImGui::GetTextLineHeightWithSpacing() * 3.0F,
+                                  ImGui::GetMainViewport()->WorkSize.y * 0.15F);
+    if (ImGui::BeginChild("##Message", ImVec2(0.0F, height), ImGuiChildFlags_Borders)) {
+      if (failure) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.45F, 0.4F, 1.0F));
+      ImGui::PushTextWrapPos(0.0F);
+      ImGui::TextUnformatted(message.c_str());
+      ImGui::PopTextWrapPos();
+      if (failure) ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::PopID();
+  }
+
+  void DrawDetails() {
+    constexpr const char* title = "Save-state details";
+    if (!mDetailsOpen && !ImGui::IsPopupOpen(title)) return;
+    if (mDetailsOpen && !ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
+    ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x * 0.9F,
+                                  viewport->WorkSize.y * 0.85F), ImGuiCond_Always);
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoSavedSettings |
+                                               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) return;
+#if defined(__SWITCH__)
+    ImGui::SetWindowFontScale(std::max(1.0F, viewport->WorkSize.y / 540.0F));
+#endif
+    if (!mDetailsOpen) {
+      ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+      return;
+    }
+    ImGui::TextWrapped("Complete message. Use the scroll area or the page buttons to read every line.");
+    const float footer = ImGui::GetFrameHeightWithSpacing() * 2.0F;
+    float scroll = 0.0F, maximum = 0.0F;
+    ImGui::BeginChild("##SavestateDetailsText", ImVec2(0.0F, -footer), ImGuiChildFlags_Borders);
+    if (mDetailsResetScroll) {
+      ImGui::SetScrollY(0.0F);
+      mDetailsResetScroll = false;
+    } else if (mDetailsPage != 0) {
+      ImGui::SetScrollY(std::clamp(ImGui::GetScrollY() + mDetailsPage *
+          std::max(ImGui::GetTextLineHeightWithSpacing(), ImGui::GetWindowHeight() -
+                   ImGui::GetTextLineHeightWithSpacing()), 0.0F, ImGui::GetScrollMaxY()));
+    }
+    mDetailsPage = 0;
+    if (mDetailsFailure) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.45F, 0.4F, 1.0F));
+    ImGui::PushTextWrapPos(0.0F);
+    ImGui::TextUnformatted(mDetailsMessage.c_str());
+    ImGui::PopTextWrapPos();
+    if (mDetailsFailure) ImGui::PopStyleColor();
+    scroll = ImGui::GetScrollY();
+    maximum = ImGui::GetScrollMaxY();
+    ImGui::EndChild();
+    ImGui::BeginDisabled(scroll <= 0.0F);
+    if (ImGui::Button("Previous page")) mDetailsPage = -1;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(scroll >= maximum);
+    if (ImGui::Button("Next page")) mDetailsPage = 1;
+    ImGui::EndDisabled();
+    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+        ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      mDetailsOpen = false;
+      ImGui::CloseCurrentPopup();
+    }
+    if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
+    ImGui::EndPopup();
+  }
+
+
   void OpenBrowser(BrowseMode mode, const std::filesystem::path& start) {
     mBrowseMode = mode;
+    mCloseBrowser = false;
     Navigate(ExistingFolder(start));
   }
 
@@ -245,12 +338,30 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     if (mBrowseMode == BrowseMode::None) return;
     const char* title = mBrowseMode == BrowseMode::Folder ? "Choose the save-state folder"
                                                           : "Choose a save state";
+    if (mCloseBrowser && !ImGui::IsPopupOpen(title)) {
+      mBrowseMode = BrowseMode::None;
+      mCloseBrowser = false;
+      return;
+    }
     if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
-    ImGui::SetNextWindowSize(ImVec2(720.0F, 520.0F), ImGuiCond_Appearing);
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5F, 0.5F));
+    ImGui::SetNextWindowSize(ImVec2(viewport->WorkSize.x * 0.9F,
+                                  viewport->WorkSize.y * 0.85F), ImGuiCond_Always);
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoSavedSettings)) {
       mBrowseMode = BrowseMode::None;
       return;
     }
+    if (mCloseBrowser) {
+      mBrowseMode = BrowseMode::None;
+      mCloseBrowser = false;
+      ImGui::CloseCurrentPopup();
+      ImGui::EndPopup();
+      return;
+    }
+#if defined(__SWITCH__)
+    ImGui::SetWindowFontScale(std::max(1.0F, viewport->WorkSize.y / 540.0F));
+#endif
     ImGui::SetNextItemWidth(-140.0F);
     const bool entered = ImGui::InputText("##SavestateBrowsePath", mBrowsePathInput.data(),
                                           mBrowsePathInput.size(),
@@ -260,7 +371,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     ImGui::SameLine();
     if (ImGui::Button("Up")) Navigate(mBrowseDirectory.parent_path());
     if (!mBrowseError.empty()) {
-      ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.4F, 1.0F), "%s", mBrowseError.c_str());
+      DrawMessage("Browser", mBrowseError, true);
     }
     const float footer = ImGui::GetFrameHeightWithSpacing() * 1.5F;
     std::optional<std::filesystem::path> navigateTo;
@@ -287,15 +398,20 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
         mListedAt = {};
         mBrowseMode = BrowseMode::None;
         ImGui::CloseCurrentPopup();
+      } else {
+        mBrowseError = mFolderError;
       }
     }
     if (mBrowseMode != BrowseMode::None) {
       if (mBrowseMode == BrowseMode::Folder) ImGui::SameLine();
-      if (ImGui::Button("Cancel")) {
+      if (ImGui::Button("Cancel") || (!mDetailsOpen &&
+          (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+           ImGui::IsKeyPressed(ImGuiKey_Escape, false)))) {
         mBrowseMode = BrowseMode::None;
         ImGui::CloseCurrentPopup();
       }
     }
+    if (mBrowseMode != BrowseMode::None) DrawDetails();
     ImGui::EndPopup();
   }
 
@@ -306,10 +422,18 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
   std::chrono::steady_clock::time_point mListedAt{};
   std::string mFolderError;
   BrowseMode mBrowseMode = BrowseMode::None;
+  bool mCloseBrowser = false;
   std::filesystem::path mBrowseDirectory;
   std::array<char, 1024> mBrowsePathInput{};
   std::vector<std::filesystem::directory_entry> mBrowseEntries;
   std::string mBrowseError;
+  std::string mDetailsMessage;
+  std::chrono::steady_clock::time_point mDetailsOutcomeWhen{};
+  bool mDetailsOpen = false;
+  bool mDetailsFailure = false;
+  bool mDetailsIsOutcome = false;
+  bool mDetailsResetScroll = false;
+  int mDetailsPage = 0;
 };
 
 } // namespace

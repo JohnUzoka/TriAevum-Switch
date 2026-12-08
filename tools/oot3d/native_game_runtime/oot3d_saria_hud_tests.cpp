@@ -58,6 +58,17 @@ struct FakeMemory {
   }
 };
 
+struct FastWordMemory : FakeMemory {
+  bool FastWordsEnabled = true;
+  bool ReadWordsFast(std::uint32_t address, std::uint32_t *values, std::uint32_t count) {
+    if (!FastWordsEnabled || count > 1024U || (address & 0xFFFU) > 0x1000U - count * 4U) return false;
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (!Words.contains(address + i * 4U)) return false;
+    for (std::uint32_t i = 0; i < count; ++i) values[i] = Words.at(address + i * 4U);
+    return true;
+  }
+};
+
 constexpr std::uint32_t kMain = SariaHudGuest::kMain;
 constexpr std::uint32_t kAction = SariaHudGuest::kAction;
 constexpr std::uint32_t kSave = SariaHudGuest::kSave;
@@ -231,6 +242,57 @@ void TestNativeHud() {
   m.Words[kMain + 0x34U] = 2U;
   m.Words[kAction + 0x48U] = 4U;
   Require(hud.AppendNativeHud(m, textures, true, 1.0F, output) == 0U, "no native HUD in a minigame");
+}
+
+void TestLiveHudWordReads() {
+  auto checked = HudMemory();
+  FastWordMemory fast;
+  auto layout = SariaHud::Resolve();
+  layout.Hud.Style = SariaHud::Style{};
+  layout.Hud.Style.HdNumbers = false;
+  SariaHudRuntime checkedHud(layout), fastHud(layout);
+  SariaHudAtlases textures;
+  textures.HudAtlas.semantic_name = "hud";
+  textures.NumberGlyphs.semantic_name = "digits";
+  std::vector<UiPrimitive> expected, actual;
+  const auto rect = [](const oot3d::ui::UiRect &r) { return std::array{r.x, r.y, r.width, r.height}; };
+  const auto color = [](const oot3d::ui::UiColor &c) { return std::array{c.red, c.green, c.blue, c.alpha}; };
+  const auto frame = [&] {
+    fast.Words = checked.Words;
+    expected.clear();
+    actual.clear();
+    checkedHud.AppendNativeHud(checked, textures, false, 0.5F, expected);
+    fastHud.AppendNativeHud(fast, textures, false, 0.5F, actual);
+    Require(expected.size() == actual.size(), "bulk HUD: same visible quads as checked reads");
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      const auto &a = actual[i], &e = expected[i];
+      Require(a.role == e.role && a.source_quad == e.source_quad && a.owner_address == e.owner_address &&
+                  a.layer == e.layer && a.visible == e.visible && rect(a.destination) == rect(e.destination) &&
+                  rect(a.uv) == rect(e.uv) && color(a.color) == color(e.color) &&
+                  a.texture.semantic_name == e.texture.semantic_name,
+              "bulk HUD: painter order, geometry, UVs, tint and texture remain unchanged");
+    }
+  };
+  frame();
+  Require(actual.size() == 7U, "bulk HUD: the native fixture draws");
+  constexpr std::uint32_t base = 0x08110000U;
+  const float firstX = Find(actual, UiPrimitiveRole::Heart, 64U)->destination.x;
+  checked.PutQuad(base + 64U * 48U, 94, 2, 106, 14);
+  checked.PutFloats(base + 0x8000U + 64U * 32U, {0.375F, 0.5F, 0.5F, 0.5F, 0.375F, 0.25F, 0.5F, 0.25F});
+  checked.PutFloat(base + 0xA000U + 63U * 64U + 3U * 4U, 0.4F);
+  frame();
+  Require(Find(actual, UiPrimitiveRole::Heart, 64U)->destination.x != firstX &&
+              Near(Find(actual, UiPrimitiveRole::Heart, 63U)->color.alpha, 0.2F),
+          "bulk HUD: fresh positions, UVs and alpha after guest changes");
+  checked.Words.erase(base + 0xA000U + 65U * 64U + 4U);
+  frame();
+  Require(!Find(actual, UiPrimitiveRole::Heart, 65U), "bulk HUD: unreadable payload is not drawn stale");
+  checked.Words[base + 0x8000U + 64U * 32U] = 0x7FC00000U;
+  frame();
+  Require(!Find(actual, UiPrimitiveRole::Heart, 64U), "bulk HUD: non-finite payload is rejected");
+  fast.FastWordsEnabled = false;
+  checked.PutFloats(base + 0xE000U + 26U * 8U, {3.0F, 4.0F});
+  frame();
 }
 
 void TestKeysGate() {
@@ -1503,6 +1565,7 @@ void TestStyledOnWorkers() {
 int main() {
   TestLayout();
   TestNativeHud();
+  TestLiveHudWordReads();
   TestKeysGate();
   TestActionGroup();
   TestActionLabel();

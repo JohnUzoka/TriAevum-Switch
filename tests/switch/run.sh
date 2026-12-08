@@ -55,6 +55,8 @@ UNIT_TESTS=(
     oot3d_lan_session_tests
     oot3d_lan_multiplayer_tests
     oot3d_lan_progress_tests
+    oot3d_lan_wallet_tests
+    oot3d_copied_enemy_hits_tests
     oot3d_native_a32_ctr_fs_tests
     oot3d_native_a32_ctr_host_tests
     oot3d_native_a32_romfs_overlay_tests

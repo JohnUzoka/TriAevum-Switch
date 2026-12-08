@@ -78,11 +78,17 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'const bool topScreenMenuHold = Oot3dNativeGame::ResolveTopScreenMenuHold\(.*?'
           r'ResolveInBetweenSource\(\s*cadenceGovernor\.DropsInBetween\(\), topScreenMenuHold\);\s*'
-          r'auto level =\s*inBetweenSource == Oot3dNativeGame::InBetweenSource::Governor\s*'
-          r'\? interpolationPacing\.Decide\(\)',
-          "oot3d_top_screen_menu_cadence_tests",
-          forbid=r'cadenceGovernor\.DropsInBetween\(\)\s*\?\s*Oot3dNativeGame::InterpolatedSampleLevel::Dropped'
-                 r'\s*:\s*interpolationPacing\.Decide\(\)'),
+          r'auto level = Oot3dNativeGame::DecideRatePacingInBetween\(\s*'
+          r'topScreenMenuHold, interpolationPacing, cadenceGovernor\)',
+          "oot3d_top_screen_menu_cadence_tests; oot3d_native_cadence_governor_tests "
+          "(TestTransitionLockRecoversFromStaleFullCost)"),
+    Guard("adaptive cadence could keep an entry's Full/Step estimate forever: locked in-between "
+          "frames must reach the measured recovery decision even after the entry window expires",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'\(interpolationPacing\.InEntry\(\) \|\| cadenceGovernor\.DropsInBetween\(\)\).*?'
+          r'interpolationPacing\.SetEntryWork\(entryWork\);.*?'
+          r'DecideRatePacingInBetween\(\s*topScreenMenuHold, interpolationPacing, cadenceGovernor\)',
+          "oot3d_native_cadence_governor_tests (TestTransitionLockRecoversFromStaleFullCost)"),
     Guard("a piece of a button showed left of the Save/Quit prompt: System is drawn in the centred page "
           "viewport (0, 40, 480, 320), clipped to the lower screen's 320 columns",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_pause_transaction.cpp",
@@ -982,7 +988,7 @@ GUARDS = [
     Guard("FPS switched live: every governor starts over at the new rate (no lock, estimate or interval of the old one)",
           "tools/oot3d/native_game_runtime/oot3d_native_cadence_governor.h",
           r'void Configure\(const Fps60ModeConfig &config, double refreshMs\) noexcept \{.*?'
-          r'mHasPresent = false;.*?mOverheadEmaMs = 0\.0;\s+\}',
+          r'mHasPresent = false;.*?mOverheadEmaMs = 0\.0;\s+mRecoveryProbeBudgetMs = 0\.0;\s+\}',
           test="oot3d_native_cadence_governor_tests (TestLiveRateSwitchMatchesFreshStart, TestLiveRateSwitchFirstPresents)"),
     Guard("FPS switched live: the in-between governor forgets the step cost of the old rate",
           "tools/oot3d/native_game_runtime/oot3d_native_interpolation_pacing.h",
@@ -1539,14 +1545,14 @@ GUARDS = [
     # --- grass round 4 (SWITCH_PORT.md "Grass on deko3d", Round 4) ---
     Guard("grass at 60 fps: an in-between frame publishes no sources; it draws the last real frame's placements with its own camera",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'if \(state->InBetweenFrame == frame\) \{.*?state->InBetween\.InBetweenDraw\(.*?\} else \{\s+try \{\s+'
+          r'if \(state->Samples\.IsSynthetic\(frame\)\) \{.*?state->InBetween\.InBetweenDraw\(.*?\} else \{\s+try \{\s+'
           r'if \(Oot3d::PublishPicaGrassSource\(',
           test="oot3d_grass_switch_tests (AnInBetweenFrameDrawsTheRealFramesPlacementsWithItsCamera)"),
-    Guard("grass at 60 fps: only a real frame's placements become the ones the in-between frames draw",
+    Guard("grass at 60 fps: only an executed real sample replaces the in-between reference, not a dropped snapshot",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'if \(state->InBetweenFrame != frame\) \{.*?state->RealFrame = std::move\(state->Frame\);.*?'
+          r'if \(state->Samples\.IsReal\(frame\)\) \{.*?state->RealFrame = std::move\(state->Frame\);.*?'
           r'state->InBetween\.EndRealFrame\(frame\);',
-          test="oot3d_grass_switch_tests (AnInBetweenFrameDrawsTheRealFramesPlacementsWithItsCamera)"),
+          test="oot3d_grass_switch_tests (SnapshotOnlyFramesKeepGrassAcrossLateCullsAndFullReducedSamples)"),
     Guard("grass at 60 fps: the deko3d backend learns which frames are in-between from the temporal sample",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'GfxRenderingAPIDeko3d::PublishPicaFrameTemporalSample\(.*?Deko3d::GrassNoteSample\(sample\.Synthetic, mDevice\.Frame\(\)\);'),
@@ -1666,6 +1672,17 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'state\.Settings\.Appearance\.TextureColorInfluence = state\.PresetTextureColorInfluence;\s+'
           r'Oot3d::ApplyGrassSwitchProfile\(state\.Profile, state\.Settings\);'),
+    # --- 12/04: Fine inherited test.9 sag in addition to the PC curve's droop ---
+    Guard("Fine collision bend must not push the PC curve below its root with a second vertical sag",
+          "tools/oot3d/deko3d_grass/grass_fine_common.glsl",
+          r'position\.xz \+= lean \* \(height \* grass_bend_profile\(t\)\);',
+          test="test_grass_lod.py (test_collision_bend_keeps_every_near_row_above_its_root)",
+          forbid=r'position\.y\s*-='),
+    Guard("Fine tuft bend uses the mesh row, not the already-drooped height, and adds no vertical sag",
+          "tools/oot3d/deko3d_grass/grass_lod_fine_vsh.glsl",
+          r'position\.xz \+= bend \* \(height \* grass_bend_profile\(rowSide\.x\)\);',
+          test="test_grass_lod.py (test_tuft_collision_uses_the_row_not_the_drooped_height)",
+          forbid=r'position\.y\s*-='),
     Guard("grass flickered in the Forest Temple entrance: new signatures must not erase a twin's rule "
           "(it stays until the texture is resolved again)",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_texture_twins.cpp",
@@ -2942,7 +2959,7 @@ GUARDS = [
           r'#if defined\(OOT3D_WHOLE_AOT_PRODUCT_MODE\)\s+'
           r'// A gate runs only where the title module starts a block\.\s+'
           r'const auto entries = Oot3dNativeGame::Oot3dWholeAotEntryPoints\(\);.*?'
-          r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);\s+'
+          r'std::vector<uint32_t> required = Oot3dNativeGame::Oot3dGameplayOptionBlockPcs\(\);.*?'
           r'if \(sariaInterface\) \{\s+required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaTitleHookPcs\.begin\(\),.*?'
           r'required\.insert\(required\.end\(\), Oot3dNativeGame::kSariaHudHookPcs\.begin\(\),.*?'
           r'for \(const uint32_t pc : required\).*?'
@@ -3806,8 +3823,9 @@ GUARDS = [
           r'mSixAxis\.emplace\(mConfig\.PadNumber\);.*?'
           r'config\.GyroscopeBiasDegreesPerSecond = \{\};.*?'
           r'!Oot3dNativeGame::AimUsesControllerMotion\(config\.NativeAimSource\).*?'
-          r'mSixAxis->Read\(Oot3dNativeGame::SelectPlayerTwoSensor\(mPad->Motion, config\.GyroJoyCon\), off, true\);.*?'
-          r'host\.ControllerMotion = motion\.Motion;\s*#endif\s*'
+          r'SelectPlayerTwoSensor\(mPad->Motion, config\.GyroJoyCon\);\s+'
+          r'auto motion = mSixAxis->Read\(sensor, off, true\);.*?'
+          r'host\.ControllerMotion = motion\.Motion;.*?#endif\s*'
           r'auto frame = Oot3dNativeGame::MapNativeControlInput\(config, host, mAim, &mRightStick, true, &mMotion\);',
           "oot3d_switch_motion_tests (TestPlayerTwoSensor)"),
     Guard("player 2's gyro reads player 2's npad alone (never No1 for another controller, never the handheld), and "
@@ -3920,13 +3938,6 @@ GUARDS = [
           r'mNumberJob\.wait_for\(std::chrono::seconds\(0\)\) == std::future_status::ready.*?'
           r'mNumberJob = std::async\(std::launch::async, build\);',
           forbid=r'\.detach\(\)'),
-    Guard("split screen's p2file=N never copied player 1's file on the console (11/30): devkitA64's "
-          "std::filesystem::copy_file fails on the SD card ('Function not implemented'), so player 2 got "
-          "savedata-p2's empty slots instead. The copy is a stream write read back and compared",
-          "tools/oot3d/native_game_runtime/oot3d_splitscreen_probe.cpp",
-          r'bool CopyPlayerOneFileForPlayerTwo\(.*?std::ofstream output\(target, std::ios::binary \| std::ios::trunc\);'
-          r'.*?if \(copied != bytes\)',
-          "oot3d_splitscreen_probe_tests (p2file copy)"),
     Guard("split screen's player 2 had no SariaUI bubbles, A or B (shud.1, 11/30): its HUD draws carried no "
           "composition, so the renderer drew SariaUI's HUD view on the old canvas above the half. Player 2 runs "
           "the pica_composition hooks with its own tracker, its UI spans only reaching the renderer",
@@ -4093,9 +4104,9 @@ GUARDS = [
           "Health_ChangeBy (damage) into its own mixer on its own guest memory, without player 1's damage multiplier",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_player_two.cpp",
           r'"saria_hud",\s+"saria_rumble",.*?'
-          r'if \(mConfig\.Saria\.has_value\(\)\) \{\s+'
-          r'mBlockEntryPcs\.push_back\(Oot3dNativeGame::SariaRumble::kHealthChangePc\);\s+'
-          r'mProjection\.SariaRumble = &mSariaRumble;\s+mProjection\.ScaleDamage = false;',
+          r'mProjection\.SariaRumble = &mSariaRumble;\s+'
+          r'mProjection\.ScaleDamage = false;\s+'
+          r'mBlockEntryPcs\.push_back\(Oot3dNativeGame::SariaRumble::kHealthChangePc\);',
           test="oot3d_splitscreen_probe_tests (TestPlayerTwoRumble)"),
     Guard("rumble: player 2's mixer goes to player 2's controller alone while it plays (none once it leaves)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",

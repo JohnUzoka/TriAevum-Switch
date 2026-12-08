@@ -211,6 +211,7 @@ class N64UiFast3dRenderer {
         std::uint32_t renderer_id = 0;
         std::uint16_t width = 0;
         std::uint16_t height = 0;
+        bool provisional = false;
     };
 
     const ResidentTexture* ResolveTexture(const UiTextureIdentity& identity,
@@ -253,6 +254,8 @@ class N64UiFast3dRenderer {
     // Per-frame scratch (storage kept between frames).
     std::vector<const UiPrimitive*> ordered_scratch_;
     std::string key_scratch_;
+    // Preparing and rendering run on different threads; never share scratch.
+    std::string prepare_key_scratch_;
     N64UiRendererStats stats_;
 };
 

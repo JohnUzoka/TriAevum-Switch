@@ -26,7 +26,7 @@
 //  - the page arrows: Items "<right> > Map" at the right edge, Map
 //    "< <left> Items" at the left;
 //  - the file select (file_select.h Prompts): "Select A" and "Back B"
-//    stacked at the bottom right, name entry "Choose A" and "Clear B";
+//    stacked at the bottom right; name entry also shows the OK shortcut.
 //  - the song list (ocarina.h Prompts, oot3d_saria_songs.h): "Songs +" over
 //    "Back B" in the list, "Cancel B" in the notes;
 //  - the Game Over menu (its SavePrompts with select_only): "A Select" at
@@ -38,6 +38,7 @@
 #include "oot3d_saria_songs.h"
 #include "oot3d_saria_pause_buttons.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -153,7 +154,7 @@ constexpr std::string_view ShoulderEquipText(std::array<bool, 2> swapped) noexce
 struct Layout {
   std::array<Prompt, kRowCount> Row{};  // the bottom row, right-aligned
   unsigned RowCount = 0U;
-  std::array<Prompt, 2> Column{};  // stacked at the bottom right
+  std::array<Prompt, 3> Column{};  // stacked at the bottom right
   unsigned ColumnCount = 0U;
   // The page arrow: none, to the right (Items > Map) or left (Map < Items).
   int Arrow = 0;
@@ -196,14 +197,17 @@ inline Layout LayoutFor(Page page, const SariaPauseControls &controls) {
     }
     break;
   case Page::Map:
-    l.Column = kMapColumn, l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
+    std::copy(kMapColumn.begin(), kMapColumn.end(), l.Column.begin());
+    l.ColumnCount = static_cast<unsigned>(kMapColumn.size());
     l.Arrow = -1, l.ArrowButton = glyph(controls.PageLeft), l.ArrowText = "Items";
     break;
   case Page::Save:
-    l.Column = kSaveColumn, l.ColumnCount = static_cast<unsigned>(kSaveColumn.size());
+    std::copy(kSaveColumn.begin(), kSaveColumn.end(), l.Column.begin());
+    l.ColumnCount = static_cast<unsigned>(kSaveColumn.size());
     break;
   case Page::Options:
-    l.Column = kOptionsColumn, l.ColumnCount = static_cast<unsigned>(kOptionsColumn.size());
+    std::copy(kOptionsColumn.begin(), kOptionsColumn.end(), l.Column.begin());
+    l.ColumnCount = static_cast<unsigned>(kOptionsColumn.size());
     break;
   case Page::None:
     break;
@@ -217,14 +221,21 @@ inline constexpr std::array<Prompt, 2> kFilesColumn{{
     {{{{Glyph::Round, "A"}, {}}}, "Select", true},
     {{{{Glyph::Round, "B"}, {}}}, "Back", true},
 }};
-inline constexpr std::array<Prompt, 2> kNameColumn{{
-    {{{{Glyph::Round, "A"}, {}}}, "Choose", true},
+inline constexpr std::array<Prompt, 3> kNameColumn{{
+    {{{{Glyph::Round, "+"}, {}}}, "OK", true},
+    {{{{Glyph::Round, "A"}, {}}}, "Choose / confirm", true},
     {{{{Glyph::Round, "B"}, {}}}, "Clear", true},
 }};
 inline Layout LayoutFor(SariaFilesPrompts prompts) {
   Layout l;
-  if (prompts == SariaFilesPrompts::Files) l.Column = kFilesColumn, l.ColumnCount = 2U;
-  if (prompts == SariaFilesPrompts::Name) l.Column = kNameColumn, l.ColumnCount = 2U;
+  if (prompts == SariaFilesPrompts::Files) {
+    std::copy(kFilesColumn.begin(), kFilesColumn.end(), l.Column.begin());
+    l.ColumnCount = static_cast<unsigned>(kFilesColumn.size());
+  }
+  if (prompts == SariaFilesPrompts::Name) {
+    l.Column = kNameColumn;
+    l.ColumnCount = static_cast<unsigned>(kNameColumn.size());
+  }
   return l;
 }
 

@@ -6,6 +6,7 @@
 #include "oot3d_lan_actors.h"
 #include "oot3d_lan_progress.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdio>
@@ -26,6 +27,7 @@ void Require(bool condition, const char *message) {
 
 struct FakeMemory {
   std::map<std::uint32_t, std::uint8_t> Bytes;
+  std::uint32_t RefuseWrite = 0U;
   bool Read8(std::uint32_t address, std::uint8_t *value) {
     const auto it = Bytes.find(address);
     if (it == Bytes.end()) return false;
@@ -33,6 +35,7 @@ struct FakeMemory {
     return true;
   }
   bool Write8(std::uint32_t address, std::uint8_t value) {
+    if (address == RefuseWrite) return false;
     Bytes[address] = value;
     return true;
   }
@@ -185,6 +188,17 @@ void TestLiveSets() {
 }
 
 struct ActorMemory : FakeMemory {
+  std::vector<std::uint32_t> Stores;
+  bool Write32(std::uint32_t address, std::uint32_t value) {
+    Stores.push_back(address);
+    return FakeMemory::Write32(address, value);
+  }
+  bool IsWritable(std::uint32_t address, std::uint32_t size) {
+    if (RefuseWrite >= address && RefuseWrite - address < size) return false;
+    for (std::uint32_t byte = 0U; byte < size; ++byte)
+      if (!Bytes.contains(address + byte)) return false;
+    return true;
+  }
   bool Read16(std::uint32_t address, std::uint16_t *value) {
     std::uint8_t low = 0U, high = 0U;
     if (!Read8(address, &low) || !Read8(address + 1U, &high)) return false;
@@ -217,6 +231,364 @@ struct ActorMemory : FakeMemory {
     Write32(head, actor);
   }
 };
+
+constexpr std::uint32_t kMido = 0x08200000U, kMidoFairy = 0x08201000U, kGatePlayer = 0x08202000U;
+constexpr std::uint32_t kMidoReplacement = 0x08203000U, kReplacementFairy = 0x08204000U;
+
+ActorMemory MidoMemory() {
+  using namespace Oot3dNativeGame::LanActors;
+  ActorMemory memory;
+  memory.Bytes = NewGame().Bytes;
+  for (std::uint32_t category = 0U; category < kActorCategories; ++category)
+    memory.Write32(kPlay + kPlayActorContext + kActorContextFirst + 8U * category, 0U);
+  memory.Write32(kSaveContext + 4U, 1U);
+  memory.Write16(kSaveContext + 0x44U, 0x30U);
+  memory.Save(kMidoGateCompletionOffset) = 0x10U;
+  memory.AddActor(kGatePlayer, 2U, 0U, 0U);
+  memory.Write32(kPlay + kPlayPlayer, kGatePlayer);
+  for (const std::uint32_t offset : kPlayerInteractionActors) memory.Write32(kGatePlayer + offset, 0U);
+  memory.AddActor(kMido, kNpcCategory, kEnMd, 0x0100U);
+  memory.Write16(kMido + kActorHomeRotation + 2U, 0xA123U);
+  memory.Write32(kMido + kActorUpdate, kEnMdUpdate);
+  memory.Write32(kMido + kEnMdAction, kEnMdBlockingAction);
+  memory.Write16(kMido + kEnMdTalkState, 0U);
+  memory.AddActor(kMidoFairy, 7U, kEnElf, kNpcFairyParams);
+  memory.Write32(kMidoFairy + kActorUpdate, kEnElfUpdate);
+  memory.Write32(kMidoFairy + kActorParent, kMido);
+  memory.Write32(kMido + kActorChild, kMidoFairy);
+  return memory;
+}
+
+// The spawn seam supplies the state of a completed native initialization;
+// it does not replace or exercise the ELF's EnMd_Init body on the host.
+std::uint32_t SpawnCompletedMido(ActorMemory &memory, const Oot3dNativeGame::LanActors::SpawnRequest &request) {
+  using namespace Oot3dNativeGame::LanActors;
+  std::uint32_t update = 0U;
+  Require(memory.Read32(kMido + kActorUpdate, &update) && update == kEnMdUpdate &&
+              memory.Read32(kMidoFairy + kActorUpdate, &update) && update == kEnElfUpdate,
+          "native replacement is requested before retiring the old NPC or fairy");
+  memory.AddActor(kMidoReplacement, kNpcCategory, request.Id, request.Params);
+  for (std::uint32_t axis = 0U; axis < 3U; ++axis) {
+    memory.Write32(kMidoReplacement + kActorHomePosition + 4U * axis,
+                   std::bit_cast<std::uint32_t>(request.Position[axis]));
+    memory.Write16(kMidoReplacement + kActorHomeRotation + 2U * axis,
+                   static_cast<std::uint16_t>(request.Rotation[axis]));
+  }
+  memory.Write32(kMidoReplacement + kActorUpdate, kEnMdUpdate);
+  memory.Write32(kMidoReplacement + kEnMdAction, kEnMdCompletedAction);
+  memory.Write16(kMidoReplacement + kEnMdTalkState, 0U);
+  memory.AddActor(kReplacementFairy, 7U, kEnElf, kNpcFairyParams);
+  memory.Write32(kReplacementFairy + kActorUpdate, kEnElfUpdate);
+  memory.Write32(kReplacementFairy + kActorParent, kMidoReplacement);
+  memory.Write32(kMidoReplacement + kActorChild, kReplacementFairy);
+  return kMidoReplacement;
+}
+
+void TestMidoGateConsumer() {
+  using namespace Oot3dNativeGame::LanActors;
+  auto memory = MidoMemory();
+  memory.Save(kMidoGateCompletionOffset) = 0U;
+  memory.Write16(kSaveContext + 0x8AU, 0x1100U);
+  ProgressSync sync;
+  sync.Detect(memory, kView);
+  sync.QueueRemote(EncodeEvents(std::array{Event{EventType::BitSet, 0xB6U, 0U, 0U},
+                                         Event{EventType::BitSet, 0xB6U, 4U, 0U}}), 2U);
+  Require(sync.Apply(memory, kView, true).empty() && !sync.MidoGateRefreshPending() &&
+              !sync.TakeMidoGateCompletionApplied(),
+          "remote sword/shield ownership alone neither qualifies the gate nor schedules a refresh");
+  const auto completion = EncodeEvents(std::array{Event{EventType::BitSet, kMidoGateCompletionOffset,
+                                                       kMidoGateCompletionBit, 0U}});
+  Require(sync.QueueRemote(completion, 2U), "remote qualifying completion queued");
+  sync.Apply(memory, kView, false);
+  Require(sync.Queued() == 1U && memory.Save(kMidoGateCompletionOffset) == 0U &&
+              !sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "unsafe global progress application produces no success receipt");
+  sync.Apply(memory, kView, true);
+  Require(sync.Queued() == 0U && memory.Save(kMidoGateCompletionOffset) == 0x10U &&
+              sync.MidoGateRefreshPending() && sync.LiveSetsPending() == 0U &&
+              sync.TakeMidoGateCompletionApplied() == std::optional<std::uint8_t>{2U} &&
+              !sync.TakeMidoGateCompletionApplied(),
+          "successful global completion has a one-shot sender receipt, not a live switch event");
+  std::uint16_t equipped = 0U;
+  Require(memory.Read16(kSaveContext + 0x8AU, &equipped) && equipped == 0x1100U,
+          "remote progression never takes over local worn equipment");
+  Require(sync.Detect(memory, kView).empty(), "applied completion is not echoed as local progress");
+  std::uint32_t spawns = 0U;
+  auto consume = [&](bool idle, auto &&spawn) {
+    const auto result = RefreshMidoGate(memory, kView, idle, spawn);
+    if (result.Outcome == MidoGateRefreshOutcome::Refreshed || result.Outcome == MidoGateRefreshOutcome::NotNeeded)
+      sync.CompleteMidoGateRefresh();
+    return result;
+  };
+  auto failedSpawn = [&](const SpawnRequest &) {
+    ++spawns;
+    return 0U;
+  };
+  Require(consume(false, failedSpawn).Outcome == MidoGateRefreshOutcome::Deferred && spawns == 0U &&
+              sync.MidoGateRefreshPending(),
+          "pending refresh survives page/cutscene unsafe frames after the progress queue has drained");
+  memory.Write32(kGatePlayer + kPlayerInteractionActors[1], kMido);
+  Require(consume(true, failedSpawn).Outcome == MidoGateRefreshOutcome::Deferred && spawns == 0U &&
+              sync.MidoGateRefreshPending(),
+          "idle talk-candidate reference defers replacement without losing pending progress");
+  memory.Write32(kGatePlayer + kPlayerInteractionActors[1], 0U);
+  Require(consume(true, failedSpawn).Outcome == MidoGateRefreshOutcome::Failed && spawns == 1U &&
+              sync.MidoGateRefreshPending(),
+          "native spawn failure keeps refresh pending and is not counted as success");
+  std::uint32_t update = 0U;
+  Require(memory.Read32(kMido + kActorUpdate, &update) && update == kEnMdUpdate &&
+              memory.Read32(kMidoFairy + kActorUpdate, &update) && update == kEnElfUpdate,
+          "spawn failure preserves both old NPC and owned fairy");
+  memory.Stores.clear();
+  SpawnRequest captured;
+  const auto refreshed = consume(true, [&](const SpawnRequest &request) {
+    ++spawns;
+    captured = request;
+    return SpawnCompletedMido(memory, request);
+  });
+  Require(refreshed.Outcome == MidoGateRefreshOutcome::Refreshed && refreshed.Actor == kMido &&
+              refreshed.Replacement == kMidoReplacement && refreshed.FairyRetired == kMidoFairy &&
+              !sync.MidoGateRefreshPending() && spawns == 2U,
+          "successful initialized replacement and retirement acknowledge the pending consumer");
+  Require(captured.Play == kPlay && captured.Id == kEnMd && captured.Params == 0x0100U &&
+              captured.Position == std::array<float, 3>{100.0F, 200.0F, 300.0F} &&
+              captured.Rotation == std::array<std::int16_t, 3>{0x1000, static_cast<std::int16_t>(0xA123U), 0x3000},
+          "native spawn receives exact home position, signed rotation and path params");
+  std::uint8_t room = 0U;
+  Require(memory.Read8(kMidoReplacement + kActorRoom, &room) && room == 2U &&
+              memory.Read8(kReplacementFairy + kActorRoom, &room) && room == 2U,
+          "replacement NPC and its own fairy preserve the original room");
+  std::uint32_t draw = 1U, flags = 1U, parent = 0U, child = 0U;
+  for (const std::uint32_t retired : {kMidoFairy, kMido})
+    Require(memory.Read32(retired + kActorUpdate, &update) && update == 0U &&
+                memory.Read32(retired + kActorDraw, &draw) && draw == 0U &&
+                memory.Read32(retired + kActorFlags, &flags) && (flags & 1U) == 0U,
+            "retired objects have the native Actor_Kill state, not a freed/copied guest object");
+  const auto fairyKill = std::find(memory.Stores.begin(), memory.Stores.end(), kMidoFairy + kActorDraw);
+  const auto npcKill = std::find(memory.Stores.begin(), memory.Stores.end(), kMido + kActorDraw);
+  Require(fairyKill != memory.Stores.end() && npcKill != memory.Stores.end() && fairyKill < npcKill,
+          "owned fairy is retired before old parent can be destroyed by the guest");
+  Require(memory.Read32(kReplacementFairy + kActorUpdate, &update) && update == kEnElfUpdate &&
+              memory.Read32(kReplacementFairy + kActorParent, &parent) && parent == kMidoReplacement &&
+              memory.Read32(kMidoReplacement + kActorChild, &child) && child == kReplacementFairy,
+          "new native-owned fairy stays live; old guest pointers are not transplanted");
+  Require(sync.QueueRemote(completion, 2U), "duplicate completion queued");
+  sync.Apply(memory, kView, true);
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "duplicate completion cannot cause another NPC/fairy spawn");
+}
+
+void TestMidoGateInteractionAndVariants() {
+  using namespace Oot3dNativeGame::LanActors;
+  std::uint32_t spawns = 0U;
+  auto spawn = [&](const SpawnRequest &) {
+    ++spawns;
+    return 0U;
+  };
+  auto deferred = [&](ActorMemory &memory) {
+    std::uint32_t npcBefore = 0U, fairyBefore = 0U, update = 0U;
+    Require(memory.Read32(kMido + kActorUpdate, &npcBefore) &&
+                memory.Read32(kMidoFairy + kActorUpdate, &fairyBefore),
+            "interaction fixture has readable old actor states");
+    Require(RefreshMidoGate(memory, kView, true, spawn).Outcome == MidoGateRefreshOutcome::Deferred && spawns == 0U,
+            "unsafe or unreadable NPC interaction never reaches native spawn");
+    Require(memory.Read32(kMido + kActorUpdate, &update) && update == npcBefore &&
+                memory.Read32(kMidoFairy + kActorUpdate, &update) && update == fairyBefore,
+            "deferred interaction leaves the old NPC/fairy untouched");
+  };
+  for (const std::uint16_t talk : {1U, 2U}) {
+    auto memory = MidoMemory();
+    memory.Write16(kMido + kEnMdTalkState, talk);
+    deferred(memory);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Write32(kMido + kActorFlags, 0x11U | kAcceptedTalkFlag);
+    deferred(memory);
+  }
+  for (const std::uint32_t offset : kPlayerInteractionActors) {
+    for (const std::uint32_t referenced : {kMido, kMidoFairy}) {
+      auto memory = MidoMemory();
+      memory.Write32(kGatePlayer + offset, referenced);
+      deferred(memory);
+    }
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Write32(kMido + kActorInit, 0x0016604CU);
+    deferred(memory);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Bytes.erase(kMido + kEnMdTalkState);
+    deferred(memory);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.RefuseWrite = kMido + kActorUpdate;
+    deferred(memory);
+  }
+  for (const std::uint32_t field : {kActorParent, kActorParams, kActorId, kActorInit, kActorUpdate}) {
+    auto memory = MidoMemory();
+    if (field == kActorParams || field == kActorId)
+      memory.Write16(kMidoFairy + field, 0x1234U);
+    else
+      memory.Write32(kMidoFairy + field, 0x1234U);
+    deferred(memory);
+  }
+  auto notNeeded = [&](ActorMemory &memory, const SceneView &view) {
+    Require(RefreshMidoGate(memory, view, true, spawn).Outcome == MidoGateRefreshOutcome::NotNeeded && spawns == 0U,
+            "native age, scene and later-story variants are not replaced");
+  };
+  for (const std::uint16_t scene : {0x28U, 0x5BU}) {
+    auto memory = MidoMemory();
+    notNeeded(memory, SceneView{true, kPlay, scene});
+  }
+  for (const std::uint32_t field : {4U, 0xBCU, 0xEEEU, 0xEF4U, kEnMdAction}) {
+    auto memory = MidoMemory();
+    if (field == 4U) memory.Write32(kSaveContext + field, 0U);
+    if (field == 0xBCU) memory.Write32(kSaveContext + field, 0x00040000U);
+    if (field == 0xEEEU) memory.Write16(kSaveContext + field, 0x1000U);
+    if (field == 0xEF4U) memory.Write16(kSaveContext + field, 1U);
+    if (field == kEnMdAction) memory.Write32(kMido + field, kEnMdCompletedAction);
+    notNeeded(memory, kView);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Save(kMidoGateCompletionOffset) = 0U;
+    memory.Save(0xB6U) = 0x11U;
+    notNeeded(memory, kView);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Write32(kMido + kActorUpdate, 0U);
+    notNeeded(memory, kView);
+  }
+  {
+    auto memory = MidoMemory();
+    memory.Write32(kMido + kActorChild, 0U);
+    memory.Write32(kMidoFairy + kActorParent, kGatePlayer);
+    const auto result = RefreshMidoGate(memory, kView, true, [&](const SpawnRequest &request) {
+      return SpawnCompletedMido(memory, request);
+    });
+    Require(result.Outcome == MidoGateRefreshOutcome::Refreshed && result.FairyRetired == 0U,
+            "a native Mido whose independent fairy spawn failed can still be refreshed");
+    std::uint32_t update = 0U;
+    Require(memory.Read32(kMidoFairy + kActorUpdate, &update) && update == kEnElfUpdate,
+            "an unowned fairy is never retired by proximity or actor ID alone");
+  }
+}
+
+void TestMidoGateReplacementFailure() {
+  using namespace Oot3dNativeGame::LanActors;
+  for (const std::uint32_t refusedRoom : {0U, kMidoReplacement + kActorRoom, kReplacementFairy + kActorRoom}) {
+    auto memory = MidoMemory();
+    const auto result = RefreshMidoGate(memory, kView, true, [&](const SpawnRequest &request) {
+      const auto replacement = SpawnCompletedMido(memory, request);
+      if (refusedRoom == 0U)
+        memory.Write32(replacement + kEnMdAction, kEnMdBlockingAction);
+      else
+        memory.RefuseWrite = refusedRoom;
+      return replacement;
+    });
+    Require(result.Outcome == MidoGateRefreshOutcome::Failed && result.FairyRetired == 0U,
+            "wrong native branch or failed room preservation cannot produce a refresh success receipt");
+    std::uint32_t update = 0U;
+    Require(memory.Read32(kMido + kActorUpdate, &update) && update == kEnMdUpdate &&
+                memory.Read32(kMidoFairy + kActorUpdate, &update) && update == kEnElfUpdate,
+            "failed replacement validation preserves old NPC and owned fairy");
+    Require(memory.Read32(kMidoReplacement + kActorUpdate, &update) && update == 0U &&
+                memory.Read32(kReplacementFairy + kActorUpdate, &update) && update == 0U,
+            "failed initialized replacement and its validated own fairy are retired through normal kill semantics");
+  }
+}
+
+void TestMidoGateSnapshotsAndReset() {
+  const auto completion = EncodeEvents(std::array{Event{EventType::BitSet, kMidoGateCompletionOffset,
+                                                       kMidoGateCompletionBit, 0U}});
+  Save remote{};
+  for (std::uint32_t slot = 0U; slot < 26U; ++slot) remote[kItemsOffset + slot] = 0xFFU;
+  remote[kMidoGateCompletionOffset] = 0x10U;
+  {
+    auto joinedMemory = NewGame();
+    ProgressSync joined;
+    joined.Detect(joinedMemory, kView);
+    joined.QueueRemote(EncodeSnapshot(remote), 2U);
+    joined.Apply(joinedMemory, kView, true);
+    Require(joined.MidoGateRefreshPending() &&
+                joined.TakeMidoGateCompletionApplied() == std::optional<std::uint8_t>{2U} &&
+                joined.LiveSetsPending() == 0U,
+            "a completion snapshot after the baseline schedules the same global consumer");
+    const auto clear = EncodeEvents(std::array{Event{EventType::BitClear, kMidoGateCompletionOffset,
+                                                    kMidoGateCompletionBit, 0U}});
+    joined.QueueRemote(clear);
+    joined.Apply(joinedMemory, kView, true);
+    Require(!joined.MidoGateRefreshPending() && !joined.TakeMidoGateCompletionApplied() &&
+                joinedMemory.Save(kMidoGateCompletionOffset) == 0U,
+            "cleared durable completion cancels pending reevaluation, without forcing any actor state");
+  }
+  auto memory = NewGame();
+  ProgressSync sync;
+  Require(sync.QueueRemote(EncodeSnapshot(remote), 3U), "completion snapshot before gameplay accepted");
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "snapshot receipt alone is not an application/refresh success");
+  sync.Detect(memory, kView);
+  sync.Apply(memory, kView, true);
+  Require(sync.MidoGateRefreshPending() && sync.TakeMidoGateCompletionApplied() == std::optional<std::uint8_t>{3U},
+          "pre-baseline snapshot merge schedules the same durable completion consumer");
+  sync.CompleteMidoGateRefresh();
+  sync.QueueRemote(EncodeSnapshot(remote), 3U);
+  sync.Apply(memory, kView, true);
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "duplicate snapshot cannot schedule another refresh");
+  const auto clear = EncodeEvents(std::array{Event{EventType::BitClear, kMidoGateCompletionOffset,
+                                                  kMidoGateCompletionBit, 0U}});
+  sync.QueueRemote(clear);
+  sync.Apply(memory, kView, true);
+  sync.QueueRemote(completion);
+  sync.Apply(memory, kView, true);
+  Require(sync.MidoGateRefreshPending(), "changed completion becomes pending again");
+  sync.Detect(memory, SceneView{true, kPlay, 0x28U});
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "scene change discards old-scene refresh work and receipt");
+  sync.Reset();
+  memory.Save(kMidoGateCompletionOffset) = 0U;
+  sync.Detect(memory, kView);
+  sync.QueueRemote(completion, 4U);
+  memory.RefuseWrite = kSaveContext + kMidoGateCompletionOffset;
+  sync.Apply(memory, kView, true);
+  Require(sync.Queued() == 1U && memory.Save(kMidoGateCompletionOffset) == 0U &&
+              !sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "failed save write retains the event and produces no application success receipt");
+  memory.RefuseWrite = 0U;
+  sync.Apply(memory, kView, true);
+  Require(sync.MidoGateRefreshPending() && sync.TakeMidoGateCompletionApplied() == std::optional<std::uint8_t>{4U},
+          "successful later save write schedules exactly one refresh");
+  memory.Bytes.erase(kSaveContext + 0x400U);
+  sync.Detect(memory, kView);
+  Require(sync.MidoGateRefreshPending(), "transient save-read failure preserves same-world pending refresh");
+  memory.Save(0x400U) = 0U;
+  sync.Detect(memory, kView);
+  Require(sync.MidoGateRefreshPending(), "same-world rebaseline after a read failure does not drop pending work");
+  sync.Reset();
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "file/savestate/session reset discards pending work and application receipt");
+  memory.Save(kMidoGateCompletionOffset) = 0U;
+  sync.Detect(memory, kView);
+  sync.QueueRemote(completion);
+  sync.Apply(memory, kView, true);
+  sync.Detect(memory, SceneView{});
+  Require(!sync.MidoGateRefreshPending() && !sync.TakeMidoGateCompletionApplied(),
+          "leaving gameplay discards old-world pending refresh");
+  sync.Reset();
+  memory.Save(kMidoGateCompletionOffset) = 0U;
+  sync.Detect(memory, SceneView{true, kPlay, 0x5BU});
+  sync.QueueRemote(EncodeSnapshot(remote), 2U);
+  sync.Apply(memory, SceneView{true, kPlay, 0x5BU}, true);
+  Require(memory.Save(kMidoGateCompletionOffset) == 0x10U && !sync.MidoGateRefreshPending() &&
+              sync.TakeMidoGateCompletionApplied() == std::optional<std::uint8_t>{2U},
+          "global completion still shares outside the forest, without changing Lost Woods Mido");
+}
 
 void TestActorRefresh() {
   using namespace Oot3dNativeGame::LanActors;
@@ -381,6 +753,10 @@ int main() {
   TestLiveSceneFlags();
   TestLiveSets();
   TestActorRefresh();
+  TestMidoGateConsumer();
+  TestMidoGateInteractionAndVariants();
+  TestMidoGateSnapshotsAndReset();
+  TestMidoGateReplacementFailure();
   TestIdleGate();
   TestJoinUnion();
   TestDecode();

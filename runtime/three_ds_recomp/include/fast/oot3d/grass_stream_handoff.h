@@ -311,6 +311,27 @@ class GrassFramePlacements {
     return change;
 }
 
+// Device presentations are not all temporal samples: a dropped in-between
+// frame only presents an existing snapshot. It must not replace the real
+// placements or source-camera reference with the empty frame scratch.
+class GrassSampleFrames {
+  public:
+    void Note(bool synthetic, uint64_t frame) noexcept {
+        mFrame = frame;
+        mSynthetic = synthetic;
+    }
+    [[nodiscard]] bool IsSynthetic(uint64_t frame) const noexcept {
+        return mFrame == frame && mSynthetic;
+    }
+    [[nodiscard]] bool IsReal(uint64_t frame) const noexcept {
+        return mFrame == frame && !mSynthetic;
+    }
+
+  private:
+    uint64_t mFrame = ~0ULL;
+    bool mSynthetic = false;
+};
+
 // fps60 in-between frames (the renderer's synthetic samples, strictly
 // between two guest frames) draw the placements of the last real frame, each
 // with the in-between frame's camera. The in-between frame's draw list and

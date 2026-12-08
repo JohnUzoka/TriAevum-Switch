@@ -51,6 +51,8 @@ struct SplitScreenNpad {
     Oot3dNativeGame::NativeSidewaysJoyConState JoyCon;
     // The last Read's motion sensors (player 2's gyro, SelectPlayerTwoSensor).
     Oot3dNativeGame::SwitchPlayerTwoDevice Motion;
+    uint32_t Style = 0U;
+    uint32_t Attributes = 0U;
 #if defined(__SWITCH__)
     PadState State{};
     // Player 1's with a controller (the console's own controls and npad N
@@ -101,6 +103,7 @@ struct SplitScreenNpad {
         LoneDual = JoySide::None;
         Connected = false;
         Motion = {};
+        Style = Attributes = 0U;
 #if defined(__SWITCH__)
         padUpdate(&State);
         if (padIsConnected(&State)) {
@@ -126,6 +129,8 @@ struct SplitScreenNpad {
             }
             const u32 style = padGetStyleSet(&State);
             const u32 attributes = padGetAttributes(&State);
+            Style = style;
+            Attributes = attributes;
             Motion.FullKey = (style & HidNpadStyleTag_NpadFullKey) != 0U;
             if ((style & HidNpadStyleTag_NpadJoyDual) != 0U) {
                 Motion.JoyDualLeft = (attributes & HidNpadAttribute_IsLeftConnected) != 0U;
@@ -166,9 +171,9 @@ constexpr uint64_t kHandheldIdMask = 1ULL << 0x20U;
 constexpr uint64_t kController1IdMask = 1ULL << 0U;
 
 // Player 1's hook groups instance 2 runs (Oot3dNativeBlockEntryHookSources;
-// the SariaUI ones exist only with that interface on): SariaUI's HUD,
-// rumble, pause pages, maps, save menu (routed with the pages) and song list.
-constexpr std::array<std::string_view, 15> kPlayerTwoHookSources{
+// the SariaUI ones exist only with that interface on): HUD, rumble, pause,
+// maps, save, songs and the independent file-select/name-entry runtime.
+constexpr std::array<std::string_view, 16> kPlayerTwoHookSources{
     "pica_composition",
     "ui_lifecycle",
     "top_screen",
@@ -184,6 +189,7 @@ constexpr std::array<std::string_view, 15> kPlayerTwoHookSources{
     "saria_maps",
     "saria_save",
     "saria_songs",
+    "saria_files",
 };
 
 } // namespace
@@ -363,6 +369,7 @@ bool SplitScreenSeats::ReadSideways(uint32_t number) const noexcept { return See
 SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
     : mConfig(std::move(config)),
       mSariaHud(mConfig.Saria.value_or(Oot3dNativeGame::SariaHud::Resolve())) {
+    if (mConfig.ActiveSavedJoin) mSavedBoot.emplace(*mConfig.ActiveSavedJoin);
     if (mConfig.Pad) {
         mPad = std::make_unique<Npad>(1ULL << (mConfig.PadNumber - 1U), mConfig.JoyConTest);
 #if defined(__SWITCH__)
@@ -374,6 +381,8 @@ SplitScreenPlayerTwo::SplitScreenPlayerTwo(Config config)
         // the page title only over the header on a tall/zoom half.
         if (mConfig.SariaPauseArt != nullptr) mSariaPause.ShareArt(*mConfig.SariaPauseArt);
         mConfig.SariaPauseArt = nullptr;
+        if (mConfig.SariaFilesArt != nullptr) mSariaFiles.ShareArt(*mConfig.SariaFilesArt);
+        mConfig.SariaFilesArt = nullptr;
         mSariaPause.SetPreviewViewScale(mConfig.SariaPreviewViewScale);
         mSariaPause.SetSplitHalf(mConfig.SariaSplitHalf);
     }
@@ -432,6 +441,14 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
     // Its frustum: the half's 8:9 shape (only the frustum PC; its actor
     // culling stays the game's own).
     if (mConfig.TallPresentation.has_value()) mBlockEntryPcs.push_back(kMtx4x4BuildFrustum);
+    // Rumble belongs to the player's controller, not its selected interface.
+    mProjection.SariaRumble = &mSariaRumble;
+    mProjection.ScaleDamage = false;
+    mBlockEntryPcs.push_back(Oot3dNativeGame::SariaRumble::kHealthChangePc);
+    if (!mConfig.TopScreen) {
+        const auto& rumblePcs = Oot3dNativeGame::SariaRumble::kHookPcs;
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), rumblePcs.begin(), rumblePcs.end());
+    }
     if (mConfig.TopScreen) {
         Oot3dNativeGame::Oot3dBlockEntryHookOptions options;
         options.TopScreen = true;
@@ -441,19 +458,19 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
                 kPlayerTwoHookSources.end())
                 mBlockEntryPcs.push_back(hook.Pc);
         }
-        // Its rumble (oot3d_saria_rumble.h): its game's events into its own
-        // mixer (the session sends it to its controller alone), damage at
-        // Health_ChangeBy (gameplay_options' gate; the damage multiplier
-        // stays player 1's: ScaleDamage).
-        if (mConfig.Saria.has_value()) {
-            mBlockEntryPcs.push_back(Oot3dNativeGame::SariaRumble::kHealthChangePc);
-            mProjection.SariaRumble = &mSariaRumble;
-            mProjection.ScaleDamage = false;
-        }
     }
     // The LAN link's ghosts: their hooks (player 1's base and
     // pica_composition hooks, already in the list).
     if (mConfig.Lan != nullptr) {
+        mProjection.Wallet = mConfig.Lan.get();
+        const auto walletPcs = Oot3dNativeGame::LanWallet::HookPcs();
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), walletPcs.begin(), walletPcs.end());
+        const auto& buttonPcs = Oot3dNativeGame::LanPuzzles::kButtonHookPcs;
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), buttonPcs.begin(), buttonPcs.end());
+        const auto blockPcs = Oot3dNativeGame::LanSettledBlocks::HookPcs();
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), blockPcs.begin(), blockPcs.end());
+        static const auto hitPcs = Oot3dNativeGame::CopiedEnemyHits::Runtime::HookPcs();
+        mBlockEntryPcs.insert(mBlockEntryPcs.end(), hitPcs.begin(), hitPcs.end());
         const auto ghostPcs = Oot3dNativeGame::LinkGhostRuntime::HookPcs();
         mBlockEntryPcs.insert(mBlockEntryPcs.end(), ghostPcs.begin(), ghostPcs.end());
     }
@@ -488,12 +505,13 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
 void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,
                                   Oot3dNativeGame::NativeGuestPicaView* view) {
     mView = view;
+    auto& memory = instance.Process().Memory();
+    mProjection.TraceMemory = &memory;
     if (mConfig.Lan != nullptr) {
         mProjection.LinkGhost = &mGhosts.emplace(instance.Process().Memory());
         mConfig.Lan->AttachGhosts(&*mGhosts);
     }
     if (!mConfig.TopScreen || view == nullptr) return;
-    auto& memory = instance.Process().Memory();
     auto& bridge = mBridge.emplace(memory);
     bridge.SetTopScreenConfig(mConfig.TopScreenSettings);
     bridge.SetTopScreenUiAtlasAvailable(mConfig.UiAtlasAvailable);
@@ -525,7 +543,6 @@ void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& insta
     Oot3dNativeGame::ApplyTopScreenFreeCameraConfig(mDispatch.TopScreenCamera.Camera, mConfig.TopScreenSettings);
     mProjection.TopScreenUiProfile = true;
     mProjection.TopScreenConfig = mConfig.TopScreenSettings;
-    mProjection.TraceMemory = &memory;
     mProjection.UiLifecycleBridge = &bridge;
     mProjection.TopScreenInput = &mDispatch.TopScreenInput;
     mProjection.TopScreenInputClock = &mDispatch.TopScreenInputClock;
@@ -543,8 +560,10 @@ void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& insta
         mProjection.SariaHud = &mSariaHud;
         mProjection.SariaPause = &mSariaPause;
         mProjection.SariaSongs = &mSariaSongs;
+        mProjection.SariaFiles = &mSariaFiles;
         mDispatch.SariaPause = &mSariaPause;
         mDispatch.SariaSongs = &mSariaSongs;
+        mDispatch.SariaFiles = &mSariaFiles;
     }
     // Its pause textures through player 1's TopScreen texture pack, on this
     // thread's drains (the runtime is made once the view is attached).
@@ -598,6 +617,11 @@ void SplitScreenPlayerTwo::ApplyTopScreenSettings() {
 }
 
 Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
+#if defined(__SWITCH__)
+    mMotionLogSample = {};
+    mMotionLogSample.Diagnostics.emplace();
+    mMotionLogSample.Diagnostics->State.Controller = mConfig.PadNumber;
+#endif
     if (!PadLive()) return {};
     const auto pad = mPad->Read();
     auto config = mConfig.Controls != nullptr ? mConfig.Controls->Snapshot().Config
@@ -614,7 +638,8 @@ Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
                       : !Oot3dNativeGame::AimUsesControllerMotion(config.NativeAimSource)
                           ? "aim.source without controller motion"
                           : nullptr;
-    auto motion = mSixAxis->Read(Oot3dNativeGame::SelectPlayerTwoSensor(mPad->Motion, config.GyroJoyCon), off, true);
+    const auto sensor = Oot3dNativeGame::SelectPlayerTwoSensor(mPad->Motion, config.GyroJoyCon);
+    auto motion = mSixAxis->Read(sensor, off, true);
     for (auto& line : motion.Lines) Oot3dNativeGame::WriteGameLog(std::move(line));
     // Another sensor of the same controller: the pose re-aligned, the
     // automatic aim's owner kept (as player 1's).
@@ -622,6 +647,52 @@ Oot3dNativeGame::NativeA32InputFrame SplitScreenPlayerTwo::ReadPad() {
     host.ControllerMotion = motion.Motion;
 #endif
     auto frame = Oot3dNativeGame::MapNativeControlInput(config, host, mAim, &mRightStick, true, &mMotion);
+#if defined(__SWITCH__)
+    auto &sample = mMotionLogSample;
+    auto &d = *sample.Diagnostics;
+    auto &s = d.State;
+    sample.Wanted = off == nullptr;
+    sample.ControllerInstance = static_cast<int32_t>(mConfig.PadNumber);
+    sample.Available = sensor.Source;
+    sample.Running = motion.Running;
+    sample.StartResult = motion.StartResult;
+    sample.SamplesAdded = motion.Read.SamplesAdded;
+    sample.GyroscopeValid = motion.Motion.GyroscopeValid;
+    sample.Restarted = motion.Restarted;
+    sample.PhysicalAim = motion.Motion.GyroscopeValid &&
+        (config.NativeAimSource == Oot3dNativeGame::NativeMotionSource::ControllerGyroscope ||
+         config.NativeAimSource == Oot3dNativeGame::NativeMotionSource::ControllerMotion ||
+         (config.NativeAimSource == Oot3dNativeGame::NativeMotionSource::Automatic && !mMotion.Active));
+    sample.GyroJoyCon = config.GyroJoyCon;
+    s.Style = mPad->Style;
+    s.PadAttributes = mPad->Attributes;
+    s.Sideways = !mPad->Side ? -1 : *mPad->Side == Oot3dNativeGame::NativeJoyConSide::Left ? 0 : 1;
+    s.ControllerEnabled = config.ControllerEnabled;
+    s.AimSource = config.NativeAimSource;
+    s.GyroscopeSensitivity = config.ControllerGyroscopeSensitivity;
+    s.AccelerometerSensitivity = config.ControllerAccelerometerSensitivity;
+    s.InvertX = config.NativeAimInvertX;
+    s.InvertY = config.NativeAimInvertY;
+    s.InFocus = motion.InFocus;
+    s.HandleValid = motion.HandleValid;
+    s.Handle = motion.Handle;
+    s.HandleResult = motion.HandleResult;
+    s.RestartStopResult = motion.RestartStopResult;
+    s.RestartStartResult = motion.RestartStartResult;
+    s.Stale = motion.Read.Stale;
+    s.ReadPresent = motion.Read.Count != 0;
+    s.Connected = motion.Read.Newest.Connected;
+    s.ConvertedValid = motion.Motion.GyroscopeValid;
+    s.MappedValid = frame.Hid.GyroscopeValid;
+    s.Owner = mMotion.AutomaticOwner;
+    s.VirtualActive = mMotion.Active;
+    s.PhysicalBase = mMotion.Composition.Initialized && mMotion.Composition.PhysicalBase;
+    d.Read = motion.Read;
+    d.Converted = motion.Motion;
+    d.Mapped = frame.Hid;
+    d.Final = frame.Hid;
+    s.FinalValid = frame.Hid.GyroscopeValid;
+#endif
     // A sideways Joy-Con's shift layer: the touchscreen's View and Ocarina.
     frame.ViewHeld = pad.View;
     frame.OcarinaHeld = pad.Ocarina;
@@ -647,6 +718,12 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
     } else {
         frame.Hid = scripted;
     }
+    if (mSavedBoot && !mSavedBoot->Complete()) {
+        Oot3dNativeGame::NativeOmoteUraSelectorState selector;
+        const bool readable = Oot3dNativeGame::ReadNativeOmoteUraSelectorState(instance.Process().Memory(), &selector);
+        frame.Hid = mSavedBoot->Input(instance.Process().Memory(), instance.ReadGuestView(), selector,
+                                      instance.Refreshes(), readable);
+    }
     if (!mBridge.has_value()) return frame.Hid;
     // A new refresh: its lists are no longer in the last one's HUD phase.
     mCompositionDomain = Oot3dNativeGame::Oot3dPicaCompositionDomain::Unknown;
@@ -665,6 +742,14 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
         Oot3dNativeGame::IsTopScreenGameplayInputMode(gameMode) &&
         Oot3dNativeGame::IsTopScreenStartRoutingMode(gameMode) &&
         !(mConfig.Saria.has_value() && mSariaSongs.OcarinaOut(process.Memory()));
+#if defined(__SWITCH__)
+    if (mMotionLogSample.Diagnostics) {
+        auto &s = mMotionLogSample.Diagnostics->State;
+        s.GameMode = gameMode;
+        s.PageOpen = pageOpen;
+        s.ViewEligible = startRoutingEligible;
+    }
+#endif
     frame = ResolveNativeA32GuestInput(frame, mNoTimeline, 0U, 0U, pageOpen, startRoutingEligible, true,
                                        mDispatch.StartButtonLatch, mDispatch.TopScreenStartRouting);
     if (Oot3dNativeGame::ApplyTopScreenVersionChoiceReveal(frame, bridge.NativeVersionChoiceAwaitingReveal(),
@@ -705,11 +790,33 @@ Oot3dNativeGame::NativeA32HidState SplitScreenPlayerTwo::Input(Oot3dNativeGame::
     }
     UpdateTopScreenGuestInput(process, mDispatch, bridge, mConfig.TopScreenSettings, startRoutingEligible,
                               false, mTopScreenInput, frame);
+#if defined(__SWITCH__)
+    if (mMotionLogSample.Diagnostics) {
+        auto &d = *mMotionLogSample.Diagnostics;
+        d.Final = frame.Hid;
+        d.State.FinalValid = frame.Hid.GyroscopeValid;
+        d.ViewActivations = mDispatch.TopScreenNaviViewActivations;
+    }
+#endif
     return frame.Hid;
 }
 
 void SplitScreenPlayerTwo::AfterRefresh(Oot3dNativeGame::NativeHeadlessInstance& instance, bool frameClosed,
                                         const Oot3dNativeGame::NativeHeadlessGuestView& view) {
+#if defined(__SWITCH__)
+    if (mPad != nullptr && mMotionLogSample.Diagnostics) {
+        const auto hid = instance.HidProfile();
+        auto &sample = mMotionLogSample;
+        sample.GuestGyroscopeEnabled = instance.GyroscopeEnabled();
+        sample.GuestGyroscopeSamples = hid.GyroscopeSamplesWritten;
+        sample.GuestNonzeroGyroscopeSamples = hid.NonzeroGyroscopeSamplesWritten;
+        sample.Diagnostics->State.RingMapped = hid.SharedMemoryMapped;
+        sample.Diagnostics->LastRing = hid.LastGyroscope;
+        sample.Diagnostics->RingIndex = hid.NextGyroscopeIndex;
+        if (auto line = mMotionLog.Observe(sample, armTicksToNs(armGetSystemTick()) / 1000U))
+            Oot3dNativeGame::WriteGameLog(std::move(*line));
+    }
+#endif
     // fill=tall: a new scene (its first frames black) picks tall or zoom;
     // zoom is its game's own frustum, as fill=zoom (no presentation, no FOV).
     if (mConfig.TallPresentation.has_value() && mFill.Observe(view.Valid ? view.Scene : -1)) {
@@ -818,6 +925,7 @@ void SplitScreenPlayerTwo::PublishSariaPrompts(Oot3dNativeGame::NativeA32Memory&
         prompts.Pause = Prompts::LayoutFor(page, mSariaPauseControls);
         prompts.PauseOpacity = Prompts::Opacity(memory, page);
     }
+    prompts.Files = Prompts::LayoutFor(mSariaFiles.Prompts(memory));
     // The song list's fade advances in the upper pass; none once the
     // ocarina is away.
     if (const auto songs = mSariaSongs.Prompts(); songs.Alpha > 0.0F && mSariaSongs.OcarinaOut(memory)) {

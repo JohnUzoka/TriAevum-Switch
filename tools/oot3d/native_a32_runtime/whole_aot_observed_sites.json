@@ -4,8 +4,384 @@
  "code_sha256": "16a6b0aa4c4784680220a6f780f7f8a73cfb205557aa9f9f0e705179e0613220",
  "sites": [
   {
+   "pc": "0x0010F780",
+   "use": "settled blocks: verified Heavy break outcome before native kill; actor r8, play r6"
+  },
+  {
+   "pc": "0x001CB818",
+   "use": "settled blocks: verified native timed-platform completion continuation"
+  },
+  {
+   "pc": "0x001CB8C4",
+   "use": "settled blocks: verified native timed-platform initialization continuation"
+  },
+  {
+   "pc": "0x002315A8",
+   "use": "settled blocks: original finite-rise block native spawn"
+  },
+  {
+   "pc": "0x002316BC",
+   "use": "settled blocks: scoped NEW finite-rise owner canonical initialization predicate, never flag memory"
+  },
+  {
+   "pc": "0x00231708",
+   "use": "settled blocks: finite-rise block native owner destruction"
+  },
+  {
+   "pc": "0x00240B48",
+   "use": "settled blocks: classify BgJyaBlock original native spawn as static, not shared movement"
+  },
+  {
+   "pc": "0x00240C08",
+   "use": "settled blocks: classify BgJyaBlock native owner retirement without a movement event"
+  },
+  {
+   "pc": "0x00241944",
+   "use": "settled blocks: original timed platform native spawn"
+  },
+  {
+   "pc": "0x00241B2C",
+   "use": "settled blocks: timed platform native owner destruction"
+  },
+  {
+   "pc": "0x00255200",
+   "use": "settled blocks: ObjOshihiki original native spawn binding before home mutation"
+  },
+  {
+   "pc": "0x002552C4",
+   "use": "settled blocks: scoped NEW push block canonical population predicate, never flag memory"
+  },
+  {
+   "pc": "0x00255460",
+   "use": "settled blocks: ObjOshihiki native collision owner retirement"
+  },
+  {
+   "pc": "0x00270298",
+   "use": "settled blocks: finite-rise native endpoint, including type-specific null idle"
+  },
+  {
+   "pc": "0x002776C0",
+   "use": "settled blocks: Heavy original native spawn before effective variant/home mutation"
+  },
+  {
+   "pc": "0x0027785C",
+   "use": "settled blocks: scoped NEW heavy owner native population predicate"
+  },
+  {
+   "pc": "0x002778E4",
+   "use": "settled blocks: scoped NEW heavy owner canonical initial/landed native predicate"
+  },
+  {
+   "pc": "0x002779DC",
+   "use": "settled blocks: Heavy native owner retirement, not inferred break"
+  },
+  {
+   "pc": "0x00278284",
+   "use": "settled blocks: IceObjects original native spawn before params become local controls"
+  },
+  {
+   "pc": "0x00278350",
+   "use": "settled blocks: IceObjects native collision owner retirement"
+  },
+  {
+   "pc": "0x002789EC",
+   "use": "settled blocks: classify BgJyaBlock native update as static, not shared movement"
+  },
+  {
+   "pc": "0x0027B7FC",
+   "use": "settled blocks: timed platform native exact endpoint observation"
+  },
+  {
+   "pc": "0x00286520",
+   "use": "settled blocks: verified ObjOshihiki push/fall to native idle edge, not continuous authority"
+  },
+  {
+   "pc": "0x0028A708",
+   "use": "settled blocks: GndIceblock original spawn before params become receiver-local control index"
+  },
+  {
+   "pc": "0x0028A818",
+   "use": "settled blocks: GndIceblock native collision owner retirement"
+  },
+  {
+   "pc": "0x0028C9A0",
+   "use": "settled blocks: original crate spawn before mutable home"
+  },
+  {
+   "pc": "0x0028CA30",
+   "use": "settled blocks: scoped NEW crate canonical initialization and local ordinal, never progression flag"
+  },
+  {
+   "pc": "0x0028CAAC",
+   "use": "settled blocks: crate native owner destruction"
+  },
+  {
+   "pc": "0x0029AEC0",
+   "use": "settled blocks: Heavy verified lift/fly/land to terminal settled transition"
+  },
+  {
+   "pc": "0x0029BEC4",
+   "use": "settled blocks: IceObjects native slide/reset/rise to idle/solved transition"
+  },
+  {
+   "pc": "0x002AB9C4",
+   "use": "settled blocks: GndIceblock native slide/hole/reset/rise to stable idle transition"
+  },
+  {
+   "pc": "0x002AD484",
+   "use": "settled blocks: crate native push/fall/settle observation"
+  },
+  {
+   "pc": "0x003BC2F8",
+   "use": "settled blocks: verified crate abyss retirement, local play context"
+  },
+  {
+   "pc": "0x00110B90",
+   "use": "shared buttons: native edge-toggle release test and clear-helper continuation"
+  },
+  {
+   "pc": "0x00110B10",
+   "use": "shared buttons: native cutscene-hold result, scoped to ObjSwitch floor update"
+  },
+  {
+   "pc": "0x00110B28",
+   "use": "shared buttons: verified floor release initialization and native behavior-specific helper"
+  },
+  {
+   "pc": "0x00110B60",
+   "use": "shared buttons: verified permanent/timed floor release after local contact/timer gate"
+  },
+  {
+   "pc": "0x0012B254",
+   "use": "shared buttons: native inverted floor press initialization and clear helper"
+  },
+  {
+   "pc": "0x00255564",
+   "use": "shared buttons: capture real local collision contacts after ObjSwitch resource gate"
+  },
+  {
+   "pc": "0x002555B4",
+   "use": "shared buttons: restore local collision input after native floor edge-history copy"
+  },
+  {
+   "pc": "0x00103238",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001041C4",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0011174C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00111A10",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001141C8",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001495B0",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0014EE98",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00161020",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0016103C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00161068",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001619CC",
+   "use": "shared wallet: En_Dns can-buy dispatch before native item offer"
+  },
+  {
+   "pc": "0x001619D0",
+   "use": "shared wallet: En_Dns 2/4 can-buy result commits before native reward"
+  },
+  {
+   "pc": "0x0016C998",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0016CD90",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0016CD94",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0016D374",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x0016D390",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0016D3F0",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x0016D448",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001714D4",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00171500",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00171574",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001865EC",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0018663C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00186674",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00190DC0",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00190DC4",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00190F9C",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00190FA0",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00191354",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00191358",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00191390",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00191394",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00195A30",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
    "pc": "0x001C2538",
    "use": "unmirrored Master Quest: after the mirror read of r0 at 0x001C2534 (textbox)"
+  },
+  {
+   "pc": "0x001C3574",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C3664",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C3708",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001C3904",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C3D7C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C3FA0",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C3FD0",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C4038",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001C4054",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x001CD160",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x001CD1BC",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x0020682C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00206838",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x002068A4",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x002068EC",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x0020690C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00206FD8",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00206FE4",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00207030",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00207054",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
   },
   {
    "pc": "0x00228000",
@@ -14,6 +390,26 @@
   {
    "pc": "0x00230B60",
    "use": "unmirrored Master Quest: after the mirror read of r1 at 0x00230B5C (textbox)"
+  },
+  {
+   "pc": "0x00239818",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0023989C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x002398A8",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x00274530",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x0027456C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
   },
   {
    "pc": "0x002C05A4",
@@ -132,8 +528,68 @@
    "use": "unmirrored Master Quest: after the mirror read of r2 at 0x00340B5C (ActorSlot_TryApplyIndexedEffect)"
   },
   {
+   "pc": "0x00376A60",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x00377760",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
    "pc": "0x00381278",
    "use": "unmirrored Master Quest: after the mirror read of r1 at 0x00381274 (textbox)"
+  },
+  {
+   "pc": "0x003C2BD8",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003C2CA0",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x003C2F6C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x003C2F78",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003C2FB4",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x003CD35C",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x003CD364",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003CD40C",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003CD5A0",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
+  },
+  {
+   "pc": "0x003CD5AC",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003CEB60",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003F94FC",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
+   "pc": "0x003F9564",
+   "use": "shared wallet: verified native price-owner return, cancels unused reservation"
   },
   {
    "pc": "0x00416370",
@@ -216,6 +672,10 @@
    "use": "unmirrored Master Quest: after the mirror read of r2 at 0x0042DB14 (PauseInput_UpdateRepeatState)"
   },
   {
+   "pc": "0x0042ED80",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
    "pc": "0x0042F5CC",
    "use": "touch-button draw call"
   },
@@ -296,6 +756,10 @@
    "use": "resume after the site at 0x0044278C"
   },
   {
+   "pc": "0x0045ACCC",
+   "use": "shared wallet: native transaction/affordability boundary (oot3d_native_wallet.h)"
+  },
+  {
    "pc": "0x00469AE8",
    "use": "float load quest origin x"
   },
@@ -330,6 +794,2490 @@
   {
    "pc": "0x004849B0",
    "use": "cf hint movie 4ec"
-  }
+  },
+ {
+  "pc": "0x001008D8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100A34",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100A50",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100AD0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100B4C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100D98",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00100EB0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00101150",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001011EC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0010172C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001017B4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00101C80",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00101DA0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00102574",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0010263C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001026B0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00102734",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00102970",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00102998",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001029BC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00111CB0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0011309C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001130F8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00113154",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00113184",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0011E528",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0011F9B8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0011FA40",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0011FAEC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0011FD18",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0012756C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0012966C",
+  "use": "runtime hook gate: roll_dash"
+ },
+ {
+  "pc": "0x0012E314",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0012E464",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0012EE84",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0012EF80",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00132FA0",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001344F0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00144EE8",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0014A074",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0014A1D4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0014A2FC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00150CFC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0015F25C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0015F2CC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x001630BC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00163210",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00163214",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00163220",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00163414",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00167674",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001676FC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00167854",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0016CB78",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x0018CBB8",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x001ACF0C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AD1A4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AD220",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AD228",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AD2A8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AD38C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AE394",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AE51C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AE5E0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001AE670",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B1B3C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B1D60",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B1DA8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B5FE0",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x001B6028",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x001B6074",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x001B60E8",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x001B8448",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B8540",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B9A28",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001B9F10",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BA288",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BA668",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BC8BC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BCA40",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BE1A4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BE1D8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BE1E0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001BE3F0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001D4B40",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001D4F58",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001D516C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001D519C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001D58F4",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001DA4F4",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x001DA9F8",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x001DE35C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001DE374",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001DE378",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001E0474",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x001E1B54",
+  "use": "runtime hook gate: base, roll_dash"
+ },
+ {
+  "pc": "0x001EC94C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F341C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F3470",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F3494",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F379C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F37F4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F3810",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F4D6C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F4DF8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F500C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001F5E24",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FB8DC",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FBB50",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FBCC4",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FBDD8",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FBF64",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FC740",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FC838",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x001FDCD0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FDEC0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FE05C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FE168",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FE190",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x001FE234",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002029C4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002033E4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0020A688",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020A850",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020AA94",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020AAA4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020AB28",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020AE18",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020F730",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020F77C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020F7A0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020F8B0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020F9E8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0020FA74",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002123F0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0021242C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0021243C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213630",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213800",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213818",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213860",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213A14",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213AE8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213B40",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213CCC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00213DFC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0022C2C4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022C31C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022C32C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022C374",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022C93C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022CA9C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022CB48",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022CF00",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022D1E0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0022F0F8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0022F4A4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0022F4B8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0022F514",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0022FA50",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0022FF3C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00230028",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00234E38",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00235508",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00236CB8",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002378FC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0023A268",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0023A340",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0023A45C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0023A930",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x0023C8A4",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x0023C8F0",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x0023CAB0",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x0023D3FC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00246E98",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00246F70",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00246FB0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00247024",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00249458",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00249678",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002496B8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002497D8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0024A670",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0024A768",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0024A780",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0024AAD4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0024AB38",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00250B08",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00250B50",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00250BE4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00250C30",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0025101C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00251374",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00251708",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x002518B4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00251B40",
+  "use": "runtime hook gate: roll_dash"
+ },
+ {
+  "pc": "0x00251D34",
+  "use": "runtime hook gate: roll_dash"
+ },
+ {
+  "pc": "0x00251DDC",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x00252038",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0025205C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00252574",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x00252584",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x0025344C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00253460",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00253A74",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0025B6C8",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0025CB84",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0026227C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002624B8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026256C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002625DC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00262660",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00266170",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00266408",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00266484",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00267234",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002675A0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00267610",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00267620",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026765C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002676B4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002676C0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002676D8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002677B0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00268E84",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00268F38",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00268F74",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269058",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269068",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002690A4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002690D0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269BA0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269C88",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269CC0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269D30",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269D50",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269D74",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00269DA8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026DD50",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026DD84",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026E648",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0026E6F4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00275F28",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00297508",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00297E04",
+  "use": "runtime hook gate: gameplay_options"
+ },
+ {
+  "pc": "0x0029ECB0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F178",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F39C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F3D0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F450",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F5B4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F874",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029F8B8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029FA58",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029FD00",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0029FD18",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002B9930",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x002BA158",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x002BC550",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x002BC5DC",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x002BE8B0",
+  "use": "runtime hook gate: roll_dash"
+ },
+ {
+  "pc": "0x002C3950",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x002C3960",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x002C3970",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x002CE040",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x002CF63C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002D0A80",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D2504",
+  "use": "runtime hook gate: hd_fonts"
+ },
+ {
+  "pc": "0x002D2EF4",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x002D33CC",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x002D5F68",
+  "use": "runtime hook gate: actor_visibility, pica_composition, actor_profile"
+ },
+ {
+  "pc": "0x002D6314",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002D644C",
+  "use": "runtime hook gate: pica_composition, typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D646C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D649C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D64BC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D64E0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D7974",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002D7A78",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002D7C28",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002D84C4",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x002D86F0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D89D0",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D8E70",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D8FB4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D9120",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002D9490",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002D9664",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002DA290",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x002DBCBC",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x002DF4C4",
+  "use": "runtime hook gate: saria_text"
+ },
+ {
+  "pc": "0x002E25F0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E278C",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x002E2B8C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2BB8",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2BD0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2BDC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2BE8",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2C04",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2CD0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2CE0",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x002E2D2C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2D34",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2D78",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2DA4",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002E2E60",
+  "use": "runtime hook gate: ui_lifecycle, extended_diagnostics"
+ },
+ {
+  "pc": "0x002E401C",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x002E4028",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x002E4058",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x002E6CD4",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x002E7AE0",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x002E9B4C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002EAFBC",
+  "use": "runtime hook gate: gameplay_options"
+ },
+ {
+  "pc": "0x002EB05C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002EBA9C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x002EC3E4",
+  "use": "runtime hook gate: ui_lifecycle, top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x002ECB00",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x002ED124",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x002F2D7C",
+  "use": "runtime hook gate: saria_text"
+ },
+ {
+  "pc": "0x002F8B80",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x002F9934",
+  "use": "runtime hook gate: saria_pause, saria_files"
+ },
+ {
+  "pc": "0x002FAD44",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x002FADDC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FADF4",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FAE28",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x002FAEC0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FAED8",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FBC50",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x002FDE9C",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x002FEA68",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FEA74",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x002FEABC",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x002FFA20",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002FFA40",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x002FFF7C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003004E0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0030051C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00300524",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00300530",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0030053C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00300548",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00300554",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00300560",
+  "use": "runtime hook gate: pica_composition, saria_songs"
+ },
+ {
+  "pc": "0x00300588",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x00300620",
+  "use": "runtime hook gate: saria_save"
+ },
+ {
+  "pc": "0x00300AA8",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x003025C0",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x0030AB9C",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x0030F4D0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00310F7C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00311364",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x00313444",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00313C48",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0031487C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00316CEC",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00317D1C",
+  "use": "runtime hook gate: saria_pause, saria_files"
+ },
+ {
+  "pc": "0x00319254",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0031B024",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0031DC84",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00322054",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0032EEB4",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x0032F75C",
+  "use": "runtime hook gate: player_temporal"
+ },
+ {
+  "pc": "0x0033187C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x003339E8",
+  "use": "runtime hook gate: saria_save"
+ },
+ {
+  "pc": "0x0033632C",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x0033C1B8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0033C20C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0033C25C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0033C730",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0033D14C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0033D174",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00340F44",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00341CD8",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x0034783C",
+  "use": "runtime hook gate: saria_shops"
+ },
+ {
+  "pc": "0x0034807C",
+  "use": "runtime hook gate: roll_dash"
+ },
+ {
+  "pc": "0x0034929C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003492D0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00349310",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003494F4",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x00349504",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x0034BE04",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0034CF78",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x0034D104",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x0034D1EC",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x0034D268",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x0034E854",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x00352DBC",
+  "use": "runtime hook gate: gameplay_options"
+ },
+ {
+  "pc": "0x00353998",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00355830",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0035BBE0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0035BF50",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0035BFB4",
+  "use": "runtime hook gate: actor_visibility, pica_composition"
+ },
+ {
+  "pc": "0x0035D190",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0035D4C0",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x0035E04C",
+  "use": "runtime hook gate: saria_shops"
+ },
+ {
+  "pc": "0x0036759C",
+  "use": "runtime hook gate: saria_pause, saria_files"
+ },
+ {
+  "pc": "0x0036AA20",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0036AA64",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0036F59C",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x00372170",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003738D0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003739E4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00373B54",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00375EB8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00375EC0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00377A04",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0038BDE8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0038BF18",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0038BFA8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x0038C03C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00395F8C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003960A4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003960AC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396110",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003964B0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003964D0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396C7C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396E2C",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396E38",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396EE4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00396F98",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003AB1C0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003AB210",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003AB234",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003AB294",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003AEF48",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x003B30AC",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x003B4FCC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003B4FDC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003B50E8",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003B5118",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003B6400",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x003B678C",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x003BC5DC",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x003C49CC",
+  "use": "runtime hook gate: gameplay_options"
+ },
+ {
+  "pc": "0x003CC298",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x003E1DB0",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003E1DBC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003E1E10",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x003F9680",
+  "use": "runtime hook gate: saria_maps"
+ },
+ {
+  "pc": "0x003FB5EC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FB910",
+  "use": "runtime hook gate: saria_hud, saria_files, saria_songs"
+ },
+ {
+  "pc": "0x003FB984",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FB998",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FB9AC",
+  "use": "runtime hook gate: saria_hud"
+ },
+ {
+  "pc": "0x003FBA10",
+  "use": "runtime hook gate: saria_hud"
+ },
+ {
+  "pc": "0x003FBC5C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FD27C",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x003FD3A8",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x003FD3B8",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x003FD420",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x003FE408",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FE414",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FE430",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x003FE43C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00415AE4",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x0041633C",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x00417014",
+  "use": "runtime hook gate: base, typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00417024",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00419824",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00419830",
+  "use": "runtime hook gate: pica_composition, top_screen"
+ },
+ {
+  "pc": "0x0041983C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0041984C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00419890",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0041AFAC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0041C97C",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x0041C9AC",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x0041CE38",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x0041DDC8",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x0041DEF0",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0041E968",
+  "use": "runtime hook gate: ui_lifecycle, top_screen, extended_diagnostics"
+ },
+ {
+  "pc": "0x0041E988",
+  "use": "runtime hook gate: top_screen_input_boundary"
+ },
+ {
+  "pc": "0x0041EAE0",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x0041EB14",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0041EC50",
+  "use": "runtime hook gate: pica_composition, ui_lifecycle, top_screen, extended_diagnostics"
+ },
+ {
+  "pc": "0x0041EE54",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x0041EE68",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x0041EE78",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x0041EECC",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x0041F280",
+  "use": "runtime hook gate: saria_hud"
+ },
+ {
+  "pc": "0x0041F308",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x004228D4",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x004228E4",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0042401C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00424324",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00424A1C",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00424C20",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00424F20",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00425164",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x004252BC",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00425878",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00425930",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00425B2C",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x00425CC8",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x00425CFC",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x00426640",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x00426664",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x0042676C",
+  "use": "runtime hook gate: pica_composition, saria_songs"
+ },
+ {
+  "pc": "0x00426780",
+  "use": "runtime hook gate: saria_songs"
+ },
+ {
+  "pc": "0x00426AE0",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x00426FF4",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x00427A3C",
+  "use": "runtime hook gate: pica_composition, top_screen"
+ },
+ {
+  "pc": "0x00427CE4",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042A278",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0042B86C",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x0042B884",
+  "use": "runtime hook gate: top_screen"
+ },
+ {
+  "pc": "0x0042B9F4",
+  "use": "runtime hook gate: pica_composition, ui_lifecycle, top_screen, saria_hud"
+ },
+ {
+  "pc": "0x0042BB28",
+  "use": "runtime hook gate: saria_hud"
+ },
+ {
+  "pc": "0x0042CB54",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0042CBCC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0042D0E4",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042D350",
+  "use": "runtime hook gate: saria_maps"
+ },
+ {
+  "pc": "0x0042D388",
+  "use": "runtime hook gate: saria_maps"
+ },
+ {
+  "pc": "0x0042D55C",
+  "use": "runtime hook gate: saria_maps"
+ },
+ {
+  "pc": "0x0042D574",
+  "use": "runtime hook gate: saria_maps"
+ },
+ {
+  "pc": "0x0042DA14",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042DDA8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042DF3C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042E644",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x0042EC2C",
+  "use": "runtime hook gate: top_screen_source_port"
+ },
+ {
+  "pc": "0x0042F5A8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0042F9A8",
+  "use": "runtime hook gate: ui_lifecycle, extended_diagnostics"
+ },
+ {
+  "pc": "0x004338EC",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00433AB4",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00433B6C",
+  "use": "runtime hook gate: top_screen_item_dispatch"
+ },
+ {
+  "pc": "0x00433E5C",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00434C80",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00434CA4",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00434CB0",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00438740",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0043874C",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00438D50",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00438E10",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00438E70",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x004392C8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0044016C",
+  "use": "runtime hook gate: saria_title"
+ },
+ {
+  "pc": "0x00440194",
+  "use": "runtime hook gate: saria_title"
+ },
+ {
+  "pc": "0x00441F28",
+  "use": "runtime hook gate: saria_hud"
+ },
+ {
+  "pc": "0x004454D8",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00445598",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x004455F8",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x004456A8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00449A38",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0044E0D4",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00450B60",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x004527BC",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0045554C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0045598C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00457318",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0045945C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x004596D0",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0045C25C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0045D3E8",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0045DA60",
+  "use": "runtime hook gate: saria_files"
+ },
+ {
+  "pc": "0x0045DB0C",
+  "use": "runtime hook gate: saria_files"
+ },
+ {
+  "pc": "0x0045DC34",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x0045FE28",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0045FEB0",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00460548",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x00461344",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x00461440",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00461460",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004615D8",
+  "use": "runtime hook gate: pica_composition, typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004615E4",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x004615E8",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004615EC",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00461730",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00461784",
+  "use": "runtime hook gate: copied_enemy_hits, typed_gameplay_exits, actor_profile"
+ },
+ {
+  "pc": "0x004617A4",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004617B4",
+  "use": "runtime hook gate: copied_enemy_hits, actor_profile"
+ },
+ {
+  "pc": "0x00461904",
+  "use": "runtime hook gate: actor_visibility, actor_profile"
+ },
+ {
+  "pc": "0x00461AC4",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x00461BB8",
+  "use": "runtime hook gate: actor_profile"
+ },
+ {
+  "pc": "0x00461BBC",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x00461D2C",
+  "use": "runtime hook gate: actor_visibility, actor_profile"
+ },
+ {
+  "pc": "0x00461EC8",
+  "use": "runtime hook gate: actor_visibility"
+ },
+ {
+  "pc": "0x0046345C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00463544",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x0046423C",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00465304",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00465318",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00465348",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00465364",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004667B8",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x00466E2C",
+  "use": "runtime hook gate: base, pica_composition"
+ },
+ {
+  "pc": "0x004676A4",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x004682A0",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00469B70",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0046ACB8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0046B114",
+  "use": "runtime hook gate: ui_lifecycle, extended_diagnostics"
+ },
+ {
+  "pc": "0x0046B554",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00470DF0",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x004715C0",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00471F60",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x00475CA8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00476E1C",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00477E30",
+  "use": "runtime hook gate: pica_composition"
+ },
+ {
+  "pc": "0x004788DC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0047955C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0047956C",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004795EC",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x00479660",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0047A940",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x0047AF24",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x0047C938",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x00480818",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00480830",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00480BA0",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00480BBC",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00480BD8",
+  "use": "runtime hook gate: ui_lifecycle"
+ },
+ {
+  "pc": "0x00488B2C",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x0048B5D8",
+  "use": "runtime hook gate: saria_pause"
+ },
+ {
+  "pc": "0x00490D60",
+  "use": "runtime hook gate: extended_diagnostics"
+ },
+ {
+  "pc": "0x00492CB8",
+  "use": "runtime hook gate: saria_rumble"
+ },
+ {
+  "pc": "0x00494EDC",
+  "use": "runtime hook gate: saria_death"
+ },
+ {
+  "pc": "0x004A3338",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x004A3340",
+  "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"
+ },
+ {
+  "pc": "0x004BA8CC",
+  "use": "runtime hook gate: gameplay_options"
+ },
+ {
+  "pc": "0x004BC080",
+  "use": "runtime hook gate: base"
+ },
+ {
+  "pc": "0x004BF6D8",
+  "use": "runtime hook gate: typed_gameplay_exits"
+ },
+ {
+  "pc": "0x004C1044",
+  "use": "runtime hook gate: ui_lifecycle, top_screen_item_dispatch"
+ }
  ]
 }

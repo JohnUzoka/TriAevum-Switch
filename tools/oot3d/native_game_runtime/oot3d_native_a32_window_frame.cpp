@@ -405,9 +405,10 @@ void NativeA32WindowSession::FinishRenderFrameCost() {
 #if defined(__SWITCH__)
   holdMs = static_cast<double>(Fast::Deko3dTakeRenderHoldMicros()) / 1000.0;
   // And the entry work still running (HD pack decodes, grass placements):
-  // the governor probes 60 again soon after it ends. Asked only in an
-  // entry window (one pack mutex a frame there).
-  if (interpolationPacing.Config().EntryRecover && interpolationPacing.InEntry() &&
+  // the governor probes 60 again soon after it ends. A cadence lock also
+  // needs this signal after its entry decision window has expired.
+  if (interpolationPacing.Config().EntryRecover &&
+      (interpolationPacing.InEntry() || cadenceGovernor.DropsInBetween()) &&
       Fast::Deko3dRendererSelected()) {
     entryWork = Fast::Deko3dEntryWorkPending();
     interpolationPacing.SetEntryWork(entryWork);
@@ -1161,7 +1162,7 @@ bool NativeA32WindowSession::RunFrame() {
                          hostGuiVisible,
                          nativeCandidateDispatch.TopScreenUiProfile,
                          activeTopScreenConfig.FreeCameraEnabled,
-                         *controlConfigRuntime, aimProfileTransform,
+                         *controlConfigRuntime, *hostServicesStorage, aimProfileTransform,
                          presentationElapsedSeconds,
                          guestRefreshesDue != 0U,
                          nativeControlPollingState,
@@ -1405,9 +1406,8 @@ bool NativeA32WindowSession::RunFrame() {
     inputConsumerDiagnostics.Observe(process.Memory(), frameCount);
   }
 
-  // SariaUI's rumble (oot3d_saria_rumble.h): this frame's amplitude to the
-  // motors of player 1's controllers, and its first events in the game log.
-  if (sariaInterface) {
+  // Each game's rumble reaches only that player's assigned controller.
+  {
     const auto line = sariaRumbleOutput.Present(sariaRumble.Sample(), splitPlayerOneRumble);
     if (!line.empty()) Oot3dNativeGame::WriteGameLog(line);
     if (const auto last = sariaRumble.TakeLast(); last && sariaRumble.Requests() <= 64U)
@@ -1435,6 +1435,8 @@ bool NativeA32WindowSession::RunFrame() {
                                       std::to_string(last->Value.Decay) + (last->Override ? " (override)" : "") +
                                       " to controller " + std::to_string(splitPlayerTwoPad));
     }
+  }
+  if (sariaInterface) {
     // Once a minute: whether its HUD runs and what it drew.
     if (frameCount % 3600U == 600U)
       Oot3dNativeGame::WriteGameLog(
@@ -1574,10 +1576,24 @@ bool NativeA32WindowSession::RunFrame() {
       const Oot3dNativeGame::HostStallScope stall("ui render", oot3d::ui::UiSubsystemName(subsystem));
       struct UiCost {
         double &Total;
+        std::atomic<uint64_t> &Nanoseconds;
+        std::atomic<uint64_t> &Draws;
+        const oot3d::ui::N64UiFast3dRenderer &Renderer;
+        uint64_t DrawsBefore;
         std::chrono::steady_clock::time_point Start =
             std::chrono::steady_clock::now();
-        ~UiCost() { Total += SecondsSince(Start) * 1000.0; }
-      } uiCost{renderFrameCpuMs};
+        ~UiCost() {
+          const double milliseconds = SecondsSince(Start) * 1000.0;
+          Total += milliseconds;
+#if defined(__SWITCH__)
+          Nanoseconds.fetch_add(static_cast<uint64_t>(milliseconds * 1.0e6),
+                                std::memory_order_relaxed);
+          Draws.fetch_add(Renderer.Stats().draw_calls - DrawsBefore,
+                         std::memory_order_relaxed);
+#endif
+        }
+      } uiCost{renderFrameCpuMs, uiRenderNanoseconds, uiRenderDraws, n64UiRenderer,
+               n64UiRenderer.Stats().draw_calls};
       if (!n64UiRenderer.Render(primitives, width, height, canvasMode,
                                 std::move(prepared), &renderError)) {
         throw std::runtime_error("integrated N64 UI presentation failed: " +
@@ -2741,6 +2757,12 @@ bool NativeA32WindowSession::RunFrame() {
              << " start_lock_wait=" << perFrame(untimed.StartLockWait, previousUntimed.StartLockWait);
         previousUntimed = untimed;
       }
+      // Completed render-thread UI work, not game-thread build/queue time.
+      perf << " ui_render: ui_render_ms="
+           << static_cast<double>(uiRenderNanoseconds.exchange(0U, std::memory_order_relaxed)) /
+                  (1.0e6 * hostFrames)
+           << " ui_draw_calls="
+           << static_cast<double>(uiRenderDraws.exchange(0U, std::memory_order_relaxed)) / hostFrames;
       // Totals of a Mesa built with the Horizon shader cache (absent from
       // the stock devkitPro library, hence weak).
       if (mesa_switch_get_stats != nullptr) {
@@ -4467,18 +4489,16 @@ void NativeA32WindowSession::PresentVisualFrame(
                   false, visualInterpolationAlpha);
           // Paced: the in-between frame at full or reduced resolution, or
           // dropped (the step image again) when the pair would not fit.
-          // config/fps60_mode: at the locked 30 every in-between frame is
-          // dropped (the step image again); otherwise the per-frame
+          // config/fps60_mode: at the locked 30 the step image again, except
+          // for a bounded full-cost recovery probe; otherwise the per-frame
           // governor (which drops single frames only in legacy). With a
           // TopScreen pause page up, the step image again without asking
           // the governor: the menu at its own cadence
           // (oot3d_top_screen_menu_cadence.h).
           const auto inBetweenSource = Oot3dNativeGame::ResolveInBetweenSource(
               cadenceGovernor.DropsInBetween(), topScreenMenuHold);
-          auto level =
-              inBetweenSource == Oot3dNativeGame::InBetweenSource::Governor
-                  ? interpolationPacing.Decide()
-                  : Oot3dNativeGame::InterpolatedSampleLevel::Dropped;
+          auto level = Oot3dNativeGame::DecideRatePacingInBetween(
+              topScreenMenuHold, interpolationPacing, cadenceGovernor);
           if (level == Oot3dNativeGame::InterpolatedSampleLevel::Dropped) {
             if (lastPresentedVisual.has_value() &&
                 picaPresentationScheduler.HasSnapshot(
@@ -5520,6 +5540,7 @@ void NativeA32WindowSession::DrawPlayerTwoSariaPrompts() {
   const auto prompts = splitPlayerTwo->NewestSariaPrompts();
   const auto area = SariaPromptArea(true);
   DrawSariaPrompts(prompts.Pause, prompts.PauseOpacity, area);
+  DrawSariaPrompts(prompts.Files, 1.0F, area);
   DrawSariaSongsVignette(prompts.Vignette, area);
   DrawSariaPrompts(prompts.Songs, prompts.SongsOpacity, area);
 }
