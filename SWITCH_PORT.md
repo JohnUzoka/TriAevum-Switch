@@ -224,6 +224,21 @@ build/preparation profile rather than assuming all SariaUI work is redundant.
   timestamped impact markers. The native wall-impact hook is `0x002BA158`; an event-correlated
   profile is needed to distinguish impact collision/effects/audio from concurrent guest work.
   Join warm-up measurements and the successful copied-hit test do not answer that question.
+  A 2026-12-08 console attempt under the reported conditions (room 3 plus HD pack) could not
+  run: the console was unreachable (no route to host).
+
+### Water-surface blink report (2026-12-07 run; unresolved, needs a clip)
+
+- The five `water-blinking-*.jpg` burst frames (13:05, live 0.3.0-test run, P1 side of the
+  Deku water room) contain no captured blink: pixel diffing them leaves the water region
+  stable (mean RGB differs by less than 1 unit and the dark-pixel share by less than 0.3%
+  between frames; under 1.5% of pixels change at all, at Link/HUD positions). The game log
+  in the same minute is quiet: no exception, no texture re-decode, no settled-block storm;
+  the P2 settled-source exception in that file is from 12:01, an hour earlier.
+- A single-frame still cannot show a temporal blink, and the burst missed it. Closing this
+  report needs an Album video clip of the moment, plus the session's `logs/` and `config/`.
+  The 0.2.5 effect-quad blend fix (water circles at 60 FPS) is shipped but does not cover a
+  blinking water surface; do not mark that fix as this report's cause or cure.
 
 
 
