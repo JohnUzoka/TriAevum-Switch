@@ -197,6 +197,20 @@ build/preparation profile rather than assuming all SariaUI work is redundant.
   the shared join clock with runner elapsed time] P2 continued roughly 16 seconds beyond
   the game-log cutoff. That cutoff is not proof that every thread stopped then, and does
   not contradict the user's observed HOME failure.
+- The tail of `freeze-stalls.txt` IS the hang session (base `0xd8b3f2000`, uptimes to
+  `1,061,620 ms` = the full ~17-minute run to 00:31:3x): game-thread stalls at `frame_end`
+  reaching `4,565 ms` with the fp chain entering `binderTransactParcel` (libnx nvdisp),
+  concurrent 740/342 ms render-thread stalls at `render_command`, and one sample whose
+  chain alternates two SavestateLibrary offsets. Offsets were resolved against the retained
+  0.3.0-test.3 ELF, whose `.text` differs from the hung session's (test.2 join-fix `34ef9e3a`);
+  that build's ELF was not retained, so symbol attribution is [INFERENCE]. The structure
+  (both game and render blocked inside display/GPU binder transactions) matches the final
+  perf window's `acquire_wait_ms=23.5` and is the prime suspect: a display-server wedge,
+  not a lock owner/waiter chain in our code. The hung build still contained the old broken
+  shared-enemy transfer (copied hits replaced it only afterward, in test.3), and the settled
+  `ambiguous=1` warning fired ~43/s for the five minutes before death; neither has a logged
+  exception at death, and the stall shape is a blocked binder wait, not an enemy throw.
+  Exact attribution needs the hung build's ELF (rebuild `34ef9e3a` keeps only a stamp delta).
 - The last completed performance window records GPU busy time separately from acquire wait;
   the combined `gpu_ms` is not GPU execution. Existing logs establish heavy guest/CPU work,
   not a terminal GPU fault or a lock owner/waiter chain. Rate-limiting rejected block messages
@@ -250,6 +264,18 @@ build/preparation profile rather than assuming all SariaUI work is redundant.
   Evidence: `~/oot3d-work/warp-check/unattended-20261207-135605/` and `evidence/unattended-rc-*`.
 - Still unverified: physical P2 gyro/rumble, tester-dependent visual reports, the old hard hang,
   and final public-release metadata/source qualification. Do not describe those as fixed.
+
+## Released: 0.3.0, build 64 (2026-12-07)
+
+Published as the latest stable (PR #29, merge `fe0b280d`; the NRO rebuilt from that commit with
+dev tools OFF: `143,996,479` bytes, whole-AOT closure of `1f02fdf9`; shader packs regenerated in
+the release build: 3,082 shaders, 0 failures). The rc.1 console qualification above is what this
+build was smoke-tested as; the release NRO differs from rc.1 only by its build stamp (64, dev
+tools already OFF). OTA offers it to 0.2.10 (build 63). Open after release: the old hard hang,
+physical P2 gyro/rumble reports, issue #28 (Forest Temple face artifact, Fire Temple texture
+loss; likely an oversized raw pack - needs the reporter's logs/settings), and re-verifying the
+shrink script on Henriko's 6.0 pack (6.0 keeps the 5.0a layout, so the 2x/3x shrink should work;
+the shipped instructions and textures-switch copy are still 5.0a).
 
 ## What was fixed / added
 
