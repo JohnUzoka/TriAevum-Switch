@@ -1404,6 +1404,17 @@ bool NativeA32WindowSession::RunFrame() {
 
   if (launch.ExtendedDiagnostics) {
     inputConsumerDiagnostics.Observe(process.Memory(), frameCount);
+    // Drain both instances after rendering, never write files from a guest hook.
+    const auto logWallImpacts = [&](auto &rumble, unsigned player) {
+      const auto impacts = rumble.TakeWallImpacts();
+      if (impacts.Count == 0U) return;
+      Oot3dNativeGame::WriteGameLog("wall impacts: player=" + std::to_string(player) +
+          " p1_guest_refresh=" + std::to_string(frameCount) + " count=" + std::to_string(impacts.Count) +
+          " first_steady_us=" + std::to_string(impacts.FirstUs) +
+          " last_steady_us=" + std::to_string(impacts.LastUs));
+    };
+    logWallImpacts(sariaRumble, 1U);
+    if (splitPlayerTwo != nullptr) logWallImpacts(splitPlayerTwo->Rumble(), 2U);
   }
 
   // Each game's rumble reaches only that player's assigned controller.
