@@ -66,6 +66,15 @@ namespace SariaRumble {
 using U32 = std::uint32_t;
 using Clock = std::chrono::steady_clock;
 
+// Set once by the launch configuration; both guest instances observe it.
+inline std::atomic<bool> &WallImpactDiagnosticsEnabled() {
+  static std::atomic<bool> enabled{false};
+  return enabled;
+}
+struct WallImpactWindow {
+  std::uint64_t Count = 0U, FirstUs = 0U, LastUs = 0U;
+};
+
 struct Cue {
   int Amplitude = 0, Hold = 0, Decay = 1;
 };
@@ -306,7 +315,23 @@ public:
   // (the Shard's sound and icon skipped while rumble is on), or nothing.
   template <typename M>
   std::optional<U32> Execute(U32 pc, oot3d::recomp::a32::GuestState &state, M &m, bool compiled) {
-    if (!SariaRumbleEnabled().load(std::memory_order_relaxed) || !CodeMatches(m)) return std::nullopt;
+    const bool rumble = SariaRumbleEnabled().load(std::memory_order_relaxed);
+    const bool impact = pc == kSites[MeleeWall].Pc &&
+        WallImpactDiagnosticsEnabled().load(std::memory_order_relaxed);
+    if ((!rumble && !impact) || !CodeMatches(m)) return std::nullopt;
+    if (impact) {
+      if (const auto request = EventCue(m, state, MeleeWall)) {
+        {
+          std::lock_guard lock{mMutex};
+          const auto now = static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count());
+          if (mWallImpacts.Count++ == 0U) mWallImpacts.FirstUs = now;
+          mWallImpacts.LastUs = now;
+        }
+        if (rumble) Add(*request);
+      }
+      return std::nullopt;
+    }
     if (pc == kHealthChangePc) {
       // rumble.h Damage: hits of a quarter heart or more while alive.
       const auto change = static_cast<std::int32_t>(state.r[1]);
@@ -346,6 +371,12 @@ public:
     mLast.reset();
     return last;
   }
+  WallImpactWindow TakeWallImpacts() {
+    std::lock_guard lock{mMutex};
+    const auto impacts = mWallImpacts;
+    mWallImpacts = {};
+    return impacts;
+  }
   void Reset() {
     std::lock_guard lock{mMutex};
     mMixer.Clear();
@@ -356,6 +387,7 @@ private:
   Mixer mMixer;
   std::atomic<std::uint64_t> mRequests{0U};
   std::optional<Request> mLast;
+  WallImpactWindow mWallImpacts;
   int mCode = 0;
 };
 

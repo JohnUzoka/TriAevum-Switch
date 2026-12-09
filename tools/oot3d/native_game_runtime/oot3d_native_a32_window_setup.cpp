@@ -587,6 +587,8 @@ void NativeA32WindowSession::Setup() {
   blockEntryHookOptions.HdFonts = hdFontsLoaded;
   blockEntryHookOptions.SariaInterface = sariaInterface;
   widescreenProjection.SariaRumble = &sariaRumble;
+  Oot3dNativeGame::SariaRumble::WallImpactDiagnosticsEnabled().store(launch.ExtendedDiagnostics,
+                                                                 std::memory_order_relaxed);
   if (sariaInterface) {
     widescreenProjection.SariaTitle = &sariaTitle;
     widescreenProjection.SariaHud = &sariaHud;

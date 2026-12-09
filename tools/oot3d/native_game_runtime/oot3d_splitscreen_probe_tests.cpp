@@ -1155,6 +1155,63 @@ void TestPlayerTwoRumble() {
     enabled.store(wasOn);
 }
 
+void TestWallImpactDiagnostics() {
+    using namespace SariaRumble;
+    struct Memory {
+        std::map<U32, U32> Words;
+        bool Read32(U32 address, U32 *value) {
+            const auto found = Words.find(address);
+            if (found == Words.end()) return false;
+            *value = found->second;
+            return true;
+        }
+    } memory;
+    for (const auto &site : kSites) {
+        memory.Words[site.Pc] = site.Word;
+        memory.Words[site.Pc + 4U] = site.Following;
+    }
+    memory.Words[0x0036F5D0U] = 0x0054AC24U;
+    memory.Words[kBombLiteral] = kBombExplodeAction;
+    memory.Words[kFishHookLiteral] = 0x42F00000U;
+    oot3d::recomp::a32::GuestState state{};
+    state.r[4] = 0x08001000U;
+    memory.Words[state.r[4]] = 2U << 16U; // player actor category
+    const auto pc = kSites[MeleeWall].Pc;
+    const bool wasRumble = SariaRumbleEnabled().exchange(false);
+    const bool wasDiagnostics = WallImpactDiagnosticsEnabled().exchange(false);
+    Runtime one, two;
+    one.Execute(pc, state, memory, true);
+    Require(one.TakeWallImpacts().Count == 0U, "disabled diagnostics do not capture wall impacts");
+    WallImpactDiagnosticsEnabled().store(true);
+    for (unsigned i = 0; i < 100U; ++i) one.Execute(pc, state, memory, true);
+    Require(one.Requests() == 0U && one.Sample() == 0,
+            "capturing wall impacts with rumble off must not request vibration");
+    // Another rumble event must not overwrite accumulated impact evidence.
+    one.Add({{255, 20, 150}, false, Bonk});
+    const auto impacts = one.TakeWallImpacts();
+    Require(impacts.Count == 100U && impacts.FirstUs <= impacts.LastUs,
+            "all impacts survive beyond the first 64 rumble requests and between host drains");
+    Require(one.TakeWallImpacts().Count == 0U && two.TakeWallImpacts().Count == 0U,
+            "draining clears only that instance's impact window");
+    memory.Words[state.r[4]] = 0U;
+    one.Execute(pc, state, memory, true);
+    Require(one.TakeWallImpacts().Count == 0U, "non-player actors are not wall impacts");
+    memory.Words[state.r[4]] = 2U << 16U;
+    memory.Words[pc] ^= 1U;
+    Runtime mismatched;
+    mismatched.Execute(pc, state, memory, true);
+    Require(mismatched.TakeWallImpacts().Count == 0U, "unverified guest code is not counted");
+    memory.Words[pc] ^= 1U;
+    SariaRumbleEnabled().store(true);
+    two.Execute(pc, state, memory, true);
+    const auto cue = two.TakeLast();
+    Require(two.Requests() == 1U && cue && cue->Kind == MeleeWall && cue->Value.Amplitude == 180 &&
+                two.TakeWallImpacts().Count == 1U,
+            "diagnostics retain the original wall-hit rumble cue exactly once");
+    WallImpactDiagnosticsEnabled().store(wasDiagnostics);
+    SariaRumbleEnabled().store(wasRumble);
+}
+
 // Several controllers may join at once (the user: a Pro Controller and a
 // lone Joy-Con, a pair and a lone Joy-Con): the first fresh join press
 // wins, the toast pictures the last one pressed, the others are ignored
@@ -1735,6 +1792,7 @@ int main() {
     TestPlayerOneController();
     TestPlayerOneRumble();
     TestPlayerTwoRumble();
+    TestWallImpactDiagnostics();
     TestOfferMixes();
     TestLoneJoyCons();
     TestLeftPad();

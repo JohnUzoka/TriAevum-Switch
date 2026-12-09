@@ -226,19 +226,66 @@ build/preparation profile rather than assuming all SariaUI work is redundant.
   Join warm-up measurements and the successful copied-hit test do not answer that question.
   A 2026-12-08 console attempt under the reported conditions (room 3 plus HD pack) could not
   run: the console was unreachable (no route to host).
+- Extended-diagnostic launches (`--extended-diagnostics`, retaining the normal launch arguments)
+  now capture native melee-wall events at `0x002BA158` for each instance independently of the
+  rumble setting. The existing rumble log stops after 64 requests and retains only the last
+  request per host frame; it cannot reliably mark repeated impacts.
+  `wall impacts:` lines carry player number, P1 guest-refresh count at drain time, impact count,
+  and first/last monotonic-clock microseconds. The hook records fixed-size counters/timestamps
+  under the existing mixer mutex; the host drains them after rendering, with no hook-side
+  allocation or file I/O. Multiple impacts between drains remain counted, but only their
+  first/last times survive; the refresh label is not a GPU frame ID or P2 refresh count.
+  Capture logs can perturb host timing and should be compared with diagnostics-off runs.
+  `oot3d_splitscreen_probe_tests::TestWallImpactDiagnostics` covers capture with vibration off,
+  more than 64 impacts, per-instance isolation, rejected actors/code, and preserved vibration.
+  The focused host test passes, as do Switch-toolchain syntax checks of window setup/frame.
+  No new Switch executable or console capture has yet verified these lines.
+- Once the console was available, the unchanged installed NRO was hash-matched to retained
+  `0.3.0-test.4` (`2fa1ac8b...`), not the public 0.3.0 package. With the HD pack on, P1 idle
+  in Deku room 0 and P2 hitting solid scenery outside (scene `0x55`), a controlled run used
+  30 seconds idle, 30 seconds of rapid B taps, then 30 seconds idle. There were 121 attack
+  taps and 24 logged `melee wall` contacts during the attack interval. Five complete
+  150-host-frame windows per interval, excluding the boundary window, averaged
+  29.9999/30.0001/30.0004 presentations per second and 10.7609/10.7902/10.7631 ms GPU busy.
+  Clocks stayed 1224/461/1600 MHz. This did not reproduce a sustained slowdown; it does not
+  rule out a P1-only or room-specific problem, nor quantify input latency. The new diagnostic
+  code above was not installed. Evidence: `warp-check/live-20261208/wall-test/`, including
+  `intervals.json`, raw performance snapshots, logged contacts, and `summary.json`.
+  System Close returned to HOME; all 75 captured save/config/preference files were byte-identical.
 
-### Water-surface blink report (2026-12-07 run; unresolved, needs a clip)
+### Ground/water flicker reports (updated 2026-12-08; unresolved)
 
-- The five `water-blinking-*.jpg` burst frames (13:05, live 0.3.0-test run, P1 side of the
-  Deku water room) contain no captured blink: pixel diffing them leaves the water region
-  stable (mean RGB differs by less than 1 unit and the dark-pixel share by less than 0.3%
-  between frames; under 1.5% of pixels change at all, at Link/HUD positions). The game log
-  in the same minute is quiet: no exception, no texture re-decode, no settled-block storm;
-  the P2 settled-source exception in that file is from 12:01, an hour earlier.
-- A single-frame still cannot show a temporal blink, and the burst missed it. Closing this
-  report needs an Album video clip of the moment, plus the session's `logs/` and `config/`.
-  The 0.2.5 effect-quad blend fix (water circles at 60 FPS) is shipped but does not cover a
-  blinking water surface; do not mark that fix as this report's cause or cure.
+- The older five `water-blinking-*.jpg` stills did not isolate the reported temporal event.
+  Similar average pixel values do not exclude localized flicker, and the game log does not
+  contain the per-frame texture-decode telemetry needed to exclude texture involvement.
+  Do not describe the surface as proven stable from those stills or equate it with the older
+  0.2.5 effect-quad/ripple report.
+- The user supplied two Album recordings, preserved read-only with session logs/settings in
+  `warp-check/live-20261208/`: `2026120803504500-...mp4` (874 frames) and
+  `2026120803513400-...mp4` (891 frames). The console's installed test.4 NRO was unchanged.
+  Captured settings: legacy 60 FPS, Fine grass, HD pack on at cap 2x, Native lighting.
+- Ground recording: all frames were inspected. A large brown foreground shape briefly
+  occludes the lower view at frame 673, PTS 22.866356 s, between frames 672/674
+  (22.833011/22.899700 s). Its soft silhouette suggests a close object, but the actor and
+  cause are unproven. Moving ground/grass shows fine-detail changes; no conclusive ground-only
+  geometry, replacement-texture, or lighting failure was isolated. Evidence and full PTS map:
+  `ground-analysis/`, especially `occluder-f672-f673-f674.png`.
+  The user subsequently identified this brown flash as the likely reported symptom after
+  landing in the water/onto the ground, while noting that faster flashes may be absent from
+  the video. Full-frame inspection of 672/673/674 confirms foreground coverage over both
+  floor and part of the nearby plant for one captured frame, not an isolated floor-texture
+  change. A small leaf-like object is also visible near the right edge in nearby frames;
+  its identity and relationship to the large flash are not established. No native draw or
+  effect-batch identity has been captured, so a particle-interpolation code change would
+  be speculative. The 30 FPS recording cannot exclude additional events between its frames.
+- Water recording: sharp polygon-like contrast boundaries remain anchored relative to the
+  shoreline while fine surface patterns animate (frames 0/30/60, 74-76, 600/607/614).
+  These are visible spatial shading discontinuities, not a proven whole-pool or ripple-ring
+  disappearance. Actual mesh topology and renderer cause are not established. Evidence:
+  `water-analysis/water-seam-time-separated.png` and the shoreline comparison strips.
+  Both Album recordings sample at about 30 FPS while gameplay reports about 60 FPS; missing
+  alternation between recorded frames cannot be excluded. These observations do not resolve
+  the user's reported flicker or justify a speculative rendering change.
 
 
 
@@ -284,13 +331,71 @@ build/preparation profile rather than assuming all SariaUI work is redundant.
 
 Published as the latest stable (PR #29, merge `fe0b280d`; the NRO rebuilt from that commit with
 dev tools OFF: `143,996,479` bytes, whole-AOT closure of `1f02fdf9`; shader packs regenerated in
-the release build: 3,082 shaders, 0 failures). The rc.1 console qualification above is what this
-build was smoke-tested as; the release NRO differs from rc.1 only by its build stamp (64, dev
-tools already OFF). OTA offers it to 0.2.10 (build 63). Open after release: the old hard hang,
+the release build: 3,082 shaders, 0 failures). The rc.1 console checks qualified that candidate,
+not the released executable: the release rebuild changed AOT optimization settings and code
+size. OTA offers it to 0.2.10 (build 63). Open after release: the old hard hang,
 physical P2 gyro/rumble reports, issue #28 (Forest Temple face artifact, Fire Temple texture
 loss; likely an oversized raw pack - needs the reporter's logs/settings), and re-verifying the
 shrink script on Henriko's 6.0 pack (6.0 keeps the 5.0a layout, so the 2x/3x shrink should work;
 the shipped instructions and textures-switch copy are still 5.0a).
+
+## 0.3.0 release performance regression (2026-12-08)
+
+- The user reports a significant slowdown after updating from test.4. The installed release
+  hash matches the published NRO (`3688905e...`). This report is the reproduction; the current
+  captured Hyrule Field window records 21.39 host FPS / 42.79 guest refreshes per second and
+  43.68 ms guest execution per presentation at stock 1020/307/1331 MHz.
+- Test.4's ELF `.text` is 111,569,424 bytes; the released ELF's is 132,026,000 bytes. Generated
+  guest function symbol sizes grow by 20,641,176 bytes, while other text symbols shrink by
+  123,352 bytes. The release wrapper omitted the tested `--sparse-block-entries` and
+  `--fold-vfp-literals` generator flags and reset GCC PGO from `use` to `none`.
+  Release-generated source contains 169,956 block-entry callbacks versus 827 gated callbacks
+  in the test.4-associated source. Native VFP, lean stack and lean statistics were retained.
+  The generator source is unchanged; the new generator tree key reflects census/manifests.
+- The renderer's Dec 2 versus Dec 6 log date is not a source rollback: inspected renderer
+  code/constant sections match apart from the timestamp string; grass renderer sections match.
+  The settings snapshots differ independently: earlier `grass` absent / `grass_style=fine`
+  means grass Off, while the regression snapshot has `grass=draw` / default style. The updater
+  does not install configuration files. Neither the date nor settings explains away the AOT
+  build regression; their individual performance contributions are not yet quantified.
+- `workshop-OOT/scripts/build-fork.sh` now defaults to both tested generator flags.
+  `release-fork.sh` requires explicit PGO use and audits the configured generation before
+  packaging. Four existing sparse-entry/VFP-folding tests pass; guard probes reject non-PGO
+  and dense-entry release configurations. The corrected candidate restores the matching
+  retained `profile2` PGO configuration and verified generator alias `432c798dde`.
+  The PGO cache's sibling program had become stale; it was restored from the retained
+  copied-hit program whose SHA matches the generated C++ manifest before regeneration.
+- A matched executable comparison now uses file 1 at the Hyrule Field entrance, no camera
+  movement, the current grass/texture settings unchanged, and stock 1020/307/1331 MHz.
+  The last four complete 150-host-frame windows give release/test.4 presentation rates
+  22.3043/59.9998 FPS, guest CPU per refresh 21.0413/11.8195 ms, and GPU busy
+  9.4126/10.0503 ms. Guest CPU is normalized per window as `guest * fps / guest_fps`.
+  This supports an executable/AOT regression rather than attributing it to grass being enabled.
+  Both runs loaded the same save and retained the same settings; the corrected candidate must
+  still be checked independently. Raw windows and result: `regression-030/matched/`.
+- The corrected `0.3.1-rc.2` candidate was built and console-qualified at that same viewpoint:
+  59.9835 host/guest FPS, 11.8154 ms guest CPU per refresh, and 9.8216 ms GPU busy, with settings
+  and clocks unchanged. Its NRO is 122,869,311 bytes (`704933c1...`); all 12,672 translated
+  function-symbol sizes match test.4, totaling 94,437,392 bytes. Four existing sparse-entry/VFP
+  tests and the configured release-optimization audit pass. This restores the tested profile;
+  it does not separately quantify PGO, sparse entry checks and VFP folding.
+  System Close returned to HOME; all 77 captured save/settings/preference files were unchanged.
+- Final `0.3.1` / build 65 retained that profile: only the build-version object recompiled
+  before relinking, with zero-residual AOT audit passing. The installed final NRO is
+  122,869,311 bytes (`1adc5ef8...`); NACP version and updater build 65 were observed.
+  Final gameplay at the same Hyrule Field viewpoint averaged 60.0046 FPS and 11.7116 ms
+  guest CPU per refresh at stock clocks. System Close reached HOME; all 77 captured
+  save/settings/preference files were byte-identical. No public release had been published at qualification time.
+  Final NRO/ELF/provenance: `~/oot3d-work/release-regression/0.3.1/`; matched measurements and
+  preservation results: `warp-check/regression-030/`. Do not repeat the earlier claim that
+  release and rc.1 differ only by their build stamp.
+
+  The verified profile build used `PGO=use`, `PGO_PROFILE=~/workshop-OOT/pgo/profile2`,
+  `AOT_GENERATOR=432c798dde`, `AOT_GEN_FLAGS='--sparse-block-entries --fold-vfp-literals'`,
+  and developer tools OFF. The generator alias is justified by byte-identical generated C++
+  and matching code/program/selection hashes; it must not be reused blindly after generator
+  or program changes. Final version/build metadata are `0.3.1` / `65`.
+
 
 ## What was fixed / added
 
