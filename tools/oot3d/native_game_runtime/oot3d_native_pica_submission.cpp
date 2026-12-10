@@ -595,8 +595,10 @@ bool Oot3dNativePicaSubmissionQueue::CaptureGeometryResource(
       entry.PageStamps.clear();
     }
     entry.LastUsedSequence = ++mGeometrySnapshotSequence;
-    UnlinkGeometry(entry);
-    LinkGeometryNewest(*cached);
+    if (&entry != mGeometryLruNewest) {
+      UnlinkGeometry(entry);
+      LinkGeometryNewest(*cached);
+    }
   }
   if (entryOut != nullptr) *entryOut = &cached->second;
 
@@ -617,11 +619,20 @@ bool Oot3dNativePicaSubmissionQueue::CaptureIndexAndVertexResources(
     return true;
   }
 
-  // Index buffer, vertex loaders and the textures captured next: one
-  // allocation instead of regrowing the snapshot vector on every draw.
-  submission.Resources.reserve(submission.Resources.size() + 1U +
-                               vertex.Loaders.size() +
-                               submission.State.Textures.size());
+  // Index buffer, active vertex loaders and enabled textures: size the vector
+  // to the exact snapshot count instead of reserving all 12 loader slots.
+  size_t resourceCount = vertex.Indexed ? 1U : 0U;
+  for (const auto &loader : vertex.Loaders) {
+    if (loader.ComponentCount != 0U && loader.ByteStride != 0U) {
+      ++resourceCount;
+    }
+  }
+  for (const auto &texture : submission.State.Textures) {
+    if (texture.Enabled) {
+      ++resourceCount;
+    }
+  }
+  submission.Resources.reserve(submission.Resources.size() + resourceCount);
 
   uint32_t minimumIndex = vertex.VertexOffset;
   uint32_t maximumIndex = 0;
@@ -631,12 +642,13 @@ bool Oot3dNativePicaSubmissionQueue::CaptureIndexAndVertexResources(
       SetError(error, "PICA index buffer size overflows");
       return false;
     }
-    Oot3dPicaResourceSnapshot indices;
+    auto &indices = submission.Resources.emplace_back();
     GeometrySnapshotCacheEntry* indexEntry = nullptr;
     if (!CaptureGeometryResource(
             Oot3dPicaResourceKind::IndexBuffer, 0U, vertex.IndexPhysicalAddress,
             0U, static_cast<size_t>(vertex.VertexCount) * indexSize, indices,
             error, &indexEntry)) {
+      submission.Resources.pop_back();
       return false;
     }
     const auto indexBytes = indices.ResolvedBytes();
@@ -669,7 +681,6 @@ bool Oot3dNativePicaSubmissionQueue::CaptureIndexAndVertexResources(
         indexEntry->IndexMaximum = maximumIndex;
       }
     }
-    submission.Resources.push_back(std::move(indices));
   } else {
     const uint64_t maximum =
         static_cast<uint64_t>(vertex.VertexOffset) + vertex.VertexCount - 1U;
@@ -699,15 +710,15 @@ bool Oot3dNativePicaSubmissionQueue::CaptureIndexAndVertexResources(
       SetError(error, "PICA vertex loader snapshot range overflows");
       return false;
     }
-    Oot3dPicaResourceSnapshot resource;
+    auto &resource = submission.Resources.emplace_back();
     if (!CaptureGeometryResource(Oot3dPicaResourceKind::VertexLoader,
                                  static_cast<uint8_t>(loaderIndex),
                                  static_cast<uint32_t>(physicalAddress),
                                  minimumIndex, static_cast<size_t>(byteCount),
                                  resource, error)) {
+      submission.Resources.pop_back();
       return false;
     }
-    submission.Resources.push_back(std::move(resource));
   }
   return true;
 }

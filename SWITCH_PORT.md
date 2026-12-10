@@ -396,6 +396,320 @@ the shipped instructions and textures-switch copy are still 5.0a).
   and matching code/program/selection hashes; it must not be reused blindly after generator
   or program changes. Final version/build metadata are `0.3.1` / `65`.
 
+## Play-session fixes and investigations (2026-12-10)
+
+Evidence pulled read-only from the Switch Lite to `~/oot3d-work/warp-check/session-20261209/`
+(logs, config, Album clips) and verified on console in a data-isolated root (`/switch/ootv210`,
+120 `.rodata` root literals, executable `.text` identical to the normal-root NRO `0ea47c2cb049...`;
+evidence `~/oot3d-work/build-verify-20261210/`). Normal install NRO (`1adc5ef8`, 0.3.1 build 65)
+was left untouched; all 55 snapshotted real save, backup, config, and preference files verified
+byte-identical after cleanup.
+
+### Fixed and verified
+
+- **Ocarina shoulder hints showing `L`/`R` instead of `ZL`/`ZR`**: `gfx_deko3d_pica_resources.cpp`
+  and `message_button_glyphs.h` now identify the localized 512x256 ETC1A4 `menu_okarina_parts00`
+  atlas (`IsOcarinaPartsAtlas`, transparent separator rows `y=159` and `y=175`) and rewrite cells
+  `(208,160)` and `(224,160)` to `ZL`/`ZR` on both native and HD pack paths. Console-verified on
+  Song of Time (`41-song-of-time-zl-zr.jpg`: `Y`, `ZL`, `ZR` rendered on the staff).
+- **Water Temple D-pad boots refusal / faded boots icon while holding Hookshot**:
+  `oot3d_top_screen_gameplay_action_consumer.cpp` gated `Equipment.Eligible` on `heldActor == 0`,
+  which rejected D-pad boots whenever Link had the Hookshot/Longshot armed (`Arms_Hook`,
+  `heldItemAction` 16/17). Allowed `heldActor != 0` for `heldItemAction == 16 || 17`.
+  Console-verified at Lake Hylia (`46-lake-hookshot-armed.jpg` / `47-lake-hookshot-boots-toggled.jpg`:
+  boots icon stays active while Hookshot is armed).
+- **SariaUI ocarina overlay overlapping dialogue-owned ocarina menus**:
+  `SariaSongs::State` in `oot3d_saria_songs.h` now stands down during dialogue-owned ocarina
+  actions (`play + 0x2B80` in `2..27`, `40`, `42..45`, matching `ReadTopScreenOcarinaUiActive`).
+  Covered by `TestDialogueOcarinaStanddown` in `oot3d_saria_songs_tests`; not yet exercised in a
+  live NPC song-teaching cutscene on console.
+- **Fine grass flicker at Lon Lon Ranch**: `grass_draw_memo.cpp`, `grass_async_placement_builder.cpp`,
+  `grass_switch_profile.cpp`, and `gfx_deko3d_grass.cpp` stabilize placement/cull handoff and
+  instance memoization for Fine style (`oot3d_grass_switch_tests` 0 failures; Lake Hylia grass
+  observed steady at 60 FPS in `46-lake-hookshot-armed.jpg`, Lon Lon Ranch Fine-grass clip not yet
+  re-recorded).
+- **PICA submission allocation / geometry front-cache overhead**:
+  `oot3d_native_pica_submission.{h,cpp}` raises `kGeometryFrontSlots` to 4096 (heap-allocated in
+  `std::vector` to stay off Switch's 1 MiB main thread stack after an initial `std::array` boot
+  overflow in `Setup()`), skips redundant LRU relinks when already newest, and reserves the exact
+  active loader + enabled texture count per draw. Lake Hylia isolated run held 60.00 FPS
+  (`guest=13.18 ms`, `gpu_busy=13.22 ms`, `oot3d_native_pica_submission_tests` ok).
+
+### Investigated — no speculative fix applied
+
+- **Area-entry HD texture pop-in**: the user confirmed that the native-to-HD swap itself is
+  the reported glitch, not corruption. Describing it as normal did not address the report.
+  See the measured first-draw loading changes below.
+- **Link mouth texture**: matching static combiners and decodable textures did not rule out
+  the reported artifact. Animated textures, geometry and V3's out-of-range UVs differ;
+  targeted comparisons and the still-unresolved reproduction are recorded below.
+- **Persistent water flicker**: Lake Hylia / Water Temple recordings remain unresolved (30 FPS
+  Album capture cannot rule out 60 FPS frame alternation; no speculative PICA/interpolation change).
+- **Area slowdowns (Fishing Pond / Zora's Domain)**: the original exact audio budget-exit
+  diagnosis was not established by the profile. Native audio and translated interior blocks
+  both ran, but the profile did not record the exhaustion PC. The sparse-budget contract
+  correction and targeted console measurements below supersede that diagnosis.
+
+## HD entry loading, mouth isolation and audio scheduling (2026-12-10)
+
+Evidence: `~/oot3d-work/entry-mouth-perf-20261210/verification.json`, raw logs, matching
+`baseline.{nro,elf}` / `candidate.{nro,elf}`, and `preservation.json`. Screenshots are in
+`~/oot3d-work/build-verify-20261210/` with `baseline-`, `candidate-` and `mouth-` prefixes.
+This is a private development build, not a public release or a replacement of the installed NRO.
+
+### HD entry pop-in
+
+- `PicaResources::TextureHandle` waits for a pending world replacement before its first draw,
+  including cached pending natives. Waits share the existing `config/texture_pack_hold` budget:
+  default 1000 ms per entry, maximum 2500 ms, disabled by `0`/`off`, and only in the first 60
+  frames. Time spent waiting is still excluded from the pacing governor's work estimate.
+- `NoteRoom` / `EntrySerial` reopen that bounded window at primary-player room changes without
+  discarding scene preloads or invalidating scene jobs. Player-two unlisted draws do not wait.
+  Live HD settings changes still do not acquire a loading hold.
+- Entry world uploads have a bounded 64 MiB allowance instead of the gameplay 16 MiB allowance;
+  ordinary gameplay and menu uploads keep the existing policy. This is not an unlimited upload
+  or a guarantee against pop-in after the time/window/memory budget is exhausted.
+- The new test root `/switch/ootv211` explicitly pointed its HD pack at the real texture folder
+  and copied the actual Better Link v3 mod. Startup confirmed `romfs_mods=active:6` and the pack
+  logs confirmed HD loads. The earlier `/switch/ootv210` qualification lacked those assets and
+  was not proof of HD-pack or Better Link behavior.
+- Same copied file 2, original scene-list snapshot, Forest Temple entrance (scene 3): baseline
+  first draws were `ready=0 native=16`, with 16 start swaps. Candidate was `ready=16`, with
+  zero start swaps. Hold time increased from 189 to 337 ms. A later camera sweep still caused
+  one late native-to-HD swap in both runs; complete elimination is not claimed. Title-scene
+  native-first draws also fell from 21 to zero.
+- Three focused texture-runtime tests pass, including room changes retaining decoded images
+  for unseen rooms and unchanged-room notifications not reopening the entry window.
+
+### Mouth artifact: unresolved, no appearance workaround shipped
+
+- Retained Water Temple close-ups show the reported black mouth rectangle. New private-root
+  near-wall/idle/attack views did not reproduce that rectangle, with original V3 and HD both
+  on and off. These are negative reproductions, not evidence that the original report is fixed.
+- V3's adult mouth has 22 vertices with V in `1.03119..1.96867`; Vanilla+'s is inside `0..1`.
+  Both require REPEAT. Inspected native/HD sampler and shader paths retain that wrapping.
+  V3's animated `m00` differs from its static mouth; matching static combiners did not rule out
+  animated material, geometry or draw-state problems. The other three animated mouth textures
+  match Vanilla+ byte-for-byte; the textures themselves contain detail, not a black rectangle.
+- A private diagnostic actor changed only 22 signed-16 V coordinates (44 bytes), shifting V by
+  `-0.9999544682868873` because exact -1 is not representable at the original UV scale. Its
+  near-wall view also did not reproduce the rectangle. It is retained as `v3-mouth-vminus1.zar`
+  for diagnosis, was removed from the console, and is not a production mod/fix.
+- A useful positive capture must identify actual mouth draw state while the rectangle is
+  present. Existing `--pica-semantic-trace` can filter content IDs `0x6b304d4b572f7a03`,
+  `0x6eb512251ed0dc77`, `0x0e0cede2d09a267f`, `0x57b22a01a6e3f518`, `0x6b90105b334ba989`.
+  Compare sampler, dynamic TEV state, shader and geometry, not only the source texture image.
+
+### Audio optimization and slowdown measurements
+
+- Delay/reverb native kernels previously charged every basic block even in sparse-generated
+  builds. Generated override prologues now derive/pass the actual charged-block mask (current
+  sparse delay `0x19`, reverb `0x0D`). Validated native continuations at `0x004A0298` and
+  `0x004A03A0` resume sample loops after a scheduling exit. No budget widening, refund or
+  clamping: short-budget exits retain the translated code's exact intermediate state.
+- Current sparse full calls cost 645 / 323 units, not the earlier quoted legacy-native
+  1932 / 2247..2887. Both fit a fresh 2048-unit slice. The aggregate profile attributed 14.83%
+  of sampled time to listed audio blocks (including profiling overhead), not specifically to
+  Fishing Pond or Zora's Domain.
+- Differential checks pass for all four full-function/continuation PCs in both full and sparse
+  generation: 20,000 randomized trials per PC/mode, plus scheduler-checkpoint regression cases.
+  Generator tests pass (3); Switch build passes its zero-residual audit; 758 source guards pass.
+  Two obsolete source-layout guards were removed, not re-pinned to new implementation text.
+- Console comparison: same private copied adult save, entrance, HD/mod/settings and high clocks
+  (1224/460.8/1600 MHz). Means of four complete final performance windows, stationary views:
+
+  | View | Baseline guest ms | Candidate guest ms | Candidate UI build ms |
+  |---|---:|---:|---:|
+  | Fishing Pond, SariaUI | 11.905 | 11.943 | 0.340 |
+  | Zora's Domain, adult | 10.689 | 10.649 | 0.298 |
+
+  Both builds stayed around 60 FPS in these views. This does not demonstrate a meaningful
+  idle CPU/FPS gain or resolve the reported worst-case slowdown. Candidate Fishing Pond with
+  Single Screen measured 11.947 ms guest / 0.369 ms UI build, also about 60 FPS: no SariaUI
+  overhead reproduced at that view. No claim is made about active fishing or another camera.
+- Historical pond timings below were originally quoted per host presentation and combined
+  neighboring windows. The normalized, frame-matched analysis in the follow-up below supersedes
+  those numbers. No speculative GSP/UI change was applied.
+- Only private save copies had entrance/scene/checksum changes for native scene loading.
+  All 81 backed-up real save/backup/config/preference/launcher files were byte-identical after
+  cleanup; no real save was written or rolled back. Private root removed, launcher metadata
+  restored, HOME observed, inputs neutral and lock released. The virtual controller was not
+  detached, following the shared-console rule.
+
+## Fishing Pond slowdown follow-up (2026-12-10)
+
+- Issue 28 model-mod question posted after reading the reporter's HD-off confirmation:
+  https://github.com/JohnUzoka/TriAevum-Switch/issues/28#issuecomment-7592771140 . The reply
+  corrects the earlier oversized-pack assumption and does not blame a Link mod for Ingo/ice.
+- Historical raw capture: `warp-check/session-20261209/logs/tail-perf.txt:1663-1670`, window
+  ending at host frame 256500, is 23.8722 host FPS / 47.7445 guest refreshes/s. Its 35.5527 ms
+  guest time is per host presentation: **17.776 ms per guest refresh**, not 35.55 ms per step.
+  Normalize host-based times/counts by `fps / guest_fps`. Actor update/draw timers already use
+  update steps/draw passes and must not be divided by that ratio again.
+- The exact matching SVC/GPU values are 10.650 ms per host / 9.628 ms GPU busy. The previously
+  quoted 10.385 / 9.291 pair belongs to host frame 256350, not the worst-FPS window.
+
+  | Historical pond window | Host FPS | Guest ms/refresh | SVC ms/refresh | 0x32 calls/refresh |
+  |---|---:|---:|---:|---:|
+  | 252450, fast | 59.99 | 11.94 | 2.30 | 6.11 |
+  | 256500, slow | 23.87 | 17.78 | 5.33 | 6.11 |
+
+- This is a sustained slowdown: roughly 100 seconds below 30 host FPS, not just entrance
+  loading. Main-thread guest execution and host-service time both increase after normalization.
+  No syscall-count storm: `0x32` frequency is unchanged; average latency rises 341.4 to 831.6 us.
+- Strongest workload correlation: actor draw time rises 1.66 to 3.69 ms/pass, captured draws
+  about 111 to 218 per real step, and command-list words about 49k to 97k per real step. Fishing
+  instance count stays 17 and actor updates do not increase comparably. The actor category
+  label (`Fishing/prop` vs `Fishing/npc`) is the last instance's category, not evidence that
+  the player started a minigame or dialogue.
+- GPU busy decreases, frame-slot/drain waits are zero, and renderer idle is 22.27 ms/host in
+  the worst window. No clock drop or deliberate adaptive-30 lock occurred: clocks remained
+  1224/461/1600, legacy mode locked at 60. Missed deadlines lead to two guest refreshes per
+  presentation and loss of cheap in-between presentations, amplifying the workload.
+- Total `0x32` time includes all IPC services, not just GSP. Matching PICA list execution is
+  5.699 ms/host, including 3.224 ms capture, so those must not be added together. Index/vertex
+  capture is 2.420 ms, mostly the residual category rather than measured copying or mapping.
+  Existing logs do not attribute the remaining IPC time by service/command. A GSP optimization
+  would therefore still be speculative.
+- Other correlations are not proven causes: grass source observation grows to 4.44..6.24 ms
+  despite no grass draws; the asynchronous hitch writer spends much of the window in SD I/O.
+  Writer wall time is not a per-frame stall. The aggregate guest profile has no scene/time
+  bounds linking it specifically to the pond interval.
+
+### New console experiments and limits
+
+- Evidence: `~/oot3d-work/pond-stalls-20261210/`, including per-view logs, screenshots,
+  `camera-intervals.json`, a private diagnostic savestate and `preservation.json`. The local
+  state file retains guest memory but not the host free-camera angles; a camera pitch input
+  must be reapplied after loading it. No model change or state load across model variants.
+- The supplied clip immediately preceding pond entry shows **child Link**, not adult Link.
+  Used a copy of the real child slot, changing only the private copy's entrance/scene/CRC,
+  with the reported legacy60/Fine/3x/HD2x/high-clock settings and actual Better Link v3.
+- Child shoreline/orbit views stayed near 60 FPS. Swimming and pitching the camera toward
+  the pond floor reproduced a smaller live slowdown: windows 9900..10350 were about
+  47.95..49.68 FPS, 13.29..13.35 ms guest per refresh. This is not the historical 17.78-ms
+  worst workload, and does not prove that the deep plateau is fixed.
+- Retained that guest moment, then compared the earlier and current development executables
+  in the same private root. With guest/actor profiling disabled and `offload_perf=0` (no
+  per-hitch writer; perf windows use the synchronous path), the matched camera recovered to
+  around 60 FPS after transient misses on both builds. Re-enabling the original diagnostics
+  on the earlier executable also held around 60 FPS. Thus neither the audio change nor
+  profiling alone is established as the cause of the initial slowdown. Loading the state
+  resets some host/camera/cache history, so it is not an exact preservation of that plateau.
+- Underwater/dive sampling likewise did not reproduce the historical 24-FPS workload. No
+  additional performance code change was justified in this pass. Remaining attribution needs
+  a positive heavy-draw capture with IPC elapsed time split by stable service/original command
+  and consistent guest-refresh/real-step denominators, not another idle entrance benchmark.
+- Removed `/switch/ootv212`, restored Sphaira metadata, closed to HOME and cleared inputs.
+  All 81 fresh save/backup/config/preference/launcher snapshots were byte-identical afterward;
+  no real save writes/restoration, normal NRO replacement, controller detach or publication.
+  Console lock released; the diagnostic state remains local only.
+
+## Service-specific IPC timing and sustained pond capture (2026-12-10)
+
+- Added `oot3d_native_ipc_profile.h`, a 64-group fixed-storage profiler keyed by service,
+  original request header and guest thread. The CTR dispatcher labels the request before
+  writing its response; the process reuses the existing SVC timer. No extra per-call clock
+  sample, heap allocation, event-string construction or unbounded map in the probe.
+- `perf.txt` now includes `guest_ipc: host_frames=N frames=W calls=... total_ms=...` followed
+  by service/header/thread groups with calls per host presentation, elapsed ms per host
+  presentation, average us/call and window maximum us/call. All groups are emitted in elapsed
+  time order; counters/maxima reset per window. Overflow calls/time are explicit and included
+  in totals. The scope matches `guest_kernel`'s game-thread dispatcher SVC totals, not separate
+  second-core exits or invoke-only services outside that dispatcher.
+- Focused process and CTR host tests pass, including group separation, full-table accounting,
+  window reset and preserving request `0x00080082` rather than response `0x00080040`. The
+  Switch build passes its zero-residual audit. Two existing generated true-AOT process-test
+  cases are unavailable in the host build; they are not reported as exercised.
+- Actual HD pack and Better Link v3, copied child save, original high clocks/legacy60/Fine/3x
+  settings, private root only. Camera orbit while swimming produced a sustained 40..43-FPS
+  interval; `07-held-slow-orientation.jpg` and the input intervals record the view. This is
+  a positive sustained slowdown, though not the historical 24-FPS worst case.
+- Evidence: `~/oot3d-work/ipc-stalls-20261210/`, including raw per-view/final logs,
+  `ipc-windows.json`, candidate NRO/ELF, screenshots, diagnostic state, build/test output and
+  `preservation.json`. Seventy pond windows were checked: IPC counts match the existing SVC
+  `0x32` counts; group elapsed sums and existing per-immediate elapsed times agree within
+  printed rounding. No group overflow in the captured steady slow windows.
+
+  | Same-process window | Fast orientation, 7500 | Slow orientation, 9300 |
+  |---|---:|---:|
+  | Host FPS | 60.00 | 40.63 |
+  | Guest ms/refresh | 12.14 | 13.84 |
+  | All IPC ms/refresh | 1.640 | 2.313 |
+  | GSP queue, thread 0, ms/refresh | 1.228 | 1.842 |
+  | GSP queue, thread 0, average us/call | 409.3 | 631.1 |
+
+- Attribution is now measured rather than assumed: **over 99% of steady IPC elapsed time is
+  `gsp::Gpu`, request `0x000C0000` (TriggerCmdReqQueue)**. At window 9300, per-host IPC time
+  is 3.408 ms: thread-0 GSP 2.714 ms, thread-4 GSP 0.687 ms, DSP 0.006 ms (printed rounding).
+  No filesystem IPC appears in that window. RomFS reads do contribute to entrance/loading
+  windows separately; one startup read reached about 101 ms, not the held plateau.
+- Inside the matching graphics work, command-list execution rises 1.199 to 2.334 ms/host;
+  capture is included in it (0.644 to 1.285 ms/host), not additive. List walking excluding sink
+  work rises 0.512 to 0.970 ms/host. The slow window's renderer still has 14.07 ms idle/host.
+  This identifies CPU-side graphics submission, not GPU saturation, DSP IPC or steady asset
+  reads, as the IPC-heavy path in this reproduction. It does not show IPC alone accounts for
+  the entire FPS loss, nor identify all cost inside each GSP packet.
+- No timing suppression, guest-budget widening or speculative rendering change was applied.
+  The probe is ready for deeper command-list/geometry work; this pass does not claim a
+  performance fix or proof that the historical 24-FPS plateau has precisely the same split.
+- A newly captured private guest state is retained locally. Host camera/cadence history is
+  still not fully represented by a savestate. Removed the test root after closing to HOME,
+  restored launcher metadata and neutralized inputs; all 81 fresh real-file snapshots match,
+  with no real game save writes/restoration, normal NRO replacement or controller detach.
+
+## Graphics submission optimization and reversal test (2026-12-10)
+
+- Retained changes in `oot3d_native_pica_frontend.{h,cpp}` batch grouped plain-register writes
+  (bulk copies/full mask, tight merges/partial mask, dirty-line updates per run), decode full-mask
+  Float32/Float24 uniforms vector-at-a-time, walk composition/pass spans monotonically within
+  each command list, and avoid sorting already sorted composition spans. Trigger/sink order,
+  register wrapping, masked writes, pending/stale uniform queue state and composition ownership
+  remain covered by differential packet/state checks. `BatchedWords` now counts grouped plain
+  extras too; it is not evidence that fewer guest commands or GPU draws were executed.
+- `oot3d_native_a32_ctr_host_gsp.cpp` keeps an owned command-list snapshot but allocates its
+  words without value-initialization: the complete guest read overwrites them before submission.
+  Failed reads do not submit the buffer; empty lists allocate no word storage. This removes
+  redundant zero-filling without aliasing mutable guest command memory or adding buffer caches.
+- Rejected an experimental geometry certificate/address shortcut. It skipped translation/view
+  setup for unchanged snapshots and passed correctness checks, but extra certificate checks on
+  misses did not produce a consistent total capture gain. Production submission `.h/.cpp` were
+  restored to their pre-experiment contents; meaningful new behavioral regressions were kept.
+- Focused checks pass: submission capture (again after rollback), vertex snapshot replay,
+  offload capture/plan/LRU, frontend, CTR host, and list walking. The latter covers all 777
+  registers x 16 masks, grouped boundaries/truncation, both uniform formats and queue states,
+  a composition oracle and 100 lists x 16 option combinations (1,600 lists). An initial oracle
+  fixture incorrectly expected a same-owner hole across different renderer-instance IDs; its
+  temporal identity/packet address were corrected, preserving the packet/state/counter assertions
+  and strengthening the `SameOwnerHole` check. The production logic was not weakened for it.
+- Final Switch build passed its zero-residual audit and ran in the private root after the
+  geometry rollback. Evidence: `~/oot3d-work/gsp-opt-20261210/verification.json`, matching final
+  NRO/ELF, baseline/experimental/reversal/final logs and screenshots, input intervals and tests.
+
+  | Command-walk cost, ns/word | Baseline reversal | Final retained changes | Reduction |
+  |---|---:|---:|---:|
+  | Pond orientation A | 22.022 | 21.513 | 2.3% |
+  | Pond orientation B | 22.034 | 21.140 | 4.1% |
+
+- Means use the last three complete windows per captured view, with the same copied child
+  save/state, camera clamp/offset/turn sequence, HD/V3, legacy60/3x/Fine and high clocks. Runtime
+  animation/culling/cache history still varies, so per-word work is the narrower comparison.
+  An initial baseline A held 48..49 FPS while the experimental build reached 60; reversing to
+  the old NRO also reached 60. That **does not establish an FPS improvement**. Final A included
+  a 54-FPS transient before returning near 60; B stayed around 60. The historical 24-FPS plateau
+  remains unresolved; these are modest CPU-path reductions, not a claim that the slowdown is fixed.
+- The Debug host benchmark compares fast walking against the old per-word reference and includes
+  earlier fast-mode improvements. Its roughly 3x synthetic ratio is not this task's incremental
+  speedup and must not be presented as a Switch performance gain.
+- The shared console was released with launcher metadata restored during offline checks. Horizon
+  used its own slot; no lock was overridden. On reacquisition, fresh shared/real-file snapshots
+  matched the originals, and final verification/cleanup preserved all 81 files. Removed the owned
+  `/switch/ootv212` fixture, closed to HOME and cleared inputs; no real save writes/restoration,
+  normal-install replacement, controller detach or publication. Changes remain local/uncommitted.
+
+
+
+
 
 ## What was fixed / added
 

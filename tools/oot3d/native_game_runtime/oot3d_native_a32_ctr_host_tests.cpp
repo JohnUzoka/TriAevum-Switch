@@ -1470,11 +1470,16 @@ void RunAllTests() {
                 memory.Write32(0x1FF82090, 0xFFFF8001),
             "cannot write GSP:FlushDataCache request");
     state.r[0] = gspSession;
+    NativeA32IpcKey requestProfile;
+    context.IpcRequest = &requestProfile;
     Require(host.HandleSvc(0x32, state, memory, context).Action ==
                     NativeA32HostAction::Resume &&
                 memory.Read32(0x1FF82080, &response) &&
                 response == 0x00080040,
             "GSP:FlushDataCache rejected coherent guest memory");
+    Require(requestProfile.Service == NativeA32IpcService::Gsp &&
+                requestProfile.Command == 0x00080082U,
+            "IPC timing must retain the request header, not its different response header");
 
     Require(memory.Write32(0x1FF82080, 0x001E0080) &&
                 memory.Write32(0x1FF82084, 0x19) &&

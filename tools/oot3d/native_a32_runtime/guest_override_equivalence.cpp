@@ -336,6 +336,9 @@ using OverrideFn = bool (*)(Oot3dWholeAotFrame&, Oot3dWholeAotContext&,
 struct Scenario {
     a32::GuestState Guest{};
     uint32_t Budget = 0;
+    uint32_t StartPc = 0;      // audio continuation regressions can start at the function entry
+    uint32_t ResumeBudget = 0; // zero: compare one slice; otherwise resume BlockLimit exits
+    bool RequireNative = false;
     uint32_t HookMode = 0; // 0 none, 1 outside, 2 inside, 3 all, 4/5 profile (outside/inside)
     bool SkipFirst = false;
     bool Trace = false;
@@ -349,6 +352,10 @@ struct Outcome {
     std::vector<uint32_t> Hooks;
     uint64_t Generation = 0;
     uint64_t Trace = 0;
+    // Audio sliced regressions: exact exit PCs, budgets, guest state and write
+    // fingerprints at every scheduler boundary, not just the final result.
+    std::vector<uint64_t> Slices;
+    bool SliceLimit = false;
 };
 
 Outcome Run(const GeneratedWholeAot::OverrideCase& testCase, bool patched,
@@ -390,17 +397,37 @@ Outcome Run(const GeneratedWholeAot::OverrideCase& testCase, bool patched,
     // mode, FPSR cleared, and the FPSR flags folded into FPSCR on exit.
     Oot3dGuestFpScope fpScope(out.Guest.fpscr);
 #endif
-    if (testCase.Patched != nullptr) {
-        // Block override: the translated function starts at the block itself;
-        // the prologue version calls the native one and resumes in the translated code.
-        flow = (patched ? testCase.Patched : testCase.Translated)(frame, context, state,
-                                                                  testCase.Entry);
-    } else {
-        bool done = false;
-        if (patched && Oot3dGuestOverridesEnabled()) {
-            done = testCase.Native(frame, context, state, flow);
+    uint32_t entryPc = scenario.StartPc == 0U ? testCase.Entry : scenario.StartPc;
+    uint32_t consumed = 0U;
+    for (uint32_t slice = 0U;; ++slice) {
+        if (testCase.Patched != nullptr) {
+            // Block override: use the real translated function with or without
+            // its native loop prologue, including on an interior-PC resume.
+            flow = (patched ? testCase.Patched : testCase.Translated)(frame, context, state,
+                                                                      entryPc);
+        } else {
+            bool done = false;
+            if (patched && entryPc == testCase.Entry && Oot3dGuestOverridesEnabled()) {
+                done = testCase.Native(frame, context, state, flow);
+            }
+            if (!done) flow = testCase.Translated(frame, context, state, entryPc);
         }
-        if (!done) flow = testCase.Translated(frame, context, state, testCase.Entry);
+        if (scenario.ResumeBudget == 0U || flow.Kind != Oot3dWholeAotFlowKind::BlockLimit) break;
+        state.Flush(0x7FFFU, true);
+        out.Slices.insert(out.Slices.end(), {flow.Pc, context.BlocksRemaining, context.BlocksConsumed()});
+        out.Slices.insert(out.Slices.end(), out.Guest.r.begin(), out.Guest.r.end());
+        out.Slices.insert(out.Slices.end(), {out.Guest.cpsr, out.Guest.fpscr});
+        out.Slices.insert(out.Slices.end(), out.Guest.vfp.begin(), out.Guest.vfp.end());
+        out.Slices.push_back(memory.WriteGeneration());
+        out.Slices.push_back(scenario.Trace ? memory.WriteTraceFingerprint() : 0U);
+        if (slice == 8191U) {
+            out.SliceLimit = true;
+            break;
+        }
+        consumed += context.BlocksConsumed();
+        context.ResetBlockBudget(scenario.ResumeBudget);
+        context.SkipFirstBlockEntry = false;
+        entryPc = flow.Pc;
     }
     state.Flush(0x7FFFU, true);
 #if OOT3D_GUEST_FP_AARCH64
@@ -408,7 +435,7 @@ Outcome Run(const GeneratedWholeAot::OverrideCase& testCase, bool patched,
 #endif
     out.Flow = flow;
     out.Remaining = context.BlocksRemaining;
-    out.Consumed = context.BlocksConsumed();
+    out.Consumed = consumed + context.BlocksConsumed();
     out.Stats = stats;
     out.Hooks = std::move(log.Pcs);
     out.Generation = memory.WriteGeneration();
@@ -443,6 +470,7 @@ std::string Describe(const Outcome& o) {
 }
 
 std::string Mismatch(const Outcome& a, const Outcome& b) {
+    if (a.SliceLimit || b.SliceLimit) return "audio continuation did not finish";
     if (a.Guest.r != b.Guest.r) return "registers";
     if (a.Guest.cpsr != b.Guest.cpsr) return "cpsr";
     if (a.Guest.fpscr != b.Guest.fpscr) return "fpscr";
@@ -454,6 +482,7 @@ std::string Mismatch(const Outcome& a, const Outcome& b) {
     if (a.Hooks != b.Hooks) return "hooks";
     if (a.Generation != b.Generation) return "generation";
     if (a.Trace != b.Trace) return "trace";
+    if (a.Slices != b.Slices) return "scheduler slice checkpoints";
     return {};
 }
 
@@ -576,7 +605,8 @@ void Prepare(uint32_t entry, Rng& rng, Scenario& s,
         if (rng.Chance(30)) s.Budget = rng.Below(len / 32U + 6U);
         break;
     }
-    case 0x004A022CU: { // 4-channel delay
+    case 0x004A022CU:
+    case 0x004A0298U: { // 4-channel delay, entry or resumed sample loop
         if (!rng.Chance(92)) break;
         const uint32_t obj = objectAddress(0x60U);
         const uint32_t channels = rng.Chance(95) ? rng.Below(5U) : 5U + rng.Below(3U);
@@ -587,6 +617,7 @@ void Prepare(uint32_t entry, Rng& rng, Scenario& s,
         poke(obj + 0x3CU, rng.Chance(80) ? frameIndex + 1U + rng.Below(3U) : rng.Below(4U));
         for (uint32_t offset : {0x44U, 0x48U, 0x4CU}) poke(obj + offset, coefficient());
         const uint32_t list = alloc(16U);
+        uint32_t ioPointers[4], delayPointers[4];
         for (uint32_t ch = 0; ch < 4U; ++ch) {
             poke(obj + 0x2CU + 4U * ch, sample());
             const uint32_t io = alloc(640U);
@@ -596,15 +627,34 @@ void Prepare(uint32_t entry, Rng& rng, Scenario& s,
             uint32_t ioPointer = io;
             if (rng.Chance(3)) ioPointer = delay;              // in-place processing
             if (rng.Chance(2)) ioPointer = g.r[13] - 256U;     // over the stack: declined
-            poke(list + 4U * ch, buffer(ioPointer, obj));
-            poke(obj + 0x1CU + 4U * ch, buffer(delay, obj) - frameIndex * 640U);
+            ioPointers[ch] = buffer(ioPointer, obj);
+            delayPointers[ch] = buffer(delay, obj) - frameIndex * 640U;
+            poke(list + 4U * ch, ioPointers[ch]);
+            poke(obj + 0x1CU + 4U * ch, delayPointers[ch]);
         }
         g.r[0] = obj;
         g.r[1] = list;
         if (rng.Chance(40)) s.Budget = rng.Below(2200U);
+        if (entry == 0x004A0298U) {
+            g.r[13] -= 52U;
+            for (uint32_t i = 0; i < 9U; ++i) {
+                poke(g.r[13] + 16U + 4U * i, i == 8U ? g.r[14] : g.r[4U + i]);
+            }
+            for (uint32_t ch = 0; ch < 4U; ++ch) poke(g.r[13] + 4U * ch, ioPointers[ch]);
+            const uint32_t channel = rng.Below(4U);
+            g.r[1] = rng.Below(160U);
+            g.r[2] = frameIndex * 160U + g.r[1];
+            g.r[4] = ioPointers[channel];
+            g.r[5] = delayPointers[channel];
+            g.r[6] = obj + 0x2CU + 4U * channel;
+            g.r[7] = channel;
+            g.r[8] = frameIndex * 160U;
+            g.r[9] = g.r[13];
+        }
         break;
     }
-    case 0x004A0338U: { // stereo reverb
+    case 0x004A0338U:
+    case 0x004A03A0U: { // stereo reverb, entry or resumed sample loop
         if (!rng.Chance(92)) break;
         const uint32_t obj = objectAddress(0x104U);
         poke(obj + 0x100U, (rng.U32() & 0xFFFFFF00U) | (rng.Chance(90) ? 1U + rng.Below(255U) : 0U));
@@ -613,27 +663,53 @@ void Prepare(uint32_t entry, Rng& rng, Scenario& s,
             {0x9CU, 0x98U, 0x38U, 4U}, {0xA4U, 0xA0U, 0x48U, 4U}, {0xB0U, 0xA8U, 0x58U, 8U},
             {0xB4U, 0xACU, 0x5CU, 8U}, {0xC4U, 0xC0U, 0x78U, 4U},
         };
+        uint32_t indices[5], pointers[5][2];
+        uint32_t fieldIndex = 0U;
         for (const auto& field : fields) {
             const uint32_t index = rng.Below(40U);
+            indices[fieldIndex] = index;
             poke(obj + field[0], index);
             poke(obj + field[1], rng.Chance(70) ? index + 160U + rng.Below(40U) : rng.Below(400U));
             for (uint32_t ch = 0; ch < 2U; ++ch) {
                 const uint32_t line = alloc(640U);
                 samples(line, 160U);
-                poke(obj + field[2] + field[3] * ch, buffer(line, obj) - index * 4U);
+                pointers[fieldIndex][ch] = buffer(line, obj) - index * 4U;
+                poke(obj + field[2] + field[3] * ch, pointers[fieldIndex][ch]);
             }
+            ++fieldIndex;
         }
         for (uint32_t offset : {0xB8U, 0xBCU, 0xC8U, 0xDCU, 0xE0U, 0xE8U}) poke(obj + offset, coefficient());
         for (uint32_t ch = 0; ch < 2U; ++ch) poke(obj + 0xCCU + 4U * ch, sample());
         const uint32_t list = alloc(16U);
+        uint32_t ioPointers[4];
         for (uint32_t ch = 0; ch < 4U; ++ch) {
             const uint32_t io = alloc(640U);
             samples(io, 160U);
-            poke(list + 4U * ch, buffer(rng.Chance(2) ? g.r[13] - 300U : io, obj));
+            ioPointers[ch] = buffer(rng.Chance(2) ? g.r[13] - 300U : io, obj);
+            poke(list + 4U * ch, ioPointers[ch]);
         }
         g.r[0] = obj;
         g.r[1] = list;
         if (rng.Chance(40)) s.Budget = rng.Below(3200U);
+        if (entry == 0x004A03A0U) {
+            g.r[13] -= 72U;
+            for (uint32_t i = 0; i < 9U; ++i) {
+                poke(g.r[13] + 36U + 4U * i, i == 8U ? g.r[14] : g.r[4U + i]);
+            }
+            for (uint32_t ch = 0; ch < 4U; ++ch) poke(g.r[13] + 0x10U + 4U * ch, ioPointers[ch]);
+            const uint32_t channel = rng.Below(2U);
+            poke(g.r[13] + 0xCU, pointers[0][channel]);
+            poke(g.r[13] + 0x8U, pointers[1][channel]);
+            poke(g.r[13] + 0x20U, obj + 8U * channel);
+            g.r[1] = rng.Below(160U);
+            g.r[3] = indices[0] + g.r[1];
+            g.r[12] = indices[1] + g.r[1];
+            g.r[4] = indices[2] + g.r[1];
+            g.r[5] = indices[3] + g.r[1];
+            g.r[6] = indices[4] + g.r[1];
+            g.r[9] = obj + 4U * channel;
+            g.r[10] = channel;
+        }
         break;
     }
     case 0x002F9430U: { // PauseRenderBuffer_SetVec2Range
@@ -1369,6 +1445,128 @@ void Prepare(uint32_t entry, Rng& rng, Scenario& s,
 uint32_t Regression(uint32_t entry, uint64_t trial, Scenario& s,
                     const std::function<void(uint32_t, uint32_t)>& poke) {
     switch (entry) {
+    case 0x004A0298U:
+    case 0x004A03A0U: {
+        // Full/partial samples at both sides of the 3- and 7..9-block costs,
+        // page crossings, final-channel return, aliasing, tracing and hooks.
+        // Sliced cases restart the actual translated function at every exit PC;
+        // the patched side must rejoin native code without changing a boundary.
+        static constexpr uint32_t kBudgets[] = {
+            0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U,
+            17U, 18U, 19U, 321U, 322U, 323U, 324U, 479U, 480U, 481U,
+            644U, 645U, 646U, 2047U, 2048U, 2049U, 4096U,
+        };
+        constexpr uint32_t kModes = 13U;
+        constexpr uint32_t kCases = std::size(kBudgets) * kModes;
+        if (trial >= kCases) return kCases;
+        const uint32_t mode = static_cast<uint32_t>(trial / std::size(kBudgets));
+        const bool stereo = entry == 0x004A03A0U;
+        const uint32_t channels = stereo ? 2U : 4U;
+        const uint32_t channel = mode == 2U ? channels - 1U : 0U;
+        const uint32_t sample = mode == 2U ? 159U : mode == 3U ? 63U : 0U;
+        constexpr uint32_t obj = kRamBase + 0x100U;
+        constexpr uint32_t list = kRamBase + 0x300U;
+        constexpr uint32_t sp = kRamBase + 0x7000U;
+        auto& g = s.Guest;
+        g = {};
+        for (uint32_t i = 0U; i < 15U; ++i) g.r[i] = 0x12340000U + i;
+        g.r[0] = obj;
+        g.r[13] = sp;
+        g.r[14] = 0x002AA9F4U;
+        g.r[15] = entry;
+        g.cpsr = 0xF8000010U;
+        g.fpscr = 0x03000000U;
+        s.Budget = kBudgets[trial % std::size(kBudgets)];
+        s.HookMode = mode == 6U ? 3U : mode == 7U ? 4U : 0U;
+        s.Trace = mode == 5U;
+        s.SkipFirst = (trial & 1U) != 0U;
+        s.StartPc = mode >= 10U ? (stereo ? 0x004A0338U : 0x004A022CU) : 0U;
+        s.ResumeBudget = mode == 10U ? 17U : mode == 11U ? 1U + trial % 9U
+                                      : mode == 12U ? 2048U : 0U;
+        s.RequireNative = ((mode <= 4U || mode == 7U) && s.Budget >= (stereo ? 9U : 3U)) ||
+                          mode == 10U || mode == 12U;
+        uint32_t next = kRamBase + 0xEFCU;
+        const auto buffer = [&]() {
+            const uint32_t address = next;
+            next += 0x400U;
+            static constexpr uint32_t kSamples[] = {
+                0U, 0x7FFFFFFFU, 0x80000000U, 1U, 0xFFFFFFFFU, 127U, 0xFFFFFF80U,
+            };
+            for (uint32_t i = 0U; i < 160U; ++i) {
+                poke(address + 4U * i, mode == 0U ? i + 1U : kSamples[i % std::size(kSamples)]);
+            }
+            return address;
+        };
+        uint32_t io[4];
+        for (auto& pointer : io) pointer = buffer();
+        const uint32_t localBytes = stereo ? 36U : 16U;
+        for (uint32_t i = 0U; i < 9U; ++i) {
+            poke(sp + localBytes + 4U * i, i == 8U ? g.r[14] : g.r[4U + i]);
+        }
+        if (stereo) {
+            const uint32_t fields[5][4] = {
+                {0x9CU, 0x98U, 0x38U, 4U}, {0xA4U, 0xA0U, 0x48U, 4U},
+                {0xB0U, 0xA8U, 0x58U, 8U}, {0xB4U, 0xACU, 0x5CU, 8U},
+                {0xC4U, 0xC0U, 0x78U, 4U},
+            };
+            uint32_t pointers[5][2];
+            for (uint32_t f = 0U; f < 5U; ++f) {
+                poke(obj + fields[f][0], 0U);
+                poke(obj + fields[f][1], 160U);
+                for (uint32_t ch = 0U; ch < 2U; ++ch) {
+                    pointers[f][ch] = buffer();
+                    if (mode == 4U && f == 1U) pointers[f][ch] = pointers[0][ch];
+                    if (mode == 8U && f == 0U) pointers[f][ch] = obj + 0xDCU;
+                    poke(obj + fields[f][2] + fields[f][3] * ch, pointers[f][ch]);
+                }
+            }
+            for (uint32_t offset : {0xB8U, 0xBCU, 0xC8U, 0xDCU, 0xE0U, 0xE8U}) {
+                poke(obj + offset, mode == 0U ? 64U : 0xFFFFFF81U);
+            }
+            poke(obj + 0x100U, 1U);
+            poke(obj + 0xCCU, 0U);
+            poke(obj + 0xD0U, 0x80000000U);
+            poke(sp + 0xCU, pointers[0][channel]);
+            poke(sp + 0x8U, pointers[1][channel]);
+            poke(sp + 0x20U, obj + 8U * channel);
+            g.r[3] = g.r[4] = g.r[5] = g.r[6] = g.r[12] = sample;
+            g.r[9] = obj + 4U * channel;
+            g.r[10] = channel;
+        } else {
+            poke(obj + 0x54U, (4U << 8U) | (1U << 16U));
+            poke(obj + 0x40U, 0U);
+            poke(obj + 0x3CU, 1U);
+            for (uint32_t offset : {0x44U, 0x48U, 0x4CU}) {
+                poke(obj + offset, mode == 0U ? 64U : 0xFFFFFF81U);
+            }
+            for (uint32_t ch = 0U; ch < 4U; ++ch) {
+                const uint32_t delay = buffer();
+                poke(obj + 0x1CU + 4U * ch, delay);
+                poke(obj + 0x2CU + 4U * ch, 0x80000000U + ch);
+                if (mode == 4U) io[ch] = delay;
+                if (ch == channel) g.r[5] = delay;
+            }
+            g.r[2] = sample;
+            g.r[6] = obj + 0x2CU + 4U * channel;
+            g.r[7] = channel;
+            g.r[8] = 0U;
+            g.r[9] = sp;
+            if (mode == 8U) io[channel] = obj + 0x44U;
+        }
+        if (mode == 9U) io[channel] = sp;
+        for (uint32_t ch = 0U; ch < 4U; ++ch) {
+            poke(list + 4U * ch, io[ch]);
+            poke(sp + (stereo ? 0x10U : 0U) + 4U * ch, io[ch]);
+        }
+        g.r[1] = sample;
+        if (!stereo) g.r[4] = io[channel];
+        if (s.StartPc != 0U) {
+            g.r[1] = list;
+            g.r[13] = sp + localBytes + 36U;
+            g.r[15] = s.StartPc;
+        }
+        return kCases;
+    }
     case 0x0036E168U: {
         // Math_SmoothStepToF, trial 140844 (seed 0x5EED): s0 - s4 with
         // s4 = FLT_MAX. The TwoSum of Oot3dVfpSubtract's fast path overflowed
@@ -2098,6 +2296,9 @@ int main(int argc, char** argv) {
             ++flows[std::min<size_t>(static_cast<size_t>(a.Flow.Kind), 5U)];
             guestCalls += a.Stats.DirectCalls + a.Stats.IndirectCalls;
             std::string why = Mismatch(a, b);
+            if (s.RequireNative && (!info || info->Calls == callsBeforeTrial)) {
+                why = "native audio continuation was not used";
+            }
             std::string where;
             if (why.empty() && !SameMemory(memoryA, memoryB, (trial & 255U) == 0U, &where)) {
                 why = "memory (" + where + ")";

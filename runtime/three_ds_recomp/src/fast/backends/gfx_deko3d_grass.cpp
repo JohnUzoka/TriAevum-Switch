@@ -963,6 +963,9 @@ void GrassEndFrame(uint64_t frame) {
     if (const auto style = Oot3d::PublishedGrassSwitchStyle(); style && *style != state->Style) {
         state->Style = *style;
         ApplyProfile(*state, state->Fps60, state->Distance);
+        if (state->Placements != nullptr) {
+            state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+        }
         LogStyle(*state);
         LogProfile(*state);
     }

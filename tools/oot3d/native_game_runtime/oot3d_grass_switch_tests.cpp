@@ -2860,9 +2860,11 @@ TEST(Oot3dGrassStyle, FineIsTriAevumSwitch103sGrass) {
               55000U);
     EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Area, GrassSwitchStyle::Fine).MaxVisibleInstances,
               kGrassWholeAreaInstances);
-    // Memory and the per-placement cap stay the default's.
+    // RetainedBytes grows with the density ratio so Fine multi-ground areas
+    // do not evict their own placements every frame; the per-placement cap stays.
     const auto fallback = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near);
-    EXPECT_EQ(profile.RetainedBytes, fallback.RetainedBytes);
+    EXPECT_EQ(profile.RetainedBytes,
+              static_cast<size_t>(std::round(static_cast<double>(fallback.RetainedBytes) * 2.5)));
     EXPECT_EQ(profile.MaxAnchorsPerPlacement, fallback.MaxAnchorsPerPlacement);
     EXPECT_EQ(profile.BladesPerTuft, fallback.BladesPerTuft);
     // The placements' blades: half the PC preset's height, its width.

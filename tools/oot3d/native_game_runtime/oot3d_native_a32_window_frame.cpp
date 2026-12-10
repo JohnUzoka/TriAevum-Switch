@@ -913,10 +913,14 @@ bool NativeA32WindowSession::RunFrame() {
   // scene's first: its listed world images start decoding, and the renderer's
   // hold counts its first frames (SWITCH_PORT.md "File select, world textures
   // and grass without pop-in").
-  if (Fast::Deko3dRendererSelected() && frameArea.Scene != texturePackScene) {
+  if (Fast::Deko3dRendererSelected() &&
+      (frameArea.Scene != texturePackScene || frameArea.Room != texturePackRoom)) {
     texturePackScene = frameArea.Scene;
-    renderStream.Submit([scene = texturePackScene] {
-      ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().NoteScene(scene);
+    texturePackRoom = frameArea.Room;
+    renderStream.Submit([scene = texturePackScene, room = texturePackRoom] {
+      auto& pack = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance();
+      pack.NoteScene(scene);
+      pack.NoteRoom(room);
     });
   }
   // Paced interpolation: a new scene (the load's -1 in between counts as a
@@ -2810,6 +2814,7 @@ bool NativeA32WindowSession::RunFrame() {
              << Oot3dNativeGame::FormatNativeA32GuestKernelLine(process, previousThreads,
                                                                 hostFrames)
              << '\n';
+        perf << process.TakeIpcProfileLine(runFrameCount, hostFrames) << '\n';
         previousThreads = process.GuestThreadProfile();
       }
       // Mirror guest replacements: executions/declines per window (its own line).

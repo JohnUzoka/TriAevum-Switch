@@ -182,7 +182,11 @@ NativeA32HostResult NativeA32CtrHostServices::HandleGspRequest(
                         << ",p6=0x" << std::setw(8)
                         << packet.Parameters[6];
                 }
-                std::vector<uint32_t> commandList;
+                // Keep an owned snapshot: command execution may touch guest
+                // memory. ReadBytes fills it completely before submission,
+                // so value-initializing every word first is redundant.
+                std::unique_ptr<uint32_t[]> commandListStorage;
+                std::span<uint32_t> commandList;
                 if ((packet.Control & 0xFFU) ==
                     static_cast<uint32_t>(
                         Oot3dGspCommandId::SubmitCommandList)) {
@@ -192,7 +196,10 @@ NativeA32HostResult NativeA32CtrHostServices::HandleGspRequest(
                         listSize > 0x01000000U) {
                         submitted = false;
                     } else {
-                        commandList.resize(listSize / 4U);
+                        if (listSize != 0U) {
+                            commandListStorage = std::make_unique_for_overwrite<uint32_t[]>(listSize / 4U);
+                        }
+                        commandList = {commandListStorage.get(), listSize / 4U};
                         const auto readStart =
                             mConfig.ProfileRuntime
                                 ? RuntimeProfileClock::now()

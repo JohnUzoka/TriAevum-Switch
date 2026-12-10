@@ -205,8 +205,10 @@ inline constexpr float kGrassWholeAreaDistance = 100000.0F;
 // (Deko3dSetGrassFrameRate, PublishGrassSwitchDistance).
 // Fine (config/grass_style): the blade, colour and single-blade distance
 // above, kGrassFineDensity tufts per m² with the spacing shrinking as
-// 1 / sqrt(density) and the visible cap growing with it (at most
-// kGrassWholeAreaInstances); retained memory and per-placement cap stay.
+// 1 / sqrt(density), the visible cap growing with it (at most
+// kGrassWholeAreaInstances), and RetainedBytes scaled by the same ratio
+// so multi-ground areas like Lon Lon Ranch do not evict and re-queue
+// their own placements every frame; the per-placement cap stays.
 [[nodiscard]] GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance,
                                                           GrassSwitchStyle style = GrassSwitchStyle::Default) noexcept;
 // Fine's tufts per m² (TriAevum-Switch v1.0.3's config/grass_density default).

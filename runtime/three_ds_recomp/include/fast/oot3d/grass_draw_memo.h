@@ -2,6 +2,7 @@
 #include "fast/oot3d/grass_scene_bridge.h"
 #include "fast/oot3d/graphics_settings.h"
 #include "fast/renderer3ds/pica_render_backend.h"
+#include <list>
 #include <optional>
 #include <unordered_map>
 
@@ -25,12 +26,14 @@ class GrassDrawMemo {
     struct Entry {
         std::optional<GrassSceneMesh> Mesh;
         uint64_t Frame = 0;
+        std::list<GrassDrawMemoKey>::iterator Order;
     };
     [[nodiscard]] Entry* Find(const GrassDrawMemoKey& key, uint64_t frame);
     void Store(const GrassDrawMemoKey& key, std::optional<GrassSceneMesh> mesh, uint64_t frame);
     [[nodiscard]] const std::array<float, 16>* CameraInverse(const Renderer3ds::PicaDrawView& draw);
     void Clear() {
         mEntries.clear();
+        mOrder.clear();
         mCameras.clear();
         mRulesFrame = UINT64_MAX;
     }
@@ -48,6 +51,7 @@ class GrassDrawMemo {
     };
     std::vector<Camera> mCameras;
     uint64_t mRulesFrame = UINT64_MAX, mRules = 0;
+    std::list<GrassDrawMemoKey> mOrder;
     std::unordered_map<GrassDrawMemoKey, Entry, GrassDrawMemoKeyHash> mEntries;
 };
 // Refresh exact clip transform and dynamic source lighting. World geometry is

@@ -131,10 +131,16 @@ bool ReadActionState(NativeA32Memory &memory,
     SetError(error, "cannot read native TopScreen Player action gates");
     return false;
   }
+  // Hookshot / Longshot (itemAction 16/17) spawns a held actor (Arms_Hook)
+  // while armed, including underwater in Iron Boots.  The native Gear menu
+  // still lets Link toggle boots while holding the Hookshot, so allow
+  // heldActor != 0 when it is the armed Hookshot/Longshot.
+  const bool holdingHookshot =
+      heldActor != 0U && (heldItemAction == 16U || heldItemAction == 17U);
   snapshot->Equipment.Eligible =
       pauseState == 2U && age == 0U && health != 0U && stateType == 3U &&
-      stateSubtype == 2U && heldActor == 0U && cutsceneAction == 0U &&
-      heldItemAction == itemAction;
+      stateSubtype == 2U && (heldActor == 0U || holdingHookshot) &&
+      cutsceneAction == 0U && heldItemAction == itemAction;
   snapshot->DirectItem.Eligible = pauseState == 2U && age != 0U &&
                                   health != 0U && stateType == 3U &&
                                   stateSubtype == 2U;

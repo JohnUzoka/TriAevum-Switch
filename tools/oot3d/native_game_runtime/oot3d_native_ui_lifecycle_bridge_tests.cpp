@@ -98,9 +98,19 @@ void TestBootsActionDiagnostics() {
                                               &runtime, &stats, &error) &&
               stats.Attempts == 1U && stats.EquipmentChanges == 0U,
           "diagnosing boots changed the existing item-action restriction");
+  // Armed Hookshot/Longshot (itemAction 16/17) spawns Arms_Hook in heldActor
+  // but still allows toggling boots (e.g. underwater in the Water Temple).
   Require(memory.Write8(kPlayer + 0x1ACU, 17U) &&
               memory.Write32(kPlayer + 0x1224U, 0x005E8000U),
-          "cannot seed a held actor");
+          "cannot seed an armed Longshot held actor");
+  line = DescribeTopScreenBootsActionAttempt(memory, actions);
+  Require(contains(line, "eligible=1 change=3/1") &&
+              contains(line, "held_actor=0x005E8000"),
+          "armed Hookshot/Longshot must still allow D-pad boots toggling");
+  // Other held actors (carrying a crate/pot/bomb) must still refuse boots.
+  Require(memory.Write8(kPlayer + 0x1A9U, 0U) &&
+              memory.Write8(kPlayer + 0x1ACU, 0U),
+          "cannot seed a non-Hookshot held actor");
   line = DescribeTopScreenBootsActionAttempt(memory, actions);
   Require(contains(line, "eligible=0 change=-1/-1") &&
               contains(line, "held_actor=0x005E8000") &&

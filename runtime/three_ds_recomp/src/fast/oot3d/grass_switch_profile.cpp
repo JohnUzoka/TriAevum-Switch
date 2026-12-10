@@ -306,6 +306,8 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.MaxVisibleInstances = static_cast<uint32_t>(
             std::min(static_cast<float>(kGrassWholeAreaInstances),
                      std::round(static_cast<float>(profile.MaxVisibleInstances) * ratio)));
+        profile.RetainedBytes = static_cast<size_t>(
+            std::round(static_cast<double>(profile.RetainedBytes) * static_cast<double>(ratio)));
     }
     return profile;
 }

@@ -714,6 +714,56 @@ void TestGuestThreadProfile() {
            "a window where no guest thread ran lists none");
 }
 
+void TestIpcWindowProfile() {
+    using namespace Oot3dNativeGame;
+    NativeA32IpcProfile profile;
+    const NativeA32IpcKey graphics{NativeA32IpcService::Gsp, 0x000C0000U, 0U};
+    auto otherThread = graphics;
+    otherThread.Thread = 1U;
+    auto otherCommand = graphics;
+    otherCommand.Command = 0x00080082U;
+    auto otherService = graphics;
+    otherService.Service = NativeA32IpcService::Dsp;
+    profile.Record(graphics, 20U);
+    profile.Record(graphics, 70U);
+    profile.Record(otherThread, 30U);
+    profile.Record(otherCommand, 40U);
+    profile.Record(otherService, 50U);
+    size_t groups = 0;
+    uint64_t calls = 0, ticks = 0;
+    for (const auto& entry : profile.Entries) {
+        if (entry.Counters.Calls == 0U) continue;
+        ++groups;
+        calls += entry.Counters.Calls;
+        ticks += entry.Counters.Ticks;
+        if (entry.Key == graphics)
+            Expect(entry.Counters.Calls == 2U && entry.Counters.Ticks == 90U &&
+                       entry.Counters.MaxTicks == 70U, "IPC merges only identical request keys");
+    }
+    Expect(groups == 4U && calls == 5U && ticks == 210U,
+           "IPC service, original command and thread remain separate through hash collisions");
+    const auto line = TakeNativeA32IpcProfileLine(profile, 150U, 2U);
+    Expect(line.find("calls=2.50") != std::string::npos &&
+               line.find("gsp::Gpu/0x000C0000/t0:calls=1.00") != std::string::npos &&
+               line.find("gsp::Gpu/0x000C0000/t1:calls=0.50") != std::string::npos &&
+               line.find("dsp::DSP/0x000C0000/t0:calls=0.50") != std::string::npos,
+           "IPC window counts use host-frame denominator without merging services or threads");
+    for (size_t i = 0; i < NativeA32IpcProfile::Capacity + 7U; ++i)
+        profile.Record({NativeA32IpcService::Other, static_cast<uint32_t>(i), 0U}, 100U);
+    Expect(profile.Overflow.Calls == 7U && profile.Overflow.Ticks == 700U &&
+               profile.Overflow.MaxTicks == 100U, "full IPC table accounts for every overflow call");
+    const auto full = TakeNativeA32IpcProfileLine(profile, 300U, 1U);
+    Expect(full.find("calls=71.00") != std::string::npos &&
+               full.find("overflow_calls=7") != std::string::npos,
+           "overflow stays visible in the window total");
+    profile.Record(graphics, 1U);
+    const auto next = TakeNativeA32IpcProfileLine(profile, 450U, 1U);
+    Expect(next.find("calls=1.00") != std::string::npos &&
+               next.find("overflow_calls=0") != std::string::npos &&
+               next.find("other/") == std::string::npos,
+           "new IPC window clears old groups, maxima and overflow");
+}
+
 // Ported from coccofresco/TriAevum 034405bd (GPL-3.0-or-later),
 // tools/oot3d/native_game_runtime/oot3d_native_a32_process_tests.cpp.
 void TestStoppedThreadRunKind() {
@@ -2246,6 +2296,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         TestMemoryContract();
+        TestIpcWindowProfile();
         TestMemoryFastBlockEquivalence();
         TestMemoryRangeGenerations();
         TestMemoryStoreCards();

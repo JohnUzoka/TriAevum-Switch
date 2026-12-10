@@ -608,6 +608,8 @@ void PicaResources::FollowScene(uint64_t serial, bool entered) {
     mSceneSerial = serial;
     mScene = {};
     mHoldLeftMicros = ::Oot3d::Renderer::TexturePackSceneHoldMicros(entered, mTexturePackSettings.HoldMs);
+    mEntrySerial = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().EntrySerial();
+    mEntryFrames = 0;
 }
 
 void PicaResources::BeginScene() {
@@ -618,12 +620,18 @@ void PicaResources::BeginScene() {
     if (const uint64_t serial = pack.SceneSerial(); serial != mSceneSerial) {
         FollowScene(serial, true);
     }
+    if (const uint64_t entry = pack.EntrySerial(); entry != mEntrySerial) {
+        mEntrySerial = entry;
+        mEntryFrames = 0;
+        mHoldLeftMicros = ::Oot3d::Renderer::TexturePackSceneHoldMicros(true, mTexturePackSettings.HoldMs);
+    }
+    ++mEntryFrames;
     ++mScene.Frames;
     // The hold: in the scene's first frames, the pack images of the world
     // textures drawn native last frame are waited for (the render thread
     // stops; the game thread follows once the frame queue is full, so the
     // fade-in comes that much later), within the scene's budget.
-    if (mScene.Frames > kSceneStartFrames || mHoldLeftMicros == 0U || mScene.Frames == 1U) {
+    if (mEntryFrames > kSceneStartFrames || mHoldLeftMicros == 0U || mEntryFrames == 1U) {
         return;
     }
     mHoldHashes.clear();
@@ -636,12 +644,21 @@ void PicaResources::BeginScene() {
     if (mHoldHashes.empty()) {
         return;
     }
+    WaitForPackImages(mHoldHashes);
+}
+
+void PicaResources::WaitForPackImages(std::span<const uint64_t> hashes) {
+    if (!mSceneListing || mEntryFrames > kSceneStartFrames || mHoldLeftMicros == 0U || hashes.empty()) return;
     const auto begin = std::chrono::steady_clock::now();
-    const size_t left = pack.WaitForImages(mHoldHashes, std::chrono::microseconds(mHoldLeftMicros));
+    const size_t left = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().WaitForImages(
+        hashes, std::chrono::microseconds(mHoldLeftMicros));
     const auto waited = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin).count());
     mHoldLeftMicros -= std::min(mHoldLeftMicros, waited);
-    ++mScene.HoldFrames;
+    if (mLastHoldFrame != mFrame) {
+        mLastHoldFrame = mFrame;
+        ++mScene.HoldFrames;
+    }
     mScene.HoldMicros += waited;
     mScene.HoldTimeouts += left != 0U ? 1U : 0U;
     Deko3dNoteRenderHold(waited); // not the frame's work (config/pacer_entry_recover)
@@ -944,7 +961,9 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         // Over this frame's budget: drawn as it is until a later frame.
         const bool deferred = rebuild && !mPackRebuilds.Take();
         mPackChange.Deferred += deferred && mPackChange.Active ? 1U : 0U;
-        if (rebuild && !deferred) {
+        const bool finishEntry = native.PackPending && !native.PackUnindexed && !native.PackMenu &&
+                                 mSceneListing && mEntryFrames <= kSceneStartFrames && mHoldLeftMicros != 0U;
+        if ((rebuild && !deferred) || finishEntry) {
             // Made while the pack was off or at another cap, or while its index
             // was being built (no hash then): resolve it again below.
             if (mPackChange.Active) {
@@ -1015,10 +1034,12 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         }
         return rememberFallback();
     }
-    const uint8_t messageGlyphs =
-        glyphSalt != 0U && Oot3d::IsMessagePartsAtlas(view.NativeFormat, view.Width, view.Height, view.NativeBytes)
-            ? shoulderGlyphs
-            : 0U;
+    const bool isMessageAtlas =
+        glyphSalt != 0U && Oot3d::IsMessagePartsAtlas(view.NativeFormat, view.Width, view.Height, view.NativeBytes);
+    const bool isOcarinaAtlas =
+        glyphSalt != 0U && !isMessageAtlas &&
+        Oot3d::IsOcarinaPartsAtlas(view.NativeFormat, view.Width, view.Height, decoded->Mips[0]);
+    const uint8_t messageGlyphs = (isMessageAtlas || isOcarinaAtlas) ? shoulderGlyphs : 0U;
     ::Oot3d::Renderer::AzaharTextureResolveResult pack;
     bool menu = false;
     if (mTexturePack && ClassifyPicaTexture(view) == PicaTextureUse::Color) {
@@ -1036,6 +1057,16 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
                 .Menu = menu,
                 .Unlisted = !mSceneListing,
             });
+            // First visits have no complete preload list. Wait for this
+            // image before recording its first draw, not after showing a
+            // native frame. All waits share the area's existing time budget.
+            if (!menu && pack.NativeHashAvailable &&
+                pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Pending) {
+                WaitForPackImages(std::span<const uint64_t>(&pack.NativeHash, 1U));
+                pack = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().PollOrQueue(
+                    pack.NativeHash, static_cast<uint16_t>(view.Width), static_cast<uint16_t>(view.Height),
+                    false, false, mSceneListing);
+            }
             if (pack.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && pack.Replacement != nullptr) {
                 if (const DkResHandle handle =
                         UploadReplacement(view, replacementKey, *pack.Replacement, menu, messageGlyphs, content,
@@ -1088,7 +1119,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         uint8_t* const destination = static_cast<uint8_t*>(staging.Cpu) + mip.Offset;
         std::memcpy(destination, bytes.data(), copied);
         Oot3d::RewriteMessageShoulderGlyphs(messageGlyphs, bytes, std::span<uint8_t>(destination, copied),
-                                            mip.Width, mip.Height);
+                                            mip.Width, mip.Height, isOcarinaAtlas);
         UploadLevel(texture, level, mip.Width, mip.Height, staging.Gpu + mip.Offset);
     }
     PicaSamplerKey samplerKey = MakePicaSamplerKey(view, levels);
@@ -1151,7 +1182,13 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
     if (stagingBytes == 0U) {
         return 0U;
     }
-    if (mReplacementBytesThisFrame != 0U && mReplacementBytesThisFrame + stagingBytes > kReplacementBytesPerFrame) {
+    // Keep staging bounded even at entry, but do not trickle an already
+    // decoded room across four visible frames under the gameplay upload cap.
+    const uint64_t uploadLimit = !menu && mSceneListing && mEntryFrames <= kSceneStartFrames &&
+                                         mHoldLeftMicros != 0U
+                                     ? 4U * kReplacementBytesPerFrame
+                                     : kReplacementBytesPerFrame;
+    if (mReplacementBytesThisFrame != 0U && mReplacementBytesThisFrame + stagingBytes > uploadLimit) {
         return 0U; // the native texture is drawn this frame; the next frames upload it
     }
     const StreamSpan staging = mDevice->Stream(stagingBytes, kStagingAlignment);
@@ -1171,7 +1208,8 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
         // The pack's image of the message atlas: its own L/R cells relabelled
         // (the shared image itself stays as the pack made it).
         Oot3d::RewriteMessageShoulderGlyphs(messageGlyphs, std::span<const uint8_t>(source, mip.Bytes),
-                                            std::span<uint8_t>(destination, mip.Bytes), mip.Width, mip.Height);
+                                            std::span<uint8_t>(destination, mip.Bytes), mip.Width, mip.Height,
+                                            Oot3d::IsOcarinaPartsAtlasShape(view.NativeFormat, view.Width, view.Height));
         UploadLevel(texture, level, mip.Width, mip.Height, staging.Gpu + mip.Offset);
     }
     // The native sampler, its LOD range moved down by the levels the larger image adds.

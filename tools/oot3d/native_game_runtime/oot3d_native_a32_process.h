@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oot3d_native_a32_memory.h"
+#include "oot3d_native_ipc_profile.h"
 
 #include <array>
 #include <atomic>
@@ -20,6 +21,7 @@ class NativeA32Process;
 struct NativeA32HostContext {
     NativeA32Process& Process;
     uint32_t ThreadId = 0;
+    NativeA32IpcKey* IpcRequest = nullptr; // Optional output; only the timed dispatcher requests it.
 };
 
 enum class NativeA32HostAction : uint8_t {
@@ -341,6 +343,7 @@ class NativeA32Process {
     NativeA32ProcessTimingStats TimingStats() const noexcept;
     // A snapshot: the second core's per-thread time is folded in.
     NativeA32GuestThreadProfile GuestThreadProfile() const noexcept;
+    std::string TakeIpcProfileLine(uint64_t hostFrameCount, uint64_t windowHostFrames);
 
     // Second guest core (oot3d_native_a32_second_core.h, config/second_core).
     // From here on threads that asked for processor 1 (also ones that already
@@ -548,6 +551,7 @@ class NativeA32Process {
     bool mTimingEnabled = false;
     NativeA32ProcessTimingStats mTimingStats;
     NativeA32GuestThreadProfile mThreadProfile{};
+    NativeA32IpcProfile mIpcProfile{};
     bool mThreadProfileRunning = false;
     uint64_t mThreadProfileMark = 0;
     uint64_t mThreadProfileRunStart = 0;

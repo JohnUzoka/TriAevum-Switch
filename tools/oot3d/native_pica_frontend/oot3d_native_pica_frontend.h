@@ -406,8 +406,8 @@ struct Oot3dPicaFrontendCaptureStats {
     // The part of ListTicks inside the sink's draw and interrupt submissions
     // (its capture, lock included): ListTicks - SinkTicks is the walk itself.
     uint64_t SinkTicks = 0;
-    // config/list_walk_fast: extra words of a command written by a batched
-    // loop (a register repeated in consecutive mode, float uniform bursts).
+    // config/list_walk_fast: extra words written by a batched loop (grouped
+    // plain-register runs, a repeated register, or float uniform bursts).
     uint64_t BatchedWords = 0;
     // Lighting LUT tables: the 24 KiB content hash at a draw after an
     // upload, and the 24 KiB copy-on-write at the first upload after a draw.
@@ -625,9 +625,10 @@ class Oot3dNativePicaFrontend {
     }
     [[nodiscard]] bool InPlaceDrawPackets() const noexcept { return mInPlaceDrawPackets; }
     // config/list_walk_fast (SWITCH_PORT.md "Command-list walk"): without
-    // diagnostic history, lists are walked with a per-register dispatch table
-    // and batched consecutive-mode commands. The registers, shader state,
-    // tables, queues, dirty lines, packets and composition are the same.
+    // diagnostic history, lists use per-register dispatch, grouped plain
+    // register runs and vector-at-a-time full-mask float uniform uploads.
+    // Registers, shader state, tables, queues, dirty lines, packets and
+    // composition are the same; partial byte masks keep their per-word bits.
     void SetListWalkFast(bool enabled) noexcept { mListWalkFast = enabled; }
     [[nodiscard]] bool ListWalkFast() const noexcept { return mListWalkFast; }
     // config/capture_delta: the source handed to the sink carries the dirty

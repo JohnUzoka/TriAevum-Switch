@@ -509,6 +509,178 @@ int main() {
             "a GPU-backed raw copy was accepted without write observation");
 
 
+    // Geometry snapshots remain immutable and current across index changes,
+    // memory image replacement and device publication before readback.
+    {
+        using namespace Oot3dNativeGame;
+        NativeA32Memory directMemory;
+        Require(directMemory.MapRegion(
+                    {"linear", 0x14000000U, 0x10000U, true, false, {}}, &error),
+                error);
+        constexpr std::array<uint8_t, 6> initialIndices{1U, 0U, 3U, 0U, 2U, 0U};
+        Require(directMemory.WriteBytes(0x14000080U, initialIndices) &&
+                    directMemory.WriteBytes(0x14000100U, vertices),
+                "cannot initialize direct geometry buffers");
+        Oot3dNativePicaSubmissionQueue directQueue(
+            Oot3dPicaPhysicalMemoryView(
+                directMemory, {{0x20000000U, 0x14000000U, 0x10000U}}));
+        directQueue.SetVertexSnapshotFast(true);
+        directQueue.SetLeanCapture(true);
+        auto directPacket = packet;
+        directPacket.Registers[0x080] = 0U;
+        directPacket.Registers[0x228] = 6U;
+        const auto capture = [&] {
+            Require(directQueue.SubmitDrawPacket(directPacket, &error), error);
+            return directQueue.TakePendingDraws().front();
+        };
+        const auto original = capture();
+        const auto hit = capture();
+        Require(hit.MinimumVertexIndex == 0U && hit.MaximumVertexIndex == 3U &&
+                    hit.Resources[0].SharedBytes == original.Resources[0].SharedBytes &&
+                    hit.Resources[1].SharedBytes == original.Resources[1].SharedBytes,
+                "certified direct geometry hit changed its snapshot or range");
+
+        // The same index cache key (six bytes) is now read as three u16s.
+        directPacket.Registers[0x227] = 0x80000080U;
+        directPacket.Registers[0x228] = 3U;
+        const auto wide = capture();
+        Require(wide.MinimumVertexIndex == 1U && wide.MaximumVertexIndex == 3U &&
+                    wide.Resources[0].SharedBytes == original.Resources[0].SharedBytes &&
+                    wide.Resources[1].PhysicalAddress == 0x20000104U &&
+                    wide.Resources[1].ResolvedBytes().size() == 12U,
+                "certified index bytes reused a range for the wrong index width");
+        Require(directMemory.WriteBytes(0x14000080U, initialIndices),
+                "same-value direct index write");
+        directQueue.BindGuestWriteObservation({});
+        const auto rebound = capture();
+        Require(rebound.Resources[0].SharedBytes == wide.Resources[0].SharedBytes &&
+                    rebound.Resources[1].SharedBytes == wide.Resources[1].SharedBytes,
+                "observation reset changed equal direct geometry content");
+
+        constexpr std::array<uint8_t, 6> changedIndices{2U, 0U, 5U, 0U, 3U, 0U};
+        Require(directMemory.WriteBytes(0x14000080U, changedIndices),
+                "cannot change direct index range");
+        const auto changed = capture();
+        Require(changed.MinimumVertexIndex == 2U && changed.MaximumVertexIndex == 5U &&
+                    changed.Resources[0].ContentVersion != wide.Resources[0].ContentVersion &&
+                    changed.Resources[1].PhysicalAddress == 0x20000108U &&
+                    changed.Resources[1].ResolvedBytes().size() == 16U &&
+                    original.Resources[0].ResolvedBytes()[0] == 1U &&
+                    original.Resources[1].ResolvedBytes()[8] == 9U,
+                "index writes reused a stale direct range or mutated retained snapshots");
+        capture();
+
+        const std::array deviceRanges{
+            std::pair<uint32_t, size_t>{0x14000108U, 16U}};
+        size_t fetched = 0U;
+        Require(directMemory.DeferWrites(deviceRanges,
+                    [&](uint32_t, std::span<uint8_t> bytes) {
+                        fetched += bytes.size();
+                        std::fill(bytes.begin(), bytes.end(), 0x79U);
+                        return true;
+                    }),
+                "cannot publish deferred geometry bytes");
+        const auto device = capture();
+        Require(fetched == 16U && device.Resources[1].ResolvedBytes().front() == 0x79U &&
+                    device.Resources[1].ContentVersion != changed.Resources[1].ContentVersion &&
+                    changed.Resources[1].ResolvedBytes().front() == 9U,
+                "direct geometry certificate missed a published device write");
+        const auto deviceHit = capture();
+        Require(fetched == 16U &&
+                    deviceHit.Resources[1].SharedBytes == device.Resources[1].SharedBytes,
+                "unchanged device geometry did not retain its immutable snapshot");
+        Require(directMemory.DeferWrites(deviceRanges,
+                    [](uint32_t, std::span<uint8_t>) { return false; }),
+                "cannot publish unavailable geometry bytes");
+        error.clear();
+        Require(!directQueue.SubmitDrawPacket(directPacket, &error) &&
+                    !error.empty() && directQueue.PendingDraws().empty() &&
+                    device.Resources[1].ResolvedBytes().front() == 0x79U,
+                "failed device readback reused stale certified geometry");
+        std::array<uint8_t, 16> replacementBytes;
+        replacementBytes.fill(0x55U);
+        Require(directMemory.WriteBytes(0x14000108U, replacementBytes),
+                "cannot overwrite failed deferred geometry");
+        const auto replacedBytes = capture();
+
+        NativeA32Memory replacement(directMemory);
+        Require(replacement.WriteFast<uint8_t>(0x14000108U, 0x62U),
+                "cannot change replacement memory image");
+        directMemory = replacement;
+        const auto replacedImage = capture();
+        Require(replacedImage.Resources[1].ResolvedBytes().front() == 0x62U &&
+                    replacedImage.Resources[1].ContentVersion != replacedBytes.Resources[1].ContentVersion &&
+                    replacedBytes.Resources[1].ResolvedBytes().front() == 0x55U,
+                "geometry cache survived replacement with a stale certificate");
+
+        const auto saved = directQueue.CaptureState();
+        Require(directMemory.WriteFast<uint8_t>(0x14000108U, 0x21U),
+                "cannot change direct geometry after capture");
+        Require(directQueue.RestoreState(saved, &error), error);
+        const auto restored = capture();
+        Require(restored.Resources[1].ResolvedBytes().front() == 0x21U &&
+                    restored.Resources[1].ContentVersion != replacedImage.Resources[1].ContentVersion &&
+                    replacedImage.Resources[1].ResolvedBytes().front() == 0x62U,
+                "restored metadata or a hot front slot certified stale direct bytes");
+        auto* escaped = directMemory.GetWritePointer(0x14000108U, 1U);
+        Require(escaped != nullptr, "cannot escape direct geometry pointer");
+        *escaped = 0x22U;
+        const auto firstEscape = capture();
+        *escaped = 0x23U;
+        const auto secondEscape = capture();
+        Require(firstEscape.Resources[1].ResolvedBytes().front() == 0x22U &&
+                    secondEscape.Resources[1].ResolvedBytes().front() == 0x23U &&
+                    restored.Resources[1].ResolvedBytes().front() == 0x21U,
+                "geometry cache hid repeated escaped-pointer writes");
+    }
+    {
+        using namespace Oot3dNativeGame;
+        NativeA32Memory evictionMemory;
+        Require(evictionMemory.MapRegion(
+                    {"linear", 0x14000000U, 0x10000U, true, false, {}}, &error),
+                error);
+        Oot3dNativePicaSubmissionQueue evictionQueue(
+            Oot3dPicaPhysicalMemoryView(
+                evictionMemory, {{0x20000000U, 0x14000000U, 0x10000U}}));
+        evictionQueue.SetVertexSnapshotFast(true);
+        evictionQueue.SetLeanCapture(true);
+        auto evictionPacket = packet;
+        evictionPacket.Indexed = false;
+        evictionPacket.Registers[0x080] = 0U;
+        evictionPacket.Registers[0x228] = 1U;
+        const auto captureAt = [&](uint32_t offset) {
+            evictionPacket.Registers[0x203] = offset;
+            Require(evictionQueue.SubmitDrawPacket(evictionPacket, &error), error);
+            return evictionQueue.TakePendingDraws().front();
+        };
+        const auto oldest = captureAt(0x100U);
+        captureAt(0x100U);
+        // Fill and exceed the 4096-entry cache while retaining the first draw.
+        for (uint32_t index = 1U; index <= 4096U; ++index) {
+            captureAt(0x100U + index * 4U);
+        }
+        Require(evictionMemory.WriteFast<uint8_t>(0x14000100U, 0x5AU),
+                "cannot change evicted geometry");
+        const auto reloaded = captureAt(0x100U);
+        Require(reloaded.Resources[0].ResolvedBytes().front() == 0x5AU &&
+                    reloaded.Resources[0].ContentVersion != oldest.Resources[0].ContentVersion &&
+                    oldest.Resources[0].ResolvedBytes().front() == 0U,
+                "evicted geometry reused stale storage or changed an in-flight snapshot");
+        const auto saved = evictionQueue.CaptureState();
+        Require(evictionQueue.RestoreState(saved, &error), error);
+        const auto restored = captureAt(0x100U);
+        Require(restored.Resources[0].ResolvedBytes().front() == 0x5AU &&
+                    restored.Resources[0].ContentVersion == reloaded.Resources[0].ContentVersion,
+                "restoring a full geometry cache lost content identity");
+        captureAt(0x8000U);
+        Require(evictionMemory.WriteFast<uint8_t>(0x14000100U, 0x6BU),
+                "cannot change restored geometry");
+        const auto changed = captureAt(0x100U);
+        Require(changed.Resources[0].ResolvedBytes().front() == 0x6BU &&
+                    restored.Resources[0].ResolvedBytes().front() == 0x5AU,
+                "post-restore eviction invalidated a live geometry node incorrectly");
+    }
+
     // Cache identity follows observed physical bytes, not unrelated guest
     // writes. Escaped pointers and device materialization must never go stale.
     {

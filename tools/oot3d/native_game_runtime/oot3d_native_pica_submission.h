@@ -525,7 +525,7 @@ class Oot3dNativePicaSubmissionQueue final : public Oot3dPicaPacketSink {
       GeometrySnapshotKey Key;
       GeometrySnapshotNode *Node = nullptr;
     };
-    static constexpr size_t kGeometryFrontSlots = 1024U;
+    static constexpr size_t kGeometryFrontSlots = 4096U;
     static size_t GeometryFrontIndex(const GeometrySnapshotKey &key) noexcept;
     void ClearGeometryFront() noexcept;
 
@@ -690,7 +690,8 @@ class Oot3dNativePicaSubmissionQueue final : public Oot3dPicaPacketSink {
     uint64_t mGeometrySnapshotSequence = 0;
     GeometrySnapshotCacheEntry* mGeometryLruOldest = nullptr;
     GeometrySnapshotCacheEntry* mGeometryLruNewest = nullptr;
-    std::array<GeometryFrontSlot, kGeometryFrontSlots> mGeometryFront{};
+    std::vector<GeometryFrontSlot> mGeometryFront =
+        std::vector<GeometryFrontSlot>(kGeometryFrontSlots);
     std::array<TextureFrontSlot, kTextureFrontSlots> mTextureFront{};
     uint64_t mNextSubmissionId = 1;
     uint64_t mNextCompletionId = 1;

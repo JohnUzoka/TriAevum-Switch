@@ -362,7 +362,7 @@ struct GrassAsyncPlacementBuilder::Impl {
                     if (failed) {
                         ++Statistics.Failures;
                     }
-                    EvictIfNeeded(job.Key);
+                    EvictIfNeeded(job.Key, found->second.LastUsedFrame);
                     RefreshCounts();
                 }
                 if (Jobs.empty() && RunningJobs == 0U) {
@@ -390,7 +390,7 @@ struct GrassAsyncPlacementBuilder::Impl {
         }
     }
 
-    void EvictIfNeeded(const BuildKey& protectedKey) {
+    void EvictIfNeeded(const BuildKey& protectedKey, uint64_t protectedFrame) {
         const auto bytes = [](const auto& entry) -> size_t {
             if (!entry.Placement) return 0;
             const auto& p=*entry.Placement;
@@ -410,6 +410,11 @@ struct GrassAsyncPlacementBuilder::Impl {
             auto oldest = Entries.end();
             for (auto entry = Entries.begin(); entry != Entries.end(); ++entry) {
                 if (entry->first == protectedKey || entry->second.State == EntryState::Pending) {
+                    continue;
+                }
+                // Never evict an entry used on the same frame as the completing
+                // placement (prevents same-frame LRU thrash loops in dense scenes).
+                if (protectedFrame != 0U && entry->second.LastUsedFrame >= protectedFrame) {
                     continue;
                 }
                 if (oldest == Entries.end() || entry->second.LastUsedFrame < oldest->second.LastUsedFrame) {
@@ -582,6 +587,11 @@ GrassAsyncPlacementStats GrassAsyncPlacementBuilder::Stats() const {
             return entry.second.State == Impl::EntryState::Pending;
         }));
     return stats;
+}
+
+void GrassAsyncPlacementBuilder::SetByteCapacity(size_t byteCapacity) {
+    std::scoped_lock lock(mImpl->Mutex);
+    mImpl->ByteCapacity = std::max<size_t>(byteCapacity, 1U);
 }
 
 void GrassAsyncPlacementBuilder::SetDiskSettleDelay(std::chrono::steady_clock::duration delay) {

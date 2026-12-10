@@ -953,6 +953,7 @@ private:
   Oot3dNativeGame::NativeArea frameArea{};
   // The scene last handed to the texture pack runtime (deko3d; -2 = none yet).
   int texturePackScene = -2;
+  int texturePackRoom = -2;
   // The scene of the last frame for the pacing governor's entries
   // (InterpolationPacingGovernor::NoteEntry; -2 = none yet).
   int pacerEntryScene = -2;

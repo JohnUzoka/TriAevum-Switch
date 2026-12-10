@@ -55,6 +55,8 @@ enum OverrideIndex : size_t {
     kIdx003727F0,
     kIdx004A022C,
     kIdx004A0338,
+    kIdx004A0298,
+    kIdx004A03A0,
     kIdx00371738,
     kIdx00466E68,
     kIdx003247B0,
@@ -92,6 +94,8 @@ Oot3dGuestOverrideInfo gOverrides[kOverrideCount] = {
     {0x003727F0U, "Math_SinF"},
     {0x004A022CU, "AudioEffect_ProcessFourChannelDelay"},
     {0x004A0338U, "AudioEffect_ProcessStereoReverb"},
+    {0x004A0298U, "AudioEffect_ProcessFourChannelDelay:samples"},
+    {0x004A03A0U, "AudioEffect_ProcessStereoReverb:samples"},
     {0x00371738U, "Runtime_Memcpy"},
     {0x00466E68U, "MeshCommandPacket_Submit:copy"},
     {0x003247B0U, "BgCheck_LineTestImpl:clear_marks"},
@@ -312,21 +316,27 @@ inline bool SinglePageReadable(const NativeA32Memory& memory, uint32_t address,
     return memory.SpanOnFastReadPage(address, size);
 }
 
-// Guest registers in local variables, with exact exit on the block budget
-// limit: Enter() does what Oot3dAotEnterBlock would do in a hookless block;
-// when the budget runs out, BlockLimit() writes the state as the translation
-// would leave it at that point (registers and lazy flags) and returns the
-// same exit flow.
+// Audio guest registers in locals, with exact budget exits for the generated
+// lowering. ChargedBlocks uses the entry's budget_blocks order in the manifest;
+// uncharged sparse blocks execute just as they do after a translated barrier.
+// No budget is replenished. BlockLimit flushes the same registers and flags.
 struct LocalGuest {
     Oot3dWholeAotContext& Context;
     Oot3dAotArchitecturalState& State;
     std::array<uint32_t, 15> R;
     Oot3dAotLazyFlags Flags;
+    uint32_t ChargedBlocks;
 
-    LocalGuest(Oot3dWholeAotContext& context, Oot3dAotArchitecturalState& state) noexcept
-        : Context(context), State(state), R(state.R), Flags(state.Flags) {}
+    LocalGuest(Oot3dWholeAotContext& context, Oot3dAotArchitecturalState& state,
+               uint32_t chargedBlocks) noexcept
+        : Context(context), State(state), R(state.R), Flags(state.Flags),
+          ChargedBlocks(chargedBlocks) {}
 
-    bool Enter() noexcept {
+    uint32_t Cost(uint32_t bit) const noexcept {
+        return (ChargedBlocks >> bit) & 1U;
+    }
+    bool Enter(uint32_t bit) noexcept {
+        if (Cost(bit) == 0U) return true;
         if (Context.BlocksRemaining == 0U) return false;
         --Context.BlocksRemaining;
         return true;
@@ -1328,18 +1338,220 @@ bool Override_003727F0(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
 // Same contract as the others, with one difference: the block budget is
 // honored block by block (LocalGuest::Enter). If it runs out mid-loop, the
 // function exits with BlockLimit at the same PC and with the same state the
-// translation would have at that point, and the dispatcher resumes through
-// the translation. Reads and writes still all go through the same
-// ReadFast/WriteFast calls in the same order; the initial validation
-// guarantees none fails and that buffer writes reach neither the stack nor
-// the object's fields (where the validated pointers and coefficients come from).
+// translation would have at that point. Loop-head block overrides let a later
+// slice rejoin the native sample loop, including after translating the end of
+// a partially executed sample. No override extends or refunds the budget.
+// Validation excludes buffers that could change cached fields or stack words.
+
+namespace {
+
+// Execute only whole samples that fit in this slice and the current fast pages.
+// Callers validate the loop's live pointers and exclude writes to cached fields.
+// False means no guest state, memory or budget was changed; the translated
+// blocks handle tracing, unsupported memory and the final partial sample.
+bool RunFourChannelDelaySamples(LocalGuest& g) noexcept {
+    auto& context = g.Context;
+    auto& memory = context.Memory;
+    auto& R = g.R;
+    const uint32_t positiveCost = g.Cost(4U) + g.Cost(5U) + g.Cost(7U);
+    const uint32_t negativeCost = g.Cost(4U) + g.Cost(6U) + g.Cost(7U);
+    const uint32_t maximum = std::max(positiveCost, negativeCost);
+    if (maximum == 0U || context.BlocksRemaining < maximum || R[1] >= 160U) return false;
+    Cursor stateCell, delay, io;
+    const uint32_t left = 160U - R[1];
+    if (!ResolveCursor(memory, R[6], 1U, stateCell) ||
+        !ResolveCursor(memory, R[5] + (R[2] << 2U), left, delay) ||
+        !ResolveCursor(memory, R[4] + (R[1] << 2U), left, io)) {
+        return false;
+    }
+    const uint32_t gain = Read32(memory, R[0] + 0x44U);
+    const uint32_t mix = Read32(memory, R[0] + 0x48U);
+    const uint32_t feedback = Read32(memory, R[0] + 0x4CU);
+    const uint32_t limit = std::min(delay.Words, io.Words);
+    uint32_t remaining = context.BlocksRemaining;
+    uint32_t samples = 0U;
+    uint32_t state = CursorLoad(stateCell, 0U);
+    uint32_t r3 = R[3], r10 = R[10], r11 = R[11], r12 = R[12], r14 = R[14];
+    for (; samples < limit && remaining >= maximum; ++samples) {
+        const uint32_t i = samples;
+        r3 = CursorLoad(delay, i);
+        r10 = gain;
+        const bool positive = static_cast<int32_t>(r3) >= 0;
+        r12 = positive
+                  ? Oot3dAotAsr(r10 * r3, 7U)
+                  : 0U - Oot3dAotAsr(r10 * (0U - r3), 7U);
+        r10 = CursorLoad(io, i);
+        r11 = state;
+        r14 = mix;
+        r12 = r10 - r12;
+        r10 = feedback * r11;
+        r12 = Oot3dAotAsr(r14 * r12 + r10, 7U);
+        state = r12;
+        CursorStore(delay, i, r12);
+        CursorStore(io, i, r3);
+        remaining -= positive ? positiveCost : negativeCost;
+    }
+    CursorStore(stateCell, 0U, state);
+    CommitSamples(memory, {&stateCell, &delay, &io});
+    context.BlocksRemaining = remaining;
+    R[1] += samples;
+    R[2] += samples;
+    R[3] = r3;
+    R[10] = r10;
+    R[11] = r11;
+    R[12] = r12;
+    R[14] = r14;
+    g.Flags.SetSubtract(R[3], 0U, Mask(0x9U));
+    g.Flags.SetSubtract(R[1], 0x000000A0U, Mask(0x2U));
+    return true;
+}
+
+bool RunStereoReverbSamples(LocalGuest& g) noexcept {
+    auto& context = g.Context;
+    auto& memory = context.Memory;
+    auto& R = g.R;
+    const uint32_t baseCost = g.Cost(3U) + g.Cost(6U) + g.Cost(9U) + g.Cost(11U) + g.Cost(13U);
+    const uint32_t positiveA = g.Cost(4U), negativeA = g.Cost(5U);
+    const uint32_t positiveB = g.Cost(7U), negativeB = g.Cost(8U);
+    const uint32_t negativeC = g.Cost(10U), negativeD = g.Cost(12U);
+    const uint32_t maximum = baseCost + std::max(positiveA, negativeA) +
+                             std::max(positiveB, negativeB) + negativeC + negativeD;
+    if (maximum == 0U || context.BlocksRemaining < maximum || R[1] >= 160U) return false;
+    Cursor stack0, stack4, filterCell;
+    if (!ResolveCursor(memory, R[13], 1U, stack0) ||
+        !ResolveCursor(memory, R[13] + 4U, 1U, stack4) ||
+        !ResolveCursor(memory, R[9] + 0xCCU, 1U, filterCell)) {
+        return false;
+    }
+    const uint32_t pointerA = Read32(memory, R[13] + 0xCU);
+    const uint32_t pointerB = Read32(memory, R[13] + 0x8U);
+    const uint32_t pointerIo = Read32(memory, R[13] + 0x10U + (R[10] << 2U));
+    const uint32_t channelBase = Read32(memory, R[13] + 0x20U);
+    const uint32_t pointerC = Read32(memory, channelBase + 0x58U);
+    const uint32_t pointerD = Read32(memory, channelBase + 0x5CU);
+    const uint32_t pointerE = Read32(memory, R[9] + 0x78U);
+    const uint32_t kDC = Read32(memory, R[0] + 0xDCU);
+    const uint32_t kB8 = Read32(memory, R[0] + 0xB8U);
+    const uint32_t kBC = Read32(memory, R[0] + 0xBCU);
+    const uint32_t kC8 = Read32(memory, R[0] + 0xC8U);
+    const uint32_t kE8 = Read32(memory, R[0] + 0xE8U);
+    const uint32_t kE0 = Read32(memory, R[0] + 0xE0U);
+    const uint32_t left = 160U - R[1];
+    Cursor a, b, c, d, e, io;
+    if (!ResolveCursor(memory, pointerA + (R[3] << 2U), left, a) ||
+        !ResolveCursor(memory, pointerB + (R[12] << 2U), left, b) ||
+        !ResolveCursor(memory, pointerC + (R[4] << 2U), left, c) ||
+        !ResolveCursor(memory, pointerD + (R[5] << 2U), left, d) ||
+        !ResolveCursor(memory, pointerE + (R[6] << 2U), left, e) ||
+        !ResolveCursor(memory, pointerIo + (R[1] << 2U), left, io)) {
+        return false;
+    }
+    const uint32_t limit = std::min({a.Words, b.Words, c.Words, d.Words, e.Words, io.Words});
+    uint32_t remaining = context.BlocksRemaining;
+    uint32_t filter = CursorLoad(filterCell, 0U);
+    uint32_t st0 = 0U, st4 = 0U;
+    uint32_t r2 = R[2], r7 = R[7], r8 = R[8], r11 = R[11], r14 = R[14];
+    uint32_t n = 0U;
+    for (; n < limit && remaining >= maximum; ++n) {
+        uint32_t blocks = baseCost;
+        r11 = kDC;
+        r8 = CursorLoad(a, n);
+        r2 = CursorLoad(io, n);
+        CursorStore(a, n, r2);
+        r14 = pointerB;
+        r11 = r8 * r11;
+        r7 = CursorLoad(b, n);
+        CursorStore(b, n, r2);
+        r8 = pointerC;
+        r2 = CursorLoad(c, n);
+        st4 = r11;
+        if (static_cast<int32_t>(r2) >= 0) {
+            r11 = Oot3dAotAsr(kB8 * r2, 7U);
+            blocks += positiveA;
+        } else {
+            r14 = kB8;
+            r11 = 0U - Oot3dAotAsr(r14 * (0U - r2), 7U);
+            blocks += negativeA;
+        }
+        r11 = r11 + r7;
+        CursorStore(c, n, r11);
+        st0 = r2;
+        r8 = pointerD;
+        r2 = CursorLoad(d, n);
+        if (static_cast<int32_t>(r2) >= 0) {
+            r11 = Oot3dAotAsr(kBC * r2, 7U);
+            blocks += positiveB;
+        } else {
+            r14 = kBC;
+            r11 = 0U - Oot3dAotAsr(r14 * (0U - r2), 7U);
+            blocks += negativeB;
+        }
+        r7 = r7 + r11;
+        CursorStore(d, n, r7);
+        r7 = st0;
+        r11 = pointerE;
+        r8 = r7 - r2;
+        r2 = kC8;
+        r7 = CursorLoad(e, n);
+        r14 = r7;
+        if (static_cast<int32_t>(r7) >= 0) {
+            r14 = Oot3dAotAsr(r14 * r2, 7U);
+        } else {
+            blocks += negativeC;
+            r14 = 0U - Oot3dAotAsr((0U - r14) * r2, 7U);
+        }
+        r8 = r8 + r14;
+        CursorStore(e, n, r8);
+        if (static_cast<int32_t>(r8) >= 0) {
+            r2 = Oot3dAotAsr(r8 * r2, 7U);
+        } else {
+            blocks += negativeD;
+            r8 = 0U - r8;
+            r2 = 0U - Oot3dAotAsr(r8 * r2, 7U);
+        }
+        r8 = filter;
+        r2 = r7 - r2;
+        r7 = kE8;
+        r8 = r8 + r2;
+        r7 = r7 * r8;
+        r2 = r2 - Oot3dAotAsr(r7, 7U);
+        filter = r2;
+        r8 = kE0;
+        r7 = st4;
+        r2 = r2 * r8 + r7;
+        r7 = pointerIo;
+        r2 = Oot3dAotAsr(r2, 7U);
+        CursorStore(io, n, r2);
+        remaining -= blocks;
+    }
+    CursorStore(stack4, 0U, st4);
+    CursorStore(stack0, 0U, st0);
+    CursorStore(filterCell, 0U, filter);
+    CommitSamples(memory, {&a, &b, &stack4, &c, &stack0, &d, &e, &filterCell, &io});
+    context.BlocksRemaining = remaining;
+    R[1] += n;
+    R[2] = r2;
+    R[3] += n;
+    R[4] += n;
+    R[5] += n;
+    R[6] += n;
+    R[7] = r7;
+    R[8] = r8;
+    R[11] = r11;
+    R[12] += n;
+    R[14] = r14;
+    g.Flags.SetSubtract(R[1], 0x000000A0U, Mask(0x9U));
+    return true;
+}
+
+} // namespace
 
 // 0x004A022C: delay of up to 4 channels. r0 = effect state, r1 = 4
 // input/output pointers. Per sample: d = delay[i]; s = round0(d * gain >> 7);
 // y = (k1 * (x - s) + k2 * fb) >> 7; fb = delay[i] = y; x = d.
 bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                        Oot3dAotArchitecturalState& state,
-                       Oot3dWholeAotFlow& flow) noexcept {
+                       Oot3dWholeAotFlow& flow, uint32_t chargedBlocks) noexcept {
     constexpr size_t kIdx = kIdx004A022C;
     static_cast<void>(frame);
     auto& memory = context.Memory;
@@ -1379,11 +1591,11 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
             }
         }
     }
-    LocalGuest g(context, state);
+    LocalGuest g(context, state, chargedBlocks);
     auto& R = g.R;
     auto& flags = g.Flags;
     // 0x004A022C
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A022CU); return Accept(kIdx); }
+    if (!g.Enter(0U)) { flow = g.BlockLimit(0x004A022CU); return Accept(kIdx); }
     R[2] = enabled;
     flags.SetSubtract(R[2], 0U, Mask(0xFU));
     if (flags.Z()) {
@@ -1392,7 +1604,7 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
         return Accept(kIdx);
     }
     // 0x004A0238: push {r4-r11, lr}; sub sp, #16; copy of the 4 pointers
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A0238U); return Accept(kIdx); }
+    if (!g.Enter(1U)) { flow = g.BlockLimit(0x004A0238U); return Accept(kIdx); }
     {
         const uint32_t pushed[9] = {R[4], R[5], R[6], R[7], R[8], R[9], R[10], R[11], R[14]};
         for (uint32_t i = 0; i < 9U; ++i) memory.WriteFast<uint32_t>(R[13] - 36U + 4U * i, pushed[i]);
@@ -1418,87 +1630,37 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
     flags.SetSubtract(R[1], 0U, Mask(0x6U));
     if (flags.C() && !flags.Z()) {
         // 0x004A027C
-        if (!g.Enter()) { flow = g.BlockLimit(0x004A027CU); return Accept(kIdx); }
+        if (!g.Enter(2U)) { flow = g.BlockLimit(0x004A027CU); return Accept(kIdx); }
         R[9] = R[13];
         while (true) {
             // 0x004A0280: channel r7 setup
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A0280U); return Accept(kIdx); }
+            if (!g.Enter(3U)) { flow = g.BlockLimit(0x004A0280U); return Accept(kIdx); }
             R[1] = R[0] + (R[7] << 2U);
             R[4] = Read32(memory, R[9] + (R[7] << 2U));
             R[5] = Read32(memory, R[1] + 0x1CU);
             R[6] = R[1] + 44U;
             R[2] = R[8];
             R[1] = 0U;
-            // Fast path of the sample loop, in runs between the page
-            // crossings of the two buffers: gain, coefficients and channel
-            // state (r6 = r0 + 0x2C + 4 * channel) in registers (the buffers
-            // do not reach the object: validated on entry); the 3 writes per
-            // sample (state, delay, output) are accounted at the end of the
-            // run. Each sample is 3 blocks (0x004A0298, 0x004A02BC or
-            // 0x004A02A4, 0x004A02C8) and only enters with quota >= 3,
-            // as in the per-sample loop.
-            Cursor stateCell;
-            bool fast = ResolveCursor(memory, R[6], 1U, stateCell);
-            const uint32_t gain = fast ? Read32(memory, R[0] + 0x44U) : 0U;
-            const uint32_t mix = fast ? Read32(memory, R[0] + 0x48U) : 0U;
-            const uint32_t feedback = fast ? Read32(memory, R[0] + 0x4CU) : 0U;
+            bool fast = true;
             while (true) {
-                if (fast && context.BlocksRemaining >= 3U) {
-                    const uint32_t left = 160U - R[1];
-                    Cursor delay, io;
-                    if (!ResolveCursor(memory, R[5] + (R[2] << 2U), left, delay) ||
-                        !ResolveCursor(memory, R[4] + (R[1] << 2U), left, io)) {
-                        fast = false;
-                        continue;
-                    }
-                    const uint32_t samples = std::min(
-                        {delay.Words, io.Words, context.BlocksRemaining / 3U});
-                    uint32_t state = CursorLoad(stateCell, 0U);
-                    uint32_t r3 = R[3], r10 = R[10], r11 = R[11], r12 = R[12], r14 = R[14];
-                    for (uint32_t i = 0; i < samples; ++i) {
-                        r3 = CursorLoad(delay, i);
-                        r10 = gain;
-                        r12 = static_cast<int32_t>(r3) >= 0
-                                  ? Oot3dAotAsr(r10 * r3, 7U)
-                                  : 0U - Oot3dAotAsr(r10 * (0U - r3), 7U);
-                        r10 = CursorLoad(io, i);
-                        r11 = state;
-                        r14 = mix;
-                        r12 = r10 - r12;
-                        r10 = feedback * r11;
-                        r12 = Oot3dAotAsr(r14 * r12 + r10, 7U);
-                        state = r12;
-                        CursorStore(delay, i, r12);
-                        CursorStore(io, i, r3);
-                    }
-                    CursorStore(stateCell, 0U, state);
-                    CommitSamples(memory, {&stateCell, &delay, &io});
-                    Consume(context, 3U * samples);
-                    R[1] += samples;
-                    R[2] += samples;
-                    R[3] = r3;
-                    R[10] = r10;
-                    R[11] = r11;
-                    R[12] = r12;
-                    R[14] = r14;
-                    flags.SetSubtract(R[3], 0U, Mask(0x9U));
-                    flags.SetSubtract(R[1], 0x000000A0U, Mask(0x2U));
+                if (fast && RunFourChannelDelaySamples(g)) {
                     if (flags.C()) break;
                     continue;
                 }
+                fast = false;
                 // 0x004A0298
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A0298U); return Accept(kIdx); }
+                if (!g.Enter(4U)) { flow = g.BlockLimit(0x004A0298U); return Accept(kIdx); }
                 R[3] = Read32(memory, R[5] + (R[2] << 2U));
                 flags.SetSubtract(R[3], 0U, Mask(0x9U));
                 if (flags.N() == flags.V()) {
                     // 0x004A02BC
-                    if (!g.Enter()) { flow = g.BlockLimit(0x004A02BCU); return Accept(kIdx); }
+                    if (!g.Enter(5U)) { flow = g.BlockLimit(0x004A02BCU); return Accept(kIdx); }
                     R[10] = Read32(memory, R[0] + 0x44U);
                     R[12] = R[10] * R[3];
                     R[12] = Oot3dAotAsr(R[12], 7U);
                 } else {
                     // 0x004A02A4
-                    if (!g.Enter()) { flow = g.BlockLimit(0x004A02A4U); return Accept(kIdx); }
+                    if (!g.Enter(6U)) { flow = g.BlockLimit(0x004A02A4U); return Accept(kIdx); }
                     R[10] = Read32(memory, R[0] + 0x44U);
                     R[12] = 0U - R[3];
                     R[12] = R[10] * R[12];
@@ -1506,7 +1668,7 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                     R[12] = 0U - R[12];
                 }
                 // 0x004A02C8
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A02C8U); return Accept(kIdx); }
+                if (!g.Enter(7U)) { flow = g.BlockLimit(0x004A02C8U); return Accept(kIdx); }
                 R[10] = Read32(memory, R[4] + (R[1] << 2U));
                 R[11] = Read32(memory, R[6]);
                 R[14] = Read32(memory, R[0] + 0x48U);
@@ -1524,7 +1686,7 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                 if (flags.C()) break;
             }
             // 0x004A0304
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A0304U); return Accept(kIdx); }
+            if (!g.Enter(8U)) { flow = g.BlockLimit(0x004A0304U); return Accept(kIdx); }
             {
                 uint8_t value = 0U;
                 memory.ReadFast<uint8_t>(R[0] + 0x55U, &value);
@@ -1536,7 +1698,7 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
         }
     }
     // 0x004A0314: advances the circular frame index and returns
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A0314U); return Accept(kIdx); }
+    if (!g.Enter(9U)) { flow = g.BlockLimit(0x004A0314U); return Accept(kIdx); }
     R[1] = Read32(memory, R[0] + 0x40U);
     R[1] += 1U;
     memory.WriteFast<uint32_t>(R[0] + 0x40U, R[1]);
@@ -1563,7 +1725,7 @@ bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
 // channel's own input buffer.
 bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                        Oot3dAotArchitecturalState& state,
-                       Oot3dWholeAotFlow& flow) noexcept {
+                       Oot3dWholeAotFlow& flow, uint32_t chargedBlocks) noexcept {
     constexpr size_t kIdx = kIdx004A0338;
     static_cast<void>(frame);
     auto& memory = context.Memory;
@@ -1608,11 +1770,11 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
             }
         }
     }
-    LocalGuest g(context, state);
+    LocalGuest g(context, state, chargedBlocks);
     auto& R = g.R;
     auto& flags = g.Flags;
     // 0x004A0338
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A0338U); return Accept(kIdx); }
+    if (!g.Enter(0U)) { flow = g.BlockLimit(0x004A0338U); return Accept(kIdx); }
     R[2] = enabled;
     flags.SetSubtract(R[2], 0U, Mask(0xFU));
     if (flags.Z()) {
@@ -1621,7 +1783,7 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
         return Accept(kIdx);
     }
     // 0x004A0344: push {r4-r11, lr}; sub sp, #36; copy of the 4 pointers
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A0344U); return Accept(kIdx); }
+    if (!g.Enter(1U)) { flow = g.BlockLimit(0x004A0344U); return Accept(kIdx); }
     {
         const uint32_t pushed[9] = {R[4], R[5], R[6], R[7], R[8], R[9], R[10], R[11], R[14]};
         for (uint32_t i = 0; i < 9U; ++i) memory.WriteFast<uint32_t>(R[13] - 36U + 4U * i, pushed[i]);
@@ -1638,7 +1800,7 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
     memory.WriteFast<uint32_t>(R[13] + 0x1CU, R[1]);
     while (true) {
         // 0x004A0370: setup of channel r10
-        if (!g.Enter()) { flow = g.BlockLimit(0x004A0370U); return Accept(kIdx); }
+        if (!g.Enter(2U)) { flow = g.BlockLimit(0x004A0370U); return Accept(kIdx); }
         R[3] = Read32(memory, R[0] + 0x9CU);
         {
             uint64_t pair = 0U;
@@ -1656,147 +1818,15 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
         R[1] = 0U;
         memory.WriteFast<uint32_t>(R[13] + 0x20U, R[2]);
         memory.WriteFast<uint32_t>(R[13] + 0x8U, R[7]);
-        // Fast path of the sample loop (0x004A03A0..0x004A04B4), in
-        // chunks between the page crossings of the six buffers: pointers
-        // and coefficients in registers, and also the stack words
-        // [sp], [sp + 4] and the filter state [r9 + 0xCC], which the loop always
-        // writes before reading (the buffers do not reach the stack or the object:
-        // validated on entry). The 9 writes per sample are accounted
-        // at the end of the chunk; each sample is 7 to 9 blocks and only enters with
-        // quota >= 9, as in the per-sample loop.
-        Cursor stack0, stack4, filterCell;
-        bool fast = ResolveCursor(memory, R[13], 1U, stack0) &&
-                    ResolveCursor(memory, R[13] + 4U, 1U, stack4) &&
-                    ResolveCursor(memory, R[9] + 0xCCU, 1U, filterCell);
-        uint32_t pointerA = 0U, pointerB = 0U, pointerC = 0U, pointerD = 0U, pointerE = 0U;
-        uint32_t pointerIo = 0U, channelBase = 0U;
-        uint32_t kDC = 0U, kB8 = 0U, kBC = 0U, kC8 = 0U, kE8 = 0U, kE0 = 0U;
-        if (fast) {
-            pointerA = Read32(memory, R[13] + 0xCU);
-            pointerB = Read32(memory, R[13] + 0x8U);
-            pointerIo = Read32(memory, R[13] + 0x10U + (R[10] << 2U));
-            channelBase = Read32(memory, R[13] + 0x20U);
-            pointerC = Read32(memory, channelBase + 0x58U);
-            pointerD = Read32(memory, channelBase + 0x5CU);
-            pointerE = Read32(memory, R[9] + 0x78U);
-            kDC = Read32(memory, R[0] + 0xDCU);
-            kB8 = Read32(memory, R[0] + 0xB8U);
-            kBC = Read32(memory, R[0] + 0xBCU);
-            kC8 = Read32(memory, R[0] + 0xC8U);
-            kE8 = Read32(memory, R[0] + 0xE8U);
-            kE0 = Read32(memory, R[0] + 0xE0U);
-        }
+        bool fast = true;
         while (true) {
-            if (fast && context.BlocksRemaining >= 9U) {
-                const uint32_t left = 160U - R[1];
-                Cursor a, b, c, d, e, io;
-                if (!ResolveCursor(memory, pointerA + (R[3] << 2U), left, a) ||
-                    !ResolveCursor(memory, pointerB + (R[12] << 2U), left, b) ||
-                    !ResolveCursor(memory, pointerC + (R[4] << 2U), left, c) ||
-                    !ResolveCursor(memory, pointerD + (R[5] << 2U), left, d) ||
-                    !ResolveCursor(memory, pointerE + (R[6] << 2U), left, e) ||
-                    !ResolveCursor(memory, pointerIo + (R[1] << 2U), left, io)) {
-                    fast = false;
-                    continue;
-                }
-                const uint32_t limit =
-                    std::min({a.Words, b.Words, c.Words, d.Words, e.Words, io.Words});
-                uint32_t remaining = context.BlocksRemaining;
-                uint32_t filter = CursorLoad(filterCell, 0U);
-                uint32_t st0 = 0U, st4 = 0U;
-                uint32_t r1 = R[1], r2 = R[2], r3 = R[3], r4 = R[4], r5 = R[5], r6 = R[6];
-                uint32_t r7 = R[7], r8 = R[8], r11 = R[11], r12 = R[12], r14 = R[14];
-                uint32_t n = 0U;
-                for (; n < limit && remaining >= 9U; ++n) {
-                    uint32_t blocks = 7U;
-                    r11 = kDC;
-                    r8 = CursorLoad(a, n);
-                    r2 = CursorLoad(io, n);
-                    CursorStore(a, n, r2);
-                    r14 = pointerB;
-                    r11 = r8 * r11;
-                    r7 = CursorLoad(b, n);
-                    CursorStore(b, n, r2);
-                    r8 = pointerC;
-                    r2 = CursorLoad(c, n);
-                    st4 = r11;
-                    if (static_cast<int32_t>(r2) >= 0) {
-                        r11 = Oot3dAotAsr(kB8 * r2, 7U);
-                    } else {
-                        r14 = kB8;
-                        r11 = 0U - Oot3dAotAsr(r14 * (0U - r2), 7U);
-                    }
-                    r11 = r11 + r7;
-                    CursorStore(c, n, r11);
-                    st0 = r2;
-                    r8 = pointerD;
-                    r2 = CursorLoad(d, n);
-                    if (static_cast<int32_t>(r2) >= 0) {
-                        r11 = Oot3dAotAsr(kBC * r2, 7U);
-                    } else {
-                        r14 = kBC;
-                        r11 = 0U - Oot3dAotAsr(r14 * (0U - r2), 7U);
-                    }
-                    r7 = r7 + r11;
-                    CursorStore(d, n, r7);
-                    r7 = st0;
-                    r11 = pointerE;
-                    r8 = r7 - r2;
-                    r2 = kC8;
-                    r7 = CursorLoad(e, n);
-                    r14 = r7;
-                    if (static_cast<int32_t>(r7) >= 0) {
-                        r14 = Oot3dAotAsr(r14 * r2, 7U);
-                    } else {
-                        ++blocks; // 0x004A0480
-                        r14 = 0U - Oot3dAotAsr((0U - r14) * r2, 7U);
-                    }
-                    r8 = r8 + r14;
-                    CursorStore(e, n, r8);
-                    if (static_cast<int32_t>(r8) >= 0) {
-                        r2 = Oot3dAotAsr(r8 * r2, 7U);
-                    } else {
-                        ++blocks; // 0x004A04A4
-                        r8 = 0U - r8;
-                        r2 = 0U - Oot3dAotAsr(r8 * r2, 7U);
-                    }
-                    r8 = filter;
-                    r2 = r7 - r2;
-                    r7 = kE8;
-                    r8 = r8 + r2;
-                    r7 = r7 * r8;
-                    r2 = r2 - Oot3dAotAsr(r7, 7U);
-                    filter = r2;
-                    r8 = kE0;
-                    r7 = st4;
-                    r2 = r2 * r8 + r7;
-                    r7 = pointerIo;
-                    r2 = Oot3dAotAsr(r2, 7U);
-                    CursorStore(io, n, r2);
-                    remaining -= blocks;
-                }
-                CursorStore(stack4, 0U, st4);
-                CursorStore(stack0, 0U, st0);
-                CursorStore(filterCell, 0U, filter);
-                CommitSamples(memory, {&a, &b, &stack4, &c, &stack0, &d, &e, &filterCell, &io});
-                context.BlocksRemaining = remaining;
-                R[1] = r1 + n;
-                R[2] = r2;
-                R[3] = r3 + n;
-                R[4] = r4 + n;
-                R[5] = r5 + n;
-                R[6] = r6 + n;
-                R[7] = r7;
-                R[8] = r8;
-                R[11] = r11;
-                R[12] = r12 + n;
-                R[14] = r14;
-                flags.SetSubtract(R[1], 0x000000A0U, Mask(0x9U));
+            if (fast && RunStereoReverbSamples(g)) {
                 if (flags.N() == flags.V()) break;
                 continue;
             }
+            fast = false;
             // 0x004A03A0
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A03A0U); return Accept(kIdx); }
+            if (!g.Enter(3U)) { flow = g.BlockLimit(0x004A03A0U); return Accept(kIdx); }
             R[2] = R[13] + 0x10U;
             R[7] = Read32(memory, R[13] + 0xCU);
             R[2] = Read32(memory, R[2] + (R[10] << 2U));
@@ -1816,13 +1846,13 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
             flags.SetSubtract(R[2], 0U, Mask(0x9U));
             if (flags.N() == flags.V()) {
                 // 0x004A0400
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A0400U); return Accept(kIdx); }
+                if (!g.Enter(4U)) { flow = g.BlockLimit(0x004A0400U); return Accept(kIdx); }
                 R[11] = Read32(memory, R[0] + 0xB8U);
                 R[11] = R[11] * R[2];
                 R[11] = Oot3dAotAsr(R[11], 7U);
             } else {
                 // 0x004A03E8
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A03E8U); return Accept(kIdx); }
+                if (!g.Enter(5U)) { flow = g.BlockLimit(0x004A03E8U); return Accept(kIdx); }
                 R[14] = Read32(memory, R[0] + 0xB8U);
                 R[11] = 0U - R[2];
                 R[11] = R[14] * R[11];
@@ -1830,7 +1860,7 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                 R[11] = 0U - R[11];
             }
             // 0x004A040C
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A040CU); return Accept(kIdx); }
+            if (!g.Enter(6U)) { flow = g.BlockLimit(0x004A040CU); return Accept(kIdx); }
             R[11] = R[11] + R[7];
             memory.WriteFast<uint32_t>(R[8] + (R[4] << 2U), R[11]);
             memory.WriteFast<uint32_t>(R[13], R[2]);
@@ -1840,13 +1870,13 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
             flags.SetSubtract(R[2], 0U, Mask(0x9U));
             if (flags.N() == flags.V()) {
                 // 0x004A0444
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A0444U); return Accept(kIdx); }
+                if (!g.Enter(7U)) { flow = g.BlockLimit(0x004A0444U); return Accept(kIdx); }
                 R[11] = Read32(memory, R[0] + 0xBCU);
                 R[11] = R[11] * R[2];
                 R[11] = Oot3dAotAsr(R[11], 7U);
             } else {
                 // 0x004A042C
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A042CU); return Accept(kIdx); }
+                if (!g.Enter(8U)) { flow = g.BlockLimit(0x004A042CU); return Accept(kIdx); }
                 R[14] = Read32(memory, R[0] + 0xBCU);
                 R[11] = 0U - R[2];
                 R[11] = R[14] * R[11];
@@ -1854,7 +1884,7 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                 R[11] = 0U - R[11];
             }
             // 0x004A0450
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A0450U); return Accept(kIdx); }
+            if (!g.Enter(9U)) { flow = g.BlockLimit(0x004A0450U); return Accept(kIdx); }
             R[7] = R[7] + R[11];
             memory.WriteFast<uint32_t>(R[8] + (R[5] << 2U), R[7]);
             R[7] = Read32(memory, R[13]);
@@ -1869,14 +1899,14 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                 R[14] = Oot3dAotAsr(R[14], 7U);
             } else {
                 // 0x004A0480
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A0480U); return Accept(kIdx); }
+                if (!g.Enter(10U)) { flow = g.BlockLimit(0x004A0480U); return Accept(kIdx); }
                 R[14] = 0U - R[14];
                 R[14] = R[14] * R[2];
                 R[14] = Oot3dAotAsr(R[14], 7U);
                 R[14] = 0U - R[14];
             }
             // 0x004A0490
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A0490U); return Accept(kIdx); }
+            if (!g.Enter(11U)) { flow = g.BlockLimit(0x004A0490U); return Accept(kIdx); }
             flags.SetAdd(R[8], R[14], Mask(0x8U));
             R[8] = R[8] + R[14];
             memory.WriteFast<uint32_t>(R[11] + (R[6] << 2U), R[8]);
@@ -1885,14 +1915,14 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
                 R[2] = Oot3dAotAsr(R[2], 7U);
             } else {
                 // 0x004A04A4
-                if (!g.Enter()) { flow = g.BlockLimit(0x004A04A4U); return Accept(kIdx); }
+                if (!g.Enter(12U)) { flow = g.BlockLimit(0x004A04A4U); return Accept(kIdx); }
                 R[8] = 0U - R[8];
                 R[2] = R[8] * R[2];
                 R[2] = Oot3dAotAsr(R[2], 7U);
                 R[2] = 0U - R[2];
             }
             // 0x004A04B4
-            if (!g.Enter()) { flow = g.BlockLimit(0x004A04B4U); return Accept(kIdx); }
+            if (!g.Enter(13U)) { flow = g.BlockLimit(0x004A04B4U); return Accept(kIdx); }
             R[8] = Read32(memory, R[9] + 0xCCU);
             R[2] = R[7] - R[2];
             R[7] = Read32(memory, R[0] + 0xE8U);
@@ -1917,13 +1947,13 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
             if (flags.N() == flags.V()) break;
         }
         // 0x004A050C
-        if (!g.Enter()) { flow = g.BlockLimit(0x004A050CU); return Accept(kIdx); }
+        if (!g.Enter(14U)) { flow = g.BlockLimit(0x004A050CU); return Accept(kIdx); }
         R[10] += 1U;
         flags.SetSubtract(R[10], 0x00000002U, Mask(0x9U));
         if (flags.N() == flags.V()) break;
     }
     // 0x004A0518: writes the circular indices (wrapping at the limit) and returns
-    if (!g.Enter()) { flow = g.BlockLimit(0x004A0518U); return Accept(kIdx); }
+    if (!g.Enter(15U)) { flow = g.BlockLimit(0x004A0518U); return Accept(kIdx); }
     R[2] = Read32(memory, R[0] + 0x98U);
     R[1] = 0U;
     const auto wrap = [&](uint32_t limitOffset, uint32_t index, uint32_t fieldOffset,
@@ -1946,6 +1976,84 @@ bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
     R[13] += 36U;
     g.Flush();
     flow = Oot3dAotReturned(popped[8]);
+    return Accept(kIdx);
+}
+
+// Rejoin after a cooperative slice ends anywhere in the function. An interior
+// resume translates at most the rest of that sample before reaching these
+// loop heads. Validate live registers again: the scheduler or a hook may have
+// changed memory since the function-entry override originally validated it.
+bool Override_004A0298(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t& resumePc, uint32_t chargedBlocks) noexcept {
+    constexpr size_t kIdx = kIdx004A0298;
+    static_cast<void>(frame);
+    static_cast<void>(flow);
+    auto& memory = context.Memory;
+    const auto& R = state.R;
+    const uint32_t obj = R[0];
+    if (context.BlocksRemaining == 0U || R[1] >= 160U || R[7] >= 4U ||
+        R[6] != obj + 0x2CU + 4U * R[7] ||
+        Hooked(context, 0x004A0298U, 0x004A0300U) ||
+        !Readable(memory, obj + 0x1CU, 0x3CU) ||
+        !Writable(memory, R[6], 4U)) {
+        return Decline(kIdx);
+    }
+    const uint32_t bytes = 4U * (160U - R[1]);
+    for (const uint32_t buffer : {R[5] + (R[2] << 2U), R[4] + (R[1] << 2U)}) {
+        if (!Readable(memory, buffer, bytes) || !Writable(memory, buffer, bytes) ||
+            Overlaps(buffer, bytes, obj + 0x1CU, 0x3CU)) {
+            return Decline(kIdx);
+        }
+    }
+    LocalGuest g(context, state, chargedBlocks);
+    if (!RunFourChannelDelaySamples(g)) return Decline(kIdx);
+    resumePc = g.R[1] == 160U ? 0x004A0304U : 0x004A0298U;
+    g.Flush();
+    return Accept(kIdx);
+}
+
+bool Override_004A03A0(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t& resumePc, uint32_t chargedBlocks) noexcept {
+    constexpr size_t kIdx = kIdx004A03A0;
+    static_cast<void>(frame);
+    static_cast<void>(flow);
+    auto& memory = context.Memory;
+    const auto& R = state.R;
+    const uint32_t obj = R[0], sp = R[13];
+    constexpr uint32_t kObjLow = 0x38U, kObjSize = 0x104U - kObjLow;
+    if (context.BlocksRemaining == 0U || R[1] >= 160U || R[10] >= 2U ||
+        R[9] != obj + 4U * R[10] ||
+        Hooked(context, 0x004A03A0U, 0x004A0508U) ||
+        !Readable(memory, obj + kObjLow, kObjSize) ||
+        !Readable(memory, sp, 36U) || !Writable(memory, sp, 8U) ||
+        !Writable(memory, R[9] + 0xCCU, 4U) ||
+        Overlaps(sp, 36U, obj + kObjLow, kObjSize)) {
+        return Decline(kIdx);
+    }
+    const uint32_t channelBase = Read32(memory, sp + 0x20U);
+    if (channelBase != obj + 8U * R[10]) return Decline(kIdx);
+    const uint32_t buffers[] = {
+        Read32(memory, sp + 0xCU) + (R[3] << 2U),
+        Read32(memory, sp + 0x8U) + (R[12] << 2U),
+        Read32(memory, channelBase + 0x58U) + (R[4] << 2U),
+        Read32(memory, channelBase + 0x5CU) + (R[5] << 2U),
+        Read32(memory, R[9] + 0x78U) + (R[6] << 2U),
+        Read32(memory, sp + 0x10U + 4U * R[10]) + (R[1] << 2U),
+    };
+    const uint32_t bytes = 4U * (160U - R[1]);
+    for (const uint32_t buffer : buffers) {
+        if (!Readable(memory, buffer, bytes) || !Writable(memory, buffer, bytes) ||
+            Overlaps(buffer, bytes, obj + kObjLow, kObjSize) ||
+            Overlaps(buffer, bytes, sp, 36U)) {
+            return Decline(kIdx);
+        }
+    }
+    LocalGuest g(context, state, chargedBlocks);
+    if (!RunStereoReverbSamples(g)) return Decline(kIdx);
+    resumePc = g.R[1] == 160U ? 0x004A050CU : 0x004A03A0U;
+    g.Flush();
     return Accept(kIdx);
 }
 

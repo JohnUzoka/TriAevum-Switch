@@ -369,6 +369,22 @@ void TestCodeDiffers() {
   Require(!songs.ExecuteRoute(m, state, &result, nullptr, 1000), "differing code: no route");
 }
 
+void TestDialogueOcarinaStanddown() {
+  auto m = SongsMemory(4U);
+  SariaSongsRuntime songs;
+  Require(SariaSongs::State(m) == 4U, "free play shows the song list");
+  Require(songs.OcarinaOut(m), "free play reports ocarina out");
+  for (const std::uint32_t action : {2U, 15U, 27U, 40U, 42U, 45U}) {
+    m.Words[kPlay + 0x2B80U] = action;
+    Require(SariaSongs::State(m) == 0U, "dialogue ocarina action stands down SariaUI song list");
+    Require(!songs.OcarinaOut(m), "dialogue ocarina action does not report SariaUI ocarina out");
+  }
+  for (const std::uint32_t action : {0U, 1U, 28U, 41U}) {
+    m.Words[kPlay + 0x2B80U] = action;
+    Require(SariaSongs::State(m) == 4U, "non-dialogue ocarina action keeps SariaUI song list");
+  }
+}
+
 // ---- Shops ----
 
 constexpr std::uint32_t kStack = 0x08600000U, kShop = 0x08700000U, kItem = 0x08710000U, kTitle = 0x08720000U;
@@ -476,6 +492,7 @@ int main() {
   TestModelView();
   TestPrompts();
   TestCodeDiffers();
+  TestDialogueOcarinaStanddown();
   TestShopPrompts();
   TestShopBracket();
   std::puts("oot3d_saria_songs_tests: ok");

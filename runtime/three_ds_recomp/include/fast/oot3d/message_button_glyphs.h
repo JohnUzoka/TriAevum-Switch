@@ -48,9 +48,19 @@ inline constexpr size_t kMessagePartsAtlasBytes = kMessagePartsAtlasWidth * kMes
 // FNV-1a 64 of the atlas's encoded level (EUR and USA RomFS: the same file).
 inline constexpr uint64_t kMessagePartsAtlasFnv1a = 0x1A6286E6EC1FF273ULL;
 
+inline constexpr uint32_t kOcarinaPartsAtlasWidth = 512U;
+inline constexpr uint32_t kOcarinaPartsAtlasHeight = 256U;
+inline constexpr uint8_t kOcarinaPartsAtlasFormat = 13U; // PICA ETC1A4
+inline constexpr size_t kOcarinaPartsAtlasBytes = kOcarinaPartsAtlasWidth * kOcarinaPartsAtlasHeight;
+
 inline constexpr bool IsMessagePartsAtlasShape(uint8_t format, uint32_t width, uint32_t height) noexcept {
     return format == kMessagePartsAtlasFormat && width == kMessagePartsAtlasWidth &&
            height == kMessagePartsAtlasHeight;
+}
+
+inline constexpr bool IsOcarinaPartsAtlasShape(uint8_t format, uint32_t width, uint32_t height) noexcept {
+    return format == kOcarinaPartsAtlasFormat && width == kOcarinaPartsAtlasWidth &&
+           height == kOcarinaPartsAtlasHeight;
 }
 
 inline uint64_t MessagePartsFnv1a(std::span<const uint8_t> bytes) noexcept {
@@ -69,12 +79,36 @@ inline bool IsMessagePartsAtlas(uint8_t format, uint32_t width, uint32_t height,
            MessagePartsFnv1a(nativeBytes.first(kMessagePartsAtlasBytes)) == kMessagePartsAtlasFnv1a;
 }
 
+// The ocarina lower-screen atlas (menu_okarina_parts00.ctxb, 512x256 ETC1A4):
+// localised per language so the whole-file hash differs, but the six 16x16
+// note button plates (A, B, X, Y, L, R) sit at y=160..175, x=144..239 with
+// transparent margins directly above (y=159) and below (y=175) across every
+// language and mod.
+inline bool IsOcarinaPartsAtlas(uint8_t format, uint32_t width, uint32_t height,
+                                std::span<const uint8_t> decodedRgba8) noexcept {
+    if (!IsOcarinaPartsAtlasShape(format, width, height) ||
+        decodedRgba8.size() < static_cast<size_t>(width) * height * 4U) {
+        return false;
+    }
+    const auto alpha = [&](uint32_t x, uint32_t y) noexcept {
+        return decodedRgba8[(static_cast<size_t>(y) * width + x) * 4U + 3U];
+    };
+    for (const uint32_t cx : {152U, 168U, 184U, 200U, 216U, 232U}) {
+        if (alpha(cx, 166U) < 200U) return false;
+    }
+    for (uint32_t x = 144U; x < 240U; ++x) {
+        if (alpha(x, 159U) >= 128U || alpha(x, 175U) >= 128U) return false;
+    }
+    return true;
+}
+
 // Mixed into a texture cache key so a change of the bindings makes the atlas
 // again: 0 unless something is relabelled and the texture has the atlas's
 // shape (the content is checked when the texture is made).
 inline constexpr uint64_t MessagePartsAtlasKeySalt(uint8_t format, uint32_t width, uint32_t height,
                                                    uint8_t mask) noexcept {
-    return mask == 0U || !IsMessagePartsAtlasShape(format, width, height)
+    return mask == 0U || (!IsMessagePartsAtlasShape(format, width, height) &&
+                          !IsOcarinaPartsAtlasShape(format, width, height))
                ? 0U
                : 0x4D53475A4C5A5200ULL ^ mask; // "MSGZLZR" + mask
 }
@@ -90,6 +124,11 @@ inline constexpr std::array<MessageShoulderCell, 4> kMessageShoulderCells{{
     {208U, 32U, kMessageGlyphZr},
     {0U, 48U, kMessageGlyphZl},
     {16U, 48U, kMessageGlyphZr},
+}};
+// Ocarina lower-screen atlas (menu_okarina_parts00.ctxb, 512x256): L and R note buttons.
+inline constexpr std::array<MessageShoulderCell, 2> kOcarinaShoulderCells{{
+    {208U, 160U, kMessageGlyphZl},
+    {224U, 160U, kMessageGlyphZr},
 }};
 
 namespace detail {
@@ -298,19 +337,23 @@ inline bool RewriteShoulderCell(const uint8_t* src, uint8_t* dst, size_t stride,
 // rows top first: the native decode or a pack image, any size of the same
 // 2:1 shape) into `dst`, a copy of it. Returns the cells rewritten.
 inline uint32_t RewriteMessageShoulderGlyphs(uint8_t mask, std::span<const uint8_t> src, std::span<uint8_t> dst,
-                                             uint32_t width, uint32_t height) {
+                                             uint32_t width, uint32_t height, bool ocarinaAtlas = false) {
+    const uint32_t baseWidth = ocarinaAtlas ? kOcarinaPartsAtlasWidth : kMessagePartsAtlasWidth;
+    const uint32_t baseHeight = ocarinaAtlas ? kOcarinaPartsAtlasHeight : kMessagePartsAtlasHeight;
     const size_t bytes = static_cast<size_t>(width) * height * 4U;
     if (mask == 0U || src.size() < bytes || dst.size() < bytes ||
-        static_cast<uint64_t>(width) * kMessagePartsAtlasHeight !=
-            static_cast<uint64_t>(height) * kMessagePartsAtlasWidth) {
+        static_cast<uint64_t>(width) * baseHeight != static_cast<uint64_t>(height) * baseWidth) {
         return 0U;
     }
-    const uint32_t cell = width * 16U / kMessagePartsAtlasWidth;
+    const uint32_t cell = width * 16U / baseWidth;
+    const std::span<const MessageShoulderCell> targets =
+        ocarinaAtlas ? std::span<const MessageShoulderCell>(kOcarinaShoulderCells)
+                     : std::span<const MessageShoulderCell>(kMessageShoulderCells);
     uint32_t rewritten = 0U;
-    for (const auto& target : kMessageShoulderCells) {
+    for (const auto& target : targets) {
         if ((mask & target.Glyph) == 0U) continue;
-        const uint32_t x = target.X * width / kMessagePartsAtlasWidth;
-        const uint32_t y = target.Y * height / kMessagePartsAtlasHeight;
+        const uint32_t x = target.X * width / baseWidth;
+        const uint32_t y = target.Y * height / baseHeight;
         if (x + cell > width || y + cell > height) continue;
         const size_t offset = (static_cast<size_t>(y) * width + x) * 4U;
         rewritten += detail::RewriteShoulderCell(src.data() + offset, dst.data() + offset, width * 4U, cell) ? 1U : 0U;
