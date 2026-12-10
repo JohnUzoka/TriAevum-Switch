@@ -733,10 +733,22 @@ This is a private development build, not a public release or a replacement of th
   generator tree; the current-source GCC training remains applicable. The release package
   must be built and qualified after this change; no earlier preview is a published release.
 
+## Released: 0.3.2, build 66 (2026-12-10)
 
+Published as the latest stable (PR #35, merge `58e163a1`; its tree is identical to the built
+source `71fc47af`). Release build: GCC PGO `use` (profile032), sparse block entries, folded VFP
+literals, native VFP, lean stack, dev tools OFF; NRO `123,217,471` bytes (`34da45b0...`), shader
+packs 3,141 shaders with 0 failures. The exact packaged NRO and packs were qualified in a private
+root (`/switch/ootr032`, removed afterwards): boot to `runtime_running` with 0 residual A32,
+0.3.2 stamp in the L3+R3 menu, 60.0 FPS in night and day Castle Town alley views at stock
+1020/307/1331 MHz (guest ~10.6 ms/frame), in-app exit and HOME close both returned to HOME, no
+`hang.txt`. The Hookshot-armed boots shortcut was pressed but the first-person view did not show
+the result, so that fix rests on the earlier preview check. 82 real files byte-identical, Sphaira
+config/playlog restored. Evidence: `~/oot3d-work/release-032/final032-*`.
 
-
-
+Open after release: the severe sustained slowdowns (Fishing Pond and similar; next target is
+which geometry-capture operations and GSP packet types grow in the heavy view), ground/water
+flashes and face/ice texture artifacts (#28), the old full-app hard hang, and shop crash #22.
 
 ## What was fixed / added
 
