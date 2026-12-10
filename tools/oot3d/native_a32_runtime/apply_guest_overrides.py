@@ -53,6 +53,9 @@ MANIFEST_NAME = "whole_aot_cpp_manifest.json"
 BLOCK_OVERRIDES: dict[int, tuple[int, tuple[int, ...]]] = {}
 # Entries (function or block) with an inline prologue.
 INLINE_OVERRIDES: set[int] = set()
+# Audio mirrors charge exactly the blocks charged by the selected lowering.
+# Manifest order is the native implementation's bit order, not execution order.
+BUDGET_OVERRIDES: dict[int, tuple[int, ...]] = {}
 
 
 def load_manifest(path: Path, include_disabled: bool = False) -> list[dict[str, object]]:
@@ -77,6 +80,8 @@ def load_manifest(path: Path, include_disabled: bool = False) -> list[dict[str, 
             BLOCK_OVERRIDES[entry] = (function, resume)
         if item.get("inline", False):
             INLINE_OVERRIDES.add(entry)
+        if "budget_blocks" in item:
+            BUDGET_OVERRIDES[entry] = tuple(int(str(pc), 0) for pc in item["budget_blocks"])
         entries.append(parsed)
     return entries
 
@@ -99,12 +104,43 @@ def find_definition(lines: list[str], entry: int) -> tuple[int, str] | None:
     return None
 
 
-def prologue(entry: int) -> list[str]:
+def budget_mask(lines: list[str], entry: int, function: int) -> int | None:
+    """Read budget barriers from the actual generated body, including N4.
+
+    A sparse dispatch may charge an otherwise uncharged resume block once;
+    that remains in translated code, outside the native loop prologue.
+    """
+    blocks = BUDGET_OVERRIDES.get(entry)
+    if blocks is None:
+        return None
+    found = find_definition(lines, function)
+    if found is None:
+        return None
+    index, _ = found
+    body = lines[index:function_end(lines, index)]
+    mask = 0
+    for bit, pc in enumerate(blocks):
+        label = f"block_{pc:08X}:"
+        if label not in body:
+            raise ValueError(f"audio budget block 0x{pc:08X} missing in 0x{function:08X}")
+        at = body.index(label)
+        barrier = body[at + 2].strip()
+        if any(token in barrier for token in (
+                "Oot3dAotEnterBlock(", "Oot3dAotConsumeBlock(",
+                "blocksRemaining == 0U", "regionBlocksRemaining != 0U")):
+            mask |= 1 << bit
+    if not mask & 1:
+        raise ValueError(f"audio function 0x{function:08X} has no entry budget barrier")
+    return mask
+
+
+def prologue(entry: int, mask: int | None = None) -> list[str]:
+    budget = "" if mask is None else f", 0x{mask:08X}U"
     return [
         PROLOGUE_BEGIN,
         f"    if (entryPc == 0x{entry:08X}U && Oot3dGuestOverridesEnabled()) {{",
         "        Oot3dWholeAotFlow nativeFlow;",
-        f"        if (GuestOverrides::Override_{entry:08X}(frame, context, state, nativeFlow)) {{",
+        f"        if (GuestOverrides::Override_{entry:08X}(frame, context, state, nativeFlow{budget})) {{",
         "            return nativeFlow;",
         "        }",
         "    }",
@@ -112,14 +148,15 @@ def prologue(entry: int) -> list[str]:
     ]
 
 
-def block_prologue(entry: int, resume: Iterable[int]) -> list[str]:
+def block_prologue(entry: int, resume: Iterable[int], mask: int | None = None) -> list[str]:
+    budget = "" if mask is None else f", 0x{mask:08X}U"
     lines = [
         PROLOGUE_BEGIN,
         "    if (Oot3dGuestOverridesEnabled()) {",
         "        commitState();",
         "        Oot3dWholeAotFlow nativeFlow;",
         "        uint32_t resumePc = 0U;",
-        f"        if (GuestOverrides::Override_{entry:08X}(frame, context, state, nativeFlow, resumePc)) {{",
+        f"        if (GuestOverrides::Override_{entry:08X}(frame, context, state, nativeFlow, resumePc{budget})) {{",
         "            reloadState();",
     ]
     for pc in resume:
@@ -144,7 +181,7 @@ def function_end(lines: list[str], index: int) -> int:
 
 
 def patch_block(lines: list[str], entry: int, function: int,
-                resume: Iterable[int], in_line: bool = False) -> bool:
+                resume: Iterable[int], in_line: bool = False, mask: int | None = None) -> bool:
     """Inserts the block prologue after the function's block_<entry> label."""
     found = find_definition(lines, function)
     if found is None:
@@ -159,9 +196,9 @@ def patch_block(lines: list[str], entry: int, function: int,
             f"block 0x{entry:08X} or resume missing in function 0x{function:08X}")
     at = index + body.index(label)
     if in_line:
-        lines[at] += inline(block_prologue(entry, resume))
+        lines[at] += inline(block_prologue(entry, resume, mask))
     else:
-        lines[at + 1:at + 1] = block_prologue(entry, resume)
+        lines[at + 1:at + 1] = block_prologue(entry, resume, mask)
     return True
 
 
@@ -195,7 +232,8 @@ def patch_text(text: str, entries: Iterable[int]) -> tuple[str, list[int]]:
         in_line = entry in INLINE_OVERRIDES
         if entry in BLOCK_OVERRIDES:
             function, resume = BLOCK_OVERRIDES[entry]
-            if patch_block(lines, entry, function, resume, in_line):
+            mask = budget_mask(lines, entry, function)
+            if patch_block(lines, entry, function, resume, in_line, mask):
                 patched.append(entry)
                 multiline |= not in_line
             continue
@@ -203,10 +241,11 @@ def patch_text(text: str, entries: Iterable[int]) -> tuple[str, list[int]]:
         if found is None:
             continue
         index, _ = found
+        mask = budget_mask(lines, entry, entry)
         if in_line:
-            lines[index + 3] += inline(prologue(entry))
+            lines[index + 3] += inline(prologue(entry, mask))
         else:
-            lines[index + 4:index + 4] = prologue(entry)
+            lines[index + 4:index + 4] = prologue(entry, mask)
             multiline = True
         patched.append(entry)
     if patched:

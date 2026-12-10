@@ -1183,6 +1183,11 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         const uint32_t commandBuffer = state.thread_pointer + 0x80U;
         const bool headerReadable = state.thread_pointer <= UINT32_MAX - 0x80U &&
                                     memory.Read32(commandBuffer, &event.Detail);
+        if (context.IpcRequest != nullptr) {
+            context.IpcRequest->Service = sessionType
+                ? ClassifyNativeA32IpcService(*sessionType) : NativeA32IpcService::Unknown;
+            context.IpcRequest->Command = headerReadable ? event.Detail : UINT32_MAX;
+        }
         if (!sessionType.has_value() || !sessionType->starts_with("client_session:")) {
             return FailFsRequest(state, memory, state.thread_pointer + 0x80U,
                                  sessionType, event, kInvalidSessionHandle, "invalid-session");

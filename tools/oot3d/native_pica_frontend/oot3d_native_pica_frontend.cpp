@@ -94,6 +94,20 @@ constexpr std::array<uint8_t, kPicaRegisterCount> kRegisterKinds = [] {
     return kinds;
 }();
 
+// Number of side-effect-free registers from each id onward. A grouped
+// command can copy each such run without redispatching and dirtying a line
+// for every word. Zero at triggers and all upload/queue registers.
+constexpr std::array<uint16_t, kPicaRegisterCount> kPlainRegisterRuns = [] {
+    std::array<uint16_t, kPicaRegisterCount> runs{};
+    uint16_t length = 0U;
+    for (size_t id = kPicaRegisterCount; id-- != 0U;) {
+        length = kRegisterKinds[id] == kRegisterPlain
+                     ? static_cast<uint16_t>(length + 1U) : 0U;
+        runs[id] = length;
+    }
+    return runs;
+}();
+
 constexpr std::array<uint32_t, 16> kExpandedParameterMasks{
     0x00000000U, 0x000000FFU, 0x0000FF00U, 0x0000FFFFU,
     0x00FF0000U, 0x00FF00FFU, 0x00FFFF00U, 0x00FFFFFFU,
@@ -125,8 +139,7 @@ float DecodeFloat24(uint32_t raw) {
     return std::bit_cast<float>(ieee);
 }
 
-std::array<float, 4> DecodePackedFloat24(
-    const std::array<uint32_t, 4>& words) {
+std::array<float, 4> DecodePackedFloat24(const uint32_t* words) {
     return {
         DecodeFloat24(words[2] & 0xFFFFFFU),
         DecodeFloat24(((words[1] & 0xFFFFU) << 8U) |
@@ -137,8 +150,7 @@ std::array<float, 4> DecodePackedFloat24(
     };
 }
 
-std::array<float, 4> DecodePackedFloat32(
-    const std::array<uint32_t, 4>& words) {
+std::array<float, 4> DecodePackedFloat32(const uint32_t* words) {
     return {
         std::bit_cast<float>(words[3]), std::bit_cast<float>(words[2]),
         std::bit_cast<float>(words[1]), std::bit_cast<float>(words[0]),
@@ -416,10 +428,12 @@ bool Oot3dNativePicaFrontend::SetNextCommandListCompositionSpans(
 
     std::vector<Oot3dPicaCommandListCompositionSpan> validated(
         spans.begin(), spans.end());
-    std::sort(validated.begin(), validated.end(),
-              [](const auto& left, const auto& right) {
-                  return left.BeginAddress < right.BeginAddress;
-              });
+    const auto byBegin = [](const auto& left, const auto& right) {
+        return left.BeginAddress < right.BeginAddress;
+    };
+    if (!std::is_sorted(validated.begin(), validated.end(), byBegin)) {
+        std::sort(validated.begin(), validated.end(), byBegin);
+    }
     uint32_t previousEnd = commandListAddress;
     for (const auto& span : validated) {
         if ((span.BeginAddress & 3U) != 0U ||
@@ -495,8 +509,8 @@ void Oot3dNativePicaFrontend::ApplyShaderStageRegisterSideEffects(
             const size_t index = setup & 0x7FU;
             if (index < shader.FloatUniforms.size()) {
                 shader.FloatUniforms[index] =
-                    float32 ? DecodePackedFloat32(uniformQueue.Words)
-                            : DecodePackedFloat24(uniformQueue.Words);
+                    float32 ? DecodePackedFloat32(uniformQueue.Words.data())
+                            : DecodePackedFloat24(uniformQueue.Words.data());
                 MarkUniform(shader, index);
                 mirror([&](Oot3dPicaShaderState& target) {
                     target.FloatUniforms[index] = shader.FloatUniforms[index];
@@ -573,27 +587,62 @@ bool Oot3dNativePicaFrontend::WriteFloatUniformBurst(
         (mPicaRegisters[kPicaPipelineUseGeometryShader] & 3U) == 0U;
     uint32_t value = mPicaRegisters[registerId];
     bool advanced = false;
-    for (const uint32_t word : words) {
-        value = (value & ~mask) | (word & mask);
-        queue.Words[count++] = value;
-        if (count != requiredWords) {
-            continue;
-        }
+    const auto finishVector = [&](const uint32_t* vectorWords) {
         const size_t index = setup & 0x7FU;
         if (index < shader.FloatUniforms.size()) {
-            shader.FloatUniforms[index] = float32
-                                              ? DecodePackedFloat32(queue.Words)
-                                              : DecodePackedFloat24(queue.Words);
+            shader.FloatUniforms[index] = float32 ? DecodePackedFloat32(vectorWords)
+                                                  : DecodePackedFloat24(vectorWords);
             MarkUniform(shader, index);
             if (mirror) {
                 mGeometryShader.FloatUniforms[index] = shader.FloatUniforms[index];
                 MarkUniform(mGeometryShader, index);
             }
         }
-        count = 0U;
         setup = (setup & 0x80000000U) |
                 static_cast<uint32_t>((index + 1U) & 0x7FU);
         advanced = true;
+    };
+    if (mask == 0xFFFFFFFFU && !words.empty()) {
+        // Full writes need neither read/modify/write nor a queue-count test
+        // per word. Complete a pending vector, then decode directly from the
+        // list. Retain the queue's final words, including its stale tail: the
+        // next partial upload and savestates observe the same queue as the
+        // per-word path.
+        const uint32_t* next = words.data();
+        size_t remaining = words.size();
+        if (count != 0U) {
+            const size_t taken = std::min(requiredWords - count, remaining);
+            std::copy_n(next, taken, queue.Words.data() + count);
+            count += taken;
+            next += taken;
+            remaining -= taken;
+            if (count == requiredWords) {
+                finishVector(queue.Words.data());
+                count = 0U;
+            }
+        }
+        const uint32_t* lastVector = nullptr;
+        while (remaining >= requiredWords) {
+            finishVector(next);
+            lastVector = next;
+            next += requiredWords;
+            remaining -= requiredWords;
+        }
+        if (lastVector != nullptr) {
+            std::copy_n(lastVector, requiredWords, queue.Words.data());
+        }
+        std::copy_n(next, remaining, queue.Words.data() + count);
+        count += remaining;
+        value = words.back();
+    } else {
+        for (const uint32_t word : words) {
+            value = (value & ~mask) | (word & mask);
+            queue.Words[count++] = value;
+            if (count == requiredWords) {
+                finishVector(queue.Words.data());
+                count = 0U;
+            }
+        }
     }
     queue.Count = count;
     mPicaRegisters[registerId] = value;
@@ -675,7 +724,7 @@ void Oot3dNativePicaFrontend::ApplyShaderRegisterSideEffects(
             const size_t index = mPicaRegisters[kPicaDefaultAttributeIndex];
             if (index < 15U) {
                 mDefaultAttributes[index] =
-                    DecodePackedFloat24(mDefaultAttributeQueue.Words);
+                    DecodePackedFloat24(mDefaultAttributeQueue.Words.data());
                 mDirtyLines.DefaultAttributes |= uint32_t{1} << (index >> 2U);
                 mPicaRegisters[kPicaDefaultAttributeIndex] =
                     static_cast<uint32_t>(index + 1U);
@@ -877,18 +926,21 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
     uint32_t listDraws = 0U;
     uint32_t listWorldSpanDraws = 0U;
 
+    // Trigger offsets only advance within a list. Keep the upper-bound
+    // iterators instead of searching these same sorted spans at every draw.
+    auto nextCompositionSpan = compositionSpans.begin();
+    auto nextPassSpan = passSpans.begin();
     // The span holding the draw at offsetWords (counted: see
     // Oot3dPicaCompositionResolveStats). Nothing in a UI-domain list.
     const auto resolveComposition =
         [&](uint32_t offsetWords) -> const Oot3dPicaCommandListCompositionSpan* {
         const uint64_t address = static_cast<uint64_t>(commandListAddress) +
                                  static_cast<uint64_t>(offsetWords) * 4U;
-        const auto found = std::upper_bound(
-            compositionSpans.begin(), compositionSpans.end(), address,
-            [](uint64_t value,
-               const Oot3dPicaCommandListCompositionSpan& span) {
-                return value < span.BeginAddress;
-            });
+        while (nextCompositionSpan != compositionSpans.end() &&
+               nextCompositionSpan->BeginAddress <= address) {
+            ++nextCompositionSpan;
+        }
+        const auto found = nextCompositionSpan;
         const Oot3dPicaCommandListCompositionSpan* span = nullptr;
         if (found != compositionSpans.begin() &&
             address < std::prev(found)->EndAddress) {
@@ -917,11 +969,11 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
         // half of them between two mesh spans of one renderer, each losing
         // per-pixel lighting for one game frame (a whole room mesh in the
         // Temple of Time video).
-        const auto pass = std::upper_bound(
-            passSpans.begin(), passSpans.end(), address,
-            [](uint64_t value, const Oot3dPicaCommandListCompositionSpan& candidate) {
-                return value < candidate.BeginAddress;
-            });
+        while (nextPassSpan != passSpans.end() &&
+               nextPassSpan->BeginAddress <= address) {
+            ++nextPassSpan;
+        }
+        const auto pass = nextPassSpan;
         const Oot3dPicaCommandListCompositionSpan* passSpan =
             pass != passSpans.begin() && address < std::prev(pass)->EndAddress ? &*std::prev(pass) : nullptr;
         Oot3dPicaCompositionNote note;
@@ -1167,6 +1219,40 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
                     totals.Batched += extraDataLength;
                     continue;
                 }
+            }
+            if (grouped) {
+                uint32_t index = 0U;
+                while (index < extraDataLength) {
+                    const uint16_t id = static_cast<uint16_t>(registerId + index + 1U);
+                    const uint32_t run = id < kPicaRegisterCount
+                        ? std::min<uint32_t>(kPlainRegisterRuns[id], extraDataLength - index)
+                        : 0U;
+                    if (run != 0U) {
+                        uint32_t* const destination = mPicaRegisters.data() + id;
+                        if (mask == 0xFFFFFFFFU) {
+                            std::copy_n(extra + index, run, destination);
+                        } else {
+                            for (uint32_t word = 0U; word < run; ++word) {
+                                destination[word] = (destination[word] & ~mask) |
+                                                    (extra[index + word] & mask);
+                            }
+                        }
+                        const uint32_t firstLine = id >> 4U;
+                        const uint32_t lastLine = (id + run - 1U) >> 4U;
+                        totals.Dirty |= ((uint64_t{1} << (lastLine - firstLine + 1U)) - 1U)
+                                        << firstLine;
+                        totals.Batched += run;
+                        index += run;
+                    } else {
+                        if (!write(id, extra[index], mask,
+                                   static_cast<uint32_t>(cursor + index))) {
+                            return false;
+                        }
+                        ++index;
+                    }
+                }
+                cursor += extraDataLength;
+                continue;
             }
             for (uint32_t index = 0; index < extraDataLength; ++index) {
                 const uint16_t extraRegister = static_cast<uint16_t>(

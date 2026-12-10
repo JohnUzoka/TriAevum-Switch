@@ -565,6 +565,212 @@ void TestEveryRegister() {
                 static_cast<unsigned long long>(lists));
 }
 
+// Long grouped commands cross dirty-line boundaries, side effects, triggers,
+// the register-file end and uint16_t wrap. The first write still happens on
+// truncation, but none of the command's declared extra words may be applied.
+void TestGroupedRuns() {
+    Generator generator(101U);
+    for (const uint16_t id : {0x080U, 0x0ADU, 0x0DFU, 0x13FU, 0x1C4U, 0x225U, 0x2F8U, 0xFFF0U}) {
+        for (uint32_t mask = 0U; mask < 16U; ++mask) {
+            Pair pair(Options{});
+            for (const size_t count : {2U, 16U, 17U, 255U, 256U}) {
+                generator.Sync(pair.Legacy.CaptureState());
+                std::vector<uint32_t> words;
+                generator.Put(words, 0x034U, 0U);
+                std::vector<uint32_t> values(count);
+                for (auto& value : values) value = generator.Next();
+                generator.Emit(words, id, values, mask, true);
+                generator.Put(words, 0x22FU, 1U);
+                pair.Submit(0x18000000U, words, {}, std::numeric_limits<uint64_t>::max(), "grouped runs");
+            }
+            Require(pair.Fast.CaptureStats().BatchedWords != 0U, "grouped runs did not batch any words");
+            generator.Sync(pair.Legacy.CaptureState());
+            std::vector<uint32_t> truncated;
+            generator.Emit(truncated, id, std::vector<uint32_t>(33U, 0x12345678U), mask, true);
+            truncated.resize(18U);
+            pair.Submit(0x18000000U, truncated, {}, std::numeric_limits<uint64_t>::max(),
+                        "truncated grouped run");
+        }
+    }
+    for (const uint64_t failAt : {0U, 1U}) {
+        Pair pair(Options{});
+        generator.Sync(pair.Legacy.CaptureState());
+        std::vector<uint32_t> words;
+        generator.Emit(words, 0x220U, std::vector<uint32_t>(64U, 1U), 0xFU, true);
+        pair.Submit(0x18000000U, words, {}, failAt, "sink refusal inside grouped run");
+        words.clear();
+        generator.Put(words, 0x22FU, 1U);
+        pair.Submit(0x18000000U, words, {}, std::numeric_limits<uint64_t>::max(),
+                    "dirty state after refused grouped run");
+    }
+    std::printf("grouped runs: all masks, dirty-line/side-effect boundaries, wrap and truncation identical\n");
+}
+
+// Exercise the vector-at-a-time full-mask path with every pending queue
+// length, float24's stale fourth word, invalid uniform indices and index
+// wrap. Follow the full upload with partial writes to expose the final
+// register value and queue left for the next command/list.
+void TestFullMaskUniformBursts() {
+    Generator generator(103U);
+    for (const uint16_t stage : {kVertexShaderBase, kGeometryShaderBase}) {
+        for (const bool mirror : {false, true}) {
+            for (const bool float32 : {false, true}) {
+                const size_t required = float32 ? 4U : 3U;
+                for (size_t pending = 0U; pending < required; ++pending) {
+                    for (const size_t count : {2U, 3U, 4U, 5U, 11U, 255U, 256U}) {
+                        Pair pair(Options{});
+                        generator.Sync(pair.Legacy.CaptureState());
+                        std::vector<uint32_t> prefix;
+                        generator.Put(prefix, 0x244U, mirror ? 0U : 1U);
+                        generator.Uniforms(prefix, stage, true, 0U, 1U);
+                        generator.Put(prefix, static_cast<uint16_t>(stage + 0x10U),
+                                      (float32 ? 0x80000000U : 0U) | 127U);
+                        for (size_t word = 0U; word < pending; ++word)
+                            generator.Put(prefix, static_cast<uint16_t>(stage + 0x11U), generator.Float32Word());
+                        pair.Submit(0x18000000U, prefix, {}, std::numeric_limits<uint64_t>::max(),
+                                    "uniform pending prefix");
+                        std::vector<uint32_t> words;
+                        std::vector<uint32_t> values(count);
+                        for (auto& value : values) value = generator.Float32Word();
+                        generator.Emit(words, static_cast<uint16_t>(stage + 0x11U), values, 0xFU, false);
+                        pair.Submit(0x18000000U, words, {}, std::numeric_limits<uint64_t>::max(),
+                                    "full-mask uniform burst");
+                        words.clear();
+                        generator.Emit(words, static_cast<uint16_t>(stage + 0x11U),
+                                       {0x11223344U, 0x55667788U, 0x12345678U, 0x13572468U}, 0x5U, false);
+                        generator.Put(words, 0x22FU, 1U);
+                        pair.Submit(0x18000000U, words, {}, std::numeric_limits<uint64_t>::max(),
+                                    "partial writes after full-mask uniform burst");
+                    }
+                }
+            }
+        }
+    }
+    std::printf("full-mask uniforms: pending vectors, both stages/modes, mirroring, wrap and partial writes identical\n");
+}
+
+// A direct ownership oracle in addition to the two walkers' differential
+// comparison: both walkers use the same monotonic composition resolver.
+void TestCompositionSweep() {
+    constexpr uint32_t address = 0x18000000U;
+    Generator generator(107U);
+    std::vector<uint32_t> words;
+    generator.Emit(words, 0x22FU, {1U, 1U, 1U}, 0xFU, false);
+    for (size_t draw = 0U; draw < 8U; ++draw) generator.Put(words, 0x22FU, 1U);
+    const auto span = [&](uint32_t begin, uint32_t end, Oot3dPicaCompositionLayer layer, uint32_t owner) {
+        Oot3dPicaCommandListCompositionSpan result;
+        result.BeginAddress = address + begin * 4U;
+        result.EndAddress = address + end * 4U;
+        result.Attribution.Layer = layer;
+        result.Attribution.Provenance = Oot3dPicaCompositionProvenance::NativeCmbDrawPass;
+        result.Attribution.SourcePc = owner;
+        result.Attribution.NativeActorIdentity = owner;
+        result.LightBinding.WorldToView = std::array<float, 16>{static_cast<float>(owner)};
+        return result;
+    };
+    std::vector<Oot3dPicaCommandListCompositionSpan> spans{
+        span(2U, 4U, Oot3dPicaCompositionLayer::OpaqueWorld, 1U),
+        span(6U, 7U, Oot3dPicaCompositionLayer::OpaqueWorld, 1U),
+        span(10U, 11U, Oot3dPicaCompositionLayer::Atmosphere, 1U),
+        span(11U, 12U, Oot3dPicaCompositionLayer::Ui, 2U), // no draw in this span
+        span(12U, 13U, Oot3dPicaCompositionLayer::TransparentWorld, 3U),
+        span(14U, 15U, Oot3dPicaCompositionLayer::Ui, 4U),
+    };
+    spans[0].Attribution.TemporalIdentity = {1U, 2U, 3U, 100U, 4U};
+    spans[0].Attribution.TemporalPacketBeginAddress = spans[0].BeginAddress;
+    // The hole at word 4 is inside one renderer: actor and layer alone do
+    // not establish that; the neighboring spans must share its instance.
+    spans[1].Attribution.TemporalIdentity = spans[0].Attribution.TemporalIdentity;
+    spans[1].Attribution.TemporalPacketBeginAddress = spans[1].BeginAddress;
+    const std::vector<Oot3dPicaCommandListCompositionSpan> passes{
+        span(0U, 2U, Oot3dPicaCompositionLayer::Atmosphere, 5U),
+        span(4U, 10U, Oot3dPicaCompositionLayer::TransparentWorld, 6U),
+        span(16U, 18U, Oot3dPicaCompositionLayer::OpaqueWorld, 7U),
+    };
+    // The setter still sorts packet spans, while pass spans arrive sorted.
+    std::reverse(spans.begin(), spans.end());
+    constexpr std::array<uint32_t, 11> offsets{0U, 2U, 3U, 4U, 6U, 8U, 10U, 12U, 14U, 16U, 18U};
+    for (const bool fast : {false, true}) {
+        for (const bool ui : {false, true}) {
+            for (const bool fallback : {false, true}) {
+                RecordingSink sink;
+                Oot3dNativePicaFrontend frontend(&sink);
+                frontend.SetDiagnosticHistoryEnabled(false);
+                frontend.SetInPlaceDrawPackets(true);
+                frontend.SetCaptureDelta(true);
+                frontend.SetListWalkFast(fast);
+                frontend.SetPassSpanFallback(fallback);
+                frontend.SetCommandListCompositionDomain(ui ? Oot3dPicaCompositionDomain::Ui
+                                                            : Oot3dPicaCompositionDomain::Scene);
+                for (uint32_t repeat = 1U; repeat <= 2U; ++repeat) {
+                    Oot3dGspCommandPacket command{};
+                    command.Control = 1U;
+                    command.Parameters[0] = address;
+                    command.Parameters[1] = static_cast<uint32_t>(words.size() * 4U);
+                    std::string error;
+                    Require(frontend.SetNextCommandListCompositionSpans(address, command.Parameters[1], spans, &error),
+                            error);
+                    frontend.SetNextCommandListPassSpans(address, command.Parameters[1], passes);
+                    Require(frontend.SubmitGspCommand(command, words, &error), error);
+                    Require(sink.Events.size() == offsets.size(), "composition sweep lost a draw");
+                    for (size_t draw = 0U; draw < offsets.size(); ++draw) {
+                        const uint32_t offset = offsets[draw];
+                        const auto found = std::find_if(spans.begin(), spans.end(), [&](const auto& candidate) {
+                            return candidate.BeginAddress <= address + offset * 4U &&
+                                   address + offset * 4U < candidate.EndAddress;
+                        });
+                        const Oot3dPicaCommandListCompositionSpan* owner = found != spans.end() ? &*found : nullptr;
+                        if (owner == nullptr && fallback) {
+                            const auto pass = std::find_if(passes.begin(), passes.end(), [&](const auto& candidate) {
+                                return candidate.BeginAddress <= address + offset * 4U &&
+                                       address + offset * 4U < candidate.EndAddress;
+                            });
+                            if (pass != passes.end()) owner = &*pass;
+                        }
+                        const auto& packet = sink.Events[draw].Packet;
+                        Oot3dPicaCompositionAttribution expected;
+                        if (ui) {
+                            expected.Layer = Oot3dPicaCompositionLayer::Ui;
+                            expected.Provenance = Oot3dPicaCompositionProvenance::NativeUiLifecycle;
+                        } else if (owner != nullptr) {
+                            expected = owner->Attribution;
+                            if (expected.TemporalIdentity.Available())
+                                expected.TemporalIdentity.Slot += address + offset * 4U - expected.TemporalPacketBeginAddress;
+                            expected.TemporalPacketBeginAddress = 0U;
+                        }
+                        const auto domain = ui || expected.Layer == Oot3dPicaCompositionLayer::Ui
+                            ? Oot3dPicaCompositionDomain::Ui : Oot3dPicaCompositionDomain::Scene;
+                        const auto light = !ui && owner != nullptr && domain == Oot3dPicaCompositionDomain::Scene
+                            ? owner->LightBinding : Fast::Renderer3ds::PicaNativeLightBinding{};
+                        Require(packet.CommandListOffsetWords == offset && packet.Composition == expected &&
+                                    packet.CompositionDomain == domain && packet.LightBinding == light,
+                                "composition sweep changed packet ownership, temporal identity or lighting");
+                    }
+                    const auto& stats = frontend.CompositionResolveStats();
+                    Require(stats.NoSpanDraws == (ui ? 0U : 5U * repeat) &&
+                                stats.SameOwnerHoleDraws == (ui ? 0U : repeat) &&
+                                stats.PassSpanDraws == (!ui && fallback ? 4U * repeat : 0U) &&
+                                stats.UiListWorldSpanDraws == (ui ? 5U * repeat : 0U),
+                            "composition sweep changed resolve counters");
+                    const auto notes = frontend.TakeCompositionNotes();
+                    Require(notes.size() == (ui ? 1U : 5U), "composition sweep changed diagnostic notes");
+                    if (!ui) {
+                        Require(notes[1].Kind == Oot3dPicaCompositionNoteKind::SameOwnerHole &&
+                                    notes[1].OffsetWords == 4U && notes[1].Before.BeginAddress == address + 8U &&
+                                    notes[1].After.BeginAddress == address + 24U &&
+                                    notes[1].Pass.BeginAddress == address + 16U &&
+                                    notes.back().OffsetWords == 18U && notes.back().After.EndAddress == 0U &&
+                                    notes.back().Pass.EndAddress == 0U,
+                                "composition sweep changed hole neighbors or exclusive pass ends");
+                    }
+                    sink.Events.clear();
+                }
+            }
+        }
+    }
+    std::printf("composition sweep: packet/pass boundaries, holes, skipped spans, UI, temporal slots and list reset exact\n");
+}
+
 void TestStreams(uint64_t seed, size_t lists, const Options& options) {
     Generator generator(seed);
     Pair pair(options);
@@ -695,6 +901,9 @@ int main(int argc, char** argv) {
     const size_t lists = argc > 1 ? static_cast<size_t>(std::strtoul(argv[1], nullptr, 10)) : 100U;
     TestEveryRegister();
     TestDiagnosticHistory();
+    TestGroupedRuns();
+    TestFullMaskUniformBursts();
+    TestCompositionSweep();
     for (uint64_t combination = 0; combination < 16U; ++combination) {
         Options options;
         options.CaptureDelta = (combination & 1U) == 0U;

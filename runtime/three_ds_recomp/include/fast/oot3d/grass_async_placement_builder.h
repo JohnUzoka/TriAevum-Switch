@@ -108,6 +108,7 @@ class GrassAsyncPlacementBuilder final {
     GrassAsyncPlacementBuilder& operator=(const GrassAsyncPlacementBuilder&) = delete;
 
     [[nodiscard]] GrassAsyncPlacementResult ResolveOrQueue(GrassAsyncPlacementRequest request);
+    void SetByteCapacity(size_t byteCapacity);
     [[nodiscard]] GrassAsyncPlacementStats Stats() const;
     // Placements kept on disk (GrassPersistentPlacementCache): at most
     // `byteLimit` and `entryLimit` files; empty = none.

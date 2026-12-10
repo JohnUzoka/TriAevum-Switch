@@ -64,6 +64,7 @@ class PicaGrassPlacements {
     // drawn go first.
     explicit PicaGrassPlacements(size_t retainedBytes = 512U * 1024U * 1024U);
     // Placements of the meshes published for `frameId`.
+    void SetRetainedBytes(size_t retainedBytes) { mBuilder.SetByteCapacity(retainedBytes); }
     const std::vector<PicaGrassDrawable>& Update(uint64_t frameId, const InteractiveGrassSettings& settings);
     [[nodiscard]] const PicaGrassPlacementStats& Stats() const noexcept { return mStats; }
     // Built placements kept on disk and loaded instead of built again

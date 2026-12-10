@@ -108,8 +108,6 @@ OOT3D_GUEST_OVERRIDE_DECLARE(0036E168) // Math_SmoothStepToF (inventory name)
 OOT3D_GUEST_OVERRIDE_DECLARE(003325F0) // Math3D_CylOutsideCylDist
 OOT3D_GUEST_OVERRIDE_DECLARE(00307C94) // PicaCommandWriter_UploadVertexFloatUniforms
 OOT3D_GUEST_OVERRIDE_DECLARE(003727F0) // Math_SinF
-OOT3D_GUEST_OVERRIDE_DECLARE(004A022C) // audio effect: 4-channel delay
-OOT3D_GUEST_OVERRIDE_DECLARE(004A0338) // audio effect: stereo reverb
 OOT3D_GUEST_OVERRIDE_DECLARE(00371738) // Runtime_Memcpy
 OOT3D_GUEST_OVERRIDE_DECLARE(0047AF24) // search over 50 entries
 OOT3D_GUEST_OVERRIDE_DECLARE(00307B50) // PicaTev_ConvertSource
@@ -117,6 +115,23 @@ OOT3D_GUEST_OVERRIDE_DECLARE(00307DC8) // PicaCompare_ConvertFunction
 OOT3D_GUEST_OVERRIDE_DECLARE(002BBB14) // Math3D_CirSquareVsTriSquare
 OOT3D_GUEST_OVERRIDE_DECLARE(002DCEF4) // Mtx3x3_Multiply
 OOT3D_GUEST_OVERRIDE_DECLARE(00368D94) // unsigned divide with remainder
+
+// Bit order is the entry's budget_blocks in guest_overrides.json. The generated
+// prologue derives this mask from its actual block barriers, so ordinary and
+// sparse lowering keep their own exact budget exits (including zero remaining
+// budget followed by uncharged blocks). It is never a quota extension.
+bool Override_004A022C(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t chargedBlocks) noexcept;
+bool Override_004A0338(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t chargedBlocks) noexcept;
+bool Override_004A0298(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t& resumePc, uint32_t chargedBlocks) noexcept;
+bool Override_004A03A0(Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,
+                       Oot3dAotArchitecturalState& state, Oot3dWholeAotFlow& flow,
+                       uint32_t& resumePc, uint32_t chargedBlocks) noexcept;
 
 #define OOT3D_GUEST_BLOCK_OVERRIDE_DECLARE(entry)                             \
     bool Override_##entry(Oot3dWholeAotFrame& frame,                          \

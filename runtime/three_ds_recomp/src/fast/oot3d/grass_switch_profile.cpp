@@ -291,14 +291,15 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
     if (style == GrassSwitchStyle::Fine) {
         // TriAevum-Switch v1.0.3 (Gustavo Henrique Rocha, e65d9a30, 740353e4,
         // 7826c82d): the PC preset's blade (graphics_settings_persistence.cpp
-        // "Generation") at half its height, the preset's colour, single blades
-        // as far as the PC's, and his ApplyGrassSwitchDensity at its default.
+        // "Generation") at half its height, single blades as far as the PC's,
+        // and his ApplyGrassSwitchDensity at its default. Blend some ground
+        // colour into the preset greens so Fine does not form a dark carpet.
         profile.TuftHeightMin = 7.68F;
         profile.TuftHeightMax = 12.51F;
         profile.BladeWidthMin = 1.8F;
         profile.BladeWidthMax = 1.94F;
         profile.HeightFactor = 0.5F;
-        profile.TextureColorInfluence = std::nullopt;
+        profile.TextureColorInfluence = 0.55F;
         profile.SingleBladeDistance = 730.0F;
         const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
         profile.TuftsPerSquareMeter = kGrassFineDensity;
@@ -306,6 +307,8 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.MaxVisibleInstances = static_cast<uint32_t>(
             std::min(static_cast<float>(kGrassWholeAreaInstances),
                      std::round(static_cast<float>(profile.MaxVisibleInstances) * ratio)));
+        profile.RetainedBytes = static_cast<size_t>(
+            std::round(static_cast<double>(profile.RetainedBytes) * static_cast<double>(ratio)));
     }
     return profile;
 }
@@ -331,7 +334,7 @@ void ApplyGrassSwitchProfile(const GrassSwitchProfile& profile, InteractiveGrass
     generation.BladeWidthMin = profile.BladeWidthMin;
     generation.BladeWidthMax = std::max(profile.BladeWidthMin, profile.BladeWidthMax);
     settings.Appearance.BladeSegments = 1U;
-    if (profile.TextureColorInfluence) settings.Appearance.TextureColorInfluence = *profile.TextureColorInfluence;
+    settings.Appearance.TextureColorInfluence = profile.TextureColorInfluence;
 }
 
 size_t GrassRetainedBytesPerAnchor() noexcept {

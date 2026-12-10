@@ -237,13 +237,21 @@ template <typename M> bool ApplyTransform(M &m, U32 view, U32 model, const Trans
 
 // ---- The owner's state (ocarina_input.h) ----
 
-// The list's state while gameplay (scene type 0x0203) runs without a pause
-// or transition; 0 otherwise. 1..16: 4 the list, 12 the playable notes, 13
-// and 14 the entrance from the notes, 2/10/11 the exits.
+// The list's state while gameplay (scene type 0x0203) runs without a pause,
+// transition, or dialogue-owned ocarina action; 0 otherwise. 1..16: 4 the
+// list, 12 the playable notes, 13 and 14 the entrance from the notes, 2/10/11
+// the exits.
+// Dialogue-owned ocarina actions (teaching/playback 2..27, 40, 42..45 — same
+// predicate as ReadTopScreenOcarinaUiActive, 3.2.2 0x005CD63C) draw their own
+// staff inside the dialogue box, so SariaUI's song list and prompts stand down.
 template <typename M> U32 State(M &m) {
   const U32 play = Read(m, kPlayPointer).value_or(0U);
   if (!Pointer(play, 0x7F28U) || (Read(m, play + 0x100U).value_or(0U) & 0xFFFFU) != 0x0203U ||
       (Read(m, play + 0x5C2CU).value_or(0U) & 0xFF00U) != 0U || (Read(m, play + 0x7F10U).value_or(0U) & 0xFF0000U) != 0U)
+    return 0U;
+  const U32 ocarinaAction = Read(m, play + 0x2B80U).value_or(0U) & 0xFFFFU;
+  if ((ocarinaAction >= 2U && ocarinaAction <= 27U) ||
+      (ocarinaAction >= 40U && ocarinaAction <= 45U && ocarinaAction != 41U))
     return 0U;
   const U32 state = Read(m, kOwner + 0x14U).value_or(0U);
   return state <= 16U ? state : 0U;

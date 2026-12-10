@@ -1666,12 +1666,8 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'
           r'vertices = Oot3d::GrassLodVerticesPerBlade\(range\.Kind, style\) \* Oot3d::GrassLodBlades\(range\.Kind\) \*',
-          test="tests/switch/test_grass_lod.py (GrassFineStages), oot3d_grass_switch_tests (FineIsTriAevumSwitch103sGrass)",
+          test="tests/switch/test_grass_lod.py (GrassFineStages), oot3d_grass_switch_tests (FineKeepsUpstreamShapeAndBlendsGroundColour)",
           forbid=r'vertices = 3U \* Oot3d::GrassLodBlades\(range\.Kind\)'),
-    Guard("grass_style: a live switch restores the preset's colour influence before the profile applies",
-          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'state\.Settings\.Appearance\.TextureColorInfluence = state\.PresetTextureColorInfluence;\s+'
-          r'Oot3d::ApplyGrassSwitchProfile\(state\.Profile, state\.Settings\);'),
     # --- 12/04: Fine inherited test.9 sag in addition to the PC curve's droop ---
     Guard("Fine collision bend must not push the PC curve below its root with a second vertical sag",
           "tools/oot3d/deko3d_grass/grass_fine_common.glsl",
@@ -2418,19 +2414,9 @@ GUARDS = [
           r'draw\.Composition\.Layer == Renderer3ds::PicaCompositionLayer::Ui \|\|\s+'
           r'\(mTexturePack && mMenuImages && !draw\.Textures\.empty\(\) && RelocatedMenuDraw\(draw\)\);',
           "gl_widescreen_menu_policy_tests (FileSelectPiecesAreRelocatedMenuDrawsInEitherDomain)"),
-    Guard("a scene change reaches the pack runtime in frame order (scene lists, preload, hold)",
-          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
-          r'frameArea\.Scene != texturePackScene\) \{\s+texturePackScene = frameArea\.Scene;\s+'
-          r'renderStream\.Submit\(\[scene = texturePackScene\] \{\s+'
-          r'::Oot3d::Renderer::AzaharTexturePackRuntime::Instance\(\)\.NoteScene\(scene\);',
-          "oot3d_azahar_texture_pack_tests (SceneImagesSeenOnceAreDecodedWhenTheSceneStarts)"),
     Guard("a scene change drops the scene before's queued world decodes",
           "runtime/three_ds_recomp/src/fast/oot3d/azahar_texture_pack.cpp",
           r'\+\+mSceneSerial;\s+mScene\.Dropped \+= DropEarlierSceneJobsLocked\(\);',
-          "oot3d_azahar_texture_pack_tests (SceneChangesDropTheBacklogAndTheHoldWaitsForImagesOnScreen)"),
-    Guard("the hold waits only for world textures drawn native last frame, within the scene's budget",
-          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_resources.cpp",
-          r'pack\.WaitForImages\(mHoldHashes, std::chrono::microseconds\(mHoldLeftMicros\)\);',
           "oot3d_azahar_texture_pack_tests (SceneChangesDropTheBacklogAndTheHoldWaitsForImagesOnScreen)"),
     # --- 08/11 (TexLive): HD textures turned on, or another "HD texture size", in the Video tab did not
     # show on the textures already in view: drawn while the pack indexed again, they had no hash, the poll

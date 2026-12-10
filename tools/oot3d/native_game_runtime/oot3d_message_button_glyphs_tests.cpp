@@ -244,6 +244,68 @@ void RewriteGuards() {
   }
 }
 
+void OcarinaAtlasRewrite() {
+  // Build a synthetic 512x256 ocarina lower-screen atlas (1x native pixels)
+  // with six 16x16 button plates at y=160..175, x=144..239 (L at x=208,
+  // R at x=224) and transparent rows at y=159 and y=175 (y=174 can have anti-aliased edge).
+  Image ocarina{512U, 256U, std::vector<uint8_t>(512U * 256U * 4U, 0U)};
+  const auto fillRect = [&](uint32_t x0, uint32_t y0, uint32_t w, uint32_t h,
+                            uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    for (uint32_t y = y0; y < y0 + h; ++y) {
+      for (uint32_t x = x0; x < x0 + w; ++x) {
+        uint8_t* p = ocarina.At(x, y);
+        p[0] = r;
+        p[1] = g;
+        p[2] = b;
+        p[3] = a;
+      }
+    }
+  };
+  for (const uint32_t x0 : {144U, 160U, 176U, 192U, 208U, 224U}) {
+    fillRect(x0 + 1U, 161U, 14U, 14U, 40U, 40U, 40U, 255U);
+    fillRect(x0 + 2U, 162U, 12U, 12U, 200U, 196U, 190U, 255U);
+  }
+  // Draw an L glyph in (208,160) and an R glyph in (224,160).
+  fillRect(213U, 163U, 2U, 9U, 24U, 24U, 28U, 255U);
+  fillRect(213U, 170U, 6U, 2U, 24U, 24U, 28U, 255U);
+  fillRect(229U, 163U, 2U, 9U, 24U, 24U, 28U, 255U);
+  fillRect(231U, 163U, 4U, 2U, 24U, 24U, 28U, 255U);
+  fillRect(233U, 163U, 2U, 6U, 24U, 24U, 28U, 255U);
+  fillRect(229U, 167U, 5U, 2U, 24U, 24U, 28U, 255U);
+  fillRect(233U, 169U, 2U, 3U, 24U, 24U, 28U, 255U);
+  const auto inkGroups1x = [](const Image& image, uint32_t cellX, uint32_t cellY) {
+    int groups = 0;
+    bool previous = false;
+    for (uint32_t x = cellX + 3U; x < cellX + 13U; ++x) {
+      bool ink = false;
+      for (uint32_t y = cellY + 3U; y < cellY + 12U; ++y) {
+        const uint8_t* p = image.At(x, y);
+        ink |= p[3] == 255U && p[0] < 90U;
+      }
+      groups += ink && !previous ? 1 : 0;
+      previous = ink;
+    }
+    return groups;
+  };
+  Require(Fast::Oot3d::IsOcarinaPartsAtlas(Fast::Oot3d::kOcarinaPartsAtlasFormat, 512U, 256U, ocarina.Pixels),
+          "recognises the 512x256 ETC1A4 ocarina button atlas");
+  Require(Fast::Oot3d::MessagePartsAtlasKeySalt(Fast::Oot3d::kOcarinaPartsAtlasFormat, 512U, 256U, kMessageGlyphZl) !=
+              0U,
+          "salts cache key for ocarina atlas when ZL/ZR is active");
+  Image both = ocarina;
+  Require(Fast::Oot3d::RewriteMessageShoulderGlyphs(kMessageGlyphZl | kMessageGlyphZr, ocarina.Pixels, both.Pixels,
+                                                    512U, 256U, true) == 2U,
+          "rewrites both L and R cells in the ocarina atlas");
+  Require(inkGroups1x(both, 208U, 160U) == 2 && inkGroups1x(both, 224U, 160U) == 2,
+          "ocarina L and R cells both become two-letter ZL/ZR glyphs");
+  Image leftOnly = ocarina;
+  Require(Fast::Oot3d::RewriteMessageShoulderGlyphs(kMessageGlyphZl, ocarina.Pixels, leftOnly.Pixels, 512U, 256U,
+                                                    true) == 1U,
+          "ZL alone rewrites only the ocarina L cell");
+  Require(inkGroups1x(leftOnly, 208U, 160U) == 2 && inkGroups1x(leftOnly, 224U, 160U) == 1,
+          "ocarina R cell stays single-letter when only ZL is mapped");
+}
+
 } // namespace
 
 int main() {
@@ -254,6 +316,6 @@ int main() {
   CheckRewrite(3U); // a texture pack image at the 3x cap
   CheckRewrite(4U);
   RewriteGuards();
+  OcarinaAtlasRewrite();
   std::puts("oot3d_message_button_glyphs_tests: ok");
-  return 0;
 }

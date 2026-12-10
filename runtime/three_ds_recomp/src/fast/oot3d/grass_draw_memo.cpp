@@ -188,15 +188,22 @@ GrassDrawMemo::Entry* GrassDrawMemo::Find(const GrassDrawMemoKey& key, uint64_t 
     if (it == mEntries.end())
         return nullptr;
     it->second.Frame = frame;
+    mOrder.splice(mOrder.end(), mOrder, it->second.Order);
     return &it->second;
 }
 void GrassDrawMemo::Store(const GrassDrawMemoKey& key, std::optional<GrassSceneMesh> mesh, uint64_t frame) {
-    if (mEntries.size() >= 4096 && !mEntries.contains(key)) {
-        const auto old = std::min_element(mEntries.begin(), mEntries.end(),
-                                          [](const auto& a, const auto& b) { return a.second.Frame < b.second.Frame; });
-        mEntries.erase(old);
+    if (const auto it = mEntries.find(key); it != mEntries.end()) {
+        it->second.Mesh = std::move(mesh);
+        it->second.Frame = frame;
+        mOrder.splice(mOrder.end(), mOrder, it->second.Order);
+        return;
     }
-    mEntries.insert_or_assign(key, Entry{ std::move(mesh), frame });
+    if (mEntries.size() >= 4096 && !mOrder.empty()) {
+        mEntries.erase(mOrder.front());
+        mOrder.pop_front();
+    }
+    mOrder.push_back(key);
+    mEntries.emplace(key, Entry{ std::move(mesh), frame, std::prev(mOrder.end()) });
 }
 const std::array<float, 16>* GrassDrawMemo::CameraInverse(const Renderer3ds::PicaDrawView& draw) {
     if (!draw.LightBinding.WorldToView)

@@ -793,7 +793,10 @@ NativeA32ProcessRunResult NativeA32Process::Run(
 
         if (exit.kind == oot3d::recomp::a32::ExitKind::Svc) {
             if (concurrent) WaitOutReleasedIdleWorkForSvc(exit.detail, state);
-            NativeA32HostContext context{*this, mCurrentThreadId};
+            NativeA32IpcKey ipcRequest;
+            ipcRequest.Thread = mCurrentThreadId;
+            NativeA32HostContext context{*this, mCurrentThreadId,
+                                        exit.detail == 0x32U ? &ipcRequest : nullptr};
             const auto svcStart = timed ? TimingClock::now()
                                         : TimingClock::time_point{};
             const uint64_t svcTicksStart = ReadThreadProfileCounter();
@@ -809,6 +812,7 @@ NativeA32ProcessRunResult NativeA32Process::Run(
                 const size_t immediate = exit.detail & 0xFFU;
                 mThreadProfile.SvcTicksByImmediate[immediate] += ticks;
                 ++mThreadProfile.SvcCallsByImmediate[immediate];
+                if (exit.detail == 0x32U) mIpcProfile.Record(ipcRequest, ticks);
             }
             if (mTimingEnabled) {
                 const uint64_t nanoseconds = ElapsedNanoseconds(svcStart);
@@ -1784,6 +1788,55 @@ std::string FormatNativeA32GuestKernelLine(const NativeA32Process& process,
     if (!top.empty()) line += " top=" + top;
     return line;
 }
+std::string TakeNativeA32IpcProfileLine(NativeA32IpcProfile& profile,
+                                      uint64_t hostFrameCount, uint64_t windowHostFrames) {
+    constexpr std::array<const char*, 13> names{
+        "unknown", "other", "srv:", "fs:USER", "file:romfs", "file:savedata", "gsp::Gpu",
+        "dsp::DSP", "hid:USER", "APT:U", "cfg:u", "ndm:u", "y2r:u"};
+    const double frames = windowHostFrames != 0U ? static_cast<double>(windowHostFrames) : 1.0;
+    const auto ns = [](uint64_t ticks) {
+        return static_cast<double>(NativeA32ProfileTicksToNanoseconds(ticks));
+    };
+    std::array<size_t, NativeA32IpcProfile::Capacity> order{};
+    size_t count = 0;
+    NativeA32IpcCounters total = profile.Overflow;
+    for (size_t i = 0; i < profile.Entries.size(); ++i) {
+        const auto& counters = profile.Entries[i].Counters;
+        if (counters.Calls == 0U) continue;
+        order[count++] = i;
+        total.Calls += counters.Calls;
+        total.Ticks += counters.Ticks;
+    }
+    std::sort(order.begin(), order.begin() + count, [&](size_t a, size_t b) {
+        return profile.Entries[a].Counters.Ticks > profile.Entries[b].Counters.Ticks;
+    });
+    char buffer[256];
+    std::snprintf(buffer, sizeof(buffer),
+                  "guest_ipc: host_frames=%llu frames=%llu calls=%.2f total_ms=%.3f overflow_calls=%llu overflow_ms=%.3f",
+                  static_cast<unsigned long long>(hostFrameCount),
+                  static_cast<unsigned long long>(windowHostFrames), total.Calls / frames,
+                  ns(total.Ticks) / 1.0e6 / frames,
+                  static_cast<unsigned long long>(profile.Overflow.Calls),
+                  ns(profile.Overflow.Ticks) / 1.0e6 / frames);
+    std::string line = buffer;
+    for (size_t rank = 0; rank < count; ++rank) {
+        const auto& entry = profile.Entries[order[rank]];
+        const auto& counters = entry.Counters;
+        std::snprintf(buffer, sizeof(buffer),
+                      " %s/0x%08X/t%u:calls=%.2f,ms=%.3f,avg_us=%.1f,max_us=%.1f",
+                      names[static_cast<size_t>(entry.Key.Service)], entry.Key.Command, entry.Key.Thread,
+                      counters.Calls / frames, ns(counters.Ticks) / 1.0e6 / frames,
+                      ns(counters.Ticks) / 1000.0 / counters.Calls, ns(counters.MaxTicks) / 1000.0);
+        line += buffer;
+    }
+    profile = {};
+    return line;
+}
+
+std::string NativeA32Process::TakeIpcProfileLine(uint64_t hostFrameCount, uint64_t windowHostFrames) {
+    return TakeNativeA32IpcProfileLine(mIpcProfile, hostFrameCount, windowHostFrames);
+}
+
 
 std::string FormatNativeA32GuestThreadCreated(
     uint32_t id, uint32_t entryAddress, uint32_t priority, int32_t processorId,

@@ -331,6 +331,10 @@ class AzaharTexturePackRuntime final {
     void NoteScene(int scene);
     // Grows at each NoteScene change.
     [[nodiscard]] uint64_t SceneSerial() const;
+    // Room entry reopens the renderer's bounded loading window without
+    // discarding the scene's decoded images or restarting its preload jobs.
+    void NoteRoom(int room);
+    [[nodiscard]] uint64_t EntrySerial() const;
     // The current visit, and the visit the last change ended.
     [[nodiscard]] AzaharScenePackStatus SceneStatus() const;
     [[nodiscard]] AzaharScenePackStatus PreviousSceneStatus() const;

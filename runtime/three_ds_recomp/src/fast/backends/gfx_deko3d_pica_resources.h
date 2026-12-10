@@ -325,6 +325,7 @@ class PicaResources {
     // ended. In the scene's first frames (config/texture_pack_hold), waits
     // for the pack images of the world textures drawn native last frame.
     void BeginScene();
+    void WaitForPackImages(std::span<const uint64_t> hashes);
     // Follows the runtime's scene `serial`: the visit before is logged and a
     // new one starts, with the hold budget only when the game entered it with
     // the pack on (`entered`; TexturePackSceneHoldMicros).
@@ -348,6 +349,9 @@ class PicaResources {
     uint64_t mPackSizesSerial = 0;
     std::vector<uint64_t> mHoldHashes;
     uint64_t mSceneSerial = 0;
+    uint64_t mEntrySerial = 0;
+    uint64_t mEntryFrames = 0;
+    uint64_t mLastHoldFrame = UINT64_MAX;
     bool mSceneListing = true; // SetSceneListing
     uint64_t mHoldLeftMicros = 0;
     PicaSceneTextureStats mScene{};
