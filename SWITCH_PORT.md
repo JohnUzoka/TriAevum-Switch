@@ -707,6 +707,33 @@ This is a private development build, not a public release or a replacement of th
   `/switch/ootv212` fixture, closed to HOME and cleared inputs; no real save writes/restoration,
   normal-install replacement, controller detach or publication. Changes remain local/uncommitted.
 
+## Fine grass ground-colour blend (2026-12-10)
+
+- The user requested improving the dark appearance of Fine grass before release. Earlier
+  guesses about issue 34's style were not established by its phone photos; those are not used
+  as a reference preset. The user's captured Fine preset had zero ground influence.
+- Fine now blends 55% sampled terrain colour with the preset root/tip greens, retaining the
+  existing root/tip brightness gains and native lighting. Default remains 85%. Fine's height,
+  width, density, curved blade geometry, LOD, culling and draw distance are unchanged.
+- Removed the obsolete optional/inherited colour setting and the deko3d preset-colour reset
+  field: both Switch styles now explicitly supply their blend, including during live switches.
+- The full grass host suite passes, including live switching and unchanged Fine shape/density
+  checks; 757 source guards pass. Removed the obsolete source-layout guard that required the
+  inherited-colour reset, rather than re-pinning it to a new implementation.
+- Private Switch A/B used the same copied child save/entrance at Lon Lon Ranch, actual HD/V3,
+  and the user's settings. `12-grass-baseline-ranch.jpg` / `13-grass-baseline-ranch-steady.jpg`
+  show the old blend; `14-grass-ground-blend-ranch-steady.jpg` shows the new one. The user
+  observed the closer match and accepted keeping it. Logs confirm ground influence 0.00 to
+  0.55 while the 100 tufts/m2, height/width and 15+9 vertices/blade parameters stay unchanged.
+- Evidence: `~/oot3d-work/release-032/grass-colour/`, associated screenshots in its parent,
+  and host build/test logs. Preview closed, shared launcher metadata restored, 82 real-file
+  snapshots unchanged (including environment profile), lock released. The private root remains
+  only for final release qualification. No real saves or normal installation were written.
+- This host-side appearance change does not alter the instrumented whole-AOT target or its
+  generator tree; the current-source GCC training remains applicable. The release package
+  must be built and qualified after this change; no earlier preview is a published release.
+
+
 
 
 

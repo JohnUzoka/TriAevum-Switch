@@ -1666,12 +1666,8 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'
           r'vertices = Oot3d::GrassLodVerticesPerBlade\(range\.Kind, style\) \* Oot3d::GrassLodBlades\(range\.Kind\) \*',
-          test="tests/switch/test_grass_lod.py (GrassFineStages), oot3d_grass_switch_tests (FineIsTriAevumSwitch103sGrass)",
+          test="tests/switch/test_grass_lod.py (GrassFineStages), oot3d_grass_switch_tests (FineKeepsUpstreamShapeAndBlendsGroundColour)",
           forbid=r'vertices = 3U \* Oot3d::GrassLodBlades\(range\.Kind\)'),
-    Guard("grass_style: a live switch restores the preset's colour influence before the profile applies",
-          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'state\.Settings\.Appearance\.TextureColorInfluence = state\.PresetTextureColorInfluence;\s+'
-          r'Oot3d::ApplyGrassSwitchProfile\(state\.Profile, state\.Settings\);'),
     # --- 12/04: Fine inherited test.9 sag in addition to the PC curve's droop ---
     Guard("Fine collision bend must not push the PC curve below its root with a second vertical sag",
           "tools/oot3d/deko3d_grass/grass_fine_common.glsl",

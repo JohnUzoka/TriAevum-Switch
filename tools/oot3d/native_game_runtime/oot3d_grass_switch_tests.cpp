@@ -2842,16 +2842,15 @@ TEST(Oot3dGrassStyle, DefaultIsThisPortsGrassUnchanged) {
     EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.85F);
 }
 
-// The values of TriAevum-Switch v1.0.3 (grass_switch_profile.h/.cpp of
-// 7826c82d at its config/grass_density default, ApplyGrassSwitchDensity).
-TEST(Oot3dGrassStyle, FineIsTriAevumSwitch103sGrass) {
+// Keep the upstream Fine blade/density; colour now partially follows terrain.
+TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     const auto profile = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Fine);
     EXPECT_FLOAT_EQ(profile.TuftHeightMin, 7.68F);
     EXPECT_FLOAT_EQ(profile.TuftHeightMax, 12.51F);
     EXPECT_FLOAT_EQ(profile.BladeWidthMin, 1.8F);
     EXPECT_FLOAT_EQ(profile.BladeWidthMax, 1.94F);
     EXPECT_EQ(profile.HeightFactor, 0.5F);
-    EXPECT_FALSE(profile.TextureColorInfluence.has_value()); // the preset's
+    EXPECT_FLOAT_EQ(profile.TextureColorInfluence, 0.55F);
     EXPECT_EQ(profile.SingleBladeDistance, 730.0F);
     EXPECT_EQ(profile.TuftsPerSquareMeter, 100.0F);
     EXPECT_FLOAT_EQ(profile.MinimumSpacing, 6.0F / std::sqrt(2.5F));
@@ -2876,7 +2875,7 @@ TEST(Oot3dGrassStyle, FineIsTriAevumSwitch103sGrass) {
     EXPECT_FLOAT_EQ(settings.Generation.BladeWidthMin, 1.8F);
     EXPECT_FLOAT_EQ(settings.Generation.BladeWidthMax, 1.94F);
     EXPECT_EQ(settings.Generation.InstancesPerSquareMeter, 100.0F);
-    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.22F); // the preset's stays
+    EXPECT_FLOAT_EQ(settings.Appearance.TextureColorInfluence, 0.55F);
     // Curved blades: 3 segments near (15 vertices), 2 on the tufts (9).
     EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::Fine), 15U);
     for (const auto kind : {GrassStreamKind::Tufts, GrassStreamKind::Tufts3, GrassStreamKind::Tufts1})
@@ -2887,9 +2886,8 @@ TEST(Oot3dGrassStyle, FineIsTriAevumSwitch103sGrass) {
                     1095.0F + 2.0F * (64.0F + 0.06F * 1095.0F));
 }
 
-// The product preset's Grass object holds only its Sources: the appearance is
-// InteractiveGrassSettings' own, so Fine's "preset colour" is no ground colour
-// (the root-to-tip green) and there is no wind on the console in either style.
+// The product preset stores sources without appearance overrides. The Switch
+// styles supply their own ground blend; neither style adds wind by default.
 TEST(Oot3dGrassStyle, TheProductPresetLeavesTheLookToTheDefaults) {
     static constexpr std::string_view kPreset =
 #include "triaevum_product_graphics.inc"

@@ -271,8 +271,6 @@ struct GrassState {
     // (placement size and density, single-blade distance, colour) and the
     // tuft pass and blade programs drawn at the draw points after it.
     Oot3d::GrassSwitchStyle Style = Oot3d::GrassSwitchStyle::Default;
-    // The preset's ground colour influence, for a style that keeps it.
-    float PresetTextureColorInfluence = 0.0F;
     // Reset on an area change (its memo and geometry registry are not movable).
     std::unique_ptr<Oot3d::PicaGrassSourceState> Sources = std::make_unique<Oot3d::PicaGrassSourceState>();
     std::unique_ptr<Oot3d::PicaGrassPlacements> Placements;
@@ -503,7 +501,6 @@ void ApplyProfile(GrassState& state, bool fps60, Oot3d::GrassSwitchDistance dist
     state.Stream = Oot3d::GrassStreamSettingsFromProfile(state.Profile);
     state.Stream.Lod = state.Lod;
     state.Stream.FillFixed = state.Fill;
-    state.Settings.Appearance.TextureColorInfluence = state.PresetTextureColorInfluence;
     Oot3d::ApplyGrassSwitchProfile(state.Profile, state.Settings);
 }
 
@@ -612,7 +609,6 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
     state->Lod = Oot3d::ReadGrassSwitchLod(config);
     state->Fill = Oot3d::ReadGrassSwitchFill(config);
     state->Style = Oot3d::ReadGrassSwitchStyle(config);
-    state->PresetTextureColorInfluence = state->Settings.Appearance.TextureColorInfluence;
     bool retiredFar = false;
     ApplyProfile(*state, fps60, Oot3d::ReadGrassSwitchDistance(config, &retiredFar));
     if (retiredFar)

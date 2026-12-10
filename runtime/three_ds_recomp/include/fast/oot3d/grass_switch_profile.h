@@ -100,7 +100,7 @@ void PublishGrassSwitchFill(bool fixed) noexcept;
 //   as Gustavo Henrique Rocha ported it in TriAevum-Switch v1.0.3: the PC
 //   preset's blade at half its height (3.84-6.26 tall, 1.8-1.94 wide), 100
 //   tufts per m², curved blades (3 segments near, 2 far), single blades to
-//   7.3 m, the preset's root-to-tip green and the PC's wind
+//   7.3 m, root-to-tip green blended with the ground, and the PC's wind
 //   (grass_fine_common.glsl).
 enum class GrassSwitchStyle : uint8_t { Default, Fine };
 
@@ -157,10 +157,8 @@ struct GrassSwitchProfile {
     // the PC preset's blade; Gustavo, 13/11).
     float HeightFactor = 1.0F;
     // How much of the blade colour comes from the ground texture under the
-    // tuft (the rest from the preset's root and tip colours); nullopt: the
-    // preset's own (Fine; 0 for the product preset, whose Grass object has
-    // only its Sources: the root-to-tip green).
-    std::optional<float> TextureColorInfluence = 0.85F;
+    // tuft; the rest retains the preset's root and tip colours.
+    float TextureColorInfluence = 0.85F;
     float ClusterSize = 300.0F;
     // A cap per placement request; a cap that bites thins evenly
     // (ThinGrassAnchorsToLimit), it never cuts the index buffer short.
