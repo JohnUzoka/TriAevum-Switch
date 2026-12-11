@@ -385,6 +385,41 @@ void TestDialogueOcarinaStanddown() {
   }
 }
 
+// The game's "Play with ..." box (message 0x86E) and its staff sit where the
+// list's staff and name box are drawn: while the list is shown its draw
+// returns at once; in the notes, and for any other message, it draws.
+void TestInstructionBoxUnderList() {
+  auto m = SongsMemory(4U);
+  m.Words[kMessage] = kMessageVtable;
+  m.Words[kMessage + 0xF40U] = kOcarinaInstructionMessage;
+  SariaSongsRuntime songs;
+  oot3d::recomp::a32::GuestState state{};
+  oot3d::recomp::a32::ExecutionResult result{};
+  const auto drawBox = [&](FakeMemory &memory) {
+    state.r[0] = kMessage;
+    state.r[14] = 0x00300554U;
+    return songs.Execute(kSariaSongsMessageDrawPc, state, memory, true);
+  };
+  Require(!drawBox(m), "the box draws before the list is shown");
+  songs.ObserveTarget(0x400U);
+  (void)songs.ExecuteRoute(m, state, &result, nullptr, 1000);
+  (void)songs.ExecuteRoute(m, state, &result, nullptr, 1000);
+  Require(drawBox(m) == 0x00300554U, "the box returns at once under the shown list");
+  m.Words[kMessage + 0xF40U] = 0x086FU;
+  Require(!drawBox(m), "a song's result message still draws");
+  m.Words[kMessage + 0xF40U] = kOcarinaInstructionMessage;
+  state.r[0] = kMessage + 4U;
+  state.r[14] = 0x00300554U;
+  Require(!songs.Execute(kSariaSongsMessageDrawPc, state, m, true), "another message context draws");
+  // Back in the notes, once the list has slid out, the box is drawn again.
+  auto notes = SongsMemory(12U);
+  notes.Words[kMessage] = kMessageVtable;
+  notes.Words[kMessage + 0xF40U] = kOcarinaInstructionMessage;
+  songs.ObserveTarget(0x400U);
+  (void)songs.ExecuteRoute(notes, state, &result, nullptr, 1000 + 600000);
+  Require(!drawBox(notes), "the box draws in the notes");
+}
+
 // ---- Shops ----
 
 constexpr std::uint32_t kStack = 0x08600000U, kShop = 0x08700000U, kItem = 0x08710000U, kTitle = 0x08720000U;
@@ -493,6 +528,7 @@ int main() {
   TestPrompts();
   TestCodeDiffers();
   TestDialogueOcarinaStanddown();
+  TestInstructionBoxUnderList();
   TestShopPrompts();
   TestShopBracket();
   std::puts("oot3d_saria_songs_tests: ok");
