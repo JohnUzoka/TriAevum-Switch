@@ -77,6 +77,7 @@
 
 #include "oot3d_saria_maps.h"
 #include "oot3d_saria_pause_detail.h"
+#include "oot3d_saria_pause_touch.h"
 #include "oot3d_saria_save_loading.h"
 
 #include <algorithm>
@@ -580,6 +581,19 @@ public:
                                           SariaPauseDetail::DungeonPage(m), HeaderShift());
     motion.Panel = mMaps.PanelY();
     return motion;
+  }
+  // The open page for touch (oot3d_saria_pause_touch.h): nothing while the
+  // pages are not drawn SariaUI's way or the save menu (oot3d_saria_save.h's
+  // layout) is up.
+  template <typename M> std::optional<SariaPause::TouchView> TouchView(M &m) {
+    using namespace SariaPauseDetail;
+    using SariaPause::TouchPage;
+    if (!Routable(m) || SaveMenuActive(m)) return std::nullopt;
+    const TouchPage page = ItemPage(m)      ? TouchPage::Items
+                           : GearPage(m)    ? TouchPage::Gear
+                           : DungeonPage(m) ? TouchPage::DungeonMap
+                                            : TouchPage::WorldMap;
+    return SariaPause::TouchView{page, &mLayout, CurrentMotion(m), page == TouchPage::DungeonMap ? DungeonFloorRows(m) : 0U};
   }
 
 private:

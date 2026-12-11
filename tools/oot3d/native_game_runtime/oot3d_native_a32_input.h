@@ -1,6 +1,7 @@
 #pragma once
 
 #include "oot3d_native_control_config.h"
+#include "oot3d_saria_pause_touch.h"
 
 #include <array>
 #include <cstddef>
@@ -231,6 +232,15 @@ enum class NativeA32TouchPresentation : uint8_t {
     TopScreenWideDungeonMapPage,
 };
 
+// The page that owns the touch: where the window shows it or, under SariaUI
+// (oot3d_saria_interface.h) while its routed pause page is open, where that
+// page's parts are (oot3d_saria_pause_touch.h).
+struct NativeA32TouchView {
+    NativeA32TouchPresentation Presentation =
+        NativeA32TouchPresentation::NativeLowerScreen320x240;
+    std::optional<SariaPause::TouchView> Saria;
+};
+
 enum class NativeA32TopScreenPage : uint8_t {
     None,
     Gear,
@@ -345,6 +355,15 @@ NativeA32TouchMapping MapHostPointerToNativeA32Touch(
     uint32_t hostHeight, bool pointerPressed,
     NativeA32TouchPresentation presentation =
         NativeA32TouchPresentation::NativeLowerScreen320x240) noexcept;
+
+// With `view.Saria` the window shows the top screen's 240 rows over its
+// height, centred, with what lies past the 400 columns at the sides (SariaUI's
+// routed view, Fast::Oot3d::IsGlWideHudView), and the page's parts where it
+// places them; otherwise as `view.Presentation`.
+NativeA32TouchMapping MapHostPointerToNativeA32Touch(
+    int32_t pointerX, int32_t pointerY, uint32_t hostWidth,
+    uint32_t hostHeight, bool pointerPressed,
+    const NativeA32TouchView& view) noexcept;
 
 struct NativeA32InputDiagnostics {
     uint32_t SampledFrameCount = 0;

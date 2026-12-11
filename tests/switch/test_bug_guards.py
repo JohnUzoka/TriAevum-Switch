@@ -2688,6 +2688,22 @@ GUARDS = [
           r'page\.DungeonMapActive && !page\.SystemActive\s+'
           r'\? NativeA32TouchPresentation::TopScreenWideDungeonMapPage',
           "oot3d_native_a32_input_tests (TestSwitchDungeonMapTapLandsOnTheDrawnColumns)"),
+    # --- 0.3.2: SariaUI pause taps selected another item (Items, Gear, Map) ---
+    # The touch went through Single Screen's page layout, while SariaUI draws
+    # each part of the routed page where its layout puts it.
+    Guard("SariaUI: a tap in the pause inventory selected a different item on every page (0.3.2, handheld): "
+          "the routed page's touch follows SariaUI's layout",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_input.cpp",
+          r'if \(sariaPause != nullptr\) \{\s+if \(auto saria = sariaPause->TouchView\(memory\)\)',
+          "oot3d_native_a32_input_tests (TestSariaPauseTapLandsOnTheDrawnElement)"),
+    Guard("SariaUI pause touch: the window passes its pause runtime while SariaUI is the interface",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
+          r'ResolveNativeA32TouchPresentation\(\s+process\.Memory\(\),\s+'
+          r'nativeCandidateDispatch\.TopScreenUiProfile,\s+sariaInterface \? &sariaPause : nullptr\)'),
+    Guard("SariaUI pause touch: a tap on a drawn element is taken back through the draw's own moves",
+          "tools/oot3d/native_game_runtime/oot3d_saria_pause_touch.h",
+          r'p = PagePoint\(p\[0\], p\[1\], e\.Owner, l, view\.Slide\);\s+return PageToTop\(p\[0\], p\[1\]\);',
+          "oot3d_saria_pause_tests (TestTouchFollowsTheDraw, TestTouchOffTheElements)"),
     # --- 05/11: erasing a save file on the file select screen closed the game ---
     # The guest deletes "data:/save0N.bin" (worker 0x41E7B8) and sends any failed
     # result to its fatal-error handler. The host's DeleteFile made the save root

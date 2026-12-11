@@ -794,6 +794,68 @@ void TestQuickSwitchMapTapReachesEitherUpdatePhase() {
     }
 }
 
+// 0.3.2 (SariaUI, handheld): a tap in the pause inventory selected another
+// item on Items, Gear and Map. Its routed page was mapped through Single
+// Screen's layout. SariaUI's view is stretched over the window like the
+// scene with its clip X divided by the widescreen factor
+// (Fast::Oot3d::NarrowGlWideHudProjection): every drawn element's centre must
+// reach that element's rectangle.
+void TestSariaPauseTapLandsOnTheDrawnElement() {
+    using namespace SariaPause;
+    const auto layout = DefaultLayout();
+    for (const auto [width, height] : std::array<std::array<uint32_t, 2>, 2>{{{1280U, 720U}, {1920U, 1080U}}}) {
+        const float factor = Fast::Oot3d::GlWidescreenFactor(width, height);
+        const auto screen = [&](std::array<float, 2> top) {
+            const float clip = (top[0] - 200.0F) / 200.0F / factor;
+            return ScreenPoint{static_cast<int32_t>((1.0F + clip) * 0.5F * static_cast<float>(width)),
+                               static_cast<int32_t>(top[1] * static_cast<float>(height) / 240.0F)};
+        };
+        for (const auto page : {TouchPage::Items, TouchPage::Gear, TouchPage::WorldMap, TouchPage::DungeonMap}) {
+            const NativeA32TouchView view{NativeA32TouchPresentation::TopScreenCentredPage,
+                                          TouchView{page, &layout, {}, page == TouchPage::DungeonMap ? 0b01101U : 0U}};
+            const auto elements = PageTouchElements(*view.Saria);
+            unsigned singleScreenHits = 0U;
+            for (unsigned i = 0; i < elements.Count; ++i) {
+                const auto& e = elements.Items[i];
+                const auto& r = e.Native;
+                const auto centre = DrawnTouchPoint(e, r.X + r.Width * 0.5F, r.Y + r.Height * 0.5F, *view.Saria);
+                // Back's card is posed off the screen.
+                if (centre[1] >= 240.0F) continue;
+                const auto point = screen(centre);
+                const auto touch = MapHostPointerToNativeA32Touch(point.X, point.Y, width, height, true, view);
+                if (!(touch.Inside && touch.Pressed && r.Contains(touch.X, touch.Y))) {
+                    std::cerr << "SariaUI page " << unsigned(page) << " element " << i << " (" << r.X << ',' << r.Y
+                              << ") drawn at screen " << point.X << ',' << point.Y << " -> touch " << touch.X << ','
+                              << touch.Y << '\n';
+                    Fail("a SariaUI tap on a drawn pause element missed its rectangle");
+                }
+                // What the touch used before: Single Screen's layout of the page.
+                const auto single = MapHostPointerToNativeA32Touch(
+                    point.X, point.Y, width, height, true,
+                    page == TouchPage::Items        ? NativeA32TouchPresentation::TopScreenWideItemsPage
+                    : page == TouchPage::DungeonMap ? NativeA32TouchPresentation::TopScreenWideDungeonMapPage
+                                                    : NativeA32TouchPresentation::TopScreenCentredPage);
+                singleScreenHits += single.Inside && r.Contains(single.X, single.Y) ? 1U : 0U;
+            }
+            Require(singleScreenHits * 4U < elements.Count, "Single Screen's page layout found SariaUI's elements");
+        }
+    }
+    // No SariaUI page: the presentation's mapping, unchanged.
+    for (const auto presentation : {NativeA32TouchPresentation::NativeLowerScreen320x240,
+                                    NativeA32TouchPresentation::TopScreenCentredPage,
+                                    NativeA32TouchPresentation::TopScreenWideItemsPage,
+                                    NativeA32TouchPresentation::TopScreenWideDungeonMapPage}) {
+        for (int32_t x = 0; x < 1280; x += 37) {
+            const auto viaView = MapHostPointerToNativeA32Touch(x, 400, 1280U, 720U, true,
+                                                                NativeA32TouchView{presentation, std::nullopt});
+            const auto direct = MapHostPointerToNativeA32Touch(x, 400, 1280U, 720U, true, presentation);
+            Require(viaView.X == direct.X && viaView.Y == direct.Y && viaView.Inside == direct.Inside &&
+                        viaView.Pressed == direct.Pressed,
+                    "without SariaUI the touch view changed Single Screen's mapping");
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -810,6 +872,7 @@ int main(int argc, char** argv) {
     TestSplitScreenSeatButtons();
     TestSwitchDungeonMapTapLandsOnTheDrawnColumns();
     TestQuickSwitchMapTapReachesEitherUpdatePhase();
+    TestSariaPauseTapLandsOnTheDrawnElement();
     const auto mousePreset = NativeControlPreset(NativeControlProfile::KeyboardMouse);
     const auto controllerPreset = NativeControlPreset(NativeControlProfile::Controller);
     Require(mousePreset.NativeAimSource == NativeMotionSource::Mouse &&

@@ -247,6 +247,23 @@ inline float GearSlotX(Part p, unsigned slot) {
 inline unsigned GearSlot(Part p, float x) {
   return static_cast<unsigned>(std::clamp(std::floor((x - GearSlotX(p, 0) + 18.0F) / 36.0F), 0.0F, 3.0F));
 }
+// A lower gear panel turned upright (GearVertical): each icon and its cursor
+// (`centerX` the quad's native centre) move as a group about the anchor so
+// their art stays upright, one group under the other.
+inline std::array<float, 2> UprightGearIcon(float x, float y, Part p, float centerX) {
+  const float anchor = kAnchors[p][0], center = GearSlotX(p, GearSlot(p, centerX));
+  return {x + anchor - center, y + center - anchor};
+}
+// The part of a quad with none of its own (CopyPositions' last case), by
+// its native bounds `b` (left, top, right, bottom) on the page shown.
+inline Part PagePart(const std::array<float, 4> &b, bool itemPage, bool gearPage, bool arrowChooser) {
+  const float cx = (b[0] + b[2]) * 0.5F, cy = (b[1] + b[3]) * 0.5F;
+  return arrowChooser                  ? Items
+         : itemPage && b[0] >= 256.0F ? Slots
+         : b[1] >= 198.0F             ? (cx < 64.0F ? Back : cx < 140.0F ? GearTab : cx < 198.0F ? MapTab : ItemsTab)
+         : gearPage ? (cy < 152.0F ? (cx < 160.0F ? GearLeft : GearRight) : (cx < 160.0F ? GearBottomLeft : GearBottomRight))
+                    : (itemPage ? Items : Map);
+}
 inline unsigned Slot(float y) { return y < 62.0F ? 0U : y < 120.0F ? 1U : y < 180.0F ? 2U : 3U; }
 inline constexpr std::array<std::array<float, 2>, 4> kSlotCenters{{{292, 28}, {296, 94}, {284, 146}, {292, 212}}};
 // Upright slot art inside the rail; the long green background is separate.
@@ -269,6 +286,15 @@ inline std::array<float, 2> Unmove(float x, float y, Part part, const Pose &p) {
   const auto a = kAnchors[part];
   return {a[0] + (x - a[0] - p.X / kScale) / p.Scale, a[1] + (y - a[1] - p.Y / kScale) / p.Scale};
 }
+// The routed page's view: where the upper screen shows a page point
+// (upper-screen units, 400 across), and what the view draws at an upper
+// point.
+inline std::array<float, 2> PageToTop(float x, float y) {
+  return {200.0F + (x - 160.0F) * kScale, 120.0F + kOffsetY + (y - 120.0F) * kScale};
+}
+inline std::array<float, 2> TopToPage(float x, float y) {
+  return {160.0F + (x - 200.0F) / kScale, 120.0F + (y - 120.0F - kOffsetY) / kScale};
+}
 // The world map's location panel follows the map and then its own pose.
 inline std::array<float, 2> MoveWorldLocation(float x, float y, const Layout &l) {
   const auto a = kAnchors[WorldLocationPanel];
@@ -283,7 +309,7 @@ inline std::array<float, 2> MoveDungeonSkulltula(float x, float y, const Layout 
   const auto paper = l.Parts[DungeonLocationPaper], icon = l.Parts[DungeonSkulltula];
   const float topX = 200.0F + (-92.0F + icon.X + (x - 80.0F) * kScale * icon.Scale) * paper.Scale + paper.X;
   const float topY = 200.0F + (22.0F + icon.Y + (y - 20.0F) * kScale * icon.Scale) * paper.Scale + paper.Y;
-  return {160.0F + (topX - 200.0F) / kScale, 120.0F + (topY - 120.0F - kOffsetY) / kScale};
+  return TopToPage(topX, topY);
 }
 
 // Dungeon rows: the row centres are spaced, each well, icon, number and
@@ -433,6 +459,14 @@ inline std::array<float, 2> AnimatedMove(float x, float y, Part part, const Pose
   const auto v = Move(x, y, part, p);
   const auto d = PartMotion(part, m);
   return {v[0] + d[0] / kScale, v[1] + d[1] / kScale};
+}
+// A point of `part` at its pose (a card then at the cards' pose) and the
+// slide.
+inline std::array<float, 2> PagePoint(float x, float y, Part part, const Layout &l, const Motion &motion) {
+  auto p = Move(x, y, part, l.Parts[part]);
+  if (IsTab(part)) p = Move(p[0], p[1], Tabs, l.Parts[Tabs]);
+  const auto d = PartMotion(part, motion);
+  return {p[0] + d[0] / kScale, p[1] + d[1] / kScale};
 }
 
 } // namespace Oot3dNativeGame::SariaPause

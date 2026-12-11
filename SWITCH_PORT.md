@@ -750,6 +750,39 @@ Open after release: the severe sustained slowdowns (Fishing Pond and similar; ne
 which geometry-capture operations and GSP packet types grow in the heavy view), ground/water
 flashes and face/ice texture artifacts (#28), the old full-app hard hang, and shop crash #22.
 
+## 0.3.2 play-session fixes (2026-12-10)
+
+- **Full-app hard hang: dismissed.** Closed at the user's call; reopen only if it recurs with a
+  fresh `hang.txt`/log. Older sections keep its evidence.
+- **Room-change frame drop and audio skip (0.3.2 regression).** The user's 0.3.2 logs (read-only
+  copy `~/oot3d-work/play-032/`) show Water Temple holds growing mid-visit (scene 5: 1234 ms over
+  9 frames at frame 8515, 2478 ms over 19 frames by 26515, against a 1000 ms per-entry budget),
+  `stalls.txt` render stalls in `PicaResources::WaitForPackImages` <- `TextureHandle` (addr2line
+  on the released ELF), the game thread blocked in `wait_frames_in_flight` (up to 300 ms) and 68
+  audio conceal events / 5.26 s concealed in the session. Cause: 0.3.2's `NoteRoom`/`EntrySerial`
+  reopened the 1000 ms hold at every room change, and first draws then waited for their decode
+  in live play. Fix: removed `NoteRoom`, `EntrySerial` and the renderer's entry counter; the hold
+  and first-draw waits apply only in a scene's first 60 frames again. First-visit room textures
+  can pop in once more; listed images still preload at scene entry. Console A/B (`/switch/ootr033`,
+  Water Temple save load, two runs each): scene-entry holds 20-72 ms, entry concealment ~200 ms
+  in both 0.3.2 and the fix (scene load itself, not the hold). A live room change could not be
+  driven remotely, so the room path is verified by code removal and the user's logs only.
+- **Ocarina "7L" with the HD pack.** The pack's L plate has a dark shaded bottom edge inside the
+  letter window; the old box included it, measured the stem as 1 px and drew a 1 px Z (no
+  bottom bar). `RewriteShoulderCell` now takes the box from the heaviest 4-connected ink run and
+  zeroes other strong pixels. Reproduced and fixed offline on the shipped pack image
+  (`tex1_512x256_439913BD09FA2671_13_mip0.png`); regression `OcarinaShadedPlateEdge` (fails on the
+  old header). Console: Song of Time shows `ZL`/`ZR` with HD textures.
+- **SariaUI inventory touch selected the wrong item.** Touch inverted the Single Screen page
+  layout while SariaUI draws pages with its own per-part poses. `oot3d_saria_pause_touch.h` maps a
+  tap through the same `PagePoint`/`SlotPoint`/`UprightGearIcon`/`DungeonRowShift`/`PageToTop`
+  the draw uses into the game's native rectangles (Items 42x42 grid and slot column, 27 Gear
+  rectangles, world map actions, dungeon items/floors, tabs and corner buttons); off-element taps
+  land on no rectangle. `SariaPauseRuntime::TouchView` gates it; Single Screen is unchanged.
+  Host tests `TestTouchFollowsTheDraw`, `TestTouchOffTheElements`,
+  `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
+  console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):

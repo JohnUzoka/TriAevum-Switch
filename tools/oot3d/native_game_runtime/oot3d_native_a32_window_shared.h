@@ -685,8 +685,8 @@ Oot3dNativeGame::NativeA32InputFrame
 PollNativeA32Input(Fast::Fast3dWindow &window,
                    bool nativeFrontendTouchEnabled,
                    // Where the page that owns the touch is drawn.
-                   Oot3dNativeGame::NativeA32TouchPresentation
-                       nativeTouchPresentation,
+                   const Oot3dNativeGame::NativeA32TouchView
+                       &nativeTouchView,
                    bool hostGuiVisible,
                    bool topScreenUiProfile,
                    bool topScreenFreeCameraEnabled,
@@ -720,11 +720,13 @@ bool ResolveNativeA32TouchInputEnabled(
     const NativeCandidateDispatchState &dispatch);
 
 // The default profile's lower screen, or the TopScreen page on the top
-// screen: the widened Items page while Items is open, the widened dungeon Map
-// while it is open (the predicates the wide-page draw uses,
-// ReadTopScreenWidePageState), else a centred page.
-Oot3dNativeGame::NativeA32TouchPresentation ResolveNativeA32TouchPresentation(
-    Oot3dNativeGame::NativeA32Memory &memory, bool topScreenUiProfile);
+// screen: SariaUI's routed pause page where its layout places its parts
+// (`sariaPause`: SariaUI is the interface), the widened Items page while
+// Items is open, the widened dungeon Map while it is open (the predicates
+// the wide-page draw uses, ReadTopScreenWidePageState), else a centred page.
+Oot3dNativeGame::NativeA32TouchView ResolveNativeA32TouchPresentation(
+    Oot3dNativeGame::NativeA32Memory &memory, bool topScreenUiProfile,
+    Oot3dNativeGame::SariaPauseRuntime *sariaPause);
 
 // The TopScreen product hook's block lists (oot3d_native_a32_window_top_screen_input.cpp),
 // the same for every game instance: the source-port blocks (also native

@@ -635,16 +635,6 @@ template <typename M> bool CopyDungeonMarkers(M &m, U32 mesh, U32 dst, U32 src, 
   return true;
 }
 
-// The part of a quad with none of its own (CopyPositions' last case), by
-// its native bounds `b` (left, top, right, bottom) on the page shown.
-inline Part PagePart(const std::array<float, 4> &b, bool itemPage, bool gearPage, bool arrowChooser) {
-  const float cx = (b[0] + b[2]) * 0.5F, cy = (b[1] + b[3]) * 0.5F;
-  return arrowChooser                  ? Items
-         : itemPage && b[0] >= 256.0F ? Slots
-         : b[1] >= 198.0F             ? (cx < 64.0F ? Back : cx < 140.0F ? GearTab : cx < 198.0F ? MapTab : ItemsTab)
-         : gearPage ? (cy < 152.0F ? (cx < 160.0F ? GearLeft : GearRight) : (cx < 160.0F ? GearBottomLeft : GearBottomRight))
-                    : (itemPage ? Items : Map);
-}
 // Such a quad collapsed by its upload: off the screen, the grey rail behind
 // the three cards (not a fourth card) or a card the page hides.
 inline bool PageHidden(const std::array<float, 4> &b, Part part, bool itemPage, bool gearPage) {
@@ -653,14 +643,6 @@ inline bool PageHidden(const std::array<float, 4> &b, Part part, bool itemPage, 
                     ((minX == 64.0F && maxX == 72.0F) || (minX == 72.0F && maxX == 248.0F) ||
                      (minX == 248.0F && maxX == 256.0F));
   return minX >= 320.0F || minY >= 240.0F || maxX <= 0.0F || maxY <= 0.0F || rail || !TabVisible(part, itemPage, gearPage);
-}
-// A point of `part` at its pose (a card then at the cards' pose) and the
-// slide.
-inline std::array<float, 2> PagePoint(float x, float y, Part part, const Layout &l, const Motion &motion) {
-  auto p = Move(x, y, part, l.Parts[part]);
-  if (IsTab(part)) p = Move(p[0], p[1], Tabs, l.Parts[Tabs]);
-  const auto d = PartMotion(part, motion);
-  return {p[0] + d[0] / kScale, p[1] + d[1] / kScale};
 }
 // A world map page quad (the map art, a cloud) as its upload on that page
 // leaves it (CopyPositions: no part of its own, no slide on the map page):
@@ -834,8 +816,8 @@ bool CopyPositions(M &m, const Layout &l, U32 mesh, U32 dst, U32 src, U32 bytes,
         if (gearCursor || maxX - minX > 60.0F) {
           x = a[0] - (original[i + 1] - a[1]), y = a[1] + original[i] - a[0];
         } else {
-          const float center = GearSlotX(part, GearSlot(part, cx));
-          x += a[0] - center, y += center - a[0];
+          const auto point = UprightGearIcon(x, y, part, cx);
+          x = point[0], y = point[1];
         }
       }
       const auto p = PagePoint(x, y, part, l, motion);
@@ -1275,15 +1257,12 @@ bool HeaderGeometry(GuestUi::QuadGeometry<Capacity> &g, float top, const std::ar
       lo[a] = std::min(lo[a], atlas[v * 2U + a]);
       hi[a] = std::max(hi[a], atlas[v * 2U + a]);
     }
-  const auto page = [](float x, float y) {
-    return std::array<float, 2>{160.0F + (x - 200.0F) / kScale, 120.0F + (y - 120.0F - kOffsetY) / kScale};
-  };
   constexpr float halfTexel = 0.5F / 256.0F;
   g.Count = 0U;
   for (unsigned q = 0; q < kHeaderQuads; ++q) {
     const float x = kHeaderLeft + float(q) * kHeaderTile, right = std::min(x + kHeaderTile, kHeaderRight);
-    const auto bl = page(x, top + kHeaderHeight), tl = page(x, top);
-    const auto br = page(right, top + kHeaderHeight), tr = page(right, top);
+    const auto bl = TopToPage(x, top + kHeaderHeight), tl = TopToPage(x, top);
+    const auto br = TopToPage(right, top + kHeaderHeight), tr = TopToPage(right, top);
     // Its vertex order: (left, bottom), (left, top), (right, bottom), (right, top).
     const std::array<float, 12> v{bl[0], bl[1], 0, tl[0], tl[1], 0, br[0], br[1], 0, tr[0], tr[1], 0};
     const float fraction = std::clamp((right - x) / kHeaderTile, 0.0F, 1.0F);

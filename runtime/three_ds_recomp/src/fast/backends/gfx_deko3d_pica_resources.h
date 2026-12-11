@@ -349,8 +349,6 @@ class PicaResources {
     uint64_t mPackSizesSerial = 0;
     std::vector<uint64_t> mHoldHashes;
     uint64_t mSceneSerial = 0;
-    uint64_t mEntrySerial = 0;
-    uint64_t mEntryFrames = 0;
     uint64_t mLastHoldFrame = UINT64_MAX;
     bool mSceneListing = true; // SetSceneListing
     uint64_t mHoldLeftMicros = 0;

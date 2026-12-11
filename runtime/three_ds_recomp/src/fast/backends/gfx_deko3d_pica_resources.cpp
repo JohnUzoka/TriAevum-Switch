@@ -608,8 +608,6 @@ void PicaResources::FollowScene(uint64_t serial, bool entered) {
     mSceneSerial = serial;
     mScene = {};
     mHoldLeftMicros = ::Oot3d::Renderer::TexturePackSceneHoldMicros(entered, mTexturePackSettings.HoldMs);
-    mEntrySerial = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().EntrySerial();
-    mEntryFrames = 0;
 }
 
 void PicaResources::BeginScene() {
@@ -620,18 +618,14 @@ void PicaResources::BeginScene() {
     if (const uint64_t serial = pack.SceneSerial(); serial != mSceneSerial) {
         FollowScene(serial, true);
     }
-    if (const uint64_t entry = pack.EntrySerial(); entry != mEntrySerial) {
-        mEntrySerial = entry;
-        mEntryFrames = 0;
-        mHoldLeftMicros = ::Oot3d::Renderer::TexturePackSceneHoldMicros(true, mTexturePackSettings.HoldMs);
-    }
-    ++mEntryFrames;
     ++mScene.Frames;
     // The hold: in the scene's first frames, the pack images of the world
     // textures drawn native last frame are waited for (the render thread
     // stops; the game thread follows once the frame queue is full, so the
-    // fade-in comes that much later), within the scene's budget.
-    if (mEntryFrames > kSceneStartFrames || mHoldLeftMicros == 0U || mEntryFrames == 1U) {
+    // fade-in comes that much later), within the scene's budget. Only a scene
+    // entry holds: a room change happens in live play, where the render
+    // thread's wait stalls the game thread and its audio (concealed gaps).
+    if (mScene.Frames > kSceneStartFrames || mHoldLeftMicros == 0U || mScene.Frames == 1U) {
         return;
     }
     mHoldHashes.clear();
@@ -648,7 +642,7 @@ void PicaResources::BeginScene() {
 }
 
 void PicaResources::WaitForPackImages(std::span<const uint64_t> hashes) {
-    if (!mSceneListing || mEntryFrames > kSceneStartFrames || mHoldLeftMicros == 0U || hashes.empty()) return;
+    if (!mSceneListing || mScene.Frames > kSceneStartFrames || mHoldLeftMicros == 0U || hashes.empty()) return;
     const auto begin = std::chrono::steady_clock::now();
     const size_t left = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance().WaitForImages(
         hashes, std::chrono::microseconds(mHoldLeftMicros));
@@ -962,7 +956,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
         const bool deferred = rebuild && !mPackRebuilds.Take();
         mPackChange.Deferred += deferred && mPackChange.Active ? 1U : 0U;
         const bool finishEntry = native.PackPending && !native.PackUnindexed && !native.PackMenu &&
-                                 mSceneListing && mEntryFrames <= kSceneStartFrames && mHoldLeftMicros != 0U;
+                                 mSceneListing && mScene.Frames <= kSceneStartFrames && mHoldLeftMicros != 0U;
         if ((rebuild && !deferred) || finishEntry) {
             // Made while the pack was off or at another cap, or while its index
             // was being built (no hash then): resolve it again below.
@@ -1182,9 +1176,9 @@ DkResHandle PicaResources::UploadReplacement(const Renderer3ds::PicaTextureView&
     if (stagingBytes == 0U) {
         return 0U;
     }
-    // Keep staging bounded even at entry, but do not trickle an already
-    // decoded room across four visible frames under the gameplay upload cap.
-    const uint64_t uploadLimit = !menu && mSceneListing && mEntryFrames <= kSceneStartFrames &&
+    // Keep staging bounded even at scene entry, but do not trickle already
+    // decoded images across four visible frames under the gameplay upload cap.
+    const uint64_t uploadLimit = !menu && mSceneListing && mScene.Frames <= kSceneStartFrames &&
                                          mHoldLeftMicros != 0U
                                      ? 4U * kReplacementBytesPerFrame
                                      : kReplacementBytesPerFrame;

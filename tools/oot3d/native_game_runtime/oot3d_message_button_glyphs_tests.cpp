@@ -306,6 +306,40 @@ void OcarinaAtlasRewrite() {
           "ocarina R cell stays single-letter when only ZL is mapped");
 }
 
+// A texture pack's plate (3x) with a dark shaded edge under the letter, inside
+// the letter search window but not touching it: the edge must not be taken as
+// part of the L, or the stem measures 1 pixel and the Z loses its bottom bar
+// (seen on Switch as "7L" with the HD pack).
+void OcarinaShadedPlateEdge() {
+  constexpr uint32_t kScale = 3U;
+  Image pack{512U * kScale, 256U * kScale, std::vector<uint8_t>(512U * kScale * 256U * kScale * 4U, 0U)};
+  const auto fillRect = [&](uint32_t x0, uint32_t y0, uint32_t w, uint32_t h, uint8_t grey) {
+    for (uint32_t y = y0; y < y0 + h; ++y) {
+      for (uint32_t x = x0; x < x0 + w; ++x) {
+        uint8_t* p = pack.At(x, y);
+        p[0] = p[1] = p[2] = grey;
+        p[3] = 255U;
+      }
+    }
+  };
+  constexpr uint32_t cellX = 208U * kScale, cellY = 160U * kScale;
+  fillRect(cellX + 4U, cellY + 3U, 40U, 36U, 190U);   // plate
+  fillRect(cellX + 4U, cellY + 37U, 40U, 1U, 30U);    // shaded bottom edge, two rows under the letter
+  fillRect(cellX + 15U, cellY + 9U, 6U, 27U, 20U);    // L stem
+  fillRect(cellX + 15U, cellY + 30U, 16U, 6U, 20U);   // L foot
+  Image result = pack;
+  Require(Fast::Oot3d::RewriteMessageShoulderGlyphs(kMessageGlyphZl, pack.Pixels, result.Pixels, pack.Width,
+                                                    pack.Height, true) == 1U,
+          "the shaded pack plate's L is rewritten");
+  // The Z's bottom bar is as thick as the stem: the row above the letter's
+  // last row is dark across the Z, left of the moved L.
+  uint32_t dark = 0U;
+  for (uint32_t x = cellX + 4U; x < cellX + 24U; ++x) {
+    dark += result.At(x, cellY + 33U)[0] < 90U ? 1U : 0U;
+  }
+  Require(dark >= 6U, "the Z keeps a stem-thick bottom bar beside a shaded plate edge");
+}
+
 } // namespace
 
 int main() {
@@ -317,5 +351,6 @@ int main() {
   CheckRewrite(4U);
   RewriteGuards();
   OcarinaAtlasRewrite();
+  OcarinaShadedPlateEdge();
   std::puts("oot3d_message_button_glyphs_tests: ok");
 }
