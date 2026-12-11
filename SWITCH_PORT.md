@@ -783,6 +783,31 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
+## Released: 0.3.3, build 67 (2026-12-10)
+
+Published as the latest stable (PR #37, merge `55ed2992`; tree identical to the built source
+`03ce39a7`). Same release optimization settings as 0.3.2 (PGO `use` profile032, sparse blocks,
+folded VFP literals, native VFP, lean stack, dev tools OFF); NRO `123,229,759` bytes, 3,141
+shaders / 0 failures. Exact package qualified in `/switch/ootr033` with the user's own settings:
+boot with 0 residual A32, 60 FPS in the Water Temple, `0.3.3` stamp, `ZL`/`ZR` song guide with the
+HD pack, SariaUI pause drawn, in-app exit and HOME close to HOME, no `hang.txt`; 83 real files
+byte-identical. Evidence `~/oot3d-work/release-033/` (`final033-console-verification.json`).
+
+### Fishing Pond pass on 0.3.3
+
+- The user's 0.3.2 logs contain no pond visit; only the historical sessions (incl. window
+  256500, 23.87 FPS) exist. Its diff against the fast window 252450: draws per step ~112 -> 220,
+  list kwords 24 -> 99 per host frame, `Fishing` draw 1.53 -> 3.82 ms per pass (x17 instances,
+  category label flips `prop` -> `npc`), guest 11.94 -> 17.78 ms/refresh. In legacy60 each step
+  is two refreshes, so the step costs ~41.6 ms against 33.3: the game runs at ~80% speed and
+  interpolation frames are dropped (24 presentations/s).
+- 0.3.3 in the private root with the user's current settings (legacy60, Fine, 3x, HD 2x, high
+  clocks), child save copy routed to the pond: house 60.0 FPS (9.9 ms), shore/water 60.0
+  (10.5-12.1 ms), swimming camera orbit 57.4-60.1 (10.0-11.9 ms). No plateau reproduced.
+- Open hypothesis: the heavy draw is the fishing minigame (rod rented, line/lure active), which
+  could not be driven remotely. The user will fish on 0.3.3; read their `logs/perf.txt` pond
+  windows (scene 0x49) next. Evidence `~/oot3d-work/pond-033/`.
+
 ## What was fixed / added
 
 Bugs that kept the Switch from running (they only showed up on the console; Eden hid several):
