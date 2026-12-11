@@ -38,12 +38,17 @@
 //  - the prompts ("Songs +" over "Back B", or "Cancel B" in the notes) and
 //    the corner vignette under them are host UI like the pause pages'
 //    (DrawSariaSongsPrompts).
-// Every hook is an existing block start. Not ported: SariaUI's free-play
-// changes (the hidden "Play with ..." box and its rolling recognizer, its
-// sites 7/8), the ocarina camera's lens easing (site 9), its 120 FPS slide
-// capture (ocarina_slide.h's interpolation routes) and the title kept
-// through the Back slide (its back_title); song_widescreen.h (backdrop
-// zoom for its wider FOV) is not needed.
+// Every hook is an existing block start. While the list is shown or sliding,
+// the game's ocarina instruction box (message 0x86E, "Play with ...", and its
+// staff) is not drawn: SariaUI hides it during every continuous play (its
+// site 7, message draw 0x0042CBCC, a pica_composition gate here), and the
+// list's staff and name would otherwise overlap it. Back in the notes the
+// box returns; nothing is played while the list is open. Not ported:
+// SariaUI's hidden box during the notes themselves and its rolling
+// recognizer (its site 8), the ocarina camera's lens easing (site 9), its
+// 120 FPS slide capture (ocarina_slide.h's interpolation routes) and the
+// title kept through the Back slide (its back_title); song_widescreen.h
+// (backdrop zoom for its wider FOV) is not needed.
 
 #include "oot3d_guest_ui_mesh.h"
 #include "recomp/a32_runtime.h"
@@ -84,16 +89,20 @@ inline constexpr std::uint32_t kSariaSongsFinishListPc = 0x00426664U;  // mov r0
 inline constexpr std::uint32_t kSariaSongsFinishListReturn = 0x00425E64U;
 inline constexpr std::uint32_t kSariaSongsRefresh = 0x002F663CU;
 inline constexpr std::uint32_t kSariaSongsModelViewPc = 0x003FB910U;
-// Block-entry hooks: the list draw, its atlas block and the owner's update;
-// the model view is the HUD's, the route's return the pause pages'.
-inline constexpr std::array<std::uint32_t, 9> kSariaSongsHookPcs{
+// The message draw (ocarina_input.h site 7): its entry, a leaf returning by lr.
+inline constexpr std::uint32_t kSariaSongsMessageDrawPc = 0x0042CBCCU; // ldrb r1, [r0, #0xC]
+// Block-entry hooks: the list draw, its atlas block, the owner's update and
+// the message draw; the model view is the HUD's, the route's return the
+// pause pages'.
+inline constexpr std::array<std::uint32_t, 10> kSariaSongsHookPcs{
     kSariaSongsDrawPc,     kSariaSongsAtlasPc,       kSariaSongsUpdatePc,
     kSariaSongsNavigatePc, kSariaSongsAfterSoundPc,  kSariaSongsBeginListPc,
-    kSariaSongsFinishListPc, kSariaSongsModelViewPc, kSariaSongsRouteResumePc};
+    kSariaSongsFinishListPc, kSariaSongsModelViewPc, kSariaSongsRouteResumePc,
+    kSariaSongsMessageDrawPc};
 inline bool IsSariaSongsHookPc(std::uint32_t pc) {
   return pc == kSariaSongsDrawPc || pc == kSariaSongsAtlasPc || pc == kSariaSongsUpdatePc ||
          pc == kSariaSongsNavigatePc || pc == kSariaSongsAfterSoundPc || pc == kSariaSongsBeginListPc ||
-         pc == kSariaSongsFinishListPc;
+         pc == kSariaSongsFinishListPc || pc == kSariaSongsMessageDrawPc;
 }
 
 namespace SariaSongs {
@@ -103,13 +112,18 @@ using U32 = std::uint32_t;
 inline constexpr U32 kOwner = 0x005093E4U;
 inline constexpr U32 kPlayPointer = 0x005043E0U;
 inline constexpr U32 kPad = 0x0050AF0CU;
+// The message context, its class and the ocarina instruction message's id
+// (ocarina_input.h DrawMessage: Message, 0x4ed0a0, +0xf40 == 0x86e).
+inline constexpr U32 kMessage = 0x005C1878U;
+inline constexpr U32 kMessageVtable = 0x004ED0A0U;
+inline constexpr U32 kOcarinaInstructionMessage = 0x086EU;
 
 struct CodeWord {
   U32 Address, Word;
 };
 // The EUR words assumed (ocarina_input.h CodeMatches, translated, and the
 // hooks' own blocks and branch targets).
-inline constexpr std::array<CodeWord, 30> kCode{{
+inline constexpr std::array<CodeWord, 32> kCode{{
     {0x0030055CU, 0xEB0488DCU}, // the route: bl 0x004228D4
     {0x00300560U, 0xE1A00005U},
     {0x0041EE98U, 0xEB001E33U}, // PauseUi_Draw's bl 0x0042676C
@@ -140,6 +154,8 @@ inline constexpr std::array<CodeWord, 30> kCode{{
     {0x004263ECU, 0x00006016U},
     {0x00425F14U, kOwner},      // the owner literal of the update
     {0x004267A4U, 0x1BFB5462U}, // blne 0x002FB934 (the cursor)
+    {0x0042CBCCU, 0xE5D0100CU}, // the message draw: ldrb r1, [r0, #0xC]
+    {0x0042CBD0U, 0xE3510000U},
 }};
 
 inline bool Pointer(U32 address, U32 bytes) {
@@ -741,6 +757,14 @@ public:
       if (!mDrawing || state.r[4] != SariaSongs::kOwner) return std::nullopt;
       mNative = mDrawNative;
       return mDrawNative ? kSariaSongsAtlasSkipPc : kSariaSongsDrawEpiloguePc;
+    case kSariaSongsMessageDrawPc:
+      // The instruction box under the list: returns at once (the message
+      // keeps updating; recognition, results and B stay native).
+      if (!mListShown || state.r[0] != SariaSongs::kMessage || SariaSongs::State(m) == 0U ||
+          !SariaSongs::Is(m, SariaSongs::kMessage, SariaSongs::kMessageVtable) ||
+          !SariaSongs::Is(m, SariaSongs::kMessage + 0xF40U, SariaSongs::kOcarinaInstructionMessage))
+        return std::nullopt;
+      return state.r[14];
     default: return std::nullopt;
     }
   }
@@ -787,7 +811,7 @@ public:
     mLast = {};
     mLastSource = 0U;
     mGeometry = {};
-    mArmed = mQueueCalled = mRouted = mDrawing = mNative = false;
+    mArmed = mQueueCalled = mRouted = mDrawing = mNative = mListShown = false;
     mPromptAlpha.store(0.0F, std::memory_order_relaxed);
   }
 
@@ -817,6 +841,7 @@ private:
     mPromptAlpha.store(valid && state != 0U ? alpha : 0.0F, std::memory_order_relaxed);
     mPromptSongs.store(Is(m, kOwner + 0x40U, 1U), std::memory_order_relaxed);
     mGeometry = {};
+    mListShown = false;
     if (!valid || !state) return false;
     // State 13 still builds the songs' artwork: no placeholders slide in.
     const bool wanted = listRequested && state != 13U;
@@ -828,6 +853,7 @@ private:
     mDrawNative = List(state) && !Closing(state);
     if (!(wanted || amount > 0.0F) || mLast.Count == 0U) return false;
     mGeometry = Compose(mLast, mLayout, mOffset, mLayout.BottomPanels ? mRise : 0.0F, kWideLeftEdge);
+    mListShown = true;
     return true;
   }
 
@@ -842,6 +868,8 @@ private:
   U32 mLastSource = 0U;
   float mOffset = 0.0F, mRise = 0.0F;
   bool mArmed = false, mQueueCalled = false, mRouted = false, mDrawing = false, mNative = false, mDrawNative = false;
+  // The list is drawn this frame (Advance): the instruction box stands down.
+  bool mListShown = false;
   std::atomic<float> mPromptAlpha{0.0F};
   std::atomic<bool> mPromptSongs{false}, mPromptList{false};
 };

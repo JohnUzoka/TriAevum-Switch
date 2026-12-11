@@ -783,6 +783,23 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
+## SariaUI song list over the ocarina instruction box (0.3.4, 2026-12-11)
+
+- User clip (Water Temple Triforce spot, Zelda's Lullaby check): opening the SariaUI song list
+  with + drew its stones, staff and name box over the game's "Play with ..." box (message
+  `0x86E`) and its staff. SariaUI hides that box during continuous play (its `ocarina_input.h`
+  site 7, message draw `0x42cba8` USA / `0x0042CBCC` EUR); the port had not taken that part.
+- `oot3d_saria_songs.h`: `kSariaSongsMessageDrawPc` (`0x0042CBCC`, the leaf message draw, already a
+  `pica_composition` gate, so no AOT gate change) returns to `lr` while the list is drawn this
+  frame (`Advance` sets `mListShown`), the message context is `0x005C1878` with class `0x004ED0A0`
+  and id `+0xF40 == 0x86E`, and the ocarina owner is active. Result messages (`0x86F`), other
+  contexts and the notes are unchanged; the message keeps updating natively. Code words
+  `0x0042CBCC/D0` join `kCode`. SariaUI's hidden box during the notes and its rolling recognizer
+  remain unported.
+- `TestInstructionBoxUnderList` in `oot3d_saria_songs_tests`; 760/760 guards. The user ran the
+  preview NRO from the normal install and confirmed the overlap is gone. The gyro drift report
+  was withdrawn by the user (no change).
+
 ## Released: 0.3.3, build 67 (2026-12-10)
 
 Published as the latest stable (PR #37, merge `55ed2992`; tree identical to the built source
