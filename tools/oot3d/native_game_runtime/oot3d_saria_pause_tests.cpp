@@ -485,8 +485,8 @@ void TestShadowGeometry() {
   S::ClipShadow(cut, band, 0U, {40, -5, 60, 20});
   Require(cut.Count == 2U && Near(cut.Positions[6], 40.0F) && Near(cut.Positions[12], 60.0F), "cut around the panel");
   const auto header = S::HeaderShadow(SariaPause::DefaultLayout(), 29.0F, -120.0F, 520.0F);
-  Require(header.Count == 1U && Near(header.Positions[4], S::ToPage(0.0F, 29.0F)[1]) &&
-              Near(header.Positions[1], S::ToPage(0.0F, 37.0F)[1]),
+  Require(header.Count == 1U && Near(header.Positions[4], SariaPause::TopToPage(0.0F, 29.0F)[1]) &&
+              Near(header.Positions[1], SariaPause::TopToPage(0.0F, 37.0F)[1]),
           "the header's shadow, eight deep, in page units");
   GuestUi::QuadGeometry<S::kPanelQuads> gear;
   S::GearPanels(gear, SariaPause::DefaultLayout(), 1.0F, 0.0F);
@@ -520,7 +520,7 @@ void TestPanelShadows() {
   Require(g.Count == 4U, "gradient, edge and shade");
   const auto bg = layout.Parts[SariaPause::Background];
   const auto brown = SariaPauseShadow::ToTop({0, 0, 320, 240}, bg);
-  const auto shade = SariaPauseShadow::ToPage(brown.Right, brown.Bottom);
+  const auto shade = SariaPause::TopToPage(brown.Right, brown.Bottom);
   Require(Near(g.Positions[3U * 12U + 6U], shade[0]) && Near(g.Positions[3U * 12U + 7U], shade[1]) &&
               Near(g.Colors[3U * 16U + 3U], layout.BackgroundDarkness),
           "the brown panel's shade in page units");
@@ -1774,6 +1774,160 @@ void TestDeathHooks() {
           "then the evaluation runs with the block's registers");
 }
 
+// 0.3.2 (SariaUI, handheld): a tap in the pause inventory selected another
+// item on every page. The touch still went through Single Screen's page
+// layout while SariaUI draws each part elsewhere. Every element's rectangle
+// is uploaded through the pages' CopyPositions (mid-slide), and touch must
+// find it where that draw put it (oot3d_saria_pause_touch.h).
+void TestTouchFollowsTheDraw() {
+  using namespace SariaPause;
+  const auto layout = DefaultLayout();
+  const auto travels = SlideTravels(layout);
+  std::array<float, 8> grown{};
+  grown.fill(1.0F);
+  constexpr std::uint32_t kKeys = 0x08C00000U, kAtlasHelper = 0x08C10000U, kAtlasDst = 0x08C20000U,
+                          kAtlasSrc = 0x08C30000U;
+  constexpr unsigned kFloorRows = 0b10110U; // floors 1, 2 and 4
+  struct Page {
+    TouchPage Kind;
+    const char *Name;
+  };
+  for (const Page page : {Page{TouchPage::Items, "Items"}, Page{TouchPage::Gear, "Gear"},
+                          Page{TouchPage::WorldMap, "world map"}, Page{TouchPage::DungeonMap, "dungeon map"}}) {
+    auto m = page.Kind == TouchPage::Items ? PauseMemory() : WorldMapMemory();
+    AddItemsMesh(m);
+    if (page.Kind == TouchPage::Gear) m.Words[SariaPauseGuest::kGear + 0x18U] = 2U;
+    if (page.Kind == TouchPage::DungeonMap) {
+      m.Words[SariaPauseGuest::kMinimap + 0x50U] = 1U;
+      // The dungeon items' own model, the floors in the 50-quad atlas.
+      m.Words[SariaPauseGuest::kMap + 0x18U] = kKeys;
+      m.Words[kKeys + 0x10U] = kModel;
+      m.Words[SariaPauseGuest::kMap + 0x14U] = kAtlasHelper;
+      m.Words[kAtlasHelper] = 50U;
+      m.Words[SariaPauseGuest::kMap + 8U] = kMesh;
+      m.Words[SariaPauseGuest::kMap + 0xCU] = kModel;
+      for (std::uint32_t row = 0; row < 5U; ++row) m.Words[0x0055B638U + 4U * row] = (kFloorRows >> row) & 1U;
+      for (std::uint32_t i = 0; i < 50U * 12U; ++i) m.PutFloat(kAtlasSrc + 4U * i, 0.0F), m.Words[kAtlasDst + 4U * i] = 0U;
+    }
+    SariaPauseRuntime pause;
+    const auto view = pause.TouchView(m);
+    Require(view && view->Page == page.Kind && view->Poses == &pause.Layout() &&
+                view->FloorRows == (page.Kind == TouchPage::DungeonMap ? kFloorRows : 0U),
+            "the routed page is the touch page");
+    auto touch = *view;
+    touch.Slide = SlideMotion(travels, 0.5F, page.Kind == TouchPage::WorldMap || page.Kind == TouchPage::DungeonMap,
+                              page.Kind == TouchPage::DungeonMap, 0.0F);
+    const auto elements = PageTouchElements(touch);
+    Require(elements.Count == (page.Kind == TouchPage::Items      ? 27U  // 24, Gear and Items cards, Back
+                               : page.Kind == TouchPage::Gear     ? 31U  // 27, the Skulltula cut, cards, Back
+                               : page.Kind == TouchPage::WorldMap ? 5U
+                                                                  : 6U), // 3 items, 3 floors
+            "every drawn element, no hidden card");
+    for (unsigned i = 0; i < elements.Count; ++i) {
+      const auto &e = elements.Items[i];
+      // Back's card is the part of its rectangle in the cards' row.
+      const TouchRect r = e.Owner == Back ? TouchRect{e.Native.X, 198.0F, e.Native.Width,
+                                                      e.Native.Y + e.Native.Height - 198.0F}
+                                          : e.Native;
+      const std::array<float, 12> quad{r.X, r.Y, 0, r.X + r.Width, r.Y, 0, r.X, r.Y + r.Height, 0,
+                                       r.X + r.Width, r.Y + r.Height, 0};
+      std::array<float, 12> drawn{};
+      if (e.Owner == DungeonFloors) {
+        // Its label's place in the atlas (quads 31..35, after the stones).
+        const std::uint32_t q = 31U + static_cast<std::uint32_t>((r.Y - 8.0F) / 46.0F);
+        for (std::uint32_t k = 0; k < 12U; ++k) m.PutFloat(kAtlasSrc + q * 48U + 4U * k, quad[k]);
+        Require(SariaPauseDetail::CopyPositions(m, layout, kMesh, kAtlasDst, kAtlasSrc, 50U * 48U, touch.Slide, grown),
+                "the floor uploaded");
+        for (std::uint32_t k = 0; k < 12U; ++k) drawn[k] = m.Float(kAtlasDst + q * 48U + 4U * k);
+      } else {
+        for (std::uint32_t k = 0; k < 12U; ++k) m.PutFloat(kSource + 4U * k, quad[k]);
+        Require(SariaPauseDetail::CopyPositions(m, layout, kMesh, kBuffer, kSource, 48U, touch.Slide, grown),
+                "the element uploaded");
+        for (std::uint32_t k = 0; k < 12U; ++k) drawn[k] = m.Float(kBuffer + 4U * k);
+      }
+      for (unsigned v = 0; v < 4U; ++v) {
+        const auto top = PageToTop(drawn[v * 3U], drawn[v * 3U + 1U]);
+        const auto expected = DrawnTouchPoint(e, quad[v * 3U], quad[v * 3U + 1U], touch);
+        if (std::abs(top[0] - expected[0]) > 1e-3F || std::abs(top[1] - expected[1]) > 1e-3F) {
+          std::fprintf(stderr, "%s element %u corner %u: drawn %g,%g, touch has %g,%g\n", page.Name, i, v, top[0],
+                       top[1], expected[0], expected[1]);
+          Require(false, "touch places an element where the draw does not");
+        }
+      }
+      // Its centre and its corners just inside: inside its rectangle, at
+      // the same place.
+      const auto a = PageToTop(drawn[0], drawn[1]), b = PageToTop(drawn[9], drawn[10]);
+      for (const auto [fx, fy] : std::array<std::array<float, 2>, 3>{{{0.5F, 0.5F}, {0.02F, 0.02F}, {0.98F, 0.98F}}}) {
+        const auto p = TouchPoint(a[0] + (b[0] - a[0]) * fx, a[1] + (b[1] - a[1]) * fy, touch);
+        if (!e.Native.Contains(p[0], p[1]) || std::abs(p[0] - (r.X + r.Width * fx)) > 0.01F ||
+            std::abs(p[1] - (r.Y + r.Height * fy)) > 0.01F) {
+          std::fprintf(stderr, "%s element %u at %g,%g: touch %g,%g, rect %g,%g %gx%g\n", page.Name, i, fx, fy, p[0],
+                       p[1], r.X, r.Y, r.Width, r.Height);
+          Require(false, "a tap on a drawn element missed its rectangle");
+        }
+      }
+    }
+  }
+}
+
+// Points over nothing the page draws reach none of the game's rectangles;
+// the Items grid's gaps (and the arrow chooser over the grid) are taken
+// back through the grid's pose; the default layout's slot row.
+void TestTouchOffTheElements() {
+  using namespace SariaPause;
+  const auto layout = DefaultLayout();
+  // The page's own rectangles, the cards and the corner buttons.
+  const auto onGameRect = [](TouchPage page, std::array<float, 2> p) {
+    const auto on = [&](const TouchRect &r) { return r.Contains(p[0], p[1]); };
+    bool hit = std::any_of(kCardTouchRects.begin(), kCardTouchRects.end(), on) ||
+               std::any_of(kCornerTouchRects.begin(), kCornerTouchRects.end(), on);
+    if (page == TouchPage::Items)
+      for (unsigned i = 0; i < 24U; ++i) hit = hit || on(ItemTouchRect(i));
+    if (page == TouchPage::Gear) hit = hit || std::any_of(kGearTouchRects.begin(), kGearTouchRects.end(), on);
+    if (page == TouchPage::WorldMap) hit = hit || std::any_of(kWorldTouchRects.begin(), kWorldTouchRects.end(), on);
+    if (page == TouchPage::DungeonMap) {
+      hit = hit || std::any_of(kDungeonItemTouchRects.begin(), kDungeonItemTouchRects.end(), on);
+      for (unsigned i = 0; i < 5U; ++i) hit = hit || on(DungeonFloorTouchRect(i));
+    }
+    return hit;
+  };
+  for (const auto page : {TouchPage::Items, TouchPage::Gear, TouchPage::WorldMap, TouchPage::DungeonMap})
+    Require(!onGameRect(page, kTouchNowhere), "nowhere is on none of the game's rectangles");
+  for (const auto page : {TouchPage::Items, TouchPage::Gear, TouchPage::WorldMap, TouchPage::DungeonMap}) {
+    const TouchView view{page, &layout, {}, page == TouchPage::DungeonMap ? 0b11111U : 0U};
+    const auto elements = PageTouchElements(view);
+    for (float x = -13.0F; x <= 413.0F; x += 1.0F)
+      for (float y = 0.0F; y < 240.0F; y += 1.0F) {
+        bool drawn = false;
+        for (unsigned i = 0; i < elements.Count && !drawn; ++i) {
+          const auto &e = elements.Items[i];
+          const auto a = DrawnTouchPoint(e, e.Native.X, e.Native.Y, view);
+          const auto b = DrawnTouchPoint(e, e.Native.X + e.Native.Width, e.Native.Y + e.Native.Height, view);
+          drawn = x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1];
+        }
+        if (drawn) continue;
+        const auto p = TouchPoint(x, y, view);
+        if (onGameRect(page, p) || !(p[0] >= 0.0F && p[0] < 320.0F && p[1] >= 0.0F && p[1] < 240.0F)) {
+          std::fprintf(stderr, "page %u: %g,%g over nothing -> touch %g,%g\n", unsigned(page), x, y, p[0], p[1]);
+          Require(false, "a tap over nothing reached one of the game's rectangles");
+        }
+      }
+  }
+  // Between two grid cells: the grid's own gap, not nowhere.
+  const TouchView items{TouchPage::Items, &layout, {}, 0U};
+  const auto gap = PagePoint(56.0F, 28.0F, Items, layout, {});
+  const auto top = PageToTop(gap[0], gap[1]);
+  const auto p = TouchPoint(top[0], top[1], items);
+  Require(std::abs(p[0] - 56.0F) < 0.01F && std::abs(p[1] - 28.0F) < 0.01F, "the grid's gaps are the grid's");
+  // The slots a row above the grid, I to II left to right.
+  const auto slot = [&](unsigned s) {
+    return DrawnTouchPoint({ItemTouchRect(s * 6U + 5U), Slots, s}, kSlotCenters[s][0], kSlotCenters[s][1], items);
+  };
+  const auto cell = DrawnTouchPoint({ItemTouchRect(0U), Items}, 32.0F, 28.0F, items);
+  Require(slot(0)[1] < cell[1] && slot(0)[0] < slot(1)[0] && slot(1)[0] < slot(2)[0] && slot(2)[0] < slot(3)[0],
+          "the slot row above the grid");
+}
+
 int main() {
   TestRoute();
   TestItemsQuad();
@@ -1799,6 +1953,8 @@ int main() {
   TestDeathLayout();
   TestDeathRoute();
   TestDeathHooks();
+  TestTouchFollowsTheDraw();
+  TestTouchOffTheElements();
   std::puts("oot3d_saria_pause_tests: ok");
   return 0;
 }

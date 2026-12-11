@@ -975,19 +975,10 @@ class AzaharTexturePackRuntime::Impl {
         mSceneStart = std::chrono::steady_clock::now();
         mSceneOnSight.clear();
         mSceneSerialPublished.store(mSceneSerial, std::memory_order_release);
-        mRoomId = -2;
-        mEntrySerial.fetch_add(1U, std::memory_order_release);
         QueueScenePreloadLocked();
         mIdle.notify_all();
     }
     uint64_t SceneSerial() const { return mSceneSerialPublished.load(std::memory_order_acquire); }
-    void NoteRoom(int room) {
-        std::scoped_lock lock(mMutex);
-        if (room == mRoomId) return;
-        mRoomId = room;
-        mEntrySerial.fetch_add(1U, std::memory_order_release);
-    }
-    uint64_t EntrySerial() const { return mEntrySerial.load(std::memory_order_acquire); }
     AzaharScenePackStatus SceneStatus() const {
         std::scoped_lock lock(mMutex);
         return mScene;
@@ -1967,8 +1958,6 @@ class AzaharTexturePackRuntime::Impl {
     int mSceneId = -1;
     uint64_t mSceneSerial = 0U;
     std::atomic<uint64_t> mSceneSerialPublished{0U};
-    int mRoomId = -2;
-    std::atomic<uint64_t> mEntrySerial{0U};
     std::chrono::steady_clock::time_point mSceneStart;
     AzaharScenePackStatus mScene, mPreviousScene;
     std::unordered_map<uint16_t, std::vector<HudImageEntry>> mSceneLists;
@@ -2086,14 +2075,6 @@ void AzaharTexturePackRuntime::NoteScene(int scene) {
 
 uint64_t AzaharTexturePackRuntime::SceneSerial() const {
     return mImpl->SceneSerial();
-}
-
-void AzaharTexturePackRuntime::NoteRoom(int room) {
-    mImpl->NoteRoom(room);
-}
-
-uint64_t AzaharTexturePackRuntime::EntrySerial() const {
-    return mImpl->EntrySerial();
 }
 
 AzaharScenePackStatus AzaharTexturePackRuntime::SceneStatus() const {

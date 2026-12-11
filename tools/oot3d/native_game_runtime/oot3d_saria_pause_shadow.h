@@ -131,14 +131,10 @@ inline Rect ToTop(Rect b, const SariaPause::Pose &p = {0.0F, 0.0F, 1.0F}) {
           200.0F + (b.Right - 160.0F) * kScale * p.Scale + p.X,
           120.0F + (b.Bottom - 120.0F) * kScale * p.Scale + kOffsetY + p.Y};
 }
-// The other way, for a vertex: what the routed view draws at (x, y).
-inline std::array<float, 2> ToPage(float x, float y) {
-  using SariaPause::kOffsetY, SariaPause::kScale;
-  return {160.0F + (x - 200.0F) / kScale, 120.0F + (y - 120.0F - kOffsetY) / kScale};
-}
+// The other way, for each vertex: what the routed view draws there.
 template <unsigned N> void ToPage(Geometry<N> &g) {
   for (unsigned i = 0; i < g.Count * 4U; ++i) {
-    const auto p = ToPage(g.Positions[i * 3U], g.Positions[i * 3U + 1U]);
+    const auto p = SariaPause::TopToPage(g.Positions[i * 3U], g.Positions[i * 3U + 1U]);
     g.Positions[i * 3U] = p[0], g.Positions[i * 3U + 1U] = p[1];
   }
 }

@@ -576,6 +576,33 @@ NativeA32TouchMapping MapHostPointerToNativeA32Touch(
         touchWidth, touchHeight, topScreen.Inside, pointerPressed);
 }
 
+NativeA32TouchMapping MapHostPointerToNativeA32Touch(
+    int32_t pointerX, int32_t pointerY, uint32_t hostWidth,
+    uint32_t hostHeight, bool pointerPressed,
+    const NativeA32TouchView& view) noexcept {
+    if (!view.Saria) {
+        return MapHostPointerToNativeA32Touch(pointerX, pointerY, hostWidth,
+                                              hostHeight, pointerPressed,
+                                              view.Presentation);
+    }
+    // The top screen at the window's own aspect (never narrower than its
+    // 400 columns), its column 0 where the 400 start.
+    const float topHeight = static_cast<float>(NativeA32TopScreenHeight);
+    const float topWidth = static_cast<float>(NativeA32TopScreenWidth);
+    const float shownWidth =
+        hostHeight == 0U ? topWidth
+                         : std::max(topWidth, topHeight * static_cast<float>(hostWidth) /
+                                                  static_cast<float>(hostHeight));
+    const auto top = Oot3d::Renderer::MapUiPresentationPoint(
+        hostWidth, hostHeight, shownWidth, topHeight,
+        static_cast<float>(pointerX), static_cast<float>(pointerY));
+    const auto touch = SariaPause::TouchPoint(
+        top.X - (shownWidth - topWidth) * 0.5F, top.Y, *view.Saria);
+    return ThreeDsRecomp::Input::MapPresentationPointToTouch(
+        touch[0], touch[1], static_cast<float>(NativeA32TouchWidth),
+        static_cast<float>(NativeA32TouchHeight), top.Inside, pointerPressed);
+}
+
 NativeA32TouchMapping MapTopScreenPageShortcutToNativeTouch(
     NativeA32TopScreenPage page) noexcept {
     NativeA32TouchMapping mapped;

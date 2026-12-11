@@ -1001,17 +1001,6 @@ TEST_F(Oot3dAzaharTexturePackTest, SceneImagesSeenOnceAreDecodedWhenTheSceneStar
         EXPECT_EQ(status.PreloadQueued, 2U);
         EXPECT_EQ(status.PreloadDecoded, 2U);
         EXPECT_GT(status.PreloadBytes, 0U);
-        // A door inside the same scene must not throw away the images
-        // preloaded for rooms the camera has not drawn yet.
-        runtime.NoteRoom(0);
-        const auto roomEntry = runtime.EntrySerial();
-        runtime.NoteRoom(1);
-        EXPECT_GT(runtime.EntrySerial(), roomEntry);
-        EXPECT_EQ(runtime.SceneStatus().PreloadDecoded, 2U);
-        EXPECT_EQ(runtime.PollQueued(hash(1)).State, AzaharTextureResolveState::Ready);
-        const auto sameRoom = runtime.EntrySerial();
-        runtime.NoteRoom(1);
-        EXPECT_EQ(runtime.EntrySerial(), sameRoom);
         // The first draw finds its image: no native first.
         const auto first = runtime.ResolveOrQueue(request(0));
         ASSERT_EQ(first.State, AzaharTextureResolveState::Ready);

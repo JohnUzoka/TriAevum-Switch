@@ -268,8 +268,8 @@ Oot3dNativeGame::SwitchSticks ReadPlayerOneSticks() {
 Oot3dNativeGame::NativeA32InputFrame
 PollNativeA32Input(Fast::Fast3dWindow &window,
                    bool nativeFrontendTouchEnabled,
-                   Oot3dNativeGame::NativeA32TouchPresentation
-                       nativeTouchPresentation,
+                   const Oot3dNativeGame::NativeA32TouchView
+                       &nativeTouchView,
                    bool hostGuiVisible,
                    bool topScreenUiProfile,
                    bool topScreenFreeCameraEnabled,
@@ -623,7 +623,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
       pointerPressed = true;
     }
 #endif
-    if (widescreenMenuCorners) {
+    if (widescreenMenuCorners && !nativeTouchView.Saria) {
       // The OpenGL widescreen draws the relocated lower menu's bottom
       // corners (the BACK tab) at the window's corners
       // (gl_widescreen_menu_policy.h); a touch there goes back to the corner
@@ -637,7 +637,7 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
     }
     const auto touch = Oot3dNativeGame::MapHostPointerToNativeA32Touch(
         pointer.x, pointer.y, window.GetWidth(), window.GetHeight(),
-        pointerPressed, nativeTouchPresentation);
+        pointerPressed, nativeTouchView);
     frame.Hid.TouchX = touch.X;
     frame.Hid.TouchY = touch.Y;
     frame.Hid.TouchPressed = touch.Pressed;
@@ -726,21 +726,30 @@ bool ResolveNativeA32TouchInputEnabled(
       nativePageActive);
 }
 
-Oot3dNativeGame::NativeA32TouchPresentation ResolveNativeA32TouchPresentation(
-    Oot3dNativeGame::NativeA32Memory &memory, bool topScreenUiProfile) {
+Oot3dNativeGame::NativeA32TouchView ResolveNativeA32TouchPresentation(
+    Oot3dNativeGame::NativeA32Memory &memory, bool topScreenUiProfile,
+    Oot3dNativeGame::SariaPauseRuntime *sariaPause) {
   using Oot3dNativeGame::NativeA32TouchPresentation;
   if (!topScreenUiProfile) {
-    return NativeA32TouchPresentation::NativeLowerScreen320x240;
+    return {NativeA32TouchPresentation::NativeLowerScreen320x240, std::nullopt};
+  }
+  // SariaUI draws its routed pages its own way: each part where its layout
+  // puts it.
+  if (sariaPause != nullptr) {
+    if (auto saria = sariaPause->TouchView(memory)) {
+      return {NativeA32TouchPresentation::TopScreenCentredPage, std::move(saria)};
+    }
   }
   // A failed read leaves every page flag false: the centred page.
   Oot3dNativeGame::TopScreenWidePageState page;
-  return Oot3dNativeGame::ReadTopScreenWidePageState(memory, &page) &&
-                 page.ItemsActive
-             ? NativeA32TouchPresentation::TopScreenWideItemsPage
-         // The System page (drawn centred) owns touch while it is open.
-         : page.DungeonMapActive && !page.SystemActive
-             ? NativeA32TouchPresentation::TopScreenWideDungeonMapPage
-             : NativeA32TouchPresentation::TopScreenCentredPage;
+  return {Oot3dNativeGame::ReadTopScreenWidePageState(memory, &page) &&
+                  page.ItemsActive
+              ? NativeA32TouchPresentation::TopScreenWideItemsPage
+          // The System page (drawn centred) owns touch while it is open.
+          : page.DungeonMapActive && !page.SystemActive
+              ? NativeA32TouchPresentation::TopScreenWideDungeonMapPage
+              : NativeA32TouchPresentation::TopScreenCentredPage,
+          std::nullopt};
 }
 
 } // namespace Oot3dA32Window

@@ -185,17 +185,67 @@ inline bool RewriteShoulderCell(const uint8_t* src, uint8_t* dst, size_t stride,
                    ? 0.0F
                    : cover[static_cast<size_t>(y) * n + static_cast<size_t>(x)];
     };
+    for (uint32_t y = i0; y < i1; ++y) {
+        for (uint32_t x = i0; x < i1; ++x) {
+            cover[static_cast<size_t>(y) * n + x] =
+                std::clamp((plate - MessageGlyphLuma(at(x, y))) / (plate - ink), 0.0F, 1.0F);
+        }
+    }
+    // The letter is the heaviest 4-connected run of solid ink: a pack's
+    // shaded plate edge or textured grain also passes the threshold but is
+    // not joined to it, and would otherwise stretch the box (and the stem
+    // measured from its left edge) to the plate's border.
+    std::vector<int> component(static_cast<size_t>(n) * n, -1);
+    std::vector<size_t> stack;
+    int letterComponent = -1;
+    float letterMass = 0.0F;
+    int components = 0;
+    for (uint32_t y = i0; y < i1; ++y) {
+        for (uint32_t x = i0; x < i1; ++x) {
+            const size_t seed = static_cast<size_t>(y) * n + x;
+            if (cover[seed] <= 0.5F || component[seed] >= 0) continue;
+            float mass = 0.0F;
+            component[seed] = components;
+            stack.assign(1U, seed);
+            while (!stack.empty()) {
+                const size_t index = stack.back();
+                stack.pop_back();
+                mass += cover[index];
+                const uint32_t px = static_cast<uint32_t>(index % n);
+                const uint32_t py = static_cast<uint32_t>(index / n);
+                const auto visit = [&](uint32_t nx, uint32_t ny) {
+                    if (nx < i0 || ny < i0 || nx >= i1 || ny >= i1) return;
+                    const size_t next = static_cast<size_t>(ny) * n + nx;
+                    if (cover[next] > 0.5F && component[next] < 0) {
+                        component[next] = components;
+                        stack.push_back(next);
+                    }
+                };
+                visit(px - 1U, py);
+                visit(px + 1U, py);
+                visit(px, py - 1U);
+                visit(px, py + 1U);
+            }
+            if (mass > letterMass) {
+                letterMass = mass;
+                letterComponent = components;
+            }
+            ++components;
+        }
+    }
     int bx0 = static_cast<int>(n), by0 = static_cast<int>(n), bx1 = -1, by1 = -1;
     for (uint32_t y = i0; y < i1; ++y) {
         for (uint32_t x = i0; x < i1; ++x) {
-            const float value = std::clamp((plate - MessageGlyphLuma(at(x, y))) / (plate - ink), 0.0F, 1.0F);
-            cover[static_cast<size_t>(y) * n + x] = value;
-            if (value > 0.5F) {
-                bx0 = std::min(bx0, static_cast<int>(x));
-                by0 = std::min(by0, static_cast<int>(y));
-                bx1 = std::max(bx1, static_cast<int>(x) + 1);
-                by1 = std::max(by1, static_cast<int>(y) + 1);
+            const size_t index = static_cast<size_t>(y) * n + x;
+            if (component[index] < 0) continue;
+            if (component[index] != letterComponent) {
+                cover[index] = 0.0F; // not the letter: neither erased as ink nor redrawn
+                continue;
             }
+            bx0 = std::min(bx0, static_cast<int>(x));
+            by0 = std::min(by0, static_cast<int>(y));
+            bx1 = std::max(bx1, static_cast<int>(x) + 1);
+            by1 = std::max(by1, static_cast<int>(y) + 1);
         }
     }
     if (bx1 <= bx0 || by1 <= by0) {
