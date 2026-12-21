@@ -102,7 +102,11 @@ void PublishGrassSwitchFill(bool fixed) noexcept;
 //   tufts per m², curved blades (3 segments near, 2 far), single blades to
 //   7.3 m, root-to-tip green blended with the ground, and the PC's wind
 //   (grass_fine_common.glsl).
-enum class GrassSwitchStyle : uint8_t { Default, Fine };
+// - Fine Tall ("fine_tall"): Fine at the PC preset's full blade height
+//   (7.68-12.51 tall instead of 3.84-6.26, the HeightFactor 1.0 the PC uses,
+//   not Gustavo's half). The same curved 3-segment blades, density and
+//   colour; the taller blades cost more fill and vertex work.
+enum class GrassSwitchStyle : uint8_t { Default, Fine, FineTall };
 
 [[nodiscard]] GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept;
 [[nodiscard]] GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory);
