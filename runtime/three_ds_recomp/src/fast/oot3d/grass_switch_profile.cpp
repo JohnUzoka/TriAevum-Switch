@@ -232,6 +232,7 @@ GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText)
     if (!fileText.has_value()) return GrassSwitchStyle::Default;
     const auto word = FirstWord(*fileText);
     if (word == "fine_tall") return GrassSwitchStyle::FineTall;
+    if (word == "fine_pc") return GrassSwitchStyle::FinePc;
     return word == "fine" ? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;
 }
 
@@ -244,6 +245,7 @@ GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirecto
 }
 
 std::string_view GrassSwitchStyleWord(GrassSwitchStyle style) noexcept {
+    if (style == GrassSwitchStyle::FinePc) return "fine_pc";
     if (style == GrassSwitchStyle::FineTall) return "fine_tall";
     return style == GrassSwitchStyle::Fine ? "fine" : "default";
 }
@@ -299,12 +301,17 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         // colour into the preset greens so Fine does not form a dark carpet.
         // Fine Tall: the same at the PC's own HeightFactor 1.0 (the tuft's
         // full 7.68-12.51 blade); every other number is Fine's.
-        profile.TuftHeightMin = 7.68F;
-        profile.TuftHeightMax = 12.51F;
+        // Fine PC: the Fine blade at Default's tall band (tuft 14-30,
+        // HeightFactor 1.0) and the upstream preset's colour (no ground
+        // blend, RootColor/TipColor as the PC's grass_settings.h ships
+        // them): the shape, density and budgets stay Fine's.
+        const bool pc = style == GrassSwitchStyle::FinePc;
+        profile.TuftHeightMin = pc ? 14.0F : 7.68F;
+        profile.TuftHeightMax = pc ? 30.0F : 12.51F;
         profile.BladeWidthMin = 1.8F;
         profile.BladeWidthMax = 1.94F;
-        profile.HeightFactor = style == GrassSwitchStyle::FineTall ? 1.0F : 0.5F;
-        profile.TextureColorInfluence = 0.55F;
+        profile.HeightFactor = style == GrassSwitchStyle::Fine ? 0.5F : 1.0F;
+        profile.TextureColorInfluence = pc ? 0.0F : 0.55F;
         profile.SingleBladeDistance = 730.0F;
         const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
         profile.TuftsPerSquareMeter = kGrassFineDensity;

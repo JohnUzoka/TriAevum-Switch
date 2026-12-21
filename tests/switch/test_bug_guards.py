@@ -1652,10 +1652,11 @@ GUARDS = [
           r'if \(const auto fill = Oot3d::PublishedGrassSwitchFill\(\); fill && \*fill != state->Fill\) \{.*?'
           r'state->Stream\.FillFixed = \*fill;'),
     # --- 03/12: issue #26, a "Fine" grass style (TriAevum-Switch v1.0.3's PC-shaped blades) ---
-    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; \"fine\" picks Fine, \"fine_tall\" Fine Tall",
+    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; \"fine\", \"fine_tall\", \"fine_pc\" pick the Fine family",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
           r'if \(!fileText\.has_value\(\)\) return GrassSwitchStyle::Default;.*?'
           r'if \(word == "fine_tall"\) return GrassSwitchStyle::FineTall;\s+'
+          r'if \(word == "fine_pc"\) return GrassSwitchStyle::FinePc;\s+'
           r'return word == "fine" \? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.ConfigFileMeaning, DefaultIsThisPortsGrassUnchanged)"),
     Guard("[decision] grass_style is applied live: the profile again (placements re-keyed) and the next draw points' stages",
@@ -1663,10 +1664,11 @@ GUARDS = [
           r'if \(const auto style = Oot3d::PublishedGrassSwitchStyle\(\); style && \*style != state->Style\) \{\s+'
           r'state->Style = \*style;\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.SwitchingLiveLeavesWhatAStartWould)"),
-    Guard("[decision] grass_style: Fine Tall is Fine's shape (curved blades, the Fine programs) at HeightFactor 1.0",
+    Guard("[decision] grass_style: Fine Tall and Fine PC keep the Fine shape at HeightFactor 1.0; Fine PC drops the ground blend",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
-          r'profile\.HeightFactor = style == GrassSwitchStyle::FineTall \? 1\.0F : 0\.5F;',
-          test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineTallIsFineAtTheFullBladeHeight)"),
+          r'profile\.HeightFactor = style == GrassSwitchStyle::Fine \? 0\.5F : 1\.0F;\s+'
+          r'profile\.TextureColorInfluence = pc \? 0\.0F : 0\.55F;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineTallIsFineAtTheFullBladeHeight, FinePcIsTheFineBladeAtTheTallBandInPureGreen)"),
     Guard("[decision] grass_style: a Fine draw's vertex count must match its blade program's segments (else torn blades)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'

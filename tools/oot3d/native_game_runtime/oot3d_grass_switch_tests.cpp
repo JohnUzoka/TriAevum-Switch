@@ -2787,9 +2787,11 @@ TEST(Oot3dGrassStyle, ConfigFileMeaning) {
     EXPECT_EQ(ParseGrassSwitchStyle("fine\n"), GrassSwitchStyle::Fine);
     EXPECT_EQ(ParseGrassSwitchStyle("  fine \r\n"), GrassSwitchStyle::Fine);
     EXPECT_EQ(ParseGrassSwitchStyle("fine_tall\n"), GrassSwitchStyle::FineTall);
+    EXPECT_EQ(ParseGrassSwitchStyle("fine_pc\n"), GrassSwitchStyle::FinePc);
     EXPECT_EQ(ParseGrassSwitchStyle("classic"), GrassSwitchStyle::Default);
     EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Fine), "fine");
     EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineTall), "fine_tall");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FinePc), "fine_pc");
     EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Default), "default");
     const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_style_config";
     std::filesystem::remove_all(dir);
@@ -2912,6 +2914,33 @@ TEST(Oot3dGrassStyle, FineTallIsFineAtTheFullBladeHeight) {
     ApplyGrassSwitchProfile(tall, settings);
     EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 7.68F);
     EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 12.51F);
+}
+
+// Fine PC: Fine's curved dense blade at this port's tall band (14-30) with
+// the upstream preset's colour (no ground blend).
+TEST(Oot3dGrassStyle, FinePcIsTheFineBladeAtTheTallBandInPureGreen) {
+    const auto pc = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FinePc);
+    const auto fine = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Fine);
+    const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default);
+    EXPECT_FLOAT_EQ(pc.TuftHeightMin, def.TuftHeightMin); // 14
+    EXPECT_FLOAT_EQ(pc.TuftHeightMax, def.TuftHeightMax); // 30
+    EXPECT_EQ(pc.HeightFactor, 1.0F);
+    EXPECT_FLOAT_EQ(pc.BladeWidthMin, fine.BladeWidthMin);
+    EXPECT_FLOAT_EQ(pc.BladeWidthMax, fine.BladeWidthMax);
+    EXPECT_EQ(pc.TuftsPerSquareMeter, kGrassFineDensity);
+    EXPECT_FLOAT_EQ(pc.MinimumSpacing, fine.MinimumSpacing);
+    EXPECT_EQ(pc.MaxVisibleInstances, fine.MaxVisibleInstances);
+    EXPECT_EQ(pc.RetainedBytes, fine.RetainedBytes);
+    EXPECT_EQ(pc.SingleBladeDistance, fine.SingleBladeDistance);
+    // The upstream preset's own colour: no ground blend (the defaults'
+    // RootColor/TipColor match upstream's grass_settings.h).
+    EXPECT_EQ(pc.TextureColorInfluence, 0.0F);
+    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FinePc), 15U);
+    InteractiveGrassSettings settings;
+    ApplyGrassSwitchProfile(pc, settings);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 14.0F);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 30.0F);
+    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.0F);
 }
 
 // The product preset stores sources without appearance overrides. The Switch

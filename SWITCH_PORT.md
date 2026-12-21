@@ -783,7 +783,7 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
-## Grass style "Fine Tall" (0.3.5, 2026-12-21)
+## Grass styles "Fine Tall" and "Fine PC" (0.3.5, 2026-12-21)
 
 - User request after trying Fine: Fine's curved dense blades are right but
   half the height they show in the other ports. `GrassSwitchStyle::FineTall`
@@ -795,6 +795,17 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   the placements' blades 7.68-12.51 rather than 3.84-6.26. The profile's
   Generation numbers key the placement cache (GrassPlacementRuleVersion),
   so switching re-places without a rebuild of the SD cache keys.
+- Console feedback on the Fine Tall preview: liked, still shorter than
+  Default's 14-30 blades, and the colour (0.55 ground blend, Gustavo's
+  anti-dark-carpet choice) reads unlike the upstream recomp. `FinePc`
+  (`fine_pc`, fourth entry): the Fine blade at Default's tall band (tuft
+  14-30) with the upstream preset's own colour - `TextureColorInfluence`
+  0.0, the no-blend upstream look. This port's Appearance defaults
+  (RootColor 0.055,0.19,0.035, TipColor 0.34,0.72,0.12, root/tip
+  brightness 0.65/1.15) are already upstream's byte for byte, so 0.0 gives
+  the upstream green exactly; the blend weight is a uniform, free. Widths,
+  density (100/m2) and budgets stay Fine's: fill ~1.7x Default at the same
+  instance caps, an opt-in style, unmeasured in the field.
 - `Oot3dGrassStyle.FineTallIsFineAtTheFullBladeHeight` (profile equality to
   Fine except HeightFactor, 15/9 vertices per near/far blade, applied
   heights) and one new guard; `ConfigFileMeaning` extended (`fine_tall`
