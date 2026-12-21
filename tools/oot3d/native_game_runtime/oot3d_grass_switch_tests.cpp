@@ -2037,7 +2037,7 @@ TEST(Oot3dGrassInterpolatedFrames, SnapshotOnlyFramesKeepGrassAcrossLateCullsAnd
     ASSERT_TRUE(camera.has_value());
     GrassStreamPlacement source{GridPlacement(2000.0F, 200.0F, kIdentity), *camera, {0, 100, 0}};
 
-    for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::Fine}) {
+    for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::FineSmall}) {
         auto settings = GrassStreamSettingsFromProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, style));
         settings.Lod = true;
         for (const bool snapshotAware : {false, true}) {
@@ -2784,14 +2784,17 @@ TEST(Oot3dGrassStyle, ConfigFileMeaning) {
     EXPECT_EQ(ParseGrassSwitchStyle(std::nullopt), GrassSwitchStyle::Default); // absent: Default
     EXPECT_EQ(ParseGrassSwitchStyle(""), GrassSwitchStyle::Default);
     EXPECT_EQ(ParseGrassSwitchStyle("default\n"), GrassSwitchStyle::Default);
-    EXPECT_EQ(ParseGrassSwitchStyle("fine\n"), GrassSwitchStyle::Fine);
-    EXPECT_EQ(ParseGrassSwitchStyle("  fine \r\n"), GrassSwitchStyle::Fine);
-    EXPECT_EQ(ParseGrassSwitchStyle("fine_tall\n"), GrassSwitchStyle::FineTall);
-    EXPECT_EQ(ParseGrassSwitchStyle("fine_pc\n"), GrassSwitchStyle::FinePc);
+    EXPECT_EQ(ParseGrassSwitchStyle("fine\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("  fine \r\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("small\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("medium\n"), GrassSwitchStyle::FineMedium);
+    EXPECT_EQ(ParseGrassSwitchStyle("fine_tall\n"), GrassSwitchStyle::FineMedium); // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("tall\n"), GrassSwitchStyle::FineTall);
+    EXPECT_EQ(ParseGrassSwitchStyle("fine_pc\n"), GrassSwitchStyle::FineTall); // old word
     EXPECT_EQ(ParseGrassSwitchStyle("classic"), GrassSwitchStyle::Default);
-    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Fine), "fine");
-    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineTall), "fine_tall");
-    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FinePc), "fine_pc");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineSmall), "small");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineMedium), "medium");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineTall), "tall");
     EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Default), "default");
     const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_style_config";
     std::filesystem::remove_all(dir);
@@ -2968,7 +2971,7 @@ TEST(Oot3dGrassStyle, FineCostOnTheHostField) {
     const std::array<float, 3> eye{0.0F, 100.0F, 0.0F};
     for (const auto distance : {GrassSwitchDistance::Near, GrassSwitchDistance::Area}) {
         std::array<uint64_t, 2> vertices{}, instances{};
-        for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::Fine}) {
+        for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::FineSmall}) {
             const auto profile = SelectGrassSwitchProfile(true, distance, style);
             const auto placementWorld = FieldPlacement(30.0F * std::sqrt(40.0F / profile.TuftsPerSquareMeter));
             GrassStreamPlacement placement{placementWorld, FieldCamera(eye, 12.0F), eye};
@@ -2996,11 +2999,11 @@ TEST(Oot3dGrassStyle, FineCostOnTheHostField) {
 TEST(Oot3dGrassStyle, SwitchingLiveLeavesWhatAStartWould) {
     InteractiveGrassSettings preset;
     preset.Appearance.TextureColorInfluence = 0.3F;
-    for (const auto to : {GrassSwitchStyle::Fine, GrassSwitchStyle::Default}) {
+    for (const auto to : {GrassSwitchStyle::FineSmall, GrassSwitchStyle::Default}) {
         auto start = preset;
         ApplyGrassSwitchProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, to), start);
         auto switched = preset;
-        const auto from = to == GrassSwitchStyle::Fine ? GrassSwitchStyle::Default : GrassSwitchStyle::Fine;
+        const auto from = to == GrassSwitchStyle::FineSmall ? GrassSwitchStyle::Default : GrassSwitchStyle::FineSmall;
         ApplyGrassSwitchProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, from), switched);
         // As ApplyProfile (gfx_deko3d_grass.cpp): the preset's influence first.
         switched.Appearance.TextureColorInfluence = preset.Appearance.TextureColorInfluence;
