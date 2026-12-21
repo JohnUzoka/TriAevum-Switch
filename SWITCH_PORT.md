@@ -783,7 +783,7 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
-## Grass styles: the Fine family Small / Medium / Tall (0.3.5, 2026-12-21)
+## Grass styles: shape x height (Straight / Curved, Short / Medium / Tall) (0.3.5, 2026-12-21)
 
 - User request after trying Fine: Fine's curved dense blades are right but
   half the height they show in the other ports. `GrassSwitchStyle` grows to
@@ -804,11 +804,29 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   211-213): root and tip each `mix(preset, surface_colour x brightness,
   w)` with w = `TextureColorInfluence`, then root->tip by height; the
   surface colour is the ground texture under the tuft.
-- config/grass_style words "small", "medium", "tall"; the older "fine",
-  "fine_tall", "fine_pc" still parse to Small/Medium/Tall. The menu combo
-  lists Default + the three.
+- config/grass_style words: the style is shape x height (the user,
+  12/21: "straight and curved with 3 heights"). "curved_short",
+  "curved_medium", "curved_tall", "straight_short", "straight_medium"
+  (straight tall = the default, the absent file); the older words still
+  parse ("small", "medium", "tall", "fine", "fine_tall", "fine_pc" -> the
+  curved bands). The menu shows two pickers, "Grass shape" (Straight, one
+  flat blade / Curved, bent blades) and "Grass height" (Short, Medium,
+  Tall); they compose the saved style. The Straight bands are this port's
+  blade at Default's density, widths and 0.85 blend, at the same effective
+  heights as the curved bands (tuft 7.68-12.51 x HeightFactor 0.5 / 1.0).
+  `GrassSwitchStyleShape/Height/ComposeGrassSwitchStyle` and
+  `GrassLodVerticesPerBlade` read the shape, not the enum value, so the
+  curved programs (15/9 vertices per near/far blade) go only to curved
+  styles.
+- The menu's Grass detail option (config/grass_lod) was removed (the user,
+  12/21: "does it really do anything?"): Levels is the shipped behaviour and
+  the "Every blade (test.9)" choice was a comparison build, not a look.
+  The parser, the renderer's off path and a saved "0" stay (a file written
+  before this release keeps working); `PublishGrassSwitchLod` stays for the
+  same reason. The "test.9" wording in the remaining grass hints ("Grows
+  in") now says what it does.
 - `Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight`,
-  `FineTallIsTheFineBladeAtTheTallBand` (profile equality to Small except
+  `FineTallIsTheFineBladeAtTheTallBand`, `StraightBandsAreThePortBladeAtTheOtherHeights` (profile equality to Small except
   height/blend, 15/9 vertices per near/far blade, applied heights) and the
   two style guards updated; `ConfigFileMeaning` extended (new and old
   words, unknown words stay Default). 761/761 guards.
@@ -840,6 +858,42 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   density dial. `Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle`
   (parse/read/save roundtrip, out-of-range and garbage stay absent, the
   scaling math, publish/read live); one more guard pins the dial path.
+
+## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
+
+- User report: L3+R3 gave a black screen with the game paused, and audio
+  came back with a click when the menu closed; the same click on entering a
+  new area. "Before we would have the menu up while the game is still
+  running... why does it also apply in single player."
+- Cause (verified): the split-screen shared settings menu (d73c9e79)
+  pauses the guests - RunFrame returns through the `SplitScreenMenuPauses()`
+  branch before the guest-refresh loop, so the guest's clock does not run
+  and the DSP produces nothing. `SplitScreenMenuPauses()` was
+  `splitSeats != nullptr && DebugMenuOpen()`, and `splitSeats` exists as
+  soon as drop-in split is configured (the console has config/split_screen,
+  nobody joined): so a solo player got the shared pause too. The host audio
+  stream keeps ~52 ms queued (DesiredBuffered 2480 @48 kHz, SDLAudioPlayer);
+  with no Submit the queue drains, the stretcher loops the last period and
+  fades (the crackle), the SDL queue empties and re-primes ("SDL audio
+  queue underrun #N; re-priming", 4 such lines in the console log) - the
+  click on resume. Before 0.3.0 the menu was a guest-side pause: refreshes
+  and DSP delivery continued, so audio never drained.
+- Fix: `SplitScreenMenuPauses()` also requires a joined player 2
+  (`splitJoin.Current() != Join::Phase::Waiting`). Solo (drop-in armed,
+  nobody joined) keeps the pre-split-screen behaviour: the menu over the
+  running game, no black frame, audio continuous. With a real player 2 the
+  shared pause stays (one menu edits both games; the seat owner's sticks
+  drive it), and the host audio now Flushes when that pause opens, so the
+  held note dies in clean silence instead of looping then underrunning.
+- Area entry keeps its concealment (the guest genuinely stops producing DSP
+  frames for ~0.2-1 s; the stretcher holds and fades it, as designed since
+  the fill work). Not changed here: the queue target stays ~52 ms so
+  ocarina strumming keeps its latency. If it still bothers the user,
+  measure the queue at each conceal event before raising it.
+- The frame-loop pause branch and instance 2's pause keep their guards;
+  one new guard pins the joined-player-2 condition. The probe's log line
+  now says what actually happened ("the games pause" / "go on behind the
+  menu"). 763/763 guards.
 
 ## SariaUI song list over the ocarina instruction box (0.3.4, 2026-12-11)
 

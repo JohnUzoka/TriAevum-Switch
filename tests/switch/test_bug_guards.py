@@ -559,6 +559,11 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(SplitScreenMenuPauses\(\)\) \{.*?presentationScheduler\.Restore\(presentationStateBeforeFrame',
           test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("[decision] split screen: the shared pause needs a joined player 2; a solo player's menu runs over the game (its audio never drains)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen\(\) &&\s+'
+          r'splitJoin\.Current\(\) != Join::Phase::Waiting;',
+          test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
     Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
@@ -1652,7 +1657,7 @@ GUARDS = [
           r'if \(const auto fill = Oot3d::PublishedGrassSwitchFill\(\); fill && \*fill != state->Fill\) \{.*?'
           r'state->Stream\.FillFixed = \*fill;'),
     # --- 03/12: issue #26, a "Fine" grass style (TriAevum-Switch v1.0.3's PC-shaped blades) ---
-    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; small/medium/tall (and the older fine words) pick the Fine family",
+    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; curved/straight words pick the family, the old words still parse",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
           r'if \(!fileText\.has_value\(\)\) return GrassSwitchStyle::Default;.*?'
           r'if \(word == "small" \|\| word == "fine"\) return GrassSwitchStyle::FineSmall;\s+'
@@ -1664,11 +1669,11 @@ GUARDS = [
           r'if \(const auto style = Oot3d::PublishedGrassSwitchStyle\(\); style && \*style != state->Style\) \{\s+'
           r'state->Style = \*style;\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.SwitchingLiveLeavesWhatAStartWould)"),
-    Guard("[decision] grass_style: the Fine family keeps the Fine shape; Small halves the PC height, Tall takes Default's blend",
+    Guard("[decision] grass_style: the shape x height family keeps its bands; Short halves the PC height, Tall takes Default's blend",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
-          r'profile\.HeightFactor = style == GrassSwitchStyle::FineSmall \? 0\.5F : 1\.0F;\s+'
-          r'profile\.TextureColorInfluence = tall \? 0\.85F : 0\.55F;',
-          test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand)"),
+          r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;\s+'
+          r'profile\.TextureColorInfluence = height == GrassSwitchHeight::Tall \? 0\.85F : 0\.55F;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand, StraightBandsAreThePortBladeAtTheOtherHeights)"),
     Guard("[decision] grass_style: blend/density dials ride the same live path as the style (density re-keys, blend recolours)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const bool blendChanged = blend && \*blend != state->Blend;.*?'

@@ -1281,7 +1281,10 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
     // config/grass_style: the tuft pass and blade programs of this draw
     // point (its vertices per blade with them, GrassLodVerticesPerBlade).
     const Oot3d::GrassSwitchStyle style = state->Style;
-    const bool fine = style != Oot3d::GrassSwitchStyle::Default;
+    // Curved styles (Gustavo's blade: 3-segment near, 2-segment tuft) use
+    // the Fine programs; every straight style (Default and the Straight
+    // bands) uses this port's one-triangle programs.
+    const bool fine = Oot3d::GrassSwitchStyleShape(style) == Oot3d::GrassSwitchShape::Curved;
     const DkShader* tuftVertex = fine ? state->FineTuftVertex : state->TuftVertex;
     const DkShader* lodFarVertex = fine ? state->FineLodFarVertex : state->LodFarVertex;
     const DkShader* lodNearVertex = fine ? state->FineLodNearVertex : state->LodNearVertex;

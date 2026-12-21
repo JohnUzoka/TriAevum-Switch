@@ -107,11 +107,26 @@ void PublishGrassSwitchFill(bool fixed) noexcept;
 //   not Gustavo's half). The same curved 3-segment blades, density and
 //   colour; the taller blades cost more fill and vertex work.
 // The Fine family by blade height, all blended with the terrain's colour
-// (Small 3.84-6.26, Medium 7.68-12.51, Tall 14-30 as Default's band).
-// Words: "small", "medium", "tall"; the older words still parse ("fine" =
-// Small, "fine_tall" = Medium, "fine_pc" = Tall, now terrain-blended like
-// the rest of the family).
-enum class GrassSwitchStyle : uint8_t { Default, FineSmall, FineMedium, FineTall };
+// (Short 3.84-6.26, Medium 7.68-12.51, Tall 14-30 as Default's band) - now
+// one half of a 2 x 3 set. The shape (straight blade = one triangle, the
+// port's own; curved = Gustavo's, 3 segments near and 2 far) and the
+// height band (Short/Medium/Tall) compose the style; Default is Straight
+// Tall (this port's grass, the absent file).
+// Words: "straight_short", "straight_medium" (straight tall is the
+// default word); "curved_short", "curved_medium", "curved_tall"; the
+// older words still parse ("fine" and "small" = curved short, "medium"
+// and "fine_tall" = curved medium, "tall" and "fine_pc" = curved tall).
+enum class GrassSwitchStyle : uint8_t {
+    Default,                              // straight, tall (the absent file)
+    FineSmall, FineMedium, FineTall,      // curved short / medium / tall
+    StraightSmall, StraightMedium,        // straight short / medium (tall = Default)
+};
+// The two menu dials the style composes from.
+enum class GrassSwitchShape : uint8_t { Straight, Curved };
+enum class GrassSwitchHeight : uint8_t { Short, Medium, Tall };
+[[nodiscard]] GrassSwitchShape GrassSwitchStyleShape(GrassSwitchStyle style) noexcept;
+[[nodiscard]] GrassSwitchHeight GrassSwitchStyleHeight(GrassSwitchStyle style) noexcept;
+[[nodiscard]] GrassSwitchStyle ComposeGrassSwitchStyle(GrassSwitchShape shape, GrassSwitchHeight height) noexcept;
 
 [[nodiscard]] GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept;
 [[nodiscard]] GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory);
