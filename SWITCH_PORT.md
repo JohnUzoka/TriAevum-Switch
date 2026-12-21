@@ -783,33 +783,35 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
-## Grass styles "Fine Tall" and "Fine PC" (0.3.5, 2026-12-21)
+## Grass styles: the Fine family Small / Medium / Tall (0.3.5, 2026-12-21)
 
 - User request after trying Fine: Fine's curved dense blades are right but
-  half the height they show in the other ports. `GrassSwitchStyle::FineTall`
-  (`config/grass_style` `fine_tall`, L3+R3 > Video > Grass style, third
-  entry): Fine's exact profile - 100 tufts/m2, 7.68-12.51 tuft heights,
-  1.8-1.94 widths, the curved 3-segment near / 2-segment far blade programs
-  (`fine` shaders unchanged), colour, distance and instance budgets - with
-  `HeightFactor` 1.0 instead of Gustavo's 0.5, the PC preset's own value:
-  the placements' blades 7.68-12.51 rather than 3.84-6.26. The profile's
-  Generation numbers key the placement cache (GrassPlacementRuleVersion),
-  so switching re-places without a rebuild of the SD cache keys.
-- Console feedback on the Fine Tall preview: liked, still shorter than
-  Default's 14-30 blades, and the colour (0.55 ground blend, Gustavo's
-  anti-dark-carpet choice) reads unlike the upstream recomp. `FinePc`
-  (`fine_pc`, fourth entry): the Fine blade at Default's tall band (tuft
-  14-30) with the upstream preset's own colour - `TextureColorInfluence`
-  0.0, the no-blend upstream look. This port's Appearance defaults
-  (RootColor 0.055,0.19,0.035, TipColor 0.34,0.72,0.12, root/tip
-  brightness 0.65/1.15) are already upstream's byte for byte, so 0.0 gives
-  the upstream green exactly; the blend weight is a uniform, free. Widths,
-  density (100/m2) and budgets stay Fine's: fill ~1.7x Default at the same
-  instance caps, an opt-in style, unmeasured in the field.
-- `Oot3dGrassStyle.FineTallIsFineAtTheFullBladeHeight` (profile equality to
-  Fine except HeightFactor, 15/9 vertices per near/far blade, applied
-  heights) and one new guard; `ConfigFileMeaning` extended (`fine_tall`
-  parses, unknown words stay Default). 761/761 guards.
+  half the height they show in the other ports. `GrassSwitchStyle` grows to
+  a family by blade height, all terrain-blended: **Fine Small** = Gustavo's
+  Fine unchanged (tuft 7.68-12.51, `HeightFactor` 0.5, blend 0.55); **Fine
+  Medium** = the same tuft at the PC's own `HeightFactor` 1.0 (7.68-12.51);
+  **Fine Tall** = the Fine blade at Default's tall band (tuft 14-30) with
+  Default's own blend 0.85. Same widths, density (100/m2), curved 3-seg
+  near / 2-seg far blade programs, distance and instance budgets through-
+  out; the Generation numbers key the placement cache, so switching
+  re-places without rebuilding the SD cache.
+- Colour by user comparison: "pure upstream green" (blend 0.0, tried as a
+  fourth entry "Fine PC" and console-tested) reads badly against the
+  terrain; Default's heavier ground blend matches best in most areas while
+  Fine's 0.55 suits others - blend is per-area, so the family keeps 0.55
+  on the short blades and Default's 0.85 on the tall band. The blend works
+  per vertex in the blade fragment shader (`grass_shader_sources.cpp`
+  211-213): root and tip each `mix(preset, surface_colour x brightness,
+  w)` with w = `TextureColorInfluence`, then root->tip by height; the
+  surface colour is the ground texture under the tuft.
+- config/grass_style words "small", "medium", "tall"; the older "fine",
+  "fine_tall", "fine_pc" still parse to Small/Medium/Tall. The menu combo
+  lists Default + the three.
+- `Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight`,
+  `FineTallIsTheFineBladeAtTheTallBand` (profile equality to Small except
+  height/blend, 15/9 vertices per near/far blade, applied heights) and the
+  two style guards updated; `ConfigFileMeaning` extended (new and old
+  words, unknown words stay Default). 761/761 guards.
 - Console: preview NRO for the user to judge (the style is a look choice;
   fill cost is the height, unmeasured in this pass). The toolchain images
   were lost with the docker daemon mid-session and rebuilt from

@@ -106,11 +106,12 @@ void PublishGrassSwitchFill(bool fixed) noexcept;
 //   (7.68-12.51 tall instead of 3.84-6.26, the HeightFactor 1.0 the PC uses,
 //   not Gustavo's half). The same curved 3-segment blades, density and
 //   colour; the taller blades cost more fill and vertex work.
-// - Fine PC ("fine_pc"): the Fine blade at Default's blade height (14-30,
-//   the PC-preset tall band) with the upstream preset's own colour: no
-//   ground blend (TextureColorInfluence 0.0), pure root-to-tip green. The
-//   shape, density and budgets stay Fine's; the fill is the height's.
-enum class GrassSwitchStyle : uint8_t { Default, Fine, FineTall, FinePc };
+// The Fine family by blade height, all blended with the terrain's colour
+// (Small 3.84-6.26, Medium 7.68-12.51, Tall 14-30 as Default's band).
+// Words: "small", "medium", "tall"; the older words still parse ("fine" =
+// Small, "fine_tall" = Medium, "fine_pc" = Tall, now terrain-blended like
+// the rest of the family).
+enum class GrassSwitchStyle : uint8_t { Default, FineSmall, FineMedium, FineTall };
 
 [[nodiscard]] GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept;
 [[nodiscard]] GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory);

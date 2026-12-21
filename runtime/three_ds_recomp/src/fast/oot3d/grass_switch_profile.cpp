@@ -231,9 +231,10 @@ std::optional<bool> PublishedGrassSwitchFill() noexcept {
 GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept {
     if (!fileText.has_value()) return GrassSwitchStyle::Default;
     const auto word = FirstWord(*fileText);
-    if (word == "fine_tall") return GrassSwitchStyle::FineTall;
-    if (word == "fine_pc") return GrassSwitchStyle::FinePc;
-    return word == "fine" ? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;
+    if (word == "small" || word == "fine") return GrassSwitchStyle::FineSmall;
+    if (word == "medium" || word == "fine_tall") return GrassSwitchStyle::FineMedium;
+    if (word == "tall" || word == "fine_pc") return GrassSwitchStyle::FineTall;
+    return GrassSwitchStyle::Default;
 }
 
 GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory) {
@@ -245,9 +246,12 @@ GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirecto
 }
 
 std::string_view GrassSwitchStyleWord(GrassSwitchStyle style) noexcept {
-    if (style == GrassSwitchStyle::FinePc) return "fine_pc";
-    if (style == GrassSwitchStyle::FineTall) return "fine_tall";
-    return style == GrassSwitchStyle::Fine ? "fine" : "default";
+    switch (style) {
+    case GrassSwitchStyle::FineSmall: return "small";
+    case GrassSwitchStyle::FineMedium: return "medium";
+    case GrassSwitchStyle::FineTall: return "tall";
+    default: return "default";
+    }
 }
 
 bool SaveGrassSwitchStyle(const std::filesystem::path& configDirectory, GrassSwitchStyle style) {
@@ -294,24 +298,24 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         break;
     }
     if (style != GrassSwitchStyle::Default) {
-        // TriAevum-Switch v1.0.3 (Gustavo Henrique Rocha, e65d9a30, 740353e4,
-        // 7826c82d): the PC preset's blade (graphics_settings_persistence.cpp
-        // "Generation") at half its height, single blades as far as the PC's,
-        // and his ApplyGrassSwitchDensity at its default. Blend some ground
-        // colour into the preset greens so Fine does not form a dark carpet.
-        // Fine Tall: the same at the PC's own HeightFactor 1.0 (the tuft's
-        // full 7.68-12.51 blade); every other number is Fine's.
-        // Fine PC: the Fine blade at Default's tall band (tuft 14-30,
-        // HeightFactor 1.0) and the upstream preset's colour (no ground
-        // blend, RootColor/TipColor as the PC's grass_settings.h ships
-        // them): the shape, density and budgets stay Fine's.
-        const bool pc = style == GrassSwitchStyle::FinePc;
-        profile.TuftHeightMin = pc ? 14.0F : 7.68F;
-        profile.TuftHeightMax = pc ? 30.0F : 12.51F;
+        // The Fine family: TriAevum-Switch v1.0.3's blade (Gustavo Henrique
+        // Rocha, e65d9a30, 740353e4, 7826c82d: the PC preset's blade,
+        // graphics_settings_persistence.cpp "Generation", single blades as
+        // far as the PC's, his ApplyGrassSwitchDensity at its default) in
+        // three height bands. Fine Small (his Fine): half the PC's height.
+        // Fine Medium: the same tuft at the PC's own HeightFactor 1.0.
+        // Fine Tall: Default's tall band (tuft 14-30). All three blend the
+        // ground's colour into the preset greens so no dark carpet forms:
+        // 0.55 (Gustavo's) on the short blades, Default's own 0.85 on the
+        // tall band, where the user's area-by-area comparison had
+        // Default's blend matching best.
+        const bool tall = style == GrassSwitchStyle::FineTall;
+        profile.TuftHeightMin = tall ? 14.0F : 7.68F;
+        profile.TuftHeightMax = tall ? 30.0F : 12.51F;
         profile.BladeWidthMin = 1.8F;
         profile.BladeWidthMax = 1.94F;
-        profile.HeightFactor = style == GrassSwitchStyle::Fine ? 0.5F : 1.0F;
-        profile.TextureColorInfluence = pc ? 0.0F : 0.55F;
+        profile.HeightFactor = style == GrassSwitchStyle::FineSmall ? 0.5F : 1.0F;
+        profile.TextureColorInfluence = tall ? 0.85F : 0.55F;
         profile.SingleBladeDistance = 730.0F;
         const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
         profile.TuftsPerSquareMeter = kGrassFineDensity;

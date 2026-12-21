@@ -401,9 +401,9 @@ private:
     // applied at once (the renderer takes the published choice at its next
     // frame; each ground's grass is placed again for the new size).
     const char *const styles[] = {"Default (tall tufts, ground-coloured)",
-                                  "Fine (short, dense, curved green blades)",
-                                  "Fine Tall (Fine, at the PC's blade height)",
-                                  "Fine PC (Fine's shape, this port's height, pure upstream green)"};
+                                  "Fine Small (short, dense, curved blades)",
+                                  "Fine Medium (Fine at the PC's blade height)",
+                                  "Fine Tall (Fine's shape at Default's height and blend)"};
     int style = static_cast<int>(mGrassStyle);
     if (ImGui::Combo("Grass style", &style, styles, 4)) {
       mGrassStyle = static_cast<Fast::Oot3d::GrassSwitchStyle>(style);
