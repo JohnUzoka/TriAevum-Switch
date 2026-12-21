@@ -819,6 +819,27 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `workshop-OOT/docker/switch-prep-ccache`; `oot3d-host-tests:local` was
   rebuilt as `host-image/Dockerfile.rebuilt` (ubuntu:26.04 + the deps of
   the old Dockerfile; host-deps kept).
+- The dials (the user, same session: "make the height and blend adjustable
+  in some way... I want to be able to play around with the values"):
+  L3+R3 > Video > Grass grew two sliders over any style.
+  `config/grass_blend` (0..100: the percent of the ground's colour each
+  blade takes; absent = the style's own 55 on Fine Small/Medium, 85 on
+  Tall and Default) and `config/grass_density` (25..200 percent of the
+  style's own tufts per m2; absent = 100; moving a dial back to its
+  default removes the file). `SelectGrassSwitchProfile` takes both as
+  optionals: blend sets `TextureColorInfluence` outright (0 = the preset's
+  own greens, the console-rejected look); density scales the tuft count
+  with the same rules the Fine block uses (spacing 1/sqrt,
+  `MaxVisibleInstances` and `RetainedBytes` by the ratio, the cap at the
+  stream's 65536 slots, so past it (any density over 100 at Whole area;
+  past ~120 for a Fine style at Near 30) the thinning stays even instead
+  of a short index). Both apply live through the style's own path
+  (`PublishedGrassSwitchBlend/Density`): a density change re-keys the
+  placements (grounds regrow), a blend change only recolours. Height stays
+  the style's own (it already spans Small->Tall); the blade count is the
+  density dial. `Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle`
+  (parse/read/save roundtrip, out-of-range and garbage stay absent, the
+  scaling math, publish/read live); one more guard pins the dial path.
 
 ## SariaUI song list over the ocarina instruction box (0.3.4, 2026-12-11)
 

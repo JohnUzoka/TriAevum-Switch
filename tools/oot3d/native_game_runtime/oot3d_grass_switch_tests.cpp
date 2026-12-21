@@ -2948,6 +2948,59 @@ TEST(Oot3dGrassStyle, FineTallIsTheFineBladeAtTheTallBand) {
     EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.85F);
 }
 
+// The dials: config/grass_blend and config/grass_density over the style.
+TEST(Oot3dGrassStyle, BlendAndDensityDialsOverrideTheStyle) {
+    EXPECT_FALSE(ParseGrassSwitchPercent(std::nullopt, 0, 100).has_value());
+    EXPECT_EQ(ParseGrassSwitchPercent("55\n", 0, 100), 55);
+    EXPECT_FALSE(ParseGrassSwitchPercent("101", 0, 100).has_value()); // out of range
+    EXPECT_FALSE(ParseGrassSwitchPercent("off", 0, 100).has_value()); // not a number
+    EXPECT_EQ(ParseGrassSwitchPercent("150", 25, 200), 150);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineSmall), 55);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineTall), 85);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::Default), 85);
+    const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium);
+    // Blend replaces the influence outright; density leaves it alone.
+    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium, 0,
+                                       std::nullopt)
+                  .TextureColorInfluence,
+              0.0F);
+    EXPECT_FLOAT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium, 100,
+                                             std::nullopt)
+                        .TextureColorInfluence,
+                    1.0F);
+    const auto denser = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium,
+                                                 std::nullopt, 200);
+    EXPECT_EQ(denser.TextureColorInfluence, def.TextureColorInfluence);
+    EXPECT_FLOAT_EQ(denser.TuftsPerSquareMeter, def.TuftsPerSquareMeter * 2.0F);
+    EXPECT_FLOAT_EQ(denser.MinimumSpacing, def.MinimumSpacing / std::sqrt(2.0F));
+    // The cap and memory scale with the same ratio, capped at the slots.
+    EXPECT_EQ(denser.MaxVisibleInstances, std::min(kGrassWholeAreaInstances, def.MaxVisibleInstances * 2U));
+    EXPECT_EQ(denser.RetainedBytes, static_cast<size_t>(def.RetainedBytes) * 2U);
+    const auto thinner = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default,
+                                                  std::nullopt, 50);
+    EXPECT_FLOAT_EQ(thinner.TuftsPerSquareMeter, 20.0F);
+    EXPECT_EQ(thinner.MaxVisibleInstances, 4000U); // the near-60 cap, halved
+    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default, std::nullopt, 100)
+                  .TuftsPerSquareMeter,
+              40.0F); // 100: the style's own, no scaling at all
+    // Files: written, read back, removed at the default.
+    const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_dials_config";
+    std::filesystem::remove_all(dir);
+    EXPECT_FALSE(ReadGrassSwitchPercent(dir, "grass_density", 25, 200).has_value());
+    ASSERT_TRUE(SaveGrassSwitchPercent(dir, "grass_density", 150, false));
+    EXPECT_EQ(ReadGrassSwitchPercent(dir, "grass_density", 25, 200), 150);
+    ASSERT_TRUE(SaveGrassSwitchPercent(dir, "grass_density", 100, true));
+    EXPECT_FALSE(std::filesystem::exists(dir / "grass_density"));
+    EXPECT_FALSE(ReadGrassSwitchPercent(dir, "grass_density", 25, 200).has_value());
+    EXPECT_FALSE(PublishedGrassSwitchBlend().has_value());
+    EXPECT_FALSE(PublishedGrassSwitchDensity().has_value());
+    PublishGrassSwitchBlend(30);
+    PublishGrassSwitchDensity(140);
+    EXPECT_EQ(PublishedGrassSwitchBlend(), 30);
+    EXPECT_EQ(PublishedGrassSwitchDensity(), 140);
+    std::filesystem::remove_all(dir);
+}
+
 // The product preset stores sources without appearance overrides. The Switch
 // styles supply their own ground blend; neither style adds wind by default.
 TEST(Oot3dGrassStyle, TheProductPresetLeavesTheLookToTheDefaults) {

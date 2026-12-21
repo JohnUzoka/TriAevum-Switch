@@ -1669,6 +1669,11 @@ GUARDS = [
           r'profile\.HeightFactor = style == GrassSwitchStyle::FineSmall \? 0\.5F : 1\.0F;\s+'
           r'profile\.TextureColorInfluence = tall \? 0\.85F : 0\.55F;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand)"),
+    Guard("[decision] grass_style: blend/density dials ride the same live path as the style (density re-keys, blend recolours)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'const bool blendChanged = blend && \*blend != state->Blend;.*?'
+          r'} else if \(blendChanged \|\| densityChanged\) \{\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
     Guard("[decision] grass_style: a Fine draw's vertex count must match its blade program's segments (else torn blades)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'

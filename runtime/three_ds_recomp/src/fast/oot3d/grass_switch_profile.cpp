@@ -30,6 +30,9 @@ std::atomic<int> gPublishedLod{-1};
 std::atomic<int> gPublishedFill{-1};
 // The menu's grass_style choice while the game runs: -1 before any.
 std::atomic<int> gPublishedStyle{-1};
+// The menu's grass_blend / grass_density while the game runs: -1 before any.
+std::atomic<int> gPublishedBlend{-1};
+std::atomic<int> gPublishedDensity{-1};
 
 // A file that is on when absent or holding any word but "0", "off", "false".
 bool ParseOnUnlessOff(std::optional<std::string_view> fileText) noexcept {
@@ -228,6 +231,64 @@ std::optional<bool> PublishedGrassSwitchFill() noexcept {
     return value == 1;
 }
 
+std::optional<int> ParseGrassSwitchPercent(std::optional<std::string_view> fileText,
+                                           int low, int high) noexcept {
+    if (!fileText.has_value()) return std::nullopt;
+    const auto text = FirstWord(*fileText);
+    if (text.empty()) return std::nullopt;
+    // std::from_chars on a view: the word has no terminator, copy it.
+    char digits[16];
+    const size_t count = text.size() < sizeof(digits) ? text.size() : sizeof(digits) - 1U;
+    for (size_t index = 0; index < count; ++index) digits[index] = text[index];
+    digits[count] = '\0';
+    int value = 0;
+    const auto result = std::from_chars(digits, digits + count, value);
+    if (result.ec != std::errc{} || result.ptr != digits + count) return std::nullopt;
+    if (value < low || value > high) return std::nullopt;
+    return value;
+}
+
+std::optional<int> ReadGrassSwitchPercent(const std::filesystem::path& configDirectory,
+                                          const char* name, int low, int high) {
+    std::ifstream file(configDirectory / name);
+    if (!file) return std::nullopt;
+    std::string text;
+    std::getline(file, text);
+    return ParseGrassSwitchPercent(std::string_view(text), low, high);
+}
+
+bool SaveGrassSwitchPercent(const std::filesystem::path& configDirectory, const char* name,
+                            int value, bool removeDefault) {
+    std::error_code error;
+    if (removeDefault) {
+        std::filesystem::remove(configDirectory / name, error);
+        return !error;
+    }
+    std::filesystem::create_directories(configDirectory, error);
+    std::ofstream file(configDirectory / name, std::ios::trunc);
+    file << value << '\n';
+    return static_cast<bool>(file);
+}
+
+int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept {
+    // The family's defaults: Gustavo's 0.55 on the short blades, Default's
+    // own 0.85 on Tall and Default (0.55 -> 55, 0.85 -> 85).
+    return style == GrassSwitchStyle::FineSmall || style == GrassSwitchStyle::FineMedium ? 55 : 85;
+}
+
+void PublishGrassSwitchBlend(int percent) noexcept { gPublishedBlend.store(percent, std::memory_order_relaxed); }
+void PublishGrassSwitchDensity(int percent) noexcept { gPublishedDensity.store(percent, std::memory_order_relaxed); }
+std::optional<int> PublishedGrassSwitchBlend() noexcept {
+    const int value = gPublishedBlend.load(std::memory_order_relaxed);
+    if (value < 0) return std::nullopt;
+    return value;
+}
+std::optional<int> PublishedGrassSwitchDensity() noexcept {
+    const int value = gPublishedDensity.load(std::memory_order_relaxed);
+    if (value < 0) return std::nullopt;
+    return value;
+}
+
 GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept {
     if (!fileText.has_value()) return GrassSwitchStyle::Default;
     const auto word = FirstWord(*fileText);
@@ -277,6 +338,12 @@ std::optional<GrassSwitchStyle> PublishedGrassSwitchStyle() noexcept {
 }
 
 GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance, GrassSwitchStyle style) noexcept {
+    return SelectGrassSwitchProfile(fps60, distance, style, std::nullopt, std::nullopt);
+}
+
+GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance, GrassSwitchStyle style,
+                                            std::optional<int> blendPercent,
+                                            std::optional<int> densityPercent) noexcept {
     GrassSwitchProfile profile;
     switch (distance) {
     case GrassSwitchDistance::Near:
@@ -319,6 +386,25 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.SingleBladeDistance = 730.0F;
         const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
         profile.TuftsPerSquareMeter = kGrassFineDensity;
+        profile.MinimumSpacing /= std::sqrt(ratio);
+        profile.MaxVisibleInstances = static_cast<uint32_t>(
+            std::min(static_cast<float>(kGrassWholeAreaInstances),
+                     std::round(static_cast<float>(profile.MaxVisibleInstances) * ratio)));
+        profile.RetainedBytes = static_cast<size_t>(
+            std::round(static_cast<double>(profile.RetainedBytes) * static_cast<double>(ratio)));
+    }
+    // config/grass_blend, config/grass_density (L3+R3 > Video): the dials on
+    // top of the style. Blend sets the influence outright (the style's word
+    // only picks its default); density scales this style's own tufts per m2
+    // the way the Fine block scales Default's: spacing by 1/sqrt, the
+    // visible cap and retained memory by the same ratio, capped at the
+    // stream's slots (above it the even thinning, never a short index).
+    if (blendPercent.has_value())
+        profile.TextureColorInfluence = static_cast<float>(*blendPercent) / 100.0F;
+    if (densityPercent.has_value() && *densityPercent != 100) {
+        const float target = profile.TuftsPerSquareMeter * static_cast<float>(*densityPercent) / 100.0F;
+        const float ratio = target / profile.TuftsPerSquareMeter;
+        profile.TuftsPerSquareMeter = target;
         profile.MinimumSpacing /= std::sqrt(ratio);
         profile.MaxVisibleInstances = static_cast<uint32_t>(
             std::min(static_cast<float>(kGrassWholeAreaInstances),

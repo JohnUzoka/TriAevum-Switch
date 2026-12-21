@@ -271,6 +271,10 @@ struct GrassState {
     // (placement size and density, single-blade distance, colour) and the
     // tuft pass and blade programs drawn at the draw points after it.
     Oot3d::GrassSwitchStyle Style = Oot3d::GrassSwitchStyle::Default;
+    // config/grass_blend and config/grass_density (L3+R3 > Video, live):
+    // percent dials over the style (-1: absent, the style's own number).
+    int Blend = -1;
+    int Density = -1;
     // Reset on an area change (its memo and geometry registry are not movable).
     std::unique_ptr<Oot3d::PicaGrassSourceState> Sources = std::make_unique<Oot3d::PicaGrassSourceState>();
     std::unique_ptr<Oot3d::PicaGrassPlacements> Placements;
@@ -497,7 +501,10 @@ std::optional<FramePlacement> MoveToInBetween(const GrassState& state, const Fra
 void ApplyProfile(GrassState& state, bool fps60, Oot3d::GrassSwitchDistance distance) {
     state.Fps60 = fps60;
     state.Distance = distance;
-    state.Profile = Oot3d::SelectGrassSwitchProfile(fps60, distance, state.Style);
+    state.Profile = Oot3d::SelectGrassSwitchProfile(
+        fps60, distance, state.Style,
+        state.Blend >= 0 ? std::optional<int>(state.Blend) : std::nullopt,
+        state.Density >= 0 ? std::optional<int>(state.Density) : std::nullopt);
     state.Stream = Oot3d::GrassStreamSettingsFromProfile(state.Profile);
     state.Stream.Lod = state.Lod;
     state.Stream.FillFixed = state.Fill;
@@ -609,6 +616,10 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
     state->Lod = Oot3d::ReadGrassSwitchLod(config);
     state->Fill = Oot3d::ReadGrassSwitchFill(config);
     state->Style = Oot3d::ReadGrassSwitchStyle(config);
+    if (const auto blend = Oot3d::ReadGrassSwitchPercent(config, "grass_blend", 0, 100); blend)
+        state->Blend = *blend;
+    if (const auto density = Oot3d::ReadGrassSwitchPercent(config, "grass_density", 25, 200); density)
+        state->Density = *density;
     bool retiredFar = false;
     ApplyProfile(*state, fps60, Oot3d::ReadGrassSwitchDistance(config, &retiredFar));
     if (retiredFar)
@@ -956,6 +967,15 @@ void GrassEndFrame(uint64_t frame) {
     // requests (new keys: each ground grows its new grass as at an area
     // entry, from the SD card's cache once built), culls and draw points.
     // One renderer and one GrassState: both split-screen views follow it.
+    // config/grass_blend and config/grass_density (the same menu, live) go
+    // through the same path: density changes the placement Generation (new
+    // keys, grounds regrow), blend only the appearance (no re-placement).
+    const auto blend = Oot3d::PublishedGrassSwitchBlend();
+    const auto density = Oot3d::PublishedGrassSwitchDensity();
+    const bool blendChanged = blend && *blend != state->Blend;
+    const bool densityChanged = density && *density != state->Density;
+    if (blendChanged) state->Blend = *blend;
+    if (densityChanged) state->Density = *density;
     if (const auto style = Oot3d::PublishedGrassSwitchStyle(); style && *style != state->Style) {
         state->Style = *style;
         ApplyProfile(*state, state->Fps60, state->Distance);
@@ -963,6 +983,12 @@ void GrassEndFrame(uint64_t frame) {
             state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
         }
         LogStyle(*state);
+        LogProfile(*state);
+    } else if (blendChanged || densityChanged) {
+        ApplyProfile(*state, state->Fps60, state->Distance);
+        if (state->Placements != nullptr) {
+            state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+        }
         LogProfile(*state);
     }
     UpdatePlacements(*state, frame);

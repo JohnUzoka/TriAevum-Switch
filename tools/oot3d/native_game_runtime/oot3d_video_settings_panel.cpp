@@ -77,6 +77,10 @@ public:
     mGrassLod = Fast::Oot3d::ReadGrassSwitchLod(mConfig);
     mGrassFill = Fast::Oot3d::ReadGrassSwitchFill(mConfig);
     mGrassStyle = Fast::Oot3d::ReadGrassSwitchStyle(mConfig);
+    if (const auto blend = Fast::Oot3d::ReadGrassSwitchPercent(mConfig, "grass_blend", 0, 100); blend)
+      mGrassBlend = *blend;
+    if (const auto density = Fast::Oot3d::ReadGrassSwitchPercent(mConfig, "grass_density", 25, 200); density)
+      mGrassDensity = *density;
 #if defined(__SWITCH__)
     SimpleShadowEnabled().store(ReadSimpleShadowEnabled(mConfig), std::memory_order_relaxed);
     SimpleShadowCutscenes().store(ReadSimpleShadowFlag(mConfig, kSimpleShadowCutscenesConfigName),
@@ -418,6 +422,35 @@ private:
                         "Fine: the PC version's curved blades at half their height, 2.5 times as many, in "
                         "the preset's green. It costs much more GPU time (about 10 times the grass's "
                         "vertices): open areas like Hyrule Field can drop below 60 FPS.");
+    // config/grass_blend and config/grass_density (user request after the
+    // style family, SWITCH_PORT.md "Grass styles"): the dials over any
+    // style, applied at once through the same live path (density re-keys
+    // the placements, blend only recolours). Absent: the style's own
+    // number; moving the dial back to it removes the file.
+    const int styleBlend = Fast::Oot3d::GrassSwitchStyleBlendPercent(mGrassStyle);
+    int blend = mGrassBlend >= 0 ? mGrassBlend : styleBlend;
+    if (ImGui::SliderInt("Grass blend", &blend, 0, 100, "%d%%")) {
+      mGrassBlend = blend;
+      Write("grass_blend", [config = mConfig, blend, styleBlend] {
+        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_blend", blend, blend == styleBlend);
+      });
+      Fast::Oot3d::PublishGrassSwitchBlend(blend);
+    }
+    if (Writer().Failed("grass_blend"))
+      ImGui::TextWrapped("Could not write config/grass_blend.");
+    int density = mGrassDensity >= 0 ? mGrassDensity : 100;
+    if (ImGui::SliderInt("Grass density", &density, 25, 200, "%d%%")) {
+      mGrassDensity = density;
+      Write("grass_density", [config = mConfig, density] {
+        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_density", density, density == 100);
+      });
+      Fast::Oot3d::PublishGrassSwitchDensity(density);
+    }
+    if (Writer().Failed("grass_density"))
+      ImGui::TextWrapped("Could not write config/grass_density.");
+    ImGui::TextDisabled("Blend: how much each blade takes the ground's colour under it (0 = the preset's "
+                        "own greens, 100 = fully the ground). Density: how many tufts grow per m2; over "
+                        "100 the screen's cap thins them evenly, so it costs draw time, not memory.");
     // Far was removed after test.15 (SWITCH_PORT.md "Grass distance: Near
     // and Whole area"); a saved "far" reads as Whole area.
     const char *const distances[] = {"Near (default)", "Whole area"};
@@ -521,6 +554,8 @@ private:
   bool mGrassLod = true;
   bool mGrassFill = true;
   Fast::Oot3d::GrassSwitchStyle mGrassStyle = Fast::Oot3d::GrassSwitchStyle::Default;
+  int mGrassBlend = -1;   // config/grass_blend percent, -1: the style's own
+  int mGrassDensity = -1; // config/grass_density percent, -1: 100
   std::string mLightingIssue;
   PerformanceChoice mPerf;
   PerformanceStatus mPerfStatus;
