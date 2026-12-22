@@ -984,6 +984,42 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   tipFloor 0 (scale.w = 0 in every host test) and keeps the PC curve exactly.
   dksh regenerated (gen.py): FineLodNear 6912 B, FineLodFar 3328 B, digests
   in test_grass_lod.py.
+- The third symptom, and what the menu screens actually draw (12/22, the
+  user's photos): on the Items and Gear screens the grass was bright, flat
+  and in front of Link and of the geometry that hides it; the pause screen
+  looked right. The log explains the difference. Those frames re-render the
+  world behind the menu (`grass: frame ... draw points: before an overlay
+  300/300`: the grass draws on every menu frame) and they hold TWO full-
+  target always-compare depth writes (`depth (frame): always=2 full=2`,
+  against `always=1 full=1` in normal play, whose one write is the frame's
+  FIRST depth write - `first .../full`). The second one is a full-target
+  world cover drawn after the grounds (a reset of the depth buffer, and a
+  blended variant: the backdrop dim), and it overwrites the depth the world
+  drew. The grass, drawn at its old points, came after it: no depth left to
+  fail, so every blade won every test - flat, saturated, on top of the dim
+  and of Link. The pause screen draws no grounds at all, so the gate's
+  sources rule already refused grass there; that is the whole of why one
+  screen looked right and the other did not.
+- The fix (PR #47): a fourth draw point, `GrassDrawPoint::Cover`. The note
+  that already recognizes the bar quads now says what each small
+  (16 vertices or fewer) draw's projected geometry was: a bar edge, a full-
+  target opaque-world COVER (the whole presented vertical and width), or
+  nothing. A Cover asks the same once-a-frame gate at the top of
+  `RecordPicaDraw`, before that draw binds any state: the grass rebinds the
+  whole pipeline, so the point has to fire first and the cover's own binds
+  then follow. The gate grants it only once the frame's grounds have been
+  drawn, which is exactly what keeps normal play untouched: its single cover
+  precedes the grounds, so the point never opens. The pause screen is
+  unchanged. The same pass fixed a log bug: the note ran from two sites
+  (the vertex-count gate and the depth gate), so `bar pairs` and the cover
+  counts were double-counted in the window. The band line now splits the
+  covers by blend and by place (`covers n opaque (m after the grounds), p
+  blended (q after) | at a cover r`), which is what identified the second
+  write in the first place. Host test
+  `AFullTargetCoverAfterTheGroundsTakesTheGrass`: the Items-shaped frame
+  (reset, grounds, actors, second cover, HUD, transfer) puts the grass
+  before the second cover; the ordinary frame's reset opens nothing; a
+  groundless frame (pause) stays refused.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
