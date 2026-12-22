@@ -1270,18 +1270,19 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
         return Kind::None;
     }
     // A placed-UI or partial-viewport draw is neither a bar nor a cover:
-    // both cover the whole guest framebuffer (the tall rule's own gate). The
-    // raw fields, so this runs at the top of RecordPicaDraw, before the
-    // target's viewport is planned; the scissor is checked the same way.
-    const auto fbWidth = static_cast<float>(draw.FramebufferWidth);
-    const auto fbHeight = static_cast<float>(draw.FramebufferHeight);
-    if (!(draw.ViewportX <= 0.0F && draw.ViewportY <= 0.0F &&
-          draw.ViewportX + draw.ViewportWidth >= fbWidth && draw.ViewportY + draw.ViewportHeight >= fbHeight)) {
-        return Kind::None;
-    }
-    if (draw.ScissorMode == 3U &&
-        !(draw.ScissorX1 <= 0U && draw.ScissorY1 <= 0U && static_cast<float>(draw.ScissorX2) + 1.0F >= fbWidth &&
-          static_cast<float>(draw.ScissorY2) + 1.0F >= fbHeight)) {
+    // both cover the whole target, as planned for this target (the tall
+    // rule's own gate). The planned rect, not the guest's raw fields: the
+    // guest viewports come flipped (negative height), which the raw test
+    // rejected for EVERY draw - the cover and bar counters went to zero
+    // (log, 12/22 retest) - while the planned rect is what RecordPicaDraw
+    // uses for the same decision. Mirrors the non-wide, non-canvas branch
+    // (wide and canvas targets are rejected above).
+    const Deko3d::PicaRect viewport = Deko3d::PlanPicaViewport(draw.ViewportX, draw.ViewportY, draw.ViewportWidth,
+                                                               draw.ViewportHeight, target.Extent.ScaleX,
+                                                               target.Extent.Scale);
+    if (!(viewport.X <= 0 && viewport.Y <= 0 &&
+          static_cast<int64_t>(viewport.X) + viewport.Width >= static_cast<int64_t>(target.Extent.Width) &&
+          static_cast<int64_t>(viewport.Y) + viewport.Height >= static_cast<int64_t>(target.Extent.Height))) {
         return Kind::None;
     }
     if (draw.VertexUniformBytes.size() <
@@ -1333,6 +1334,9 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
     }
     const auto bar = ClassifyPicaLetterboxBar(target.Extent, minimum, maximum);
     if (!bar.has_value()) {
+        // A small draw that is neither a bar edge nor (by its projected
+        // geometry) a cover: nothing. The world-cover depth predicate
+        // (NotePicaWorldCover, called for the larger draws) decides the rest.
         return Kind::None;
     }
     const bool pairBefore = mGrassBarBand.StartSeen && mGrassBarBand.EndSeen;
