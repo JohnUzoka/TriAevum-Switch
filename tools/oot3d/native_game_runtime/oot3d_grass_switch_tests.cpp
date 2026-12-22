@@ -1643,17 +1643,12 @@ TEST(Oot3dGrassLod, ConfigFileMeaning) {
     const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_lod_config";
     std::filesystem::remove_all(dir);
     EXPECT_TRUE(ReadGrassSwitchLod(dir));
-    ASSERT_TRUE(SaveGrassSwitchLod(dir, false));
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "grass_lod") << "0\n"; // what an old menu wrote
     EXPECT_FALSE(ReadGrassSwitchLod(dir));
-    ASSERT_TRUE(SaveGrassSwitchLod(dir, true));
-    EXPECT_FALSE(std::filesystem::exists(dir / "grass_lod"));
-    EXPECT_TRUE(ReadGrassSwitchLod(dir));
+    std::filesystem::remove(dir / "grass_lod");
+    EXPECT_TRUE(ReadGrassSwitchLod(dir)); // absent again: on
     std::filesystem::remove_all(dir);
-    EXPECT_FALSE(PublishedGrassSwitchLod().has_value());
-    PublishGrassSwitchLod(false);
-    EXPECT_EQ(PublishedGrassSwitchLod(), false);
-    PublishGrassSwitchLod(true);
-    EXPECT_EQ(PublishedGrassSwitchLod(), true);
 }
 
 // The same samples as tests/switch/test_grass_lod.py, which checks the GLSL

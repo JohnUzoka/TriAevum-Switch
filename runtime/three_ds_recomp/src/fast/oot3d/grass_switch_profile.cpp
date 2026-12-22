@@ -24,8 +24,6 @@ std::string_view FirstWord(std::string_view text) noexcept {
 }
 // The menu's choice while the game runs: -1 before any.
 std::atomic<int> gPublishedDistance{-1};
-// The menu's grass_lod choice while the game runs: -1 before any.
-std::atomic<int> gPublishedLod{-1};
 // The menu's grass_fill choice while the game runs: -1 before any.
 std::atomic<int> gPublishedFill{-1};
 // The menu's grass_style choice while the game runs: -1 before any.
@@ -162,20 +160,6 @@ bool ParseGrassSwitchLod(std::optional<std::string_view> fileText) noexcept {
 
 bool ReadGrassSwitchLod(const std::filesystem::path& configDirectory) {
     return ReadOnUnlessOff(configDirectory / "grass_lod");
-}
-
-bool SaveGrassSwitchLod(const std::filesystem::path& configDirectory, bool on) {
-    return SaveOnUnlessOff(configDirectory, "grass_lod", on);
-}
-
-void PublishGrassSwitchLod(bool on) noexcept {
-    gPublishedLod.store(on ? 1 : 0, std::memory_order_relaxed);
-}
-
-std::optional<bool> PublishedGrassSwitchLod() noexcept {
-    const int value = gPublishedLod.load(std::memory_order_relaxed);
-    if (value < 0) return std::nullopt;
-    return value == 1;
 }
 
 bool ParseGrassSwitchFill(std::optional<std::string_view> fileText) noexcept {

@@ -998,13 +998,6 @@ void GrassEndFrame(uint64_t frame) {
         LogProfile(*state);
         LogFill(*state);
     }
-    // L3+R3 > Video > "Grass detail" (config/grass_lod) while the game runs:
-    // the next cull job culls for it, and each cull is drawn its own way.
-    if (const auto lod = Oot3d::PublishedGrassSwitchLod(); lod && *lod != state->Lod) {
-        state->Lod = *lod;
-        state->Stream.Lod = *lod;
-        LogLod(*state);
-    }
     // L3+R3 > Video > "Grass near Link" (config/grass_fill): the next cull
     // job's fill (A/B with test.9's within one session).
     if (const auto fill = Oot3d::PublishedGrassSwitchFill(); fill && *fill != state->Fill) {
