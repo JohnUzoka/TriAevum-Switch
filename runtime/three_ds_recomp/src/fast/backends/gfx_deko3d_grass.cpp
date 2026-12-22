@@ -383,6 +383,20 @@ struct GrassState {
     // overlay drawn into the target before its sources, and sources drawn
     // after the grass (grass_draw_point.h).
     Oot3d::GrassDrawPointCounts Points;
+    // [DIAG] config/grass_diag (one log window): the scene state the grass is
+    // drawn with, and the state the skipped non-source opaque draws would have
+    // given it. full = the viewport covers the whole target; Always = the
+    // depth compare op. The record snapshot is the first source draw of the
+    // window's last frame that recorded one.
+    bool Diag = false;
+    uint64_t DiagOpaque = 0, DiagOpaqueFull = 0, DiagOpaqueAlways = 0;
+    uint64_t DiagSource = 0, DiagSourceFull = 0, DiagSourceAlways = 0;
+    uint64_t DiagRecordFrame = 0;
+    int32_t DiagRecordViewX = 0, DiagRecordViewY = 0, DiagRecordViewW = 0, DiagRecordViewH = 0;
+    int32_t DiagRecordScissorX = 0, DiagRecordScissorY = 0;
+    uint32_t DiagRecordScissorW = 0, DiagRecordScissorH = 0;
+    uint8_t DiagRecordCompare = 0;
+    uint64_t DiagDraws = 0; // grass draws of the window, with their point
 };
 
 // Set once before the first frame (Deko3dConfigureGrass), read by the render
@@ -622,6 +636,10 @@ bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson,
                 kept, Oot3d::GrassKnownTwins().size());
     state->Lod = Oot3d::ReadGrassSwitchLod(config);
     state->Fill = Oot3d::ReadGrassSwitchFill(config);
+    // [DIAG] config/grass_diag: one extra log line each window with the scene
+    // state the grass draws with (see the GrassState fields).
+    std::error_code diagEc;
+    state->Diag = std::filesystem::exists(config / "grass_diag", diagEc) && !diagEc;
     state->Style = Oot3d::ReadGrassSwitchStyle(config);
     if (const auto blend = Oot3d::ReadGrassSwitchPercent(config, "grass_blend", 0, 100); blend)
         state->Blend = *blend;
@@ -1156,6 +1174,27 @@ void GrassEndFrame(uint64_t frame) {
             static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Transfer)),
             static_cast<unsigned long long>(state->Points.AfterOverlay),
             static_cast<unsigned long long>(state->Points.SourcesAfter));
+        // [DIAG] config/grass_diag: what state the grass is drawn with.
+        // "skipped" counts the opaque world draws the record ignored (bars,
+        // dim, reset): how many, how many of them full-target, how many
+        // compare-Always. "record" is the source draw the last frame that
+        // recorded one gave the grass: its viewport and scissor in target
+        // pixels, its depth compare op as the DkCompareOp number (1 Never,
+        // 2 Less, 8 Always).
+        if (state->Diag) {
+            Log("grass: frame %llu DIAG record frame %llu viewport %d,%d %dx%d scissor %d,%d %ux%u compare %u "
+                "| source %llu (full %llu, Always %llu) | skipped %llu (full %llu, Always %llu)",
+                static_cast<unsigned long long>(frame),
+                static_cast<unsigned long long>(state->DiagRecordFrame),
+                state->DiagRecordViewX, state->DiagRecordViewY, state->DiagRecordViewW, state->DiagRecordViewH,
+                state->DiagRecordScissorX, state->DiagRecordScissorY,
+                static_cast<unsigned>(state->DiagRecordScissorW), static_cast<unsigned>(state->DiagRecordScissorH),
+                static_cast<unsigned>(state->DiagRecordCompare),
+                static_cast<unsigned long long>(state->DiagSource), static_cast<unsigned long long>(state->DiagSourceFull),
+                static_cast<unsigned long long>(state->DiagSourceAlways),
+                static_cast<unsigned long long>(state->DiagOpaque), static_cast<unsigned long long>(state->DiagOpaqueFull),
+                static_cast<unsigned long long>(state->DiagOpaqueAlways));
+        }
     }
     state->Frames = 0;
     state->Published = 0;
@@ -1211,7 +1250,19 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     // bars' state, the first-writer took the reset's). A ground source
     // carries the world's own viewport (shrunk while aiming) and its compare.
     // First-writer within the frame and target; a new frame or target re-arms.
-    if (!source) return;
+    if (!source) {
+        // [DIAG] the frame's other qualifying opaque draws (bars, dim, reset):
+        // how many, and what state they would have given the grass.
+        if (auto* state = gGrass.load(std::memory_order_acquire); state != nullptr && state->Diag) {
+            const bool full = viewport.X <= 0 && viewport.Y <= 0 &&
+                              static_cast<int64_t>(viewport.X) + viewport.Width >= target.Extent.Width &&
+                              static_cast<int64_t>(viewport.Y) + viewport.Height >= target.Extent.Height;
+            ++state->DiagOpaque;
+            state->DiagOpaqueFull += full ? 1U : 0U;
+            state->DiagOpaqueAlways += (depthCompare == DkCompareOp_Always) ? 1U : 0U;
+        }
+        return;
+    }
     const uint64_t frame = mDevice.Frame();
     if (mGrassScene.Target == &target && mGrassScene.Frame == frame) return;
     mGrassScene.Viewport = viewport;
@@ -1219,6 +1270,26 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     mGrassScene.DepthCompare = depthCompare;
     mGrassScene.Target = &target;
     mGrassScene.Frame = frame;
+    if (auto* state = gGrass.load(std::memory_order_acquire); state != nullptr && state->Diag) {
+        const bool full = viewport.X <= 0 && viewport.Y <= 0 &&
+                          static_cast<int64_t>(viewport.X) + viewport.Width >= target.Extent.Width &&
+                          static_cast<int64_t>(viewport.Y) + viewport.Height >= target.Extent.Height;
+        ++state->DiagSource;
+        state->DiagSourceFull += full ? 1U : 0U;
+        state->DiagSourceAlways += (depthCompare == DkCompareOp_Always) ? 1U : 0U;
+        if (state->DiagRecordFrame != frame) {
+            state->DiagRecordFrame = frame;
+            state->DiagRecordViewX = viewport.X;
+            state->DiagRecordViewY = viewport.Y;
+            state->DiagRecordViewW = viewport.Width;
+            state->DiagRecordViewH = viewport.Height;
+            state->DiagRecordScissorX = scissor.x;
+            state->DiagRecordScissorY = scissor.y;
+            state->DiagRecordScissorW = scissor.width;
+            state->DiagRecordScissorH = scissor.height;
+            state->DiagRecordCompare = depthCompare;
+        }
+    }
 }
 
 void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target,
