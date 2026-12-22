@@ -917,10 +917,24 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
         return false;
     }
     dkCmdBufSetScissors(cmd, 0, &dkScissor, 1);
+    if (mGrassDraws && draw.VertexCount <= 8U) {
+        // The aim/cutscene bar quads (four- to eight-vertex screen quads):
+        // the band between them is where the grass may draw (NotePicaLetterboxBar
+        // in gfx_deko3d_grass.cpp). Before the composition gate below: a bar
+        // quad's depth-write state is not what identifies it, and the note
+        // must run for every draw of the frame's opaque block, which is all
+        // that runs before this frame's grass (grass_draw_point.h). Ground
+        // draws carry far more vertices and are skipped by the count.
+        NotePicaLetterboxBar(target, draw, viewport);
+    }
     if (mGrassDraws && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Scene &&
         draw.Composition.Layer == Renderer3ds::PicaCompositionLayer::OpaqueWorld && draw.DepthTestEnabled &&
         draw.DepthWriteEnabled) {
         RememberGrassScene(target, viewport, dkScissor, DekoCompareOp(draw.DepthCompare), grassSource);
+        // The aim/cutscene bar quads and the pause dim (not a ground source)
+        // set the band the grass clips to; a source draw is always textured
+        // ground and never a bar. See NotePicaLetterboxBar (grass.cpp).
+        if (!grassSource) NotePicaLetterboxBar(target, draw, viewport);
     }
     mDevice.Checkpoint("draw.viewport");
     // The viewport inside the scissor (the scissor is inside the target extent).

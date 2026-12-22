@@ -1406,6 +1406,56 @@ static void TestSplitScreenFill() {
           "full screen to the half changes the shape; the same region each frame does not");
 }
 
+// The aim/cutscene letterbox on the plain full-screen target: the bar quads
+// (grass.cpp, NotePicaLetterboxBar) and the band their pair leaves for the
+// grass (PlanPicaLetterboxBandScissor). The console's aim frames: every
+// source draw carries the full target (deko3d.txt DIAG "source 543 full
+// 543"), the bars are two equal quads across the frame, and the grass drew
+// over them (user photos, 12/22: green tips inside the black rows).
+static void TestLetterboxBandScissor() {
+  using namespace Fast::Deko3d;
+  // The console's target: 480x400 stored rotated, scale 3, samplingX 0.5,
+  // 16/15 widescreen: 720x1280 (DIAG's viewport).
+  const auto wide = PlanPicaTargetExtent(480, 400, 3.0F, 16.0F / 15.0F, 480, 400, 0.5F);
+  Require(wide.Width == 720 && wide.Height == 1280 && wide.WideFactor > 1.0F, "the aim-mode target 720x1280");
+  // The photos' bars: about 40 of the 720 presented rows each (NDC 0.111).
+  const float thick = 2.0F * 40.0F / 720.0F;
+  const std::array<float, 2> topMin{-1.0F, -1.0F}, topMax{-1.0F + thick, 1.0F};
+  const std::array<float, 2> bottomMin{1.0F - thick, -1.0F}, bottomMax{1.0F, 1.0F};
+  const auto top = ClassifyPicaLetterboxBar(wide, topMin, topMax);
+  const auto bottom = ClassifyPicaLetterboxBar(wide, bottomMin, bottomMax);
+  Require(top.has_value() && top->Edge == PicaEdgeBar::Start && std::abs(top->InnerNdc - (-1.0F + thick)) < 1e-4F,
+          "the top bar, inner edge read");
+  Require(bottom.has_value() && bottom->Edge == PicaEdgeBar::End && std::abs(bottom->InnerNdc - (1.0F - thick)) < 1e-4F,
+          "the bottom bar, inner edge read");
+  const auto band = PlanPicaLetterboxBandScissor(wide, PicaRect{0, 0, 720, 1280}, top->InnerNdc, bottom->InnerNdc);
+  Require(band.has_value() && band->X == 40 && band->Width == 640 && band->Y == 0 && band->Height == 1280,
+          "the band between the bars: rows 40..680 of the 720");
+  // A partial scissor stays clipped from inside; a band that misses it gives
+  // width 0 (no grass under a full fade pair).
+  Require(PlanPicaLetterboxBandScissor(wide, PicaRect{100, 0, 500, 1280}, top->InnerNdc, bottom->InnerNdc) ==
+              std::optional<PicaRect>{PicaRect{100, 0, 500, 1280}},
+          "a scissor inside the band untouched");
+  Require(PlanPicaLetterboxBandScissor(wide, PicaRect{0, 0, 30, 1280}, top->InnerNdc, bottom->InnerNdc) ==
+              std::optional<PicaRect>{PicaRect{0, 0, 0, 1280}},
+          "a scissor under a bar: nothing drawn");
+  // Not the letterbox: the frame's full-target cover (the depth reset), a
+  // strip that touches no edge, part of the width, or unequal bars (a menu
+  // header and a footer are different heights).
+  Require(!ClassifyPicaLetterboxBar(wide, {-1.0F, -1.0F}, {1.0F, 1.0F}).has_value(), "a full cover is no bar");
+  Require(!ClassifyPicaLetterboxBar(wide, {-0.6F, -1.0F}, {-0.4F, 1.0F}).has_value(), "a strip inside is no bar");
+  Require(!ClassifyPicaLetterboxBar(wide, {-1.0F, -0.5F}, {-1.0F + thick, 0.5F}).has_value(),
+          "part of the width is no bar");
+  const auto header = ClassifyPicaLetterboxBar(wide, {-1.0F, -1.0F}, {-0.5F, 1.0F});
+  const auto footer = ClassifyPicaLetterboxBar(wide, {0.9F, -1.0F}, {1.0F, 1.0F});
+  Require(header.has_value() && footer.has_value(), "a header and a footer each look like a bar edge");
+  Require(!PlanPicaLetterboxBandScissor(wide, PicaRect{0, 0, 720, 1280}, header->InnerNdc, footer->InnerNdc).has_value(),
+          "but their unequal pair is not the letterbox: no clip");
+  // Split screen keeps its own canvas placement (tall, zoom).
+  const auto tall = PlanPicaTargetExtent(480, 400, 3.0F, 0.5F, 480, 400, 0.5F, 0.5F);
+  Require(!ClassifyPicaLetterboxBar(tall, topMin, topMax).has_value(), "tall: the canvas places its bars");
+}
+
 int main() {
   TestRendererConfigSelection();
   TestRawTextureCopy();
@@ -1428,6 +1478,7 @@ int main() {
   TestTransferAndScanout();
   TestTopScreenLineSamples();
   TestSplitScreenFill();
+  TestLetterboxBandScissor();
   TestLogSchedule();
   TestUiPlan();
   TestSavestateDepthWords();

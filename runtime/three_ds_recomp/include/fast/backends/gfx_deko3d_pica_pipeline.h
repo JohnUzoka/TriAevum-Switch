@@ -480,6 +480,66 @@ enum class PicaEdgeBar : uint8_t { None, Start, End };
     return start ? PicaEdgeBar::Start : PicaEdgeBar::End;
 }
 
+// The same bar quads on the full-screen wide target (not tall split screen,
+// which moves the canvas instead): the game never shrinks the viewports
+// while aiming or in cutscenes (DIAG lines in deko3d.txt: every grass
+// source draws with viewport 0,0 720x1280), it projects the picture into a
+// band and fills the freed rows with these quads. Same projected shape as
+// the tall rule; returned is the bar's INNER edge along the presented
+// vertical (axis 0, the target's X), in NDC. The grass draws its own
+// full-target projection, so its scissor gets clipped to the band between
+// the two bars' inner edges (grass.cpp, NotePicaLetterboxBar).
+struct PicaLetterboxBar {
+    PicaEdgeBar Edge = PicaEdgeBar::None;
+    float InnerNdc = 0.0F;
+};
+
+[[nodiscard]] inline std::optional<PicaLetterboxBar> ClassifyPicaLetterboxBar(const PicaTargetExtent& extent,
+                                                                              const std::array<float, 2>& ndcMin,
+                                                                              const std::array<float, 2>& ndcMax) noexcept {
+    constexpr float kEdge = 1.0F - 1.0e-3F;
+    // Split screen (tall, zoom) places its own bars through the canvas; only
+    // the plain full-screen top target needs this rule. Same NDC axes as the
+    // tall rule: axis 0 along the target's X (the stored-rotated top target's
+    // presented vertical), axis 1 the whole presented width.
+    if (extent.WideFactor < 1.0F || extent.CanvasFactor < 1.0F ||
+        !(ndcMin[1] <= -kEdge) || !(ndcMax[1] >= kEdge) || !(ndcMax[0] > ndcMin[0]) ||
+        !(ndcMax[0] - ndcMin[0] <= 1.0F + 1.0e-3F)) {
+        return std::nullopt;
+    }
+    const bool start = ndcMin[0] <= -kEdge;
+    const bool end = ndcMax[0] >= kEdge;
+    if (start == end) {
+        return std::nullopt;
+    }
+    return PicaLetterboxBar{start ? PicaEdgeBar::Start : PicaEdgeBar::End, start ? ndcMax[0] : ndcMin[0]};
+}
+
+// The scissor a letterbox pair leaves (grass.cpp): the band along X between
+// the two bars' inner edges, the bars' own NDC (the deepest start bar and
+// the shallowest end bar of the frame). A pair of different-height bands (a
+// menu header and a footer) is not the letterbox - ShrinkWindow draws its
+// bars equal - and returns nothing, leaving the draw whole. The band
+// missing the scissor entirely gives width 0: nothing drawn.
+[[nodiscard]] inline std::optional<PicaRect> PlanPicaLetterboxBandScissor(const PicaTargetExtent& extent,
+                                                                          const PicaRect& scissor, float startInnerNdc,
+                                                                          float endInnerNdc) noexcept {
+    const auto topBar = startInnerNdc + 1.0F;
+    const auto bottomBar = 1.0F - endInnerNdc;
+    if (!(endInnerNdc > startInnerNdc) || !(topBar > 1.0e-3F) || !(bottomBar > 1.0e-3F) ||
+        std::fabs(topBar - bottomBar) > 0.15F * std::max(topBar, bottomBar)) {
+        return std::nullopt;
+    }
+    const auto width = static_cast<float>(extent.Width);
+    const auto begin = std::max<int32_t>(scissor.X, static_cast<int32_t>(std::lround(topBar * 0.5F * width)));
+    const auto end = std::min<int32_t>(scissor.X + scissor.Width,
+                                       static_cast<int32_t>(std::lround((endInnerNdc + 1.0F) * 0.5F * width)));
+    PicaRect clipped = scissor;
+    clipped.X = end > begin ? begin : scissor.X;
+    clipped.Width = end > begin ? end - begin : 0;
+    return clipped;
+}
+
 // The canvas moved along the presented vertical (X) to the target's edge a
 // bar touches (PlanPicaCanvasDraw then places the bar and clips it there).
 [[nodiscard]] inline PicaCanvas PlanPicaCanvasAtEdge(const PicaCanvas& canvas, const PicaTargetExtent& extent,
