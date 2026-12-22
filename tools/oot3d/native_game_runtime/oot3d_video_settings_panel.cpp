@@ -382,10 +382,9 @@ private:
   }
 
   // config/grass (SWITCH_PORT.md, "Grass on deko3d"): off, measure only
-  // (placements and the grass: line, nothing drawn) or drawn. Read at start,
-  // so it applies on the next start (its budgets follow the FPS at once).
-  // config/grass_distance: how far it reaches, applied at once (the
-  // renderer reads the published choice at its next frame).
+  // (placements and the grass: line, nothing drawn) or drawn. Applied at
+  // once: off clears the grass, on grows it in (its budgets follow the
+  // FPS at once). config/grass_distance: how far it reaches, the same way.
   void DrawGrass() {
     ImGui::Separator();
     using Fast::Oot3d::GrassSwitchMode;

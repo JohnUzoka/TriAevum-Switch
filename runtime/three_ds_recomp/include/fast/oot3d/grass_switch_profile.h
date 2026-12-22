@@ -67,13 +67,11 @@ void PublishGrassSwitchDistance(GrassSwitchDistance distance) noexcept;
 //   into them over a distance.
 // - Off ("0", "off", "false"): test.9's grass exactly (every vertex does
 //   all the work, 5 blades everywhere).
+// config/grass_lod left the menu (0.3.5): the option was a comparison-build
+// choice, not a look. A file saved before still reads at the start (0/off/
+// false = draw every blade, test.9's grass); nothing writes it now.
 [[nodiscard]] bool ParseGrassSwitchLod(std::optional<std::string_view> fileText) noexcept;
 [[nodiscard]] bool ReadGrassSwitchLod(const std::filesystem::path& configDirectory);
-// Writes config/grass_lod (removes it for On, writes "0" for Off); false when that failed.
-[[nodiscard]] bool SaveGrassSwitchLod(const std::filesystem::path& configDirectory, bool on);
-// The menu's choice while the game runs (nullopt before any). Any thread.
-void PublishGrassSwitchLod(bool on) noexcept;
-[[nodiscard]] std::optional<bool> PublishedGrassSwitchLod() noexcept;
 
 // config/grass_fill (L3+R3 > Video > "Grass near Link", applied at once;
 // SWITCH_PORT.md "Grass on deko3d: nothing grows near Link"): how the fill

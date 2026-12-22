@@ -822,8 +822,11 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   12/21: "does it really do anything?"): Levels is the shipped behaviour and
   the "Every blade (test.9)" choice was a comparison build, not a look.
   The parser, the renderer's off path and a saved "0" stay (a file written
-  before this release keeps working); `PublishGrassSwitchLod` stays for the
-  same reason. The "test.9" wording in the remaining grass hints ("Grows
+  before this release keeps working; it is read at configure time). The
+  live publish path went in the same release (audit: with no menu control,
+  nothing published it - `PublishGrassSwitchLod`/`PublishedGrassSwitchLod`,
+  their atomic and the `GrassEndFrame` block cut, their test roundtrip
+  with them). The "test.9" wording in the remaining grass hints ("Grows
   in") now says what it does.
 - `Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight`,
   `FineTallIsTheFineBladeAtTheTallBand`, `StraightBandsAreThePortBladeAtTheOtherHeights` (profile equality to Small except
