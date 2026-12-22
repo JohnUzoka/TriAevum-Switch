@@ -899,16 +899,17 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
 - The first fix (first-writer per target and frame) did NOT work: the user
   retested build 69 RC2 on the console (12/22) and both symptoms persisted,
   identical. deko3d.txt says why: `depth (frame): always=1 full=1 ... first
-  .../full=1.00` - the frame's FIRST depth-writing draw is the game's own
-  depth reset, a full-target compare-Always quad (the `reset draw:` line:
-  `test always, z 1.00000001..1.00000001 x -1..1 y -1..1`), and it satisfies
-  the same Scene/OpaqueWorld + depth test/write condition. First-writer and
-  last-writer both end up recording a full-target viewport and an Always
-  compare: Always makes every blade pass the depth test (grass in front of
-  the whole paused world, Link included), and the full-target viewport
-  rasterizes blades over the bar rows however the world was shrunk. Normal
-  play hid this because there the record matched the world anyway. Neither
-  writer order can tell the reset and the bars from a real ground.
+  none/full/partial/tested=0.00/1.00/0.00/0.00` - the frame's FIRST depth-
+  writing draw is a full-target always-compare write (the `reset draw:` line
+  is one instance: `test always, z 1.00000001..1.00000001 x -1..1 y -1..1`).
+  For first-writer to leave the symptoms identical, that draw must be one of
+  the qualifying opaque world draws (a ground first would have fixed the aim
+  case), and it carries a full-target viewport and an Always compare: Always
+  makes every blade pass the depth test (grass in front of the whole paused
+  world, Link included) and the full viewport spreads blades over the bar
+  rows however the world was shrunk. Normal play hid this because there the
+  first and last qualifying draws are both grounds. No writer order can tell
+  such a quad from a real ground (reasoned from the logs, not captured).
 - Real fix: the record comes ONLY from a draw that is a grass SOURCE (a
   ground whose textures matched the grass rules; `GrassObserveDraw` now
   returns whether the draw published one, and `RecordPicaDraw` passes it to
