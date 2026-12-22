@@ -885,15 +885,22 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   shared pause stays (one menu edits both games; the seat owner's sticks
   drive it), and the host audio now Flushes when that pause opens, so the
   held note dies in clean silence instead of looping then underrunning.
-- Area entry keeps its concealment (the guest genuinely stops producing DSP
-  frames for ~0.2-1 s; the stretcher holds and fades it, as designed since
-  the fill work). Not changed here: the queue target stays ~52 ms so
-  ocarina strumming keeps its latency. If it still bothers the user,
-  measure the queue at each conceal event before raising it.
+- Area entry keeps its concealment (the guest genuinely stops producing
+  DSP frames for ~0.2-1 s), but the crackle shortened (the user, 12/21:
+  "the crackle was a bigger issue, it also happened loading into areas -
+  and earlier when the game slowed down without the shaders"): the
+  stretcher looped the last ~10 ms period at FULL level for ~40 ms, then
+  faded ~80 ms - a long gap heard as a held-note buzz. ConcealFullFrames
+  1300 -> 650 (~20 ms) and ConcealFadeFrames 2600 -> 1300 (~40 ms): a
+  real gap goes quiet in ~60 ms total; ordinary refresh jitter (under
+  ~20 ms) still crosses seamlessly at full level, and the synthetic
+  session tests are unchanged (200 ms drops: 0 re-primes; 72% scenes:
+  stretch, not conceal). The queue target stays ~52 ms so ocarina
+  strumming keeps its latency. Guard pins the numbers.
 - The frame-loop pause branch and instance 2's pause keep their guards;
-  one new guard pins the joined-player-2 condition. The probe's log line
-  now says what actually happened ("the games pause" / "go on behind the
-  menu"). 763/763 guards.
+  one new guard pins the joined-player-2 condition and one the concealment
+  numbers. The probe's log line now says what actually happened ("the
+  games pause" / "go on behind the menu"). 764/764 guards.
 
 ## SariaUI song list over the ocarina instruction box (0.3.4, 2026-12-11)
 

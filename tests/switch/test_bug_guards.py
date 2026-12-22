@@ -564,6 +564,10 @@ GUARDS = [
           r'return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen\(\) &&\s+'
           r'splitJoin\.Current\(\) != Join::Phase::Waiting;',
           test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("[decision] audio concealment goes quiet quickly (20 ms full, 40 ms fade): a long DSP gap must not loop a held note at full level (the area-entry crackle)",
+          "tools/oot3d/native_game_runtime/oot3d_host_audio_stream.h",
+          r'size_t ConcealFullFrames = 650;.*?size_t ConcealFadeFrames = 1300;',
+          test="oot3d_native_audio_tests (concealment keeps the level at first, then fades to silence)"),
     Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
