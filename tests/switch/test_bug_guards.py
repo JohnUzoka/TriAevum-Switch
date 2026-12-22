@@ -1459,6 +1459,11 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
           r'if \(!fileText\.has_value\(\)\) return GrassSwitchMode::Off;',
           test="oot3d_grass_switch_tests (ConfigFileMeaning)"),
+    Guard("[decision] grass: the scene record is first-writer per target and frame and skips an Always-compare draw: a late opaque screen quad (aim bars, pause dim) must not take the grass's viewport/compare",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'const uint64_t frame = mDevice\.Frame\(\);\s+'
+          r'if \(mGrassScene\.Target == &target && mGrassScene\.Frame == frame\) return;',
+          test="manual (aim mode: the grass no longer covers the black bars; pause: the grass no longer covers Link)"),
     Guard("[decision] grass: the deko3d draw hooks run only with config/grass = draw (mGrassDraws)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
           r'if \(mGrassDraws\) \{.*?'
@@ -1677,6 +1682,12 @@ GUARDS = [
           r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;\s+'
           r'profile\.TextureColorInfluence = height == GrassSwitchHeight::Tall \? 0\.85F : 0\.55F;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand, StraightBandsAreThePortBladeAtTheOtherHeights)"),
+    Guard("[decision] grass: \"Measure only\" shows only in dev builds (build 0, the 0.1.0-dev identity); a stable combo is Off/On",
+          "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
+          r'const bool isDevBuild = Oot3dNativeGame::BuildNumber\(\) == 0;.*?'
+          r'const char \*const allModes\[\] = \{"Off \(default\)", "Measure only \(log, not drawn\)", "On \(drawn\)"\};\s+'
+          r'const char \*const stableModes\[\] = \{"Off \(default\)", "On \(drawn\)"\};',
+          test="manual (L3+R3 > Video > Grass: dev build 0.1.0-dev shows three choices, a stable release two)"),
     Guard("[decision] grass on/off applies live: Off swaps the mode and collider flag at once, On with no state builds it with the preset and FPS the start remembered",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'if \(const auto mode = Oot3d::PublishedGrassSwitchMode\(\); mode\) \{.*?'

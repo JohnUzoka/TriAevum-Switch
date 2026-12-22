@@ -1192,10 +1192,20 @@ bool GfxRenderingAPIDeko3d::PublishPicaFrameTemporalSample(const Renderer3ds::Pi
 
 void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target, const Deko3d::PicaRect& viewport,
                                                const DkScissor& scissor, uint8_t depthCompare) {
+    // First-writer per target and frame (gfx_deko3d_api.h): the scene's own
+    // opaque world draws come first; a later screen-space quad (the aim
+    // letterbox bars, the pause dim) shares the attribution but must not
+    // replace the scene's viewport, scissor and compare (the grass then
+    // spread across the bars / the whole paused target, user 12/21). A new
+    // frame or target re-arms it.
+    const uint64_t frame = mDevice.Frame();
+    if (mGrassScene.Target == &target && mGrassScene.Frame == frame) return;
     mGrassScene.Viewport = viewport;
     mGrassScene.Scissor = scissor;
     mGrassScene.DepthCompare = depthCompare;
-    mGrassPoints.Scene(&target, mDevice.Frame());
+    mGrassScene.Target = &target;
+    mGrassScene.Frame = frame;
+    mGrassPoints.Scene(&target, frame);
 }
 
 void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target,
@@ -1363,7 +1373,10 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
         const uint32_t blades = Oot3d::GrassLodBlades(kind);
         const uint32_t target = Oot3d::GrassLodTargetBlades(kind);
         GrassLodUniforms u;
-        u.Scale = {parameters.Focal, parameters.MinimumDistance, parameters.RampInverse, 0.0F};
+        // Scale.w: the curved blade's screen-space tip floor in pixels
+        // (grass_fine_common.glsl; no AA in this backend, so a far tip
+        // would dash between pixels without it; the user, 12/21).
+        u.Scale = {parameters.Focal, parameters.MinimumDistance, parameters.RampInverse, 1.0F};
         u.Pixels = Oot3d::kGrassLodPixels;
         const float level = kind == Oot3d::GrassStreamKind::Tufts3 ? 1.0F
                             : kind == Oot3d::GrassStreamKind::Tufts1 ? 2.0F

@@ -1,5 +1,6 @@
 #include "oot3d_video_settings_panel.h"
 #include "oot3d_video_settings.h"
+#include "oot3d_build_version.h"
 #include "oot3d_fps_counter.h"
 #include "oot3d_native_launch_frame_rate.h"
 #include "oot3d_draw_distance_config.h"
@@ -388,11 +389,19 @@ private:
   void DrawGrass() {
     ImGui::Separator();
     using Fast::Oot3d::GrassSwitchMode;
-    const char *const modes[] = {"Off (default)", "Measure only (log, not drawn)",
-                                 "On (drawn)"};
-    int mode = static_cast<int>(mGrass);
-    if (ImGui::Combo("Grass", &mode, modes, 3)) {
-      mGrass = static_cast<GrassSwitchMode>(mode);
+    // "Measure only" (placements logged, nothing drawn) is a build for
+    // measuring cost, not a look: stable players only ever see Off/On. A
+    // config/grass = placements saved by a dev build stays read by the
+    // renderer (the stable combo shows it as On, its closest look).
+    const bool isDevBuild = Oot3dNativeGame::BuildNumber() == 0; // "0.1.0-dev", build 0
+    const char *const allModes[] = {"Off (default)", "Measure only (log, not drawn)", "On (drawn)"};
+    const char *const stableModes[] = {"Off (default)", "On (drawn)"};
+    const char *const *modes = isDevBuild ? allModes : stableModes;
+    const int modeCount = isDevBuild ? 3 : 2;
+    int mode = isDevBuild ? static_cast<int>(mGrass) : (mGrass == GrassSwitchMode::Off ? 0 : 1);
+    if (ImGui::Combo("Grass", &mode, modes, modeCount)) {
+      mGrass = isDevBuild ? static_cast<GrassSwitchMode>(mode)
+                          : (mode == 0 ? GrassSwitchMode::Off : GrassSwitchMode::Draw);
       Write("grass", [config = mConfig, mode = mGrass] { return Fast::Oot3d::SaveGrassSwitchMode(config, mode); });
       Fast::Oot3d::PublishGrassSwitchMode(mGrass);
     }

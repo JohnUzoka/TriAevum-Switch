@@ -885,6 +885,51 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   swap and the Off short-circuits; the publish roundtrip extends
   `BlendAndDensityDialsOverrideTheStyle`.
 
+## The grass no longer covers the aim bars or Link under the menu (0.3.5, 2026-12-21)
+
+- User (12/21, console RC): with grass on, blades drew over the aim-mode black
+  bars, and with the inventory up the grass stood in front of the whole paused
+  world (Link included), while the inventory UI itself stayed correct. Same
+  mechanism: the grass takes its viewport, scissor and depth compare from
+  `RememberGrassScene` (gfx_deko3d_pica_draw.cpp), recorded from the LAST
+  Scene/OpaqueWorld draw of the frame with depth test and write. The aim
+  letterbox bars (`ShrinkWindow`, drawn by `FUN_004228CC`/
+  `PauseRenderer_DrawViewPass`, return PC 0x002FEA68/74 - a CMB mesh, so
+  OpaqueWorld attribution, not Ui) and the pause redraw's late opaque quads
+  come after the grounds and replaced the real scene's record: the grass got
+  the bars' full-target viewport and their compare op (an Always/reset draw
+  makes every blade pass the depth test, which is the menu case). Fix:
+  `RememberGrassScene` is first-writer per target and frame (mGrassScene
+  carries the stamping target and frame; gfx_deko3d_api.h): the scene's own
+  opaque draws come first in the frame, a later same-attribution quad cannot
+  retake the record, and a new frame or target re-arms it. The bars and dim
+  are not draw points, so the grass still draws at the first real point
+  (translucent/overlay/transfer) - now with the ground pass's viewport,
+  scissor and compare instead of the late quad's, which puts it back under
+  the bars and behind Link. Two guards pin the first-writer body. Deliberately
+  not done: skipping Always-compare records, which would drop the grass
+  entirely if a ground pass itself compares Always. Untested against a real
+  aim/pause frame capture: the console check is the test (aim, open the
+  inventory with grass on).
+- The Grass menu combo hides "Measure only" in stable builds: the check is
+  `Oot3dNativeGame::BuildNumber() == 0` (the "0.1.0-dev" development
+  identity, oot3d_build_version.h; a shipped build is 69). A config/grass =
+  placements written by a dev build still reads (the stable combo shows it
+  as On, its closest look); the renderer's placements mode is unchanged.
+- Curved blade tips keep one pixel (the user, 12/21, album screenshot): the
+  Fine blade narrows to nothing at the tip (`1 - 0.75 t` on the near single
+  blades and the tuft cards), and with no AA anywhere in this backend a far
+  tip lands as a one-pixel dash, sawtoothing along the blade. `grass_lod_scale.w`
+  (the unused slot, now 1.0 in `GrassLodUniforms.Scale`) carries the screen-
+  space tip floor in pixels on a 1200x720 target; `grass_near_blade_point`
+  clamps `widthFactor` to it (world floor = px x eye distance / focal, capped
+  at the root width so a base smaller than a pixel stays as it was). The
+  tuft-card blades keep the PC's exact taper: widening them would break the
+  "summed blade width stays 0.84 of the card" coverage the far draws lean on.
+  The near ring is where tips are individually seen; far tufts' tips are
+  already under their neighbours. dksh regenerated (gen.py); the shape tests
+  keep the floor off (scale.w = 0) and pin the old curve exactly.
+
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
 - User report: L3+R3 gave a black screen with the game paused, and audio

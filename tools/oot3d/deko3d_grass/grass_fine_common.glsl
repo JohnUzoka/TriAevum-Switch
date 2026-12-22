@@ -106,6 +106,19 @@ vec3 grass_near_blade_point(vec3 root, vec2 facing, float halfWidth, float heigh
     float s = sin(twist);
     vec2 across = vec2(c * facing.x - s * facing.y, s * facing.x + c * facing.y);
     float widthFactor = t >= 1.0 ? 0.0 : 1.0 - 0.75 * t;
+    // The screen-space tip floor (grass_lod_scale.w, px on a 1200x720
+    // target, 0 = off): a blade never narrows below one pixel of its own
+    // projected width, so far tips stay solid instead of dashing between
+    // pixels (no AA in this backend; the user, 12/21, on the curved style).
+    float floorPx = grass_lod_scale.w;
+    if (floorPx > 0.0) {
+        float d = length(grass_eye.xyz - root);
+        float worldFloor = floorPx * max(d, 1.0) / max(grass_lod_scale.x, 1.0);
+        // Capped at the root's own width: a blade farther than its own base
+        // projects to under a pixel is not widened past its base (it stays
+        // the sub-pixel sliver it is).
+        widthFactor = clamp(widthFactor, worldFloor / (1.32 * halfWidth), 1.0);
+    }
     position.xz += across * (1.32 * halfWidth * widthFactor * side);
     return position;
 }
