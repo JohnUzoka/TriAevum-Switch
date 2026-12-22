@@ -1252,7 +1252,8 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     // First-writer within the frame and target; a new frame or target re-arms.
     if (!source) {
         // [DIAG] the frame's other qualifying opaque draws (bars, dim, reset):
-        // how many, and what state they would have given the grass.
+        // how many, and what state they would have given the grass. The
+        // record itself stays untouched (gfx_deko3d_api.h).
         if (auto* state = gGrass.load(std::memory_order_acquire); state != nullptr && state->Diag) {
             const bool full = viewport.X <= 0 && viewport.Y <= 0 &&
                               static_cast<int64_t>(viewport.X) + viewport.Width >= target.Extent.Width &&

@@ -1462,7 +1462,7 @@ GUARDS = [
     Guard("[decision] grass: the scene state (viewport/scissor/compare) is recorded only from a grass source draw, first-writer per target and frame: the frame's depth reset (first depth write, full-target compare-Always) and the late opaque screen quads (aim bars, pause dim) must not give the grass their state; the point gate still marks every qualifying opaque draw",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'mGrassPoints\.Scene\(&target, mDevice\.Frame\(\)\);.*?'
-          r'if \(!source\) return;\s+'
+          r'if \(!source\) \{.*?return;\s+\}\s+'
           r'const uint64_t frame = mDevice\.Frame\(\);\s+'
           r'if \(mGrassScene\.Target == &target && mGrassScene\.Frame == frame\) return;',
           test="manual (aim mode: the grass no longer covers the black bars; pause: the grass no longer covers Link)"),
