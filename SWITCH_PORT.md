@@ -872,7 +872,9 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `splitSeats != nullptr && DebugMenuOpen()`, and `splitSeats` exists as
   soon as drop-in split is configured (the console has config/split_screen,
   nobody joined): so a solo player got the shared pause too. The host audio
-  stream keeps ~52 ms queued (DesiredBuffered 2480 @48 kHz, SDLAudioPlayer);
+  stream keeps ~125 ms queued (DesiredBuffered clamped to 4096 frames at
+  the console's device rate, setup.cpp: "the console crackled whenever a
+  frame ran long");
   with no Submit the queue drains, the stretcher loops the last period and
   fades (the crackle), the SDL queue empties and re-primes ("SDL audio
   queue underrun #N; re-priming", 4 such lines in the console log) - the
