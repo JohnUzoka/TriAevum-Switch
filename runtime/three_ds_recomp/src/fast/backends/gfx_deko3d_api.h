@@ -440,16 +440,16 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // grass rules): how the grass draws (viewport and scissor with dynamic
     // resolution and widescreen applied, the scene's depth compare). Its
     // target and frame are mGrassPoints' Scene. Recorded only from source
-    // draws, first-writer per target and frame: every other draw that shares
-    // the opaque-world attribution carries state the grass must not copy -
-    // the game's frame depth reset (the frame's FIRST depth write, a full-
-    // target compare-Always quad: deko3d.txt "always=1 full=1 first ...full")
-    // and the late screen-space quads (the aim letterbox bars, the pause
-    // dim). Any of them gives the grass the whole target and an Always
-    // compare, and the blades then cover the bars and stand in front of the
-    // paused world (user, 12/21, both RCs). A ground source carries the
-    // world's own (aim-shrunk) viewport and its depth compare. The stamp
-    // below is that source draw's target and frame.
+    // draws, first-writer per target and frame: the game's frame depth reset
+    // (the frame's FIRST depth write, a full-target compare-Always quad:
+    // deko3d.txt "always=1 full=1 first ...full") and the aim letterbox bars
+    // are also opaque-world draws and must not give the grass their state.
+    // The source's own state is the right one (deko3d.txt DIAG: compare 2 =
+    // Less); note that it is NOT shrunk while aiming - the game band-limits
+    // the picture with its projection and fills the freed rows with the bar
+    // quads, so every draw here carries a full-target viewport. The bars are
+    // kept off the grass by the band clip, not by this record (mGrassBarBand,
+    // NotePicaLetterboxBar). The stamp below is that source draw's frame.
     struct GrassScene {
         Deko3d::PicaRect Viewport;
         DkScissor Scissor{};
@@ -458,6 +458,33 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
         uint64_t Frame = ~0ULL;
     };
     GrassScene mGrassScene;
+    // The picture band the game's aim/cutscene letterbox leaves (the frame's
+    // bar quads' inner edges, NDC along the presented vertical; axis 0 = the
+    // target's X, -1 = X 0). The game draws the full-target world, then the
+    // black bars late in the opaque block, and never shrinks a viewport to
+    // the band (deko3d.txt: every grass source carries viewport 0,0 720x1280
+    // while the bars are up). The grass draws at the first draw point after
+    // the frame's opaque world draws, so its own blades cover those quads
+    // (user, 12/21 and 12/22, still after RC3: the source-only record fixed
+    // nothing because the source state was always right). Recorded per
+    // target and frame from the quads themselves (NotePicaLetterboxBar); the
+    // grass's scissor is clipped to the band (DrawGrass), so the bars stay
+    // black and the blades cut at the band edge. Both inner edges must be
+    // seen (a lone match leaves the band alone): the letterbox always draws
+    // its pair, and one partial match (a wide ground quad at the frame's
+    // edge, or the frame's full-target depth reset, which spans both axes)
+    // must never crop the world.
+    struct GrassBarBand {
+        const void* Target = nullptr;
+        uint64_t Frame = ~0ULL;
+        bool StartSeen = false;
+        bool EndSeen = false;
+        float StartInnerNdc = 0.0F; // X where the first bar ends (band begins)
+        float EndInnerNdc = 0.0F;   // X where the last bar begins (band ends)
+    };
+    GrassBarBand mGrassBarBand;
+    void NotePicaLetterboxBar(const Deko3d::PicaTarget& target, const GfxNativePicaDrawView& draw,
+                              const Deko3d::PicaRect& viewport);
     // Where the grass goes in the frame: before a translucent world draw, an
     // overlay (HUD, minimap, title card) or the display transfer, whichever
     // comes first (grass_draw_point.h).

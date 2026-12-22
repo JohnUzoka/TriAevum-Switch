@@ -910,18 +910,53 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   rows however the world was shrunk. Normal play hid this because there the
   first and last qualifying draws are both grounds. No writer order can tell
   such a quad from a real ground (reasoned from the logs, not captured).
-- Real fix: the record comes ONLY from a draw that is a grass SOURCE (a
-  ground whose textures matched the grass rules; `GrassObserveDraw` now
-  returns whether the draw published one, and `RecordPicaDraw` passes it to
-  `RememberGrassScene`, which ignores non-sources for the state record).
-  Sources carry the world's own viewport (shrunk to the picture while
-  aiming) and its LessEqual compare; the reset, the bars and the pause dim
-  are never sources (the reset has no rule texture, the bars are vertex-
-  colour quads). First-writer within the frame and target is kept, and the
-  draw-POINT gate still marks every qualifying opaque world draw, so the
-  grass still draws at the first point of a target even in a frame whose
-  only qualifying opaque draws are screen quads. Two guards pin the record
-  body and the flag's trip through RecordPicaDraw.
+- Fix attempt 2 (RC3, PR #44, merged d1c14f87): the record comes ONLY from a
+  draw that is a grass SOURCE (a ground whose textures matched the grass
+  rules; `GrassObserveDraw` returns whether the draw published one, and
+  `RecordPicaDraw` passes it to `RememberGrassScene`, which ignores
+  non-sources for the state record). First-writer within the frame and
+  target is kept, and the draw-POINT gate still marks every qualifying
+  opaque world draw. Two guards pin the record body and the flag's trip
+  through RecordPicaDraw. This fixed the depth compare (a source's compare
+  is the scene's, Less, not the reset's Always), which is what put the grass
+  in front of the paused world: the user's 12/22 Items-menu photos show the
+  world and its grass layered correctly behind the menu. The bars were NOT
+  fixed: the user's fresh 12/22 photos still show green tips inside the
+  black rows.
+- What the bars really are (measured, not reasoned): a diagnostic build
+  (branch grass-diag, PR #45, one log line a window with the recorded
+  viewport/scissor/compare and the counts of the skipped non-source draws)
+  on the console's aim frames printed `record viewport 0,0 720x1280 scissor
+  0,0 720x1280 compare 2 | source 543 (full 543, Always 0) | skipped 20899
+  (full 20899, Always 0)`. Every single grass source draws with a
+  full-target viewport while the bars are up: the game never shrinks a
+  viewport for the letterbox. It projects the picture into a band (Shrink-
+  Window scales the frustum) and fills the freed rows with bar quads, inside
+  the opaque block that runs before the grass (the draw-point gate puts the
+  grass at the first draw point after the frame's opaque world draws). So no
+  writer order could ever have fixed this: the source state was always
+  correct, and the grass's own full-target projection simply reaches into
+  the bar rows and paints over them. The Always-compare fear (the reset's
+  state reaching the record) was also unfounded at the gate: Always 0 in the
+  whole window.
+- The fix: record the frame's bar quads themselves and clip the grass to the
+  band between them. `NotePicaLetterboxBar` (gfx_deko3d_grass.cpp, called
+  for every draw of 16 vertices or fewer from RecordPicaDraw; ground draws
+  are far above that count) projects the quad (PicaDrawGeometryNdcBounds,
+  the same geometry the tall rule uses) and takes its inner edge along the
+  presented vertical when it matches the bar shape (ClassifyPicaLetterbox-
+  Bar: full width, from one edge to at most the middle; a full-target cover
+  like the depth reset is no edge). `DrawGrass` clips its scissor to the
+  band between the two inner edges (PlanPicaLetterboxBandScissor) - the
+  viewport stays whole, so the picture is not squeezed, only clipped. Only
+  a PAIR of equal-height bands counts (ShrinkWindow's bars are symmetric):
+  one lone edge, an unequal pair (a menu header and a footer are different
+  heights) or a strip inside leave the grass whole. Split screen keeps its
+  canvas placement (tall, zoom), the rule is fullscreen-only. The log grows
+  one line a window: `band clipped n/m draws | bar pairs p, full covers c`.
+  oot3d_deko3d_backend_tests (TestLetterboxBandScissor) pins the console's
+  720x1280 target and the photos' 40-row bars (the band is rows 40..680),
+  the rejections, and the tall exclusion.
 - The Grass menu combo hides "Measure only" in stable builds: the check is
   `Oot3dNativeGame::BuildNumber() == 0` (the "0.1.0-dev" development
   identity, oot3d_build_version.h; a shipped build is 69). A config/grass =

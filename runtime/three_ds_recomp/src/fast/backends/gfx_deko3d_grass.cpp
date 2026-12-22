@@ -40,6 +40,7 @@
 #include "fast/oot3d/graphics_settings.h"
 #include "fast/oot3d/graphics_settings_persistence.h"
 #include "fast/oot3d/pica_grass_source.h"
+#include "fast/renderer3ds/pica_draw_coverage.h"
 #include "gfx_deko3d_api.h"
 #include "gfx_deko3d_device.h"
 #include "gfx_deko3d_grass_dksh.h"
@@ -373,6 +374,14 @@ struct GrassState {
     // In-between frames, and those that had the real frame's placements but
     // none of its source draws to take their camera from.
     uint64_t InBetweenFrames = 0, InBetweenWithoutCamera = 0;
+    // Grass draws of the log window with the aim/cutscene bar band recorded
+    // (BandFrames), and those whose scissor the band actually clipped
+    // (BandClipped, mGrassBarBand).
+    uint64_t BandFrames = 0, BandClipped = 0;
+    // Opaque-world draws the bar classifier matched, of the log window:
+    // letterbox bars (both edges of a pair seen) and full-target covers
+    // (the reset quad; the pause dim if it is opaque).
+    uint64_t BarPairs = 0, CoverDraws = 0;
     // config/grass_hold: the scene's wait for its first grass (frame start,
     // GrassBeginFrame), its draw points without a cull before that grass,
     // and the waits of the log window.
@@ -1156,6 +1165,15 @@ void GrassEndFrame(uint64_t frame) {
             static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Transfer)),
             static_cast<unsigned long long>(state->Points.AfterOverlay),
             static_cast<unsigned long long>(state->Points.SourcesAfter));
+        // The letterbox band: how many of the window's grass draws saw a
+        // bar pair recorded, and how many got their scissor clipped by it;
+        // how many frames of the window matched a bar pair at all, and how
+        // many full-target cover quads (the depth reset, a fade) the
+        // classifier saw.
+        Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu, full covers %llu",
+            static_cast<unsigned long long>(frame), static_cast<unsigned long long>(state->BandClipped),
+            static_cast<unsigned long long>(state->BandFrames), static_cast<unsigned long long>(state->BarPairs),
+            static_cast<unsigned long long>(state->CoverDraws));
     }
     state->Frames = 0;
     state->Published = 0;
@@ -1178,6 +1196,7 @@ void GrassEndFrame(uint64_t frame) {
     state->OtherTargetRanges = 0;
     state->GapsBase = state->Gaps.Gaps;
     state->InBetweenFrames = state->InBetweenWithoutCamera = 0;
+    state->BandFrames = state->BandClipped = state->BarPairs = state->CoverDraws = 0;
     state->HoldMicros = state->HoldFrames = state->HoldTimeouts = 0;
     state->Points = {};
     state->StaleBase = state->Slots.StaleFrames;
@@ -1201,16 +1220,15 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     // where only they qualify still draws its grass at its point).
     mGrassPoints.Scene(&target, mDevice.Frame());
     // The state record (viewport, scissor, depth compare) comes only from a
-    // grass SOURCE draw (gfx_deko3d_api.h). The frame's other opaque-world
-    // draws - its depth reset (the frame's first depth write, a full-target
-    // compare-Always quad: deko3d.txt "always=1 full=1 first ...full=1") and
-    // the late screen quads (the aim letterbox bars, the pause dim) - all
-    // carry a full-target viewport and an Always compare; taking those spread
-    // the blades over the bars and let them pass every depth test, in front
-    // of the paused world (user, 12/21, both RCs: the last-writer took the
-    // bars' state, the first-writer took the reset's). A ground source
-    // carries the world's own viewport (shrunk while aiming) and its compare.
-    // First-writer within the frame and target; a new frame or target re-arms.
+    // grass SOURCE draw (gfx_deko3d_api.h): its depth compare is the scene's
+    // (DIAG in deko3d.txt: compare 2 = Less on every source), while the
+    // frame's depth reset carries a compare-Always one. First-writer within
+    // the frame and target; a new frame or target re-arms. What the last- and
+    // first-writer versions could not fix - the blades over the aim bars and
+    // over the paused world (user, 12/21, both RCs) - was never this record:
+    // the sources carry a full-target viewport too, aiming included (DIAG:
+    // source 543, full 543). The bars are handled by the band clip below;
+    // this stays a source-only record for the compare.
     if (!source) return;
     const uint64_t frame = mDevice.Frame();
     if (mGrassScene.Target == &target && mGrassScene.Frame == frame) return;
@@ -1219,6 +1237,74 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     mGrassScene.DepthCompare = depthCompare;
     mGrassScene.Target = &target;
     mGrassScene.Frame = frame;
+}
+
+// The picture band of the aim/cutscene letterbox (and the pause dim),
+// recorded per target and frame from the opaque world draws that are not
+// grass sources (gfx_deko3d_api.h, mGrassBarBand). Both run on the render
+// thread inside RecordPicaDraw.
+void GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& target, const GfxNativePicaDrawView& draw,
+                                                 const Deko3d::PicaRect& viewport) {
+    // Only the usual full-screen top target: tall split screen and zoom
+    // already place the bars through their canvas (PlanPicaCanvasAtEdge).
+    if (target.Extent.WideFactor < 1.0F || target.Extent.CanvasFactor < 1.0F) {
+        return;
+    }
+    // A placed-UI or partial-viewport draw is not a bar: the bars' guest
+    // viewport covers the whole framebuffer (the tall rule's own gate).
+    if (!(viewport.X <= 0 && viewport.Y <= 0 &&
+          static_cast<int64_t>(viewport.X) + viewport.Width >= static_cast<int64_t>(target.Extent.Width) &&
+          static_cast<int64_t>(viewport.Y) + viewport.Height >= static_cast<int64_t>(target.Extent.Height))) {
+        return;
+    }
+    if (draw.VertexUniformBytes.size() <
+        Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
+        return;
+    }
+    uint32_t booleanUniforms = 0U;
+    std::memcpy(&booleanUniforms, draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexBooleanMaskOffset,
+                sizeof(booleanUniforms));
+    const auto bounds = Renderer3ds::PicaDrawGeometryNdcBounds(
+        draw, booleanUniforms, draw.VertexUniformBytes.subspan(Oot3d::kPicaPackedVertexFloatOffset));
+    if (!bounds.has_value()) {
+        return;
+    }
+    const auto& minimum = bounds->Minimum;
+    const auto& maximum = bounds->Maximum;
+    constexpr float kEdge = 1.0F - 1.0e-3F;
+    // Every one of these quads spans the whole presented width (NDC axis 1).
+    if (!(minimum[1] <= -kEdge) || !(maximum[1] >= kEdge)) {
+        return;
+    }
+    const uint64_t frame = mDevice.Frame();
+    if (mGrassBarBand.Target != &target || mGrassBarBand.Frame != frame) {
+        mGrassBarBand = GrassBarBand{&target, frame, false, false, 0.0F, 0.0F};
+    }
+    auto* state = gGrass.load(std::memory_order_acquire);
+    // A quad spanning the whole presented vertical is never a band edge (the
+    // classifier rejects it); counted for the log only (the frame's depth
+    // reset always is one).
+    if (minimum[0] <= -kEdge && maximum[0] >= kEdge) {
+        if (state != nullptr) ++state->CoverDraws;
+        return;
+    }
+    const auto bar = ClassifyPicaLetterboxBar(target.Extent, minimum, maximum);
+    if (!bar.has_value()) {
+        return;
+    }
+    const bool pairBefore = mGrassBarBand.StartSeen && mGrassBarBand.EndSeen;
+    if (bar->Edge == Deko3d::PicaEdgeBar::Start) {
+        // A bar's pixels reach up to its inner edge: the band starts at the
+        // deepest start bar of the frame.
+        mGrassBarBand.StartInnerNdc =
+            mGrassBarBand.StartSeen ? std::max(mGrassBarBand.StartInnerNdc, bar->InnerNdc) : bar->InnerNdc;
+        mGrassBarBand.StartSeen = true;
+    } else {
+        mGrassBarBand.EndInnerNdc =
+            mGrassBarBand.EndSeen ? std::min(mGrassBarBand.EndInnerNdc, bar->InnerNdc) : bar->InnerNdc;
+        mGrassBarBand.EndSeen = true;
+    }
+    if (state != nullptr && !pairBefore && mGrassBarBand.StartSeen && mGrassBarBand.EndSeen) ++state->BarPairs;
 }
 
 void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target,
@@ -1473,7 +1559,34 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
         const auto& viewport = mGrassScene.Viewport;
         ApplyDkViewport(cmd, static_cast<float>(viewport.X), static_cast<float>(viewport.Y),
                         static_cast<float>(viewport.Width), static_cast<float>(viewport.Height));
-        dkCmdBufSetScissors(cmd, 0, &mGrassScene.Scissor, 1);
+        // The aim/cutscene letterbox (mGrassBarBand): the game's bars are
+        // drawn in this frame's opaque block, before the grass, and the
+        // grass's own projection covers the whole target, so without this
+        // the blades paint over the bars (the photos, 12/22). The scissor
+        // gets the band between the two bars' inner edges (NDC along X, the
+        // presented vertical); the viewport stays whole, so nothing is
+        // squeezed, only clipped. Neither edge is trusted alone.
+        // The letterbox's two bars are the same height (ShrinkWindow draws
+        // them as a pair); a pair of different-height bands (a menu header
+        // and a footer, say) is not the letterbox and leaves the grass
+        // whole (PlanPicaLetterboxBandScissor).
+        const auto& band = mGrassBarBand;
+        DkScissor scissor = mGrassScene.Scissor;
+        if (band.Target == &target && band.Frame == frame && band.StartSeen && band.EndSeen) {
+            const auto clipped =
+                PlanPicaLetterboxBandScissor(target.Extent,
+                                             PicaRect{scissor.x, scissor.y, static_cast<int32_t>(scissor.width),
+                                                     static_cast<int32_t>(scissor.height)},
+                                             band.StartInnerNdc, band.EndInnerNdc);
+            if (clipped.has_value()) {
+                scissor = {clipped->X, clipped->Y, static_cast<uint32_t>(clipped->Width),
+                           static_cast<uint32_t>(clipped->Height)};
+                ++state->BandFrames;
+                if (scissor.x != mGrassScene.Scissor.x || scissor.width != mGrassScene.Scissor.width)
+                    ++state->BandClipped;
+            }
+        }
+        dkCmdBufSetScissors(cmd, 0, &scissor, 1);
         // grass_vsh.glsl: one instance per tuft; the blade programs pull their tufts.
         if (lod) dkCmdBufBindVtxAttribState(cmd, &kNoAttribute, 0);
         else bindInstanceAttributes(1U);
