@@ -436,14 +436,21 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // config/grass = draw (gfx_deko3d_grass.cpp). mGrassDraws is false in
     // every other case, and then nothing below is touched.
     bool mGrassDraws = false;
-    // The opaque world draw of the frame that last reached a target: how the
-    // grass draws (viewport and scissor with dynamic resolution and
-    // widescreen applied, the scene's depth compare). Its target and frame are
-    // mGrassPoints' Scene.
+    // The FIRST real opaque world draw of the frame's target: how the grass
+    // draws (viewport and scissor with dynamic resolution and widescreen
+    // applied, the scene's depth compare). Its target and frame are
+    // mGrassPoints' Scene. First-writer per target and frame: late
+    // screen-space quads that share the opaque-world attribution (the aim
+    // letterbox bars, the pause dim) draw after the grounds and would
+    // otherwise replace the scene's viewport and compare with theirs (user,
+    // 12/21: grass over the aim bars and over the paused world). The stamp
+    // below is that first draw's target and frame.
     struct GrassScene {
         Deko3d::PicaRect Viewport;
         DkScissor Scissor{};
         uint8_t DepthCompare = 0;
+        const void* Target = nullptr;
+        uint64_t Frame = ~0ULL;
     };
     GrassScene mGrassScene;
     // Where the grass goes in the frame: before a translucent world draw, an

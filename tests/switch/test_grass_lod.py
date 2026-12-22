@@ -275,7 +275,7 @@ DKSH_SHA256 = {
     "kGrassLodNearVertexDksh": "ae73a414d53465f3b8383d1355ef43f775b8ef1b58f7151f21d26aa3c0b8f7da",
     "kGrassFineTuftVertexDksh": "2572010ab86109ce59b7c723b8d2756ca50e0945b0c1c7537b2f628ff12d713a",
     "kGrassFineLodFarVertexDksh": "671bd9c4bd4b3303f47fb67fce7e15ec193a868be9f55fc3d1fc2db59445ef84",
-    "kGrassFineLodNearVertexDksh": "4fec260dade3b9602bddf62043ee0cdd2269e8a3960a00679670eb4f9aa2364a",
+    "kGrassFineLodNearVertexDksh": "fd0ccd74e403bcd105832c5efeb0fb8470dc12f0c8dce5e7c2056347441436d9",
 }
 
 
@@ -475,6 +475,37 @@ class GrassFineBlade(unittest.TestCase):
                 self.assertAlmostEqual(got[0], centre + (tip - centre) * t + curve * t * t + side * half_base * width,
                                        delta=2.0e-6)
                 self.assertAlmostEqual(got[1], tip_y * (t - droop * t * t * t), delta=2.0e-6)
+
+    def test_the_screen_space_tip_floor_keeps_far_tips_one_pixel_wide(self):
+        # grass_lod_scale.w (GrassLodUniforms.Scale[3], 1.0 in the draws):
+        # the near blade's widthFactor clamps to floorPx x eye distance /
+        # focal, in world units over 1.32 x halfWidth, capped at the root's
+        # own width. With w = 0 (every host test) the PC taper is exact.
+        root = Vec([0.0, 0.0, 0.0])
+        facing = Vec([1.0, 0.0])
+        self.program.globals["grass_eye"] = Vec([0.0, 0.0, -1000.0, 0.0])
+        self.program.globals["grass_lod_scale"] = Vec([600.0, 800.0, 1.0 / 400.0, 1.0])
+        half_width, height = 1.8, 10.0
+        for t in (0.5, 0.9, 1.0):
+            # side = 1 minus side = 0 is the half width at that height.
+            wide = self.program.call("grass_near_blade_point", root, facing, half_width, height,
+                                     Vec([0.0, 0.0]), 0.7, -0.3, f32(t), 1.0).c
+            spine = self.program.call("grass_near_blade_point", root, facing, half_width, height,
+                                      Vec([0.0, 0.0]), 0.7, -0.3, f32(t), 0.0).c
+            got = math.hypot(wide[0] - spine[0], wide[2] - spine[2])
+            # eye distance 1000, focal 600, floor 1 px: world half width >=
+            # 1000 / 600 = 1.667, natural 1.32 x 1.8 x (1 - 0.75 t) below it
+            # for t > ~0.3: the floor holds all three heights.
+            self.assertGreaterEqual(got, 1000.0 / 600.0 - 1.0e-3, t)
+            self.assertLessEqual(got, 1.32 * half_width + 1.0e-3, t)  # capped at the root
+        # w = 0: the PC taper exactly (the tests above run with this).
+        self.program.globals["grass_lod_scale"] = Vec([600.0, 800.0, 1.0 / 400.0, 0.0])
+        wide = self.program.call("grass_near_blade_point", root, facing, half_width, height,
+                                 Vec([0.0, 0.0]), 0.7, -0.3, f32(0.5), 1.0).c
+        spine = self.program.call("grass_near_blade_point", root, facing, half_width, height,
+                                  Vec([0.0, 0.0]), 0.7, -0.3, f32(0.5), 0.0).c
+        natural = 1.32 * half_width * (1.0 - 0.75 * 0.5)
+        self.assertAlmostEqual(math.hypot(wide[0] - spine[0], wide[2] - spine[2]), natural, delta=1.0e-3)
 
     def test_collision_bend_keeps_every_near_row_above_its_root(self):
         # One collider contributes 1.5 at its centre; the stream's jitter
