@@ -557,7 +557,10 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         // first overlay (HUD, minimap, title card) into the target whose
         // opaque world and grass sources were drawn this frame (once per
         // frame; grass_draw_point.h). Sky and unknown layers can come between
-        // opaque draws.
+        // opaque draws. A full-target world COVER that follows this frame's
+        // grounds is a third point, and goes first of the three where it
+        // exists: RecordPicaDraw below classifies the small quads and asks
+        // the same gate (a cover before the grounds takes nothing).
         if (const auto point = Oot3d::GrassDrawPointOf(draw.CompositionDomain, draw.Composition.Layer)) {
             DrawGrass(key, *target, *point);
         }
@@ -692,6 +695,24 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
     if (colorMask == 0U && !draw.DepthWriteEnabled && !stencilWrites) {
         ++mCounters.PicaNoEffectSkipped;
         return false;
+    }
+    if (mGrassDraws && draw.VertexCount <= 16U) {
+        // The aim/cutscene bar quads and the frame's full-target world
+        // covers: screen quads, four to sixteen vertices (ground draws carry
+        // far more, and PicaDrawGeometryNdcBounds caps at 16). The band
+        // between the bars is where the grass may draw; a COVER that comes
+        // after the frame's grounds is the Items screen's second full-target
+        // world write (deko3d.txt `depth (frame): always=2 full=2` on those
+        // frames against `always=1 full=1` normally), which overwrites the
+        // depth the world drew - the grass goes before it, so the backdrop
+        // keeps its painter order instead of the blades standing in front of
+        // everything (the user's 12/22 Items screen).
+        // Before any bind of this draw: DrawGrass rebinds the whole pipeline,
+        // and this draw's own binds then follow. The note reads only the
+        // draw's raw fields and the target extent, so it runs here as well
+        // as it did after the viewport.
+        const auto kind = NotePicaLetterboxBar(target, draw, grassSource);
+        if (kind == Oot3d::GrassCoverKind::Cover) DrawGrass(key, target, Oot3d::GrassDrawPoint::Cover);
     }
 
     DkCmdBuf cmd = mDevice.Cmd();
@@ -917,25 +938,10 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
         return false;
     }
     dkCmdBufSetScissors(cmd, 0, &dkScissor, 1);
-    if (mGrassDraws && draw.VertexCount <= 16U) {
-        // The aim/cutscene bar quads (screen quads, at most a strip of a few
-        // vertices): the band between them is where the grass may draw
-        // (NotePicaLetterboxBar in gfx_deko3d_grass.cpp). Before the
-        // composition gate below: a bar quad's depth-write state is not what
-        // identifies it, and the note must run for every draw of the frame's
-        // opaque block, which is all that runs before this frame's grass
-        // (grass_draw_point.h). The count is PicaDrawGeometryNdcBounds' own
-        // cap (16): ground draws carry far more vertices and cost nothing.
-        NotePicaLetterboxBar(target, draw, viewport);
-    }
     if (mGrassDraws && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Scene &&
         draw.Composition.Layer == Renderer3ds::PicaCompositionLayer::OpaqueWorld && draw.DepthTestEnabled &&
         draw.DepthWriteEnabled) {
         RememberGrassScene(target, viewport, dkScissor, DekoCompareOp(draw.DepthCompare), grassSource);
-        // The aim/cutscene bar quads and the pause dim (not a ground source)
-        // set the band the grass clips to; a source draw is always textured
-        // ground and never a bar. See NotePicaLetterboxBar (grass.cpp).
-        if (!grassSource) NotePicaLetterboxBar(target, draw, viewport);
     }
     mDevice.Checkpoint("draw.viewport");
     // The viewport inside the scissor (the scissor is inside the target extent).

@@ -483,8 +483,17 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
         float EndInnerNdc = 0.0F;   // X where the last bar begins (band ends)
     };
     GrassBarBand mGrassBarBand;
-    void NotePicaLetterboxBar(const Deko3d::PicaTarget& target, const GfxNativePicaDrawView& draw,
-                              const Deko3d::PicaRect& viewport);
+    // Records the frame's letterbox band from a small (16 vertices or fewer)
+    // draw and says what its projected geometry was: a Bar edge, a
+    // full-target Cover, or nothing (NotePicaLetterboxBar, gfx_deko3d_grass.cpp).
+    // Called at the top of RecordPicaDraw, before that draw binds any state:
+    // a Cover takes the grass with it (DrawGrass at GrassDrawPoint::Cover,
+    // whose gate grants it only once this frame's grounds were drawn) and
+    // DrawGrass rebinds the pipeline, so the cover's own binds have to follow.
+    // `grassSource` skips the frame's grounds: a small ground tile is neither
+    // a bar nor a cover.
+    [[nodiscard]] Oot3d::GrassCoverKind NotePicaLetterboxBar(const Deko3d::PicaTarget& target,
+                                                             const GfxNativePicaDrawView& draw, bool grassSource);
     // Where the grass goes in the frame: before a translucent world draw, an
     // overlay (HUD, minimap, title card) or the display transfer, whichever
     // comes first (grass_draw_point.h).
