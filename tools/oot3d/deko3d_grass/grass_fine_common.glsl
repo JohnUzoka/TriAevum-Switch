@@ -110,15 +110,17 @@ vec3 grass_near_blade_point(vec3 root, vec2 facing, float halfWidth, float heigh
     // target, 0 = off): a blade never narrows below one pixel of its own
     // projected width, so far tips stay solid instead of dashing between
     // pixels (no AA in this backend; the user, 12/21, on the curved style).
+    // max(), not clamp(): past the blade's base distance (whole blade under
+    // a pixel) the floor stands above 1.0, and GLSL clamp with min > max is
+    // undefined; min(..., 1.0) then keeps the blade its root width instead of
+    // inflating it.
     float floorPx = grass_lod_scale.w;
     if (floorPx > 0.0) {
         float d = length(grass_eye.xyz - root);
         float worldFloor = floorPx * max(d, 1.0) / max(grass_lod_scale.x, 1.0);
-        // Capped at the root's own width: a blade farther than its own base
-        // projects to under a pixel is not widened past its base (it stays
-        // the sub-pixel sliver it is).
-        widthFactor = clamp(widthFactor, worldFloor / (1.32 * halfWidth), 1.0);
+        widthFactor = max(widthFactor, worldFloor / (1.32 * halfWidth));
     }
+    widthFactor = min(widthFactor, 1.0);
     position.xz += across * (1.32 * halfWidth * widthFactor * side);
     return position;
 }
@@ -128,8 +130,15 @@ vec3 grass_near_blade_point(vec3 root, vec2 facing, float halfWidth, float heigh
 // seen on the card: the centre line to the tip bent sideways by `curve` t^2
 // (card widths), the height drooping (t - droop t^3, of tipY), the width
 // narrowing as the PC's (1 - 0.75 t, none at the tip). Card x and height y.
-vec2 grass_tuft_xy(float centre, float halfBase, float tip, float tipY, float curve, float t, float side) {
+// `tipFloor`: the same screen-space tip floor in card units (world floor
+// divided by the blade's card half width, 2 x halfBase x |card half|; 0 =
+// off), the caller's grass_lod_scale.w with this blade's own distance and
+// sideHalf; at t = 1 the tip keeps that width instead of nothing, the far
+// cards' tips staying solid at the cost of 1 px of overlap on the card.
+vec2 grass_tuft_xy(float centre, float halfBase, float tip, float tipY, float curve, float t, float side,
+                   float tipFloor) {
     float width = t >= 1.0 ? 0.0 : 1.0 - 0.75 * t;
+    if (tipFloor > 0.0) width = min(max(width, tipFloor), 1.0);
     float x = mix(centre, tip, t) + curve * t * t + side * halfBase * width;
     return vec2(x, tipY * (t - GRASS_NEAR_SHAPE.y * t * t * t));
 }

@@ -1459,10 +1459,16 @@ GUARDS = [
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
           r'if \(!fileText\.has_value\(\)\) return GrassSwitchMode::Off;',
           test="oot3d_grass_switch_tests (ConfigFileMeaning)"),
-    Guard("[decision] grass: the scene record is first-writer per target and frame and skips an Always-compare draw: a late opaque screen quad (aim bars, pause dim) must not take the grass's viewport/compare",
+    Guard("[decision] grass: the scene state (viewport/scissor/compare) is recorded only from a grass source draw, first-writer per target and frame: the frame's depth reset (first depth write, full-target compare-Always) and the late opaque screen quads (aim bars, pause dim) must not give the grass their state; the point gate still marks every qualifying opaque draw",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'mGrassPoints\.Scene\(&target, mDevice\.Frame\(\)\);.*?'
+          r'if \(!source\) return;\s+'
           r'const uint64_t frame = mDevice\.Frame\(\);\s+'
           r'if \(mGrassScene\.Target == &target && mGrassScene\.Frame == frame\) return;',
+          test="manual (aim mode: the grass no longer covers the black bars; pause: the grass no longer covers Link)"),
+    Guard("[decision] grass: the scene record carries the draw's grass-source flag through RecordPicaDraw (gfx_deko3d_pica_draw.cpp): only a source draw may set the grass's viewport/scissor/compare",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
+          r'RememberGrassScene\(target, viewport, dkScissor, DekoCompareOp\(draw\.DepthCompare\), grassSource\);',
           test="manual (aim mode: the grass no longer covers the black bars; pause: the grass no longer covers Link)"),
     Guard("[decision] grass: the deko3d draw hooks run only with config/grass = draw (mGrassDraws)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_pica_draw.cpp",
