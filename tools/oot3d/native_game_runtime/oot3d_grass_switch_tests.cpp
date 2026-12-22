@@ -2037,7 +2037,7 @@ TEST(Oot3dGrassInterpolatedFrames, SnapshotOnlyFramesKeepGrassAcrossLateCullsAnd
     ASSERT_TRUE(camera.has_value());
     GrassStreamPlacement source{GridPlacement(2000.0F, 200.0F, kIdentity), *camera, {0, 100, 0}};
 
-    for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::Fine}) {
+    for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::FineSmall}) {
         auto settings = GrassStreamSettingsFromProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, style));
         settings.Lod = true;
         for (const bool snapshotAware : {false, true}) {
@@ -2784,30 +2784,49 @@ TEST(Oot3dGrassStyle, ConfigFileMeaning) {
     EXPECT_EQ(ParseGrassSwitchStyle(std::nullopt), GrassSwitchStyle::Default); // absent: Default
     EXPECT_EQ(ParseGrassSwitchStyle(""), GrassSwitchStyle::Default);
     EXPECT_EQ(ParseGrassSwitchStyle("default\n"), GrassSwitchStyle::Default);
-    EXPECT_EQ(ParseGrassSwitchStyle("fine\n"), GrassSwitchStyle::Fine);
-    EXPECT_EQ(ParseGrassSwitchStyle("  fine \r\n"), GrassSwitchStyle::Fine);
+    EXPECT_EQ(ParseGrassSwitchStyle("fine\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("  fine \r\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("small\n"), GrassSwitchStyle::FineSmall);    // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("medium\n"), GrassSwitchStyle::FineMedium);  // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("fine_tall\n"), GrassSwitchStyle::FineMedium); // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("tall\n"), GrassSwitchStyle::FineTall);      // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("fine_pc\n"), GrassSwitchStyle::FineTall);   // old word
+    EXPECT_EQ(ParseGrassSwitchStyle("curved_short\n"), GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("curved_medium\n"), GrassSwitchStyle::FineMedium);
+    EXPECT_EQ(ParseGrassSwitchStyle("curved_tall\n"), GrassSwitchStyle::FineTall);
+    EXPECT_EQ(ParseGrassSwitchStyle("straight_short\n"), GrassSwitchStyle::StraightSmall);
+    EXPECT_EQ(ParseGrassSwitchStyle("straight_medium\n"), GrassSwitchStyle::StraightMedium);
     EXPECT_EQ(ParseGrassSwitchStyle("classic"), GrassSwitchStyle::Default);
-    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Fine), "fine");
+    // The style is shape x height; Default is straight tall, composing back.
+    EXPECT_EQ(GrassSwitchStyleShape(GrassSwitchStyle::Default), GrassSwitchShape::Straight);
+    EXPECT_EQ(GrassSwitchStyleShape(GrassSwitchStyle::FineTall), GrassSwitchShape::Curved);
+    EXPECT_EQ(GrassSwitchStyleHeight(GrassSwitchStyle::Default), GrassSwitchHeight::Tall);
+    EXPECT_EQ(GrassSwitchStyleHeight(GrassSwitchStyle::FineSmall), GrassSwitchHeight::Short);
+    EXPECT_EQ(ComposeGrassSwitchStyle(GrassSwitchShape::Straight, GrassSwitchHeight::Tall), GrassSwitchStyle::Default);
+    EXPECT_EQ(ComposeGrassSwitchStyle(GrassSwitchShape::Curved, GrassSwitchHeight::Medium), GrassSwitchStyle::FineMedium);
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineSmall), "curved_short");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineMedium), "curved_medium");
+    EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::FineTall), "curved_tall");
     EXPECT_EQ(GrassSwitchStyleWord(GrassSwitchStyle::Default), "default");
     const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_style_config";
     std::filesystem::remove_all(dir);
     EXPECT_EQ(ReadGrassSwitchStyle(dir), GrassSwitchStyle::Default);
-    ASSERT_TRUE(SaveGrassSwitchStyle(dir, GrassSwitchStyle::Fine));
+    ASSERT_TRUE(SaveGrassSwitchStyle(dir, GrassSwitchStyle::FineSmall));
     {
         std::ifstream file(dir / "grass_style");
         std::string text;
         std::getline(file, text);
-        EXPECT_EQ(text, "fine");
+        EXPECT_EQ(text, "curved_short");
     }
-    EXPECT_EQ(ReadGrassSwitchStyle(dir), GrassSwitchStyle::Fine);
+    EXPECT_EQ(ReadGrassSwitchStyle(dir), GrassSwitchStyle::FineSmall);
     EXPECT_TRUE(ReadGrassSwitchFill(dir)); // its own file
     ASSERT_TRUE(SaveGrassSwitchStyle(dir, GrassSwitchStyle::Default));
     EXPECT_FALSE(std::filesystem::exists(dir / "grass_style"));
     EXPECT_EQ(ReadGrassSwitchStyle(dir), GrassSwitchStyle::Default);
     std::filesystem::remove_all(dir);
     EXPECT_FALSE(PublishedGrassSwitchStyle().has_value());
-    PublishGrassSwitchStyle(GrassSwitchStyle::Fine);
-    EXPECT_EQ(PublishedGrassSwitchStyle(), GrassSwitchStyle::Fine);
+    PublishGrassSwitchStyle(GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(PublishedGrassSwitchStyle(), GrassSwitchStyle::FineSmall);
     PublishGrassSwitchStyle(GrassSwitchStyle::Default);
     EXPECT_EQ(PublishedGrassSwitchStyle(), GrassSwitchStyle::Default);
 }
@@ -2844,7 +2863,7 @@ TEST(Oot3dGrassStyle, DefaultIsThisPortsGrassUnchanged) {
 
 // Keep the upstream Fine blade/density; colour now partially follows terrain.
 TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
-    const auto profile = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Fine);
+    const auto profile = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineSmall);
     EXPECT_FLOAT_EQ(profile.TuftHeightMin, 7.68F);
     EXPECT_FLOAT_EQ(profile.TuftHeightMax, 12.51F);
     EXPECT_FLOAT_EQ(profile.BladeWidthMin, 1.8F);
@@ -2855,9 +2874,9 @@ TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     EXPECT_EQ(profile.TuftsPerSquareMeter, 100.0F);
     EXPECT_FLOAT_EQ(profile.MinimumSpacing, 6.0F / std::sqrt(2.5F));
     EXPECT_EQ(profile.MaxVisibleInstances, 20000U);
-    EXPECT_EQ(SelectGrassSwitchProfile(false, GrassSwitchDistance::Near, GrassSwitchStyle::Fine).MaxVisibleInstances,
+    EXPECT_EQ(SelectGrassSwitchProfile(false, GrassSwitchDistance::Near, GrassSwitchStyle::FineSmall).MaxVisibleInstances,
               55000U);
-    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Area, GrassSwitchStyle::Fine).MaxVisibleInstances,
+    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Area, GrassSwitchStyle::FineSmall).MaxVisibleInstances,
               kGrassWholeAreaInstances);
     // RetainedBytes grows with the density ratio so Fine multi-ground areas
     // do not evict their own placements every frame; the per-placement cap stays.
@@ -2877,13 +2896,161 @@ TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     EXPECT_EQ(settings.Generation.InstancesPerSquareMeter, 100.0F);
     EXPECT_FLOAT_EQ(settings.Appearance.TextureColorInfluence, 0.55F);
     // Curved blades: 3 segments near (15 vertices), 2 on the tufts (9).
-    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::Fine), 15U);
+    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FineSmall), 15U);
     for (const auto kind : {GrassStreamKind::Tufts, GrassStreamKind::Tufts3, GrassStreamKind::Tufts1})
-        EXPECT_EQ(GrassLodVerticesPerBlade(kind, GrassSwitchStyle::Fine), 9U);
+        EXPECT_EQ(GrassLodVerticesPerBlade(kind, GrassSwitchStyle::FineSmall), 9U);
     // Single blades turn into tufts by 1095 (1.5 x 730); the levels start past
     // that and twice the cull margin there (64 + 0.06 x 1095).
     EXPECT_FLOAT_EQ(GrassLodMinimumDistance(GrassStreamSettingsFromProfile(profile)),
                     1095.0F + 2.0F * (64.0F + 0.06F * 1095.0F));
+}
+
+// Fine Medium: Fine's shape, density, colour and budgets at the PC's full
+// blade height (HeightFactor 1.0): the placements' blades 7.68-12.51.
+TEST(Oot3dGrassStyle, FineMediumIsFineAtThePcBladeHeight) {
+    const auto tall = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium);
+    const auto fine = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineSmall);
+    EXPECT_EQ(tall.HeightFactor, 1.0F);
+    EXPECT_FLOAT_EQ(tall.TuftHeightMin, fine.TuftHeightMin);
+    EXPECT_FLOAT_EQ(tall.TuftHeightMax, fine.TuftHeightMax);
+    EXPECT_FLOAT_EQ(tall.BladeWidthMin, fine.BladeWidthMin);
+    EXPECT_FLOAT_EQ(tall.BladeWidthMax, fine.BladeWidthMax);
+    EXPECT_FLOAT_EQ(tall.TextureColorInfluence, fine.TextureColorInfluence);
+    EXPECT_EQ(tall.SingleBladeDistance, fine.SingleBladeDistance);
+    EXPECT_EQ(tall.TuftsPerSquareMeter, fine.TuftsPerSquareMeter);
+    EXPECT_FLOAT_EQ(tall.MinimumSpacing, fine.MinimumSpacing);
+    EXPECT_EQ(tall.MaxVisibleInstances, fine.MaxVisibleInstances);
+    EXPECT_EQ(tall.RetainedBytes, fine.RetainedBytes);
+    // The curved blade programs and their vertices, as Fine's.
+    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FineMedium), 15U);
+    for (const auto kind : {GrassStreamKind::Tufts, GrassStreamKind::Tufts3, GrassStreamKind::Tufts1})
+        EXPECT_EQ(GrassLodVerticesPerBlade(kind, GrassSwitchStyle::FineMedium), 9U);
+    InteractiveGrassSettings settings;
+    ApplyGrassSwitchProfile(tall, settings);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 7.68F);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 12.51F);
+}
+
+// Fine Tall: the Fine blade at Default's tall band (14-30), blended with
+// the ground like Default (0.85); the shape, density and budgets stay
+// Fine's.
+TEST(Oot3dGrassStyle, FineTallIsTheFineBladeAtTheTallBand) {
+    const auto tall = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineTall);
+    const auto fine = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineSmall);
+    const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default);
+    EXPECT_FLOAT_EQ(tall.TuftHeightMin, def.TuftHeightMin); // 14
+    EXPECT_FLOAT_EQ(tall.TuftHeightMax, def.TuftHeightMax); // 30
+    EXPECT_EQ(tall.HeightFactor, 1.0F);
+    EXPECT_FLOAT_EQ(tall.BladeWidthMin, fine.BladeWidthMin);
+    EXPECT_FLOAT_EQ(tall.BladeWidthMax, fine.BladeWidthMax);
+    EXPECT_EQ(tall.TuftsPerSquareMeter, kGrassFineDensity);
+    EXPECT_FLOAT_EQ(tall.MinimumSpacing, fine.MinimumSpacing);
+    EXPECT_EQ(tall.MaxVisibleInstances, fine.MaxVisibleInstances);
+    EXPECT_EQ(tall.RetainedBytes, fine.RetainedBytes);
+    EXPECT_EQ(tall.SingleBladeDistance, fine.SingleBladeDistance);
+    // Default's own ground blend: in the areas where Default matched the
+    // terrain best, the tall band follows it (the short blades keep 0.55).
+    EXPECT_EQ(tall.TextureColorInfluence, def.TextureColorInfluence);
+    EXPECT_FLOAT_EQ(tall.TextureColorInfluence, 0.85F);
+    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FineTall), 15U);
+    InteractiveGrassSettings settings;
+    ApplyGrassSwitchProfile(tall, settings);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 14.0F);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 30.0F);
+    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.85F);
+}
+
+// The Straight bands: this port's blade (one triangle, Default's density,
+// widths and blend) at the two shorter heights: the same effective blade
+// heights as the curved bands.
+TEST(Oot3dGrassStyle, StraightBandsAreThePortBladeAtTheOtherHeights) {
+    const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default);
+    const auto small = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::StraightSmall);
+    const auto medium = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::StraightMedium);
+    EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::StraightSmall), 3U); // straight
+    for (const auto style : {GrassSwitchStyle::StraightSmall, GrassSwitchStyle::StraightMedium}) {
+        EXPECT_FLOAT_EQ(style == GrassSwitchStyle::StraightSmall ? small.TuftHeightMin : medium.TuftHeightMin,
+                        7.68F);
+        EXPECT_FLOAT_EQ(style == GrassSwitchStyle::StraightSmall ? small.TuftHeightMax : medium.TuftHeightMax,
+                        12.51F);
+        // Default's own density, widths, cap and blend (not Fine's 100/m2).
+        EXPECT_EQ(small.TuftsPerSquareMeter, def.TuftsPerSquareMeter);
+        EXPECT_EQ(medium.TuftsPerSquareMeter, def.TuftsPerSquareMeter);
+        EXPECT_FLOAT_EQ(small.MinimumSpacing, def.MinimumSpacing);
+        EXPECT_EQ(small.MaxVisibleInstances, def.MaxVisibleInstances);
+        EXPECT_FLOAT_EQ(small.BladeWidthMin, def.BladeWidthMin);
+        EXPECT_FLOAT_EQ(small.TextureColorInfluence, 0.85F);
+        EXPECT_FLOAT_EQ(medium.TextureColorInfluence, 0.85F);
+    }
+    EXPECT_FLOAT_EQ(small.HeightFactor, 0.5F);   // 3.84-6.26 tall, as Fine Small
+    EXPECT_FLOAT_EQ(medium.HeightFactor, 1.0F);  // 7.68-12.51, as Fine Medium
+    InteractiveGrassSettings settings;
+    ApplyGrassSwitchProfile(small, settings);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 3.84F);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 6.255F);
+    ApplyGrassSwitchProfile(medium, settings);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 7.68F);
+    EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 12.51F);
+}
+
+// The dials: config/grass_blend and config/grass_density over the style.
+TEST(Oot3dGrassStyle, BlendAndDensityDialsOverrideTheStyle) {
+    EXPECT_FALSE(ParseGrassSwitchPercent(std::nullopt, 0, 100).has_value());
+    EXPECT_EQ(ParseGrassSwitchPercent("55\n", 0, 100), 55);
+    EXPECT_FALSE(ParseGrassSwitchPercent("101", 0, 100).has_value()); // out of range
+    EXPECT_FALSE(ParseGrassSwitchPercent("off", 0, 100).has_value()); // not a number
+    EXPECT_EQ(ParseGrassSwitchPercent("150", 25, 200), 150);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineSmall), 55);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineTall), 85);
+    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::Default), 85);
+    const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium);
+    // Blend replaces the influence outright; density leaves it alone.
+    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium, 0,
+                                       std::nullopt)
+                  .TextureColorInfluence,
+              0.0F);
+    EXPECT_FLOAT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium, 100,
+                                             std::nullopt)
+                        .TextureColorInfluence,
+                    1.0F);
+    const auto denser = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium,
+                                                 std::nullopt, 200);
+    EXPECT_EQ(denser.TextureColorInfluence, def.TextureColorInfluence);
+    EXPECT_FLOAT_EQ(denser.TuftsPerSquareMeter, def.TuftsPerSquareMeter * 2.0F);
+    EXPECT_FLOAT_EQ(denser.MinimumSpacing, def.MinimumSpacing / std::sqrt(2.0F));
+    // The cap and memory scale with the same ratio, capped at the slots.
+    EXPECT_EQ(denser.MaxVisibleInstances, std::min(kGrassWholeAreaInstances, def.MaxVisibleInstances * 2U));
+    EXPECT_EQ(denser.RetainedBytes, static_cast<size_t>(def.RetainedBytes) * 2U);
+    const auto thinner = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default,
+                                                  std::nullopt, 50);
+    EXPECT_FLOAT_EQ(thinner.TuftsPerSquareMeter, 20.0F);
+    EXPECT_EQ(thinner.MaxVisibleInstances, 4000U); // the near-60 cap, halved
+    EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::Default, std::nullopt, 100)
+                  .TuftsPerSquareMeter,
+              40.0F); // 100: the style's own, no scaling at all
+    // Files: written, read back, removed at the default.
+    const auto dir = std::filesystem::temp_directory_path() / "oot3d_grass_dials_config";
+    std::filesystem::remove_all(dir);
+    EXPECT_FALSE(ReadGrassSwitchPercent(dir, "grass_density", 25, 200).has_value());
+    ASSERT_TRUE(SaveGrassSwitchPercent(dir, "grass_density", 150, false));
+    EXPECT_EQ(ReadGrassSwitchPercent(dir, "grass_density", 25, 200), 150);
+    ASSERT_TRUE(SaveGrassSwitchPercent(dir, "grass_density", 100, true));
+    EXPECT_FALSE(std::filesystem::exists(dir / "grass_density"));
+    EXPECT_FALSE(ReadGrassSwitchPercent(dir, "grass_density", 25, 200).has_value());
+    EXPECT_FALSE(PublishedGrassSwitchBlend().has_value());
+    EXPECT_FALSE(PublishedGrassSwitchDensity().has_value());
+    PublishGrassSwitchBlend(30);
+    PublishGrassSwitchDensity(140);
+    EXPECT_EQ(PublishedGrassSwitchBlend(), 30);
+    EXPECT_EQ(PublishedGrassSwitchDensity(), 140);
+    // The menu's Grass on/off publishes live too (the renderer builds or
+    // stops the grass at its next frame; no restart).
+    EXPECT_FALSE(PublishedGrassSwitchMode().has_value());
+    PublishGrassSwitchMode(GrassSwitchMode::Draw);
+    EXPECT_EQ(PublishedGrassSwitchMode(), GrassSwitchMode::Draw);
+    PublishGrassSwitchMode(GrassSwitchMode::Off);
+    EXPECT_EQ(PublishedGrassSwitchMode(), GrassSwitchMode::Off);
+    std::filesystem::remove_all(dir);
 }
 
 // The product preset stores sources without appearance overrides. The Switch
@@ -2909,7 +3076,7 @@ TEST(Oot3dGrassStyle, FineCostOnTheHostField) {
     const std::array<float, 3> eye{0.0F, 100.0F, 0.0F};
     for (const auto distance : {GrassSwitchDistance::Near, GrassSwitchDistance::Area}) {
         std::array<uint64_t, 2> vertices{}, instances{};
-        for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::Fine}) {
+        for (const auto style : {GrassSwitchStyle::Default, GrassSwitchStyle::FineSmall}) {
             const auto profile = SelectGrassSwitchProfile(true, distance, style);
             const auto placementWorld = FieldPlacement(30.0F * std::sqrt(40.0F / profile.TuftsPerSquareMeter));
             GrassStreamPlacement placement{placementWorld, FieldCamera(eye, 12.0F), eye};
@@ -2937,11 +3104,11 @@ TEST(Oot3dGrassStyle, FineCostOnTheHostField) {
 TEST(Oot3dGrassStyle, SwitchingLiveLeavesWhatAStartWould) {
     InteractiveGrassSettings preset;
     preset.Appearance.TextureColorInfluence = 0.3F;
-    for (const auto to : {GrassSwitchStyle::Fine, GrassSwitchStyle::Default}) {
+    for (const auto to : {GrassSwitchStyle::FineSmall, GrassSwitchStyle::Default}) {
         auto start = preset;
         ApplyGrassSwitchProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, to), start);
         auto switched = preset;
-        const auto from = to == GrassSwitchStyle::Fine ? GrassSwitchStyle::Default : GrassSwitchStyle::Fine;
+        const auto from = to == GrassSwitchStyle::FineSmall ? GrassSwitchStyle::Default : GrassSwitchStyle::FineSmall;
         ApplyGrassSwitchProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, from), switched);
         // As ApplyProfile (gfx_deko3d_grass.cpp): the preset's influence first.
         switched.Appearance.TextureColorInfluence = preset.Appearance.TextureColorInfluence;

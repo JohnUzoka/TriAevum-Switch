@@ -783,6 +783,150 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `TestSariaPauseTapLandsOnTheDrawnElement` (old mapping hit 0/27 Items, 0/31 Gear). Not
   console-verified (no touch injection); the SariaUI save menu still uses the old mapping.
 
+## Grass styles: shape x height (Straight / Curved, Short / Medium / Tall) (0.3.5, 2026-12-21)
+
+- User request after trying Fine: Fine's curved dense blades are right but
+  half the height they show in the other ports. `GrassSwitchStyle` grows to
+  a family by blade height, all terrain-blended: **Fine Small** = Gustavo's
+  Fine unchanged (tuft 7.68-12.51, `HeightFactor` 0.5, blend 0.55); **Fine
+  Medium** = the same tuft at the PC's own `HeightFactor` 1.0 (7.68-12.51);
+  **Fine Tall** = the Fine blade at Default's tall band (tuft 14-30) with
+  Default's own blend 0.85. Same widths, density (100/m2), curved 3-seg
+  near / 2-seg far blade programs, distance and instance budgets through-
+  out; the Generation numbers key the placement cache, so switching
+  re-places without rebuilding the SD cache.
+- Colour by user comparison: "pure upstream green" (blend 0.0, tried as a
+  fourth entry "Fine PC" and console-tested) reads badly against the
+  terrain; Default's heavier ground blend matches best in most areas while
+  Fine's 0.55 suits others - blend is per-area, so the family keeps 0.55
+  on the short blades and Default's 0.85 on the tall band. The blend works
+  per vertex in the blade fragment shader (`grass_shader_sources.cpp`
+  211-213): root and tip each `mix(preset, surface_colour x brightness,
+  w)` with w = `TextureColorInfluence`, then root->tip by height; the
+  surface colour is the ground texture under the tuft.
+- config/grass_style words: the style is shape x height (the user,
+  12/21: "straight and curved with 3 heights"). "curved_short",
+  "curved_medium", "curved_tall", "straight_short", "straight_medium"
+  (straight tall = the default, the absent file); the older words still
+  parse ("small", "medium", "tall", "fine", "fine_tall", "fine_pc" -> the
+  curved bands). The menu shows two pickers, "Grass shape" (Straight, one
+  flat blade / Curved, bent blades) and "Grass height" (Short, Medium,
+  Tall); they compose the saved style. The Straight bands are this port's
+  blade at Default's density, widths and 0.85 blend, at the same effective
+  heights as the curved bands (tuft 7.68-12.51 x HeightFactor 0.5 / 1.0).
+  `GrassSwitchStyleShape/Height/ComposeGrassSwitchStyle` and
+  `GrassLodVerticesPerBlade` read the shape, not the enum value, so the
+  curved programs (15/9 vertices per near/far blade) go only to curved
+  styles.
+- The menu's Grass detail option (config/grass_lod) was removed (the user,
+  12/21: "does it really do anything?"): Levels is the shipped behaviour and
+  the "Every blade (test.9)" choice was a comparison build, not a look.
+  The parser, the renderer's off path and a saved "0" stay (a file written
+  before this release keeps working); `PublishGrassSwitchLod` stays for the
+  same reason. The "test.9" wording in the remaining grass hints ("Grows
+  in") now says what it does.
+- `Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight`,
+  `FineTallIsTheFineBladeAtTheTallBand`, `StraightBandsAreThePortBladeAtTheOtherHeights` (profile equality to Small except
+  height/blend, 15/9 vertices per near/far blade, applied heights) and the
+  two style guards updated; `ConfigFileMeaning` extended (new and old
+  words, unknown words stay Default). 761/761 guards.
+- Console: preview NRO for the user to judge (the style is a look choice;
+  fill cost is the height, unmeasured in this pass). The toolchain images
+  were lost with the docker daemon mid-session and rebuilt from
+  `bevy-horizon/Containerfile`, `workshop-OOT/retuned/Containerfile` and
+  `workshop-OOT/docker/switch-prep-ccache`; `oot3d-host-tests:local` was
+  rebuilt as `host-image/Dockerfile.rebuilt` (ubuntu:26.04 + the deps of
+  the old Dockerfile; host-deps kept).
+- The dials (the user, same session: "make the height and blend adjustable
+  in some way... I want to be able to play around with the values"):
+  L3+R3 > Video > Grass grew two sliders over any style.
+  `config/grass_blend` (0..100: the percent of the ground's colour each
+  blade takes; absent = the style's own 55 on Fine Small/Medium, 85 on
+  Tall and Default) and `config/grass_density` (25..200 percent of the
+  style's own tufts per m2; absent = 100; moving a dial back to its
+  default removes the file). `SelectGrassSwitchProfile` takes both as
+  optionals: blend sets `TextureColorInfluence` outright (0 = the preset's
+  own greens, the console-rejected look); density scales the tuft count
+  with the same rules the Fine block uses (spacing 1/sqrt,
+  `MaxVisibleInstances` and `RetainedBytes` by the ratio, the cap at the
+  stream's 65536 slots, so past it (any density over 100 at Whole area;
+  past ~120 for a Fine style at Near 30) the thinning stays even instead
+  of a short index). Both apply live through the style's own path
+  (`PublishedGrassSwitchBlend/Density`): a density change re-keys the
+  placements (grounds regrow), a blend change only recolours. Height stays
+  the style's own (it already spans Small->Tall); the blade count is the
+  density dial. `Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle`
+  (parse/read/save roundtrip, out-of-range and garbage stay absent, the
+  scaling math, publish/read live); one more guard pins the dial path.
+- Live Grass on/off (the user, same session: "if we can do grass on/off we
+  should try for this release"): L3+R3 > Video > Grass no longer needs a
+  restart. The combo publishes the mode (`PublishGrassSwitchMode`, the
+  published-atomic pattern again); the render thread consumes it at the top
+  of `GrassEndFrame`: with a state, `state->Mode` swaps and
+  `gGrassWantsColliders` follows (Off: grass is gone the same frame, and
+  `UpdatePlacements` and `GrassObserveDraw` return at once, so no placement
+  work and no source publishing; the state and its instance memory stay
+  until the game closes - no reclaim, the state is deliberately leaked as
+  before); without one (grass off at this start), `Deko3dConfigureGrass`
+  remembers its preset JSON and FPS (`gGrassPresetJson/gGrassPresetFps60`,
+  `gGrassPresetFps60` kept current by `Deko3dSetGrassFrameRate`) and
+  `BuildGrassState` runs host-side only, with the programs and instance
+  memory coming at the first draw exactly as at a start (a failed build
+  latches, one log line per session; it never retries per frame). The
+  renderer's `mGrassDraws` re-reads `GrassDrawEnabled()` per frame already,
+  so On starts drawing with no extra wiring; grounds grow in over about a
+  second (the placement worker and the SD cache, warm in areas visited
+  before). Steady-state cost after On equals a start-with-grass session.
+  Collider re-keying resumes with the next area change. `mGrassBoot` and
+  the "Close and reopen the game" hint are gone. Two guards pin the live
+  swap and the Off short-circuits; the publish roundtrip extends
+  `BlendAndDensityDialsOverrideTheStyle`.
+
+## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
+
+- User report: L3+R3 gave a black screen with the game paused, and audio
+  came back with a click when the menu closed; the same click on entering a
+  new area. "Before we would have the menu up while the game is still
+  running... why does it also apply in single player."
+- Cause (verified): the split-screen shared settings menu (d73c9e79)
+  pauses the guests - RunFrame returns through the `SplitScreenMenuPauses()`
+  branch before the guest-refresh loop, so the guest's clock does not run
+  and the DSP produces nothing. `SplitScreenMenuPauses()` was
+  `splitSeats != nullptr && DebugMenuOpen()`, and `splitSeats` exists as
+  soon as drop-in split is configured (the console has config/split_screen,
+  nobody joined): so a solo player got the shared pause too. The host audio
+  stream keeps ~125 ms queued (DesiredBuffered clamped to 4096 frames at
+  the console's device rate, setup.cpp: "the console crackled whenever a
+  frame ran long");
+  with no Submit the queue drains, the stretcher loops the last period and
+  fades (the crackle), the SDL queue empties and re-primes ("SDL audio
+  queue underrun #N; re-priming", 4 such lines in the console log) - the
+  click on resume. Before 0.3.0 the menu was a guest-side pause: refreshes
+  and DSP delivery continued, so audio never drained.
+- Fix: `SplitScreenMenuPauses()` also requires a joined player 2
+  (`splitJoin.Current() != Join::Phase::Waiting`). Solo (drop-in armed,
+  nobody joined) keeps the pre-split-screen behaviour: the menu over the
+  running game, no black frame, audio continuous. With a real player 2 the
+  shared pause stays (one menu edits both games; the seat owner's sticks
+  drive it), and the host audio now Flushes when that pause opens, so the
+  held note dies in clean silence instead of looping then underrunning.
+- Area entry keeps its concealment (the guest genuinely stops producing
+  DSP frames for ~0.2-1 s), but the crackle shortened (the user, 12/21:
+  "the crackle was a bigger issue, it also happened loading into areas -
+  and earlier when the game slowed down without the shaders"): the
+  stretcher looped the last ~10 ms period at FULL level for ~40 ms, then
+  faded ~80 ms - a long gap heard as a held-note buzz. ConcealFullFrames
+  1300 -> 650 (~20 ms) and ConcealFadeFrames 2600 -> 1300 (~40 ms): a
+  real gap goes quiet in ~60 ms total; ordinary refresh jitter (under
+  ~20 ms) still crosses seamlessly at full level, and the synthetic
+  session tests are unchanged (200 ms drops: 0 re-primes; 72% scenes:
+  stretch, not conceal). The queue target stays ~52 ms so ocarina
+  strumming keeps its latency. Guard pins the numbers.
+- The frame-loop pause branch and instance 2's pause keep their guards;
+  one new guard pins the joined-player-2 condition and one the concealment
+  numbers. The probe's log line now says what actually happened ("the
+  games pause" / "go on behind the menu"). 764/764 guards.
+
 ## SariaUI song list over the ocarina instruction box (0.3.4, 2026-12-11)
 
 - User clip (Water Temple Triforce spot, Zelda's Lullaby check): opening the SariaUI song list

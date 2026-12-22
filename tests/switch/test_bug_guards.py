@@ -559,6 +559,15 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'if \(SplitScreenMenuPauses\(\)\) \{.*?presentationScheduler\.Restore\(presentationStateBeforeFrame',
           test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("[decision] split screen: the shared pause needs a joined player 2; a solo player's menu runs over the game (its audio never drains)",
+          "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
+          r'return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen\(\) &&\s+'
+          r'splitJoin\.Current\(\) != Join::Phase::Waiting;',
+          test="oot3d_splitscreen_probe_tests (TestMenuOwner)"),
+    Guard("[decision] audio concealment goes quiet quickly (20 ms full, 40 ms fade): a long DSP gap must not loop a held note at full level (the area-entry crackle)",
+          "tools/oot3d/native_game_runtime/oot3d_host_audio_stream.h",
+          r'size_t ConcealFullFrames = 650;.*?size_t ConcealFadeFrames = 1300;',
+          test="oot3d_native_audio_tests (concealment keeps the level at first, then fades to silence)"),
     Guard("split screen: instance 2's thread ran refreshes while the shared settings menu was open",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_split_view.cpp",
           r'splitScreenProbe->SetPaused\(Fast::Oot3d::DebugMenuOpen\(\)\);'),
@@ -1443,7 +1452,6 @@ GUARDS = [
     # --- 05/11: grass on deko3d (config/grass, SWITCH_PORT.md "Grass on deko3d") ---
     Guard("[decision] grass off without config/grass: nothing is configured, every hook returns at once",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'const std::filesystem::path config = "sdmc:/switch/oot3dre/config";\s+'
           r'const auto mode = Oot3d::ReadGrassSwitchMode\(config\);\s+'
           r'if \(mode == Oot3d::GrassSwitchMode::Off\) \{\s+return;\s+\}',
           test="oot3d_grass_switch_tests (ConfigFileMeaning)"),
@@ -1652,17 +1660,40 @@ GUARDS = [
           r'if \(const auto fill = Oot3d::PublishedGrassSwitchFill\(\); fill && \*fill != state->Fill\) \{.*?'
           r'state->Stream\.FillFixed = \*fill;'),
     # --- 03/12: issue #26, a "Fine" grass style (TriAevum-Switch v1.0.3's PC-shaped blades) ---
-    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; only \"fine\" picks Fine",
+    Guard("[decision] grass_style: absent config/grass_style is Default, this port's grass unchanged; curved/straight words pick the family, the old words still parse",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
-          r'if \(!fileText\.has_value\(\)\) return GrassSwitchStyle::Default;\s+'
-          r'return FirstWord\(\*fileText\) == "fine" \? GrassSwitchStyle::Fine : GrassSwitchStyle::Default;',
+          r'if \(!fileText\.has_value\(\)\) return GrassSwitchStyle::Default;.*?'
+          r'if \(word == "small" \|\| word == "fine"\) return GrassSwitchStyle::FineSmall;\s+'
+          r'if \(word == "medium" \|\| word == "fine_tall"\) return GrassSwitchStyle::FineMedium;\s+'
+          r'if \(word == "tall" \|\| word == "fine_pc"\) return GrassSwitchStyle::FineTall;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.ConfigFileMeaning, DefaultIsThisPortsGrassUnchanged)"),
     Guard("[decision] grass_style is applied live: the profile again (placements re-keyed) and the next draw points' stages",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'if \(const auto style = Oot3d::PublishedGrassSwitchStyle\(\); style && \*style != state->Style\) \{\s+'
           r'state->Style = \*style;\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.SwitchingLiveLeavesWhatAStartWould)"),
-    Guard("grass_style: a Fine draw's vertex count must match its blade program's segments (else torn blades)",
+    Guard("[decision] grass_style: the shape x height family keeps its bands; Short halves the PC height, Tall takes Default's blend",
+          "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
+          r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;\s+'
+          r'profile\.TextureColorInfluence = height == GrassSwitchHeight::Tall \? 0\.85F : 0\.55F;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand, StraightBandsAreThePortBladeAtTheOtherHeights)"),
+    Guard("[decision] grass on/off applies live: Off swaps the mode and collider flag at once, On with no state builds it with the preset and FPS the start remembered",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'if \(const auto mode = Oot3d::PublishedGrassSwitchMode\(\); mode\) \{.*?'
+          r'BuildGrassState\(\*mode, gGrassPresetJson, gGrassPresetFps60\).*?'
+          r'current->Mode = \*mode;\s+gGrassWantsColliders = \*mode == Oot3d::GrassSwitchMode::Draw;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
+    Guard("[decision] grass Off while the game runs: no placement work and no source publishing (the state stays until the game closes)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'if \(state == nullptr \|\| state->Mode == Oot3d::GrassSwitchMode::Off \|\|.*?'
+          r'if \(state\.Mode == Oot3d::GrassSwitchMode::Off\) return;\s+if \(state\.PreparedFrame == frame\) return;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
+    Guard("[decision] grass_style: blend/density dials ride the same live path as the style (density re-keys, blend recolours)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'const bool blendChanged = blend && \*blend != state->Blend;.*?'
+          r'} else if \(blendChanged \|\| densityChanged\) \{\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
+    Guard("[decision] grass_style: a Fine draw's vertex count must match its blade program's segments (else torn blades)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const DkShader\* shaders\[\] = \{blades \? lodNearVertex : lodFarVertex,.*?'
           r'vertices = Oot3d::GrassLodVerticesPerBlade\(range\.Kind, style\) \* Oot3d::GrassLodBlades\(range\.Kind\) \*',

@@ -102,12 +102,62 @@ void PublishGrassSwitchFill(bool fixed) noexcept;
 //   tufts per m², curved blades (3 segments near, 2 far), single blades to
 //   7.3 m, root-to-tip green blended with the ground, and the PC's wind
 //   (grass_fine_common.glsl).
-enum class GrassSwitchStyle : uint8_t { Default, Fine };
+// - Fine Tall ("fine_tall"): Fine at the PC preset's full blade height
+//   (7.68-12.51 tall instead of 3.84-6.26, the HeightFactor 1.0 the PC uses,
+//   not Gustavo's half). The same curved 3-segment blades, density and
+//   colour; the taller blades cost more fill and vertex work.
+// The Fine family by blade height, all blended with the terrain's colour
+// (Short 3.84-6.26, Medium 7.68-12.51, Tall 14-30 as Default's band) - now
+// one half of a 2 x 3 set. The shape (straight blade = one triangle, the
+// port's own; curved = Gustavo's, 3 segments near and 2 far) and the
+// height band (Short/Medium/Tall) compose the style; Default is Straight
+// Tall (this port's grass, the absent file).
+// Words: "straight_short", "straight_medium" (straight tall is the
+// default word); "curved_short", "curved_medium", "curved_tall"; the
+// older words still parse ("fine" and "small" = curved short, "medium"
+// and "fine_tall" = curved medium, "tall" and "fine_pc" = curved tall).
+enum class GrassSwitchStyle : uint8_t {
+    Default,                              // straight, tall (the absent file)
+    FineSmall, FineMedium, FineTall,      // curved short / medium / tall
+    StraightSmall, StraightMedium,        // straight short / medium (tall = Default)
+};
+// The two menu dials the style composes from.
+enum class GrassSwitchShape : uint8_t { Straight, Curved };
+enum class GrassSwitchHeight : uint8_t { Short, Medium, Tall };
+[[nodiscard]] GrassSwitchShape GrassSwitchStyleShape(GrassSwitchStyle style) noexcept;
+[[nodiscard]] GrassSwitchHeight GrassSwitchStyleHeight(GrassSwitchStyle style) noexcept;
+[[nodiscard]] GrassSwitchStyle ComposeGrassSwitchStyle(GrassSwitchShape shape, GrassSwitchHeight height) noexcept;
 
 [[nodiscard]] GrassSwitchStyle ParseGrassSwitchStyle(std::optional<std::string_view> fileText) noexcept;
 [[nodiscard]] GrassSwitchStyle ReadGrassSwitchStyle(const std::filesystem::path& configDirectory);
-// Writes config/grass_style (removes it for Default, writes "fine"); false when that failed.
+// Writes config/grass_style (removes it for Default, writes the word); false when that failed.
 [[nodiscard]] bool SaveGrassSwitchStyle(const std::filesystem::path& configDirectory, GrassSwitchStyle style);
+
+// config/grass_blend and config/grass_density: the menu's dials over the
+// style's profile, one percent per file. Absent: the style's own number
+// (blend 55 on the short Fine blades, 85 on Tall and Default; density 100
+// everywhere). Blend percent is the absolute ground influence (0 = the
+// preset's own greens, 100 = fully the ground's colour); density percent
+// scales the tufts per m2 (spacing, visible-instance caps and retained
+// memory follow the same ratio, the caps thin evenly above 100).
+[[nodiscard]] std::optional<int> ParseGrassSwitchPercent(std::optional<std::string_view> fileText,
+                                                         int low, int high) noexcept;
+[[nodiscard]] std::optional<int> ReadGrassSwitchPercent(const std::filesystem::path& configDirectory,
+                                                        const char* name, int low, int high);
+[[nodiscard]] bool SaveGrassSwitchPercent(const std::filesystem::path& configDirectory, const char* name,
+                                          int value, bool removeDefault);
+// The style's own blend percent (what the dial shows when the file is absent).
+[[nodiscard]] int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept;
+// The menu's grass on/off (config/grass) while the game runs (nullopt
+// before any): the renderer turns the grass in its next frame, so the
+// option no longer needs a restart. Any thread.
+void PublishGrassSwitchMode(GrassSwitchMode mode) noexcept;
+[[nodiscard]] std::optional<GrassSwitchMode> PublishedGrassSwitchMode() noexcept;
+// The menu's blend/density while the game runs (nullopt before any). Any thread.
+void PublishGrassSwitchBlend(int percent) noexcept;
+void PublishGrassSwitchDensity(int percent) noexcept;
+[[nodiscard]] std::optional<int> PublishedGrassSwitchBlend() noexcept;
+[[nodiscard]] std::optional<int> PublishedGrassSwitchDensity() noexcept;
 // The menu's choice while the game runs (nullopt before any). Any thread.
 void PublishGrassSwitchStyle(GrassSwitchStyle style) noexcept;
 [[nodiscard]] std::optional<GrassSwitchStyle> PublishedGrassSwitchStyle() noexcept;
@@ -207,8 +257,18 @@ inline constexpr float kGrassWholeAreaDistance = 100000.0F;
 // kGrassWholeAreaInstances), and RetainedBytes scaled by the same ratio
 // so multi-ground areas like Lon Lon Ranch do not evict and re-queue
 // their own placements every frame; the per-placement cap stays.
+// The style's profile (absent dials); see the five-argument overload.
 [[nodiscard]] GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance,
                                                           GrassSwitchStyle style = GrassSwitchStyle::Default) noexcept;
+// The menu's dials on top: blend percent overrides the style's colour
+// influence outright (0 = the preset greens, 100 = fully the ground),
+// density percent scales the style's own tufts per m2 (25..200) with the
+// same spacing/cap/memory scaling as the Fine ratio. nullopt keeps the
+// style's number.
+[[nodiscard]] GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance distance,
+                                                          GrassSwitchStyle style,
+                                                          std::optional<int> blendPercent,
+                                                          std::optional<int> densityPercent) noexcept;
 // Fine's tufts per m² (TriAevum-Switch v1.0.3's config/grass_density default).
 inline constexpr float kGrassFineDensity = 100.0F;
 

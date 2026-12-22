@@ -233,7 +233,9 @@ uint32_t GrassLodTargetBlades(GrassStreamKind kind) noexcept {
 }
 
 uint32_t GrassLodVerticesPerBlade(GrassStreamKind kind, GrassSwitchStyle style) noexcept {
-    if (style != GrassSwitchStyle::Fine) return 3U;
+    // Straight blades are one triangle; the curved family bends each blade
+    // in this many segments (the programs match, guard in test_bug_guards).
+    if (GrassSwitchStyleShape(style) == GrassSwitchShape::Straight) return 3U;
     return 6U * (kind == GrassStreamKind::Blades ? kGrassFineNearBladeSegments : kGrassFineFarBladeSegments) - 3U;
 }
 

@@ -237,9 +237,17 @@ void NativeA32WindowSession::UpdateSplitScreenMenu() {
   if (splitMenuOwner.Step(wasOpen, oneChord, twoChord)) {
     Fast::Oot3d::ToggleDebugMenu();
     const auto by = wasOpen ? seatBefore : splitMenuOwner.Seat();
+    // Opening the shared pause (a real player 2) stops the guest's DSP
+    // straight away: flush the host audio then, so the held note dies in
+    // clean silence instead of the stretcher looping it, the queue
+    // draining and SDL's underrun re-prime clicking on resume.
+    if (!wasOpen && SplitScreenMenuPauses() && hostAudioStream != nullptr) hostAudioStream->Flush();
     WriteSplitScreenLine(std::string("splitscreen_probe: settings menu ") + (wasOpen ? "closed" : "opened") +
                          " by player " + (by == Join::MenuSeat::PlayerTwo ? "2" : "1") +
-                         "'s chord; both games " + (wasOpen ? "go on" : "pause"));
+                         "'s chord; the games " +
+                         (Fast::Oot3d::DebugMenuOpen()
+                              ? (SplitScreenMenuPauses() ? "pause" : "go on behind the menu")
+                              : "go on"));
   }
   const auto seat = splitMenuOwner.Seat();
 #if defined(__SWITCH__)
@@ -266,7 +274,16 @@ void NativeA32WindowSession::UpdateSplitScreenMenu() {
 }
 
 bool NativeA32WindowSession::SplitScreenMenuPauses() const {
-  return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen();
+  // Only a real second player needs the shared pause: with the menu open
+  // both games stop so neither runs on behind the one menu and the seat
+  // owner's sticks drive the menu. A solo player (drop-in armed, nobody
+  // joined - splitJoin Waiting) keeps the pre-split-screen behaviour: the
+  // menu over the running game, whose audio never drains (the pause froze
+  // the guest clock, the DSP produced nothing and the device underran:
+  // the click on resume).
+  namespace Join = Oot3dNativeGame::SplitScreenJoin;
+  return splitSeats != nullptr && Fast::Oot3d::DebugMenuOpen() &&
+         splitJoin.Current() != Join::Phase::Waiting;
 }
 
 double NativeA32WindowSession::SplitScreenSeconds() const {

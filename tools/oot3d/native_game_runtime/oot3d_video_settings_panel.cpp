@@ -72,11 +72,16 @@ public:
     PerfOverlayEnabled().store(std::filesystem::exists(mConfig / kPerfOverlayConfigName, error),
                                std::memory_order_relaxed);
     mPackFound->store(PackFolderExists(mPack.Folder), std::memory_order_relaxed);
-    mGrassBoot = mGrass = Fast::Oot3d::ReadGrassSwitchMode(mConfig);
+    mGrass = Fast::Oot3d::ReadGrassSwitchMode(mConfig);
     mGrassDistance = Fast::Oot3d::ReadGrassSwitchDistance(mConfig);
-    mGrassLod = Fast::Oot3d::ReadGrassSwitchLod(mConfig);
     mGrassFill = Fast::Oot3d::ReadGrassSwitchFill(mConfig);
     mGrassStyle = Fast::Oot3d::ReadGrassSwitchStyle(mConfig);
+    mGrassShapeIndex = static_cast<int>(Fast::Oot3d::GrassSwitchStyleShape(mGrassStyle));
+    mGrassHeightIndex = static_cast<int>(Fast::Oot3d::GrassSwitchStyleHeight(mGrassStyle));
+    if (const auto blend = Fast::Oot3d::ReadGrassSwitchPercent(mConfig, "grass_blend", 0, 100); blend)
+      mGrassBlend = *blend;
+    if (const auto density = Fast::Oot3d::ReadGrassSwitchPercent(mConfig, "grass_density", 25, 200); density)
+      mGrassDensity = *density;
 #if defined(__SWITCH__)
     SimpleShadowEnabled().store(ReadSimpleShadowEnabled(mConfig), std::memory_order_relaxed);
     SimpleShadowCutscenes().store(ReadSimpleShadowFlag(mConfig, kSimpleShadowCutscenesConfigName),
@@ -390,21 +395,29 @@ private:
     if (ImGui::Combo("Grass", &mode, modes, 3)) {
       mGrass = static_cast<GrassSwitchMode>(mode);
       Write("grass", [config = mConfig, mode = mGrass] { return Fast::Oot3d::SaveGrassSwitchMode(config, mode); });
+      Fast::Oot3d::PublishGrassSwitchMode(mGrass);
     }
     if (Writer().Failed("grass"))
       ImGui::TextWrapped("Could not write config/grass.");
-    else if (mGrass != mGrassBoot)
-      ImGui::TextUnformatted("Saved. Close and reopen the game to apply.");
-    ImGui::TextDisabled("deko3d renderer only. Drawn grass costs GPU time; "
-                        "with 30 FPS it reaches farther.");
+    ImGui::TextDisabled("deko3d renderer only. Applied at once: Off clears the grass, On grows it in as grounds are "
+                        "placed. Drawn grass costs GPU time; with 30 FPS it reaches farther.");
     // config/grass_style (SWITCH_PORT.md "Grass style", GitHub issue #26):
     // applied at once (the renderer takes the published choice at its next
-    // frame; each ground's grass is placed again for the new size).
-    const char *const styles[] = {"Default (tall tufts, ground-coloured)",
-                                  "Fine (short, dense, curved green blades)"};
-    int style = static_cast<int>(mGrassStyle);
-    if (ImGui::Combo("Grass style", &style, styles, 2)) {
-      mGrassStyle = static_cast<Fast::Oot3d::GrassSwitchStyle>(style);
+    // frame; each ground's grass is placed again for the new size). Two
+    // pickers, one blade shape and one height band; the file holds the
+    // style they compose (Default = straight tall, the absent file).
+    Fast::Oot3d::GrassSwitchShape shape = Fast::Oot3d::GrassSwitchStyleShape(mGrassStyle);
+    Fast::Oot3d::GrassSwitchHeight height = Fast::Oot3d::GrassSwitchStyleHeight(mGrassStyle);
+    const char *const shapes[] = {"Straight (one flat blade, the port's own)",
+                                  "Curved (bent blades, like the PC version)"};
+    const char *const heights[] = {"Short (about ankle height)", "Medium (knee height)",
+                                   "Tall (waist height, the default)"};
+    const bool shapeChanged = ImGui::Combo("Grass shape", &mGrassShapeIndex, shapes, 2);
+    const bool heightChanged = ImGui::Combo("Grass height", &mGrassHeightIndex, heights, 3);
+    if (shapeChanged || heightChanged) {
+      shape = static_cast<Fast::Oot3d::GrassSwitchShape>(mGrassShapeIndex);
+      height = static_cast<Fast::Oot3d::GrassSwitchHeight>(mGrassHeightIndex);
+      mGrassStyle = Fast::Oot3d::ComposeGrassSwitchStyle(shape, height);
       Write("grass_style", [config = mConfig, style = mGrassStyle] {
         return Fast::Oot3d::SaveGrassSwitchStyle(config, style);
       });
@@ -413,9 +426,37 @@ private:
     if (Writer().Failed("grass_style"))
       ImGui::TextWrapped("Could not write config/grass_style.");
     ImGui::TextDisabled("Applies at once; the grass around Link grows back in its new shape within a moment. "
-                        "Fine: the PC version's curved blades at half their height, 2.5 times as many, in "
-                        "the preset's green. It costs much more GPU time (about 10 times the grass's "
-                        "vertices): open areas like Hyrule Field can drop below 60 FPS.");
+                        "Curved blades cost more GPU time than straight ones: open areas like Hyrule "
+                        "Field can drop below 60 FPS.");
+    // config/grass_blend and config/grass_density (user request after the
+    // style family, SWITCH_PORT.md "Grass styles"): the dials over any
+    // style, applied at once through the same live path (density re-keys
+    // the placements, blend only recolours). Absent: the style's own
+    // number; moving the dial back to it removes the file.
+    const int styleBlend = Fast::Oot3d::GrassSwitchStyleBlendPercent(mGrassStyle);
+    int blend = mGrassBlend >= 0 ? mGrassBlend : styleBlend;
+    if (ImGui::SliderInt("Grass blend", &blend, 0, 100, "%d%%")) {
+      mGrassBlend = blend;
+      Write("grass_blend", [config = mConfig, blend, styleBlend] {
+        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_blend", blend, blend == styleBlend);
+      });
+      Fast::Oot3d::PublishGrassSwitchBlend(blend);
+    }
+    if (Writer().Failed("grass_blend"))
+      ImGui::TextWrapped("Could not write config/grass_blend.");
+    int density = mGrassDensity >= 0 ? mGrassDensity : 100;
+    if (ImGui::SliderInt("Grass density", &density, 25, 200, "%d%%")) {
+      mGrassDensity = density;
+      Write("grass_density", [config = mConfig, density] {
+        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_density", density, density == 100);
+      });
+      Fast::Oot3d::PublishGrassSwitchDensity(density);
+    }
+    if (Writer().Failed("grass_density"))
+      ImGui::TextWrapped("Could not write config/grass_density.");
+    ImGui::TextDisabled("Blend: how much each blade takes the ground's colour under it (0 = the preset's "
+                        "own greens, 100 = fully the ground). Density: how many tufts grow per m2; over "
+                        "100 the screen's cap thins them evenly, so it costs draw time, not memory.");
     // Far was removed after test.15 (SWITCH_PORT.md "Grass distance: Near
     // and Whole area"); a saved "far" reads as Whole area.
     const char *const distances[] = {"Near (default)", "Whole area"};
@@ -433,24 +474,12 @@ private:
                         "Whole area adds distant grass in open places like Hyrule Field; in small areas "
                         "like Kokiri Forest it looks the same as Near. In Hyrule Field it costs up to "
                         "about 1.5 ms more GPU time per frame.");
-    // config/grass_lod (SWITCH_PORT.md "Grass on deko3d: cost per tuft"):
-    // applied at once (the renderer's next cull takes the published choice).
-    const char *const details[] = {"Levels (fewer, wider blades far away; default)",
-                                   "Every blade (test.9)"};
-    int detail = mGrassLod ? 0 : 1;
-    if (ImGui::Combo("Grass detail", &detail, details, 2)) {
-      mGrassLod = detail == 0;
-      Write("grass_lod", [config = mConfig, lod = mGrassLod] { return Fast::Oot3d::SaveGrassSwitchLod(config, lod); });
-      Fast::Oot3d::PublishGrassSwitchLod(mGrassLod);
-    }
-    if (Writer().Failed("grass_lod"))
-      ImGui::TextWrapped("Could not write config/grass_lod.");
-    ImGui::TextDisabled("Applies at once. Levels: each tuft's wind, light and colour once per frame instead of "
-                        "for every vertex, and far tufts drawn with 3, then 1 wider blade covering the same "
-                        "ground. Every blade: the grass of test.9, for comparison.");
+    // config/grass_lod is no longer a menu option (the user, 12/21: the
+    // alternative was only ever a comparison build): Levels stays on, the
+    // absent-file default; a config/grass_lod that says "0" still parses.
     // config/grass_fill (SWITCH_PORT.md "Grass on deko3d: nothing grows near
     // Link"): applied at once (the renderer's next cull takes the choice).
-    const char *const fills[] = {"Fixed (nothing grows near Link; default)", "Grows in (test.9)"};
+    const char *const fills[] = {"Fixed (nothing grows near Link; default)", "Grows in (as you walk)"};
     int fill = mGrassFill ? 0 : 1;
     if (ImGui::Combo("Grass near Link", &fill, fills, 2)) {
       mGrassFill = fill == 0;
@@ -460,8 +489,8 @@ private:
     if (Writer().Failed("grass_fill"))
       ImGui::TextWrapped("Could not write config/grass_fill.");
     ImGui::TextDisabled("Applies at once. Fixed: the same extra tufts around Link wherever he walks, at full "
-                        "height; farther away they narrow out. Grows in: the grass of test.9, whose tufts "
-                        "grew out of the ground as he came near, for comparison.");
+                        "height; farther away they narrow out. Grows in: the tufts near Link grow out of the "
+                        "ground as he comes near instead.");
   }
 
   // The lighting model (graphics settings: Modern = per-pixel, toon bands
@@ -513,12 +542,14 @@ private:
   // worker's measure takes over when it has one).
   std::optional<::Oot3d::Renderer::PackScaleRecord> mRememberedSizes =
       ::Oot3d::Renderer::ReadPackScaleRecord(mConfig / ::Oot3d::Renderer::kTexturePackSizesName);
-  Fast::Oot3d::GrassSwitchMode mGrassBoot = Fast::Oot3d::GrassSwitchMode::Off;
   Fast::Oot3d::GrassSwitchMode mGrass = Fast::Oot3d::GrassSwitchMode::Off;
   Fast::Oot3d::GrassSwitchDistance mGrassDistance = Fast::Oot3d::GrassSwitchDistance::Near;
-  bool mGrassLod = true;
   bool mGrassFill = true;
   Fast::Oot3d::GrassSwitchStyle mGrassStyle = Fast::Oot3d::GrassSwitchStyle::Default;
+  int mGrassShapeIndex = 0;  // the shape picker (0 straight, 1 curved)
+  int mGrassHeightIndex = 2; // the height picker (0 short, 1 medium, 2 tall)
+  int mGrassBlend = -1;   // config/grass_blend percent, -1: the style's own
+  int mGrassDensity = -1; // config/grass_density percent, -1: 100
   std::string mLightingIssue;
   PerformanceChoice mPerf;
   PerformanceStatus mPerfStatus;
