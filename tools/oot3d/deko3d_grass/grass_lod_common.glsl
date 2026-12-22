@@ -31,7 +31,7 @@ layout(std140, binding = 1) uniform GrassFrame {
 // Per draw: GrassLodUniforms in gfx_deko3d_grass.cpp. The level coordinate
 // (grass_lod_coordinate) is GrassLodCoordinate in grass_instance_stream.cpp.
 layout(std140, binding = 2) uniform GrassLod {
-    vec4 grass_lod_scale; // focal length in pixels of a 1200x720 target, level 0 to, 1 / ramp length, unused
+    vec4 grass_lod_scale; // focal length in pixels of a 1200x720 target, level 0 to, 1 / ramp length, tip floor px
     vec4 grass_lod_px;    // 5 -> 3 blades from x to y pixels of a blade slot, 3 -> 1 from z to w
     vec4 grass_lod_draw;  // 1 / blades drawn, blades it turns into, 1 / that, level of its first layout
     uvec4 grass_lod_index;// float bits of 1 / (vertices per tuft), vertices per tuft, unused

@@ -885,32 +885,43 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   swap and the Off short-circuits; the publish roundtrip extends
   `BlendAndDensityDialsOverrideTheStyle`.
 
-## The grass no longer covers the aim bars or Link under the menu (0.3.5, 2026-12-21)
+## The grass no longer covers the aim bars or Link under the menu (0.3.5, 2026-12-21/22)
 
 - User (12/21, console RC): with grass on, blades drew over the aim-mode black
   bars, and with the inventory up the grass stood in front of the whole paused
-  world (Link included), while the inventory UI itself stayed correct. Same
-  mechanism: the grass takes its viewport, scissor and depth compare from
-  `RememberGrassScene` (gfx_deko3d_pica_draw.cpp), recorded from the LAST
-  Scene/OpaqueWorld draw of the frame with depth test and write. The aim
-  letterbox bars (`ShrinkWindow`, drawn by `FUN_004228CC`/
-  `PauseRenderer_DrawViewPass`, return PC 0x002FEA68/74 - a CMB mesh, so
-  OpaqueWorld attribution, not Ui) and the pause redraw's late opaque quads
-  come after the grounds and replaced the real scene's record: the grass got
-  the bars' full-target viewport and their compare op (an Always/reset draw
-  makes every blade pass the depth test, which is the menu case). Fix:
-  `RememberGrassScene` is first-writer per target and frame (mGrassScene
-  carries the stamping target and frame; gfx_deko3d_api.h): the scene's own
-  opaque draws come first in the frame, a later same-attribution quad cannot
-  retake the record, and a new frame or target re-arms it. The bars and dim
-  are not draw points, so the grass still draws at the first real point
-  (translucent/overlay/transfer) - now with the ground pass's viewport,
-  scissor and compare instead of the late quad's, which puts it back under
-  the bars and behind Link. Two guards pin the first-writer body. Deliberately
-  not done: skipping Always-compare records, which would drop the grass
-  entirely if a ground pass itself compares Always. Untested against a real
-  aim/pause frame capture: the console check is the test (aim, open the
-  inventory with grass on).
+  world (Link included), while the inventory UI itself stayed correct. The
+  grass takes its viewport, scissor and depth compare from `RememberGrassScene`
+  (gfx_deko3d_pica_draw.cpp), recorded from the LAST Scene/OpaqueWorld draw of
+  the frame with depth test and write; the aim letterbox bars (`ShrinkWindow`,
+  drawn by `FUN_004228CC`/`PauseRenderer_DrawViewPass`, return PC 0x002FEA68/74
+  - a CMB mesh, so OpaqueWorld attribution, not Ui) and the pause redraw's late
+  opaque quads come after the grounds and replaced the real scene's record.
+- The first fix (first-writer per target and frame) did NOT work: the user
+  retested build 69 RC2 on the console (12/22) and both symptoms persisted,
+  identical. deko3d.txt says why: `depth (frame): always=1 full=1 ... first
+  none/full/partial/tested=0.00/1.00/0.00/0.00` - the frame's FIRST depth-
+  writing draw is a full-target always-compare write (the `reset draw:` line
+  is one instance: `test always, z 1.00000001..1.00000001 x -1..1 y -1..1`).
+  For first-writer to leave the symptoms identical, that draw must be one of
+  the qualifying opaque world draws (a ground first would have fixed the aim
+  case), and it carries a full-target viewport and an Always compare: Always
+  makes every blade pass the depth test (grass in front of the whole paused
+  world, Link included) and the full viewport spreads blades over the bar
+  rows however the world was shrunk. Normal play hid this because there the
+  first and last qualifying draws are both grounds. No writer order can tell
+  such a quad from a real ground (reasoned from the logs, not captured).
+- Real fix: the record comes ONLY from a draw that is a grass SOURCE (a
+  ground whose textures matched the grass rules; `GrassObserveDraw` now
+  returns whether the draw published one, and `RecordPicaDraw` passes it to
+  `RememberGrassScene`, which ignores non-sources for the state record).
+  Sources carry the world's own viewport (shrunk to the picture while
+  aiming) and its LessEqual compare; the reset, the bars and the pause dim
+  are never sources (the reset has no rule texture, the bars are vertex-
+  colour quads). First-writer within the frame and target is kept, and the
+  draw-POINT gate still marks every qualifying opaque world draw, so the
+  grass still draws at the first point of a target even in a frame whose
+  only qualifying opaque draws are screen quads. Two guards pin the record
+  body and the flag's trip through RecordPicaDraw.
 - The Grass menu combo hides "Measure only" in stable builds: the check is
   `Oot3dNativeGame::BuildNumber() == 0` (the "0.1.0-dev" development
   identity, oot3d_build_version.h; a shipped build is 69). A config/grass =
@@ -921,14 +932,23 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   blades and the tuft cards), and with no AA anywhere in this backend a far
   tip lands as a one-pixel dash, sawtoothing along the blade. `grass_lod_scale.w`
   (the unused slot, now 1.0 in `GrassLodUniforms.Scale`) carries the screen-
-  space tip floor in pixels on a 1200x720 target; `grass_near_blade_point`
-  clamps `widthFactor` to it (world floor = px x eye distance / focal, capped
-  at the root width so a base smaller than a pixel stays as it was). The
-  tuft-card blades keep the PC's exact taper: widening them would break the
-  "summed blade width stays 0.84 of the card" coverage the far draws lean on.
-  The near ring is where tips are individually seen; far tufts' tips are
-  already under their neighbours. dksh regenerated (gen.py); the shape tests
-  keep the floor off (scale.w = 0) and pin the old curve exactly.
+  space tip floor in pixels on a 1200x720 target. RC2 (12/22, console): the
+  floor was on `grass_near_blade_point` only and the aliasing persisted - the
+  far tuft cards are the majority of what is seen (deko3d.txt frame 599:
+  near 3102 blades against 2302 tufts, l5 2030 + l3 193 + l1 80, and l5 is
+  5 blades to l1's 1), and their cards' tips still tapered to nothing. The
+  floor now covers both: `grass_near_blade_point` (world units, the blade's
+  own root distance) and `grass_tuft_xy` through a new `tipFloor` argument the
+  Fine LOD vertex shader computes in card units (`floorPx x distance / (focal
+  x cardWidth x halfBase)`, the side term's world half width). Both cap the
+  result at the blade's root width (min with 1.0, not clamp: GLSL clamp with
+  min > max is undefined, and past a blade's base distance the floor stands
+  above 1) so a base that is itself under a pixel stays a sliver rather than
+  inflating. The card floor widens tips by up to one pixel of overlap on the
+  card; the "summed width stays 0.84 of the card" morph test runs with
+  tipFloor 0 (scale.w = 0 in every host test) and keeps the PC curve exactly.
+  dksh regenerated (gen.py): FineLodNear 6912 B, FineLodFar 3328 B, digests
+  in test_grass_lod.py.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 

@@ -274,8 +274,8 @@ DKSH_SHA256 = {
     "kGrassLodFarVertexDksh": "05e5fc5f2fdd9e9c5a7594673f41909bbe7ad73c3a8bdd09851f3262def6208c",
     "kGrassLodNearVertexDksh": "ae73a414d53465f3b8383d1355ef43f775b8ef1b58f7151f21d26aa3c0b8f7da",
     "kGrassFineTuftVertexDksh": "2572010ab86109ce59b7c723b8d2756ca50e0945b0c1c7537b2f628ff12d713a",
-    "kGrassFineLodFarVertexDksh": "671bd9c4bd4b3303f47fb67fce7e15ec193a868be9f55fc3d1fc2db59445ef84",
-    "kGrassFineLodNearVertexDksh": "fd0ccd74e403bcd105832c5efeb0fb8470dc12f0c8dce5e7c2056347441436d9",
+    "kGrassFineLodFarVertexDksh": "9bba70472543d02ec911bee77488dc1f2c93e96307e40188fdb2fd7891c31749",
+    "kGrassFineLodNearVertexDksh": "d63839950658f3883d8c8b3eabeff0ed0bd4690b2247f2e9994b5e560dba4e1c",
 }
 
 
@@ -470,7 +470,7 @@ class GrassFineBlade(unittest.TestCase):
             tip_y, curve = f32(rng.uniform(0.7, 1.0)), f32(rng.uniform(-0.5, 0.5))
             t = f32(rng.choice([0.0, 0.5, 1.0 / 3.0, 2.0 / 3.0, 1.0, rng.random()]))
             for side in (-1.0, 0.0, 1.0):
-                got = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, t, side).c
+                got = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, t, side, 0.0).c
                 width = 0.0 if t >= 1.0 else 1.0 - 0.75 * t
                 self.assertAlmostEqual(got[0], centre + (tip - centre) * t + curve * t * t + side * half_base * width,
                                        delta=2.0e-6)
@@ -506,6 +506,31 @@ class GrassFineBlade(unittest.TestCase):
                                   Vec([0.0, 0.0]), 0.7, -0.3, f32(0.5), 0.0).c
         natural = 1.32 * half_width * (1.0 - 0.75 * 0.5)
         self.assertAlmostEqual(math.hypot(wide[0] - spine[0], wide[2] - spine[2]), natural, delta=1.0e-3)
+
+    def test_the_far_card_tip_floor_keeps_card_tips_one_pixel_wide(self):
+        # The same rule on a tuft card's blade (grass_tuft_xy's tipFloor,
+        # computed by grass_lod_fine_vsh.glsl as floorPx x distance / (focal
+        # x cardWidth x halfBase)): the side term's world half width is
+        # cardWidth x halfBase x width. tipFloor 0 keeps the PC taper (the
+        # test above); at the tip the width holds at tipFloor, never above 1.
+        centre, half_base, tip, tip_y, curve = 0.5, 0.084, 0.62, 0.9, 0.2
+        for tip_floor in (0.0, 0.35):
+            tip_row = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, f32(1.0), 1.0,
+                                        f32(tip_floor)).c
+            tip_spine = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, f32(1.0), 0.0,
+                                          f32(tip_floor)).c
+            width = tip_row[0] - tip_spine[0]  # half_base x width
+            if tip_floor == 0.0:
+                self.assertAlmostEqual(width, 0.0, delta=2.0e-6)
+            else:
+                self.assertAlmostEqual(width, half_base * tip_floor, delta=2.0e-6)
+            # The floor never widens past the blade's own root (width <= 1).
+            self.assertLessEqual(width, half_base + 2.0e-6)
+        # A tipFloor above 1 (a card farther than its own width is one pixel)
+        # pins the whole side term at the root width, not past it.
+        wide = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, f32(0.5), 1.0, 3.0).c
+        spine = self.program.call("grass_tuft_xy", centre, half_base, tip, tip_y, curve, f32(0.5), 0.0, 3.0).c
+        self.assertAlmostEqual(wide[0] - spine[0], half_base * 1.0, delta=2.0e-6)
 
     def test_collision_bend_keeps_every_near_row_above_its_root(self):
         # One collider contributes 1.5 at its centre; the stream's jitter
@@ -544,7 +569,7 @@ vec3 test_tuft_position(vec3 base, vec2 sideHalf, float height, float x, float y
             for top in (0.85, 1.15):
                 for k in range(6 * segments - 3):
                     t, side = self.row_side(k, segments)
-                    x, y = self.program.call("grass_tuft_xy", 0.5, 0.084, 0.5, top, 0.2, t, side).c
+                    x, y = self.program.call("grass_tuft_xy", 0.5, 0.084, 0.5, top, 0.2, t, side, 0.0).c
                     point = program.call("test_tuft_position", Vec([0.0, 0.0, 0.0]), Vec([4.5, 0.0]),
                                          6.255, x, y, Vec([0.0, 1.6]), Vec([t, side])).c
                     self.assertGreaterEqual(point[1], 0.0, (segments, top, k))

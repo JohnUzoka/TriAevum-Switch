@@ -722,12 +722,12 @@ bool GrassWorkPending() {
     return state->Placements->Stats().Queued != 0U && state->Placements->BuilderStats().Pending != 0U;
 }
 
-void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
+bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
     GrassState* state = gGrass.load(std::memory_order_acquire);
     if (state == nullptr || state->Mode == Oot3d::GrassSwitchMode::Off ||
         draw.CompositionDomain != decltype(draw.CompositionDomain)::Scene ||
         draw.Composition.Layer != decltype(draw.Composition.Layer)::OpaqueWorld) {
-        return;
+        return false;
     }
     if (state->DrawFrame != frame) {
         state->DrawFrame = frame;
@@ -735,7 +735,9 @@ void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
         CheckGrassArea(*state);
     }
     const auto begin = std::chrono::steady_clock::now();
+    bool wasSource = false;
     const auto sourceDrawn = [&] {
+        wasSource = true;
         // A ground drawn after this frame's grass in its target: not among
         // the frame's placements, so its grass is missing from that frame.
         if (state->PointFrame == frame && state->PointNamespace == draw.RenderTargetNamespace &&
@@ -778,6 +780,7 @@ void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
     const double ms = MillisecondsSince(begin);
     state->ObserveMs += ms;
     state->ObserveMaxMs = std::max(state->ObserveMaxMs, ms);
+    return wasSource;
 }
 
 void GrassNoteSample(bool synthetic, uint64_t frame) {
@@ -1191,13 +1194,24 @@ bool GfxRenderingAPIDeko3d::PublishPicaFrameTemporalSample(const Renderer3ds::Pi
 }
 
 void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target, const Deko3d::PicaRect& viewport,
-                                               const DkScissor& scissor, uint8_t depthCompare) {
-    // First-writer per target and frame (gfx_deko3d_api.h): the scene's own
-    // opaque world draws come first; a later screen-space quad (the aim
-    // letterbox bars, the pause dim) shares the attribution but must not
-    // replace the scene's viewport, scissor and compare (the grass then
-    // spread across the bars / the whole paused target, user 12/21). A new
-    // frame or target re-arms it.
+                                               const DkScissor& scissor, uint8_t depthCompare, bool source) {
+    // The point gate marks every qualifying opaque world draw, as before: the
+    // grass still goes at the first draw point of the frame's target (the
+    // bars, the dim and the reset are opaque world draws too, and a frame
+    // where only they qualify still draws its grass at its point).
+    mGrassPoints.Scene(&target, mDevice.Frame());
+    // The state record (viewport, scissor, depth compare) comes only from a
+    // grass SOURCE draw (gfx_deko3d_api.h). The frame's other opaque-world
+    // draws - its depth reset (the frame's first depth write, a full-target
+    // compare-Always quad: deko3d.txt "always=1 full=1 first ...full=1") and
+    // the late screen quads (the aim letterbox bars, the pause dim) - all
+    // carry a full-target viewport and an Always compare; taking those spread
+    // the blades over the bars and let them pass every depth test, in front
+    // of the paused world (user, 12/21, both RCs: the last-writer took the
+    // bars' state, the first-writer took the reset's). A ground source
+    // carries the world's own viewport (shrunk while aiming) and its compare.
+    // First-writer within the frame and target; a new frame or target re-arms.
+    if (!source) return;
     const uint64_t frame = mDevice.Frame();
     if (mGrassScene.Target == &target && mGrassScene.Frame == frame) return;
     mGrassScene.Viewport = viewport;
@@ -1205,7 +1219,6 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
     mGrassScene.DepthCompare = depthCompare;
     mGrassScene.Target = &target;
     mGrassScene.Frame = frame;
-    mGrassPoints.Scene(&target, frame);
 }
 
 void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target,

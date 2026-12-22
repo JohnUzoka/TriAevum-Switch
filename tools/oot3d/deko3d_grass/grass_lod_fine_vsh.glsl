@@ -75,7 +75,17 @@ void main() {
     float signedRandom = fract(random.x * 4.0 + random.y) * 2.0 - 1.0;
     float cardWidth = max(2.0 * length(sideHalf), 1.0e-3);
     float curve = GRASS_NEAR_SHAPE.x * (1.0 + signedRandom * GRASS_NEAR_SHAPE.z) * cos(phase) * height / cardWidth;
-    vec2 card = grass_tuft_xy(centre, halfBase, tipX, grass_blade_top(random.z), curve, rowSide.x, rowSide.y);
+    // The card tip's screen-space floor (grass_fine_common.glsl): the same
+    // 1 px rule as the near blades, in card units. The side term's world
+    // width is cardWidth x halfBase x width, over the tuft's own distance.
+    float tipFloor = 0.0;
+    if (grass_lod_scale.w > 0.0) {
+        float d = length(grass_eye.xyz - base);
+        tipFloor = grass_lod_scale.w * max(d, 1.0) /
+                   (max(grass_lod_scale.x, 1.0) * cardWidth * max(halfBase, 1.0e-3));
+    }
+    vec2 card = grass_tuft_xy(centre, halfBase, tipX, grass_blade_top(random.z), curve, rowSide.x, rowSide.y,
+                              tipFloor);
     float x = card.x;
     float y = card.y;
     vec3 position = base + vec3(sideHalf.x, 0.0, sideHalf.y) * (x * 2.0 - 1.0) + vec3(0.0, height * y, 0.0);

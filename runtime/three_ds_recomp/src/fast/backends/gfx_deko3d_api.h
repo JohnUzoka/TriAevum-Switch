@@ -263,7 +263,7 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // Barriers before the next draw: uploads/descriptors/shader code.
     void FlushPicaInvalidations();
     bool RecordPicaDraw(const GfxNativePicaDrawView& draw, const PicaProgram& program,
-                        const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target);
+                        const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target, bool grassSource);
     // `reset draw:` line of a depth reset's plan (config/deko3d_clear_draw).
     void LogPicaResetDraw(const GfxNativePicaDrawView& draw, const Deko3d::PicaClearDrawPlan& plan);
     void DrawPicaScanout(const GfxNativePicaDisplayTransferView& transfer, const Deko3d::PicaDisplay& display,
@@ -436,15 +436,20 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // config/grass = draw (gfx_deko3d_grass.cpp). mGrassDraws is false in
     // every other case, and then nothing below is touched.
     bool mGrassDraws = false;
-    // The FIRST real opaque world draw of the frame's target: how the grass
-    // draws (viewport and scissor with dynamic resolution and widescreen
-    // applied, the scene's depth compare). Its target and frame are
-    // mGrassPoints' Scene. First-writer per target and frame: late
-    // screen-space quads that share the opaque-world attribution (the aim
-    // letterbox bars, the pause dim) draw after the grounds and would
-    // otherwise replace the scene's viewport and compare with theirs (user,
-    // 12/21: grass over the aim bars and over the paused world). The stamp
-    // below is that first draw's target and frame.
+    // One of the frame's grass SOURCES (a ground whose textures matched the
+    // grass rules): how the grass draws (viewport and scissor with dynamic
+    // resolution and widescreen applied, the scene's depth compare). Its
+    // target and frame are mGrassPoints' Scene. Recorded only from source
+    // draws, first-writer per target and frame: every other draw that shares
+    // the opaque-world attribution carries state the grass must not copy -
+    // the game's frame depth reset (the frame's FIRST depth write, a full-
+    // target compare-Always quad: deko3d.txt "always=1 full=1 first ...full")
+    // and the late screen-space quads (the aim letterbox bars, the pause
+    // dim). Any of them gives the grass the whole target and an Always
+    // compare, and the blades then cover the bars and stand in front of the
+    // paused world (user, 12/21, both RCs). A ground source carries the
+    // world's own (aim-shrunk) viewport and its depth compare. The stamp
+    // below is that source draw's target and frame.
     struct GrassScene {
         Deko3d::PicaRect Viewport;
         DkScissor Scissor{};
@@ -458,7 +463,7 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // comes first (grass_draw_point.h).
     Oot3d::GrassDrawPointGate<const Deko3d::PicaTarget*> mGrassPoints;
     void RememberGrassScene(const Deko3d::PicaTarget& target, const Deko3d::PicaRect& viewport,
-                            const DkScissor& scissor, uint8_t depthCompare);
+                            const DkScissor& scissor, uint8_t depthCompare, bool source);
     // Draws the culled tufts of this frame's sources into `target`, once per
     // target and frame, if its opaque world and sources were drawn this frame.
     void DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target, Oot3d::GrassDrawPoint point);
@@ -577,7 +582,8 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
 namespace Deko3d {
 // gfx_deko3d_grass.cpp: a scene draw of the frame (opaque world draws become
 // grass sources) and the end of the frame (placements, the next cull).
-void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame);
+// GrassObserveDraw returns whether the draw published a grass source.
+bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame);
 void GrassEndFrame(uint64_t frame);
 // Frame start (EnsureFrame, after the texture hold): config/grass_hold's
 // wait for a scene's first grass (grass_scene_hold.h).

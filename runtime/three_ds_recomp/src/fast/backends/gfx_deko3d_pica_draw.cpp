@@ -512,8 +512,8 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         ResolvePicaTextureCopy();
     }
     EnsureFrame();
-    Deko3d::GrassObserveDraw(draw, mDevice.Frame()); // config/grass
-    ObservePlayerShadowDraw(draw);                   // config/simple_shadow
+    const bool grassSource = Deko3d::GrassObserveDraw(draw, mDevice.Frame()); // config/grass
+    ObservePlayerShadowDraw(draw);                                            // config/simple_shadow
     laps.Lap(&GfxNativePicaDrawTimes::FrameNs, "frame");
 
     const PicaTargetKey key = MakePicaTargetKey(draw);
@@ -652,7 +652,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     laps.Lap(&GfxNativePicaDrawTimes::PrepareNs, "prepare");
     ++mCounters.PicaDrawsPrepared;
     mDevice.Checkpoint("prepare", mCalls.Draws, draw.VertexCount);
-    if (RecordPicaDraw(draw, program, key, *target)) {
+    if (RecordPicaDraw(draw, program, key, *target, grassSource)) {
         ++mCounters.PicaDrawsIssued;
     }
     mDevice.Checkpoint("draw", mCalls.Draws, draw.VertexCount);
@@ -680,7 +680,7 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
 }
 
 bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, const PicaProgram& program,
-                                           const PicaTargetKey& key, PicaTarget& target) {
+                                           const PicaTargetKey& key, PicaTarget& target, bool grassSource) {
     // GPU lean of the GL backend: a draw that can change no buffer is not
     // issued (blend/logic op are only "plain" when they change nothing too,
     // so only the masks decide here).
@@ -920,7 +920,7 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
     if (mGrassDraws && draw.CompositionDomain == Renderer3ds::PicaCompositionDomain::Scene &&
         draw.Composition.Layer == Renderer3ds::PicaCompositionLayer::OpaqueWorld && draw.DepthTestEnabled &&
         draw.DepthWriteEnabled) {
-        RememberGrassScene(target, viewport, dkScissor, DekoCompareOp(draw.DepthCompare));
+        RememberGrassScene(target, viewport, dkScissor, DekoCompareOp(draw.DepthCompare), grassSource);
     }
     mDevice.Checkpoint("draw.viewport");
     // The viewport inside the scissor (the scissor is inside the target extent).
