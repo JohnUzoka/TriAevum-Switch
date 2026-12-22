@@ -1452,7 +1452,6 @@ GUARDS = [
     # --- 05/11: grass on deko3d (config/grass, SWITCH_PORT.md "Grass on deko3d") ---
     Guard("[decision] grass off without config/grass: nothing is configured, every hook returns at once",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'const std::filesystem::path config = "sdmc:/switch/oot3dre/config";\s+'
           r'const auto mode = Oot3d::ReadGrassSwitchMode\(config\);\s+'
           r'if \(mode == Oot3d::GrassSwitchMode::Off\) \{\s+return;\s+\}',
           test="oot3d_grass_switch_tests (ConfigFileMeaning)"),
@@ -1678,6 +1677,17 @@ GUARDS = [
           r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;\s+'
           r'profile\.TextureColorInfluence = height == GrassSwitchHeight::Tall \? 0\.85F : 0\.55F;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand, StraightBandsAreThePortBladeAtTheOtherHeights)"),
+    Guard("[decision] grass on/off applies live: Off swaps the mode and collider flag at once, On with no state builds it with the preset and FPS the start remembered",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'if \(const auto mode = Oot3d::PublishedGrassSwitchMode\(\); mode\) \{.*?'
+          r'BuildGrassState\(\*mode, gGrassPresetJson, gGrassPresetFps60\).*?'
+          r'current->Mode = \*mode;\s+gGrassWantsColliders = \*mode == Oot3d::GrassSwitchMode::Draw;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
+    Guard("[decision] grass Off while the game runs: no placement work and no source publishing (the state stays until the game closes)",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
+          r'if \(state == nullptr \|\| state->Mode == Oot3d::GrassSwitchMode::Off \|\|.*?'
+          r'if \(state\.Mode == Oot3d::GrassSwitchMode::Off\) return;\s+if \(state\.PreparedFrame == frame\) return;',
+          test="oot3d_grass_switch_tests (Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle)"),
     Guard("[decision] grass_style: blend/density dials ride the same live path as the style (density re-keys, blend recolours)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const bool blendChanged = blend && \*blend != state->Blend;.*?'

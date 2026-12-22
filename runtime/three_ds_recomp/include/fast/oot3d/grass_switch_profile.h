@@ -148,6 +148,11 @@ enum class GrassSwitchHeight : uint8_t { Short, Medium, Tall };
                                           int value, bool removeDefault);
 // The style's own blend percent (what the dial shows when the file is absent).
 [[nodiscard]] int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept;
+// The menu's grass on/off (config/grass) while the game runs (nullopt
+// before any): the renderer turns the grass in its next frame, so the
+// option no longer needs a restart. Any thread.
+void PublishGrassSwitchMode(GrassSwitchMode mode) noexcept;
+[[nodiscard]] std::optional<GrassSwitchMode> PublishedGrassSwitchMode() noexcept;
 // The menu's blend/density while the game runs (nullopt before any). Any thread.
 void PublishGrassSwitchBlend(int percent) noexcept;
 void PublishGrassSwitchDensity(int percent) noexcept;

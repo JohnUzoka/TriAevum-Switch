@@ -390,8 +390,18 @@ struct GrassState {
 std::atomic<GrassState*> gGrass{nullptr};
 // Written by the game thread (Deko3dSetGrassArea), read by the render thread.
 std::atomic<uint32_t> gGrassArea{0xffffffffU};
-// Read by the game thread once per step: true only with config/grass = draw.
-bool gGrassWantsColliders = false;
+// Read by the game thread once per step: true only while the grass draws.
+// Written at the start (Deko3dConfigureGrass) and by the render thread when
+// L3+R3 > Video > "Grass" swaps the mode while the game runs.
+std::atomic<bool> gGrassWantsColliders{false};
+// What Deko3dConfigureGrass was called with: remembered so the render
+// thread can build the state later when L3+R3 > Video > "Grass" turns the
+// grass on mid-session (the start would have used exactly these).
+std::string gGrassPresetJson;
+bool gGrassPresetFps60 = false;
+// A build that failed once (unreadable preset, no rules) is not retried
+// every frame: one log line per session.
+bool gGrassBuildFailed = false;
 
 GrassFrameUniforms BuildFrameUniforms(const GrassState& state) {
     const auto& settings = state.Settings;
@@ -579,15 +589,12 @@ void LogProfile(const GrassState& state) {
 
 } // namespace
 
-void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
-    if (gGrass.load(std::memory_order_acquire) != nullptr) {
-        return;
-    }
+// The state build (host-side only: no device calls; the GPU programs and
+// instance memory come later, at the first draw, as before). Kept from
+// Deko3dConfigureGrass so L3+R3 > Video > "Grass" can build it while the
+// game runs too (the window's preset JSON and FPS are remembered for it).
+bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson, bool fps60) {
     const std::filesystem::path config = "sdmc:/switch/oot3dre/config";
-    const auto mode = Oot3d::ReadGrassSwitchMode(config);
-    if (mode == Oot3d::GrassSwitchMode::Off) {
-        return;
-    }
     auto state = std::make_unique<GrassState>();
     state->Mode = mode;
     try {
@@ -596,11 +603,11 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
         state->Settings = Oot3d::DeserializeGraphicsSettings(document).Value.Grass;
     } catch (const std::exception& exception) {
         Deko3d::Log("grass: preset unreadable (%s); off", exception.what());
-        return;
+        return false;
     }
     if (state->Settings.Rules.empty()) {
         Deko3d::Log("grass: the preset has no source rules; off");
-        return;
+        return false;
     }
     // Rule textures' signatures are kept across sessions (as on PC, beside the
     // shader pack), and the twins of the preset's rule textures are built in
@@ -659,9 +666,27 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
     LogStyle(*state);
     gGrassWantsColliders = mode == Oot3d::GrassSwitchMode::Draw;
     gGrass.store(state.release(), std::memory_order_release);
+    return true;
+}
+
+void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
+    if (gGrass.load(std::memory_order_acquire) != nullptr) {
+        return;
+    }
+    // Remembered for L3+R3 > Video > "Grass" turning the grass on later: the
+    // state is then built with the preset and FPS the start would have used.
+    gGrassPresetJson = std::string(graphicsJson);
+    gGrassPresetFps60 = fps60;
+    const std::filesystem::path config = "sdmc:/switch/oot3dre/config";
+    const auto mode = Oot3d::ReadGrassSwitchMode(config);
+    if (mode == Oot3d::GrassSwitchMode::Off) {
+        return;
+    }
+    BuildGrassState(mode, graphicsJson, fps60);
 }
 
 void Deko3dSetGrassFrameRate(bool fps60) {
+    gGrassPresetFps60 = fps60; // remembered: a state built later takes the current rate
     GrassState* state = gGrass.load(std::memory_order_acquire);
     if (state == nullptr || state->Fps60 == fps60) {
         return;
@@ -699,7 +724,8 @@ bool GrassWorkPending() {
 
 void GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
     GrassState* state = gGrass.load(std::memory_order_acquire);
-    if (state == nullptr || draw.CompositionDomain != decltype(draw.CompositionDomain)::Scene ||
+    if (state == nullptr || state->Mode == Oot3d::GrassSwitchMode::Off ||
+        draw.CompositionDomain != decltype(draw.CompositionDomain)::Scene ||
         draw.Composition.Layer != decltype(draw.Composition.Layer)::OpaqueWorld) {
         return;
     }
@@ -820,6 +846,9 @@ namespace {
 // last real frame's placements with this frame's camera.
 void UpdatePlacements(GrassState& state, uint64_t frame) {
     CheckGrassArea(state);
+    // "Grass" off while the game runs: no placements work at all (the
+    // settings menu's pause is not this: the game keeps running).
+    if (state.Mode == Oot3d::GrassSwitchMode::Off) return;
     if (state.PreparedFrame == frame) return;
     state.PreparedFrame = frame;
     state.Frame.Clear();
@@ -938,6 +967,26 @@ void PostCull(GrassState& state, uint64_t frame) {
 } // namespace
 
 void GrassEndFrame(uint64_t frame) {
+    // L3+R3 > Video > "Grass" while the game runs: on and off apply at once,
+    // no restart. Off stops the frame work (and the colliders' re-keying)
+    // the same frame; the state and its memory stay until the game closes.
+    // On with no state (grass off at this start) builds it here: host-side
+    // only, with the preset and FPS the start would have used; the programs
+    // and instance memory come at the first draw, as at a start.
+    if (const auto mode = Oot3d::PublishedGrassSwitchMode(); mode) {
+        if (GrassState* current = gGrass.load(std::memory_order_acquire); current == nullptr) {
+            if (*mode != Oot3d::GrassSwitchMode::Off && !gGrassPresetJson.empty() && !gGrassBuildFailed) {
+                if (!BuildGrassState(*mode, gGrassPresetJson, gGrassPresetFps60)) gGrassBuildFailed = true;
+            }
+        } else if (*mode != current->Mode) {
+            current->Mode = *mode;
+            gGrassWantsColliders = *mode == Oot3d::GrassSwitchMode::Draw;
+            Log("grass: %s while the game runs (L3+R3 > Video > Grass; %s)",
+                *mode == Oot3d::GrassSwitchMode::Off ? "off" : "on",
+                *mode == Oot3d::GrassSwitchMode::Off ? "the state stays until the game closes"
+                                                     : "grounds grow in as they are placed");
+        }
+    }
     GrassState* state = gGrass.load(std::memory_order_acquire);
     if (state == nullptr) {
         return;

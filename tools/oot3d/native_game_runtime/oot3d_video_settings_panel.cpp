@@ -72,7 +72,7 @@ public:
     PerfOverlayEnabled().store(std::filesystem::exists(mConfig / kPerfOverlayConfigName, error),
                                std::memory_order_relaxed);
     mPackFound->store(PackFolderExists(mPack.Folder), std::memory_order_relaxed);
-    mGrassBoot = mGrass = Fast::Oot3d::ReadGrassSwitchMode(mConfig);
+    mGrass = Fast::Oot3d::ReadGrassSwitchMode(mConfig);
     mGrassDistance = Fast::Oot3d::ReadGrassSwitchDistance(mConfig);
     mGrassFill = Fast::Oot3d::ReadGrassSwitchFill(mConfig);
     mGrassStyle = Fast::Oot3d::ReadGrassSwitchStyle(mConfig);
@@ -395,13 +395,12 @@ private:
     if (ImGui::Combo("Grass", &mode, modes, 3)) {
       mGrass = static_cast<GrassSwitchMode>(mode);
       Write("grass", [config = mConfig, mode = mGrass] { return Fast::Oot3d::SaveGrassSwitchMode(config, mode); });
+      Fast::Oot3d::PublishGrassSwitchMode(mGrass);
     }
     if (Writer().Failed("grass"))
       ImGui::TextWrapped("Could not write config/grass.");
-    else if (mGrass != mGrassBoot)
-      ImGui::TextUnformatted("Saved. Close and reopen the game to apply.");
-    ImGui::TextDisabled("deko3d renderer only. Drawn grass costs GPU time; "
-                        "with 30 FPS it reaches farther.");
+    ImGui::TextDisabled("deko3d renderer only. Applied at once: Off clears the grass, On grows it in as grounds are "
+                        "placed. Drawn grass costs GPU time; with 30 FPS it reaches farther.");
     // config/grass_style (SWITCH_PORT.md "Grass style", GitHub issue #26):
     // applied at once (the renderer takes the published choice at its next
     // frame; each ground's grass is placed again for the new size). Two
@@ -543,7 +542,6 @@ private:
   // worker's measure takes over when it has one).
   std::optional<::Oot3d::Renderer::PackScaleRecord> mRememberedSizes =
       ::Oot3d::Renderer::ReadPackScaleRecord(mConfig / ::Oot3d::Renderer::kTexturePackSizesName);
-  Fast::Oot3d::GrassSwitchMode mGrassBoot = Fast::Oot3d::GrassSwitchMode::Off;
   Fast::Oot3d::GrassSwitchMode mGrass = Fast::Oot3d::GrassSwitchMode::Off;
   Fast::Oot3d::GrassSwitchDistance mGrassDistance = Fast::Oot3d::GrassSwitchDistance::Near;
   bool mGrassFill = true;

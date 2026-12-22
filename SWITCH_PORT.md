@@ -858,6 +858,29 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   density dial. `Oot3dGrassStyle.BlendAndDensityDialsOverrideTheStyle`
   (parse/read/save roundtrip, out-of-range and garbage stay absent, the
   scaling math, publish/read live); one more guard pins the dial path.
+- Live Grass on/off (the user, same session: "if we can do grass on/off we
+  should try for this release"): L3+R3 > Video > Grass no longer needs a
+  restart. The combo publishes the mode (`PublishGrassSwitchMode`, the
+  published-atomic pattern again); the render thread consumes it at the top
+  of `GrassEndFrame`: with a state, `state->Mode` swaps and
+  `gGrassWantsColliders` follows (Off: grass is gone the same frame, and
+  `UpdatePlacements` and `GrassObserveDraw` return at once, so no placement
+  work and no source publishing; the state and its instance memory stay
+  until the game closes - no reclaim, the state is deliberately leaked as
+  before); without one (grass off at this start), `Deko3dConfigureGrass`
+  remembers its preset JSON and FPS (`gGrassPresetJson/gGrassPresetFps60`,
+  `gGrassPresetFps60` kept current by `Deko3dSetGrassFrameRate`) and
+  `BuildGrassState` runs host-side only, with the programs and instance
+  memory coming at the first draw exactly as at a start (a failed build
+  latches, one log line per session; it never retries per frame). The
+  renderer's `mGrassDraws` re-reads `GrassDrawEnabled()` per frame already,
+  so On starts drawing with no extra wiring; grounds grow in over about a
+  second (the placement worker and the SD cache, warm in areas visited
+  before). Steady-state cost after On equals a start-with-grass session.
+  Collider re-keying resumes with the next area change. `mGrassBoot` and
+  the "Close and reopen the game" hint are gone. Two guards pin the live
+  swap and the Off short-circuits; the publish roundtrip extends
+  `BlendAndDensityDialsOverrideTheStyle`.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 

@@ -30,6 +30,9 @@ std::atomic<int> gPublishedLod{-1};
 std::atomic<int> gPublishedFill{-1};
 // The menu's grass_style choice while the game runs: -1 before any.
 std::atomic<int> gPublishedStyle{-1};
+// The menu's grass on/off (config/grass) while the game runs: -1 before
+// any (the renderer builds its grass state at the first frame after one).
+std::atomic<int> gPublishedMode{-1};
 // The menu's grass_blend / grass_density while the game runs: -1 before any.
 std::atomic<int> gPublishedBlend{-1};
 std::atomic<int> gPublishedDensity{-1};
@@ -274,6 +277,15 @@ int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept {
     // The family's defaults: Gustavo's 0.55 on the short blades, Default's
     // own 0.85 on Tall and Default (0.55 -> 55, 0.85 -> 85).
     return style == GrassSwitchStyle::FineSmall || style == GrassSwitchStyle::FineMedium ? 55 : 85;
+}
+
+void PublishGrassSwitchMode(GrassSwitchMode mode) noexcept {
+    gPublishedMode.store(static_cast<int>(mode), std::memory_order_relaxed);
+}
+std::optional<GrassSwitchMode> PublishedGrassSwitchMode() noexcept {
+    const int value = gPublishedMode.load(std::memory_order_relaxed);
+    if (value < 0) return std::nullopt;
+    return static_cast<GrassSwitchMode>(value);
 }
 
 void PublishGrassSwitchBlend(int percent) noexcept { gPublishedBlend.store(percent, std::memory_order_relaxed); }

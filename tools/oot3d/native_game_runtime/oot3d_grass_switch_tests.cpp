@@ -3043,6 +3043,13 @@ TEST(Oot3dGrassStyle, BlendAndDensityDialsOverrideTheStyle) {
     PublishGrassSwitchDensity(140);
     EXPECT_EQ(PublishedGrassSwitchBlend(), 30);
     EXPECT_EQ(PublishedGrassSwitchDensity(), 140);
+    // The menu's Grass on/off publishes live too (the renderer builds or
+    // stops the grass at its next frame; no restart).
+    EXPECT_FALSE(PublishedGrassSwitchMode().has_value());
+    PublishGrassSwitchMode(GrassSwitchMode::Draw);
+    EXPECT_EQ(PublishedGrassSwitchMode(), GrassSwitchMode::Draw);
+    PublishGrassSwitchMode(GrassSwitchMode::Off);
+    EXPECT_EQ(PublishedGrassSwitchMode(), GrassSwitchMode::Off);
     std::filesystem::remove_all(dir);
 }
 
