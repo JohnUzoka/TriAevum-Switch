@@ -379,9 +379,19 @@ struct GrassState {
     // (BandClipped, mGrassBarBand).
     uint64_t BandFrames = 0, BandClipped = 0;
     // Opaque-world draws the bar classifier matched, of the log window:
-    // letterbox bars (both edges of a pair seen) and full-target covers
-    // (the reset quad; the pause dim if it is opaque).
-    uint64_t BarPairs = 0, CoverDraws = 0;
+    // letterbox bars (both edges of a pair seen) and full-target covers,
+    // split by blend: CoverOpaque is the frame's depth reset (one a frame;
+    // two in a frame whose depth buffer is reset twice), CoverBlended is a
+    // screen dim (the Items screen dims its re-rendered backdrop: the grass
+    // goes before either, GrassDrawPoint::Cover).
+    uint64_t BarPairs = 0, CoverOpaque = 0, CoverBlended = 0;
+    // The same covers counted only when the frame's grass sources had been
+    // drawn already (state->SourceFrame == frame): a full-target reset that
+    // comes AFTER the grounds wipes the depth the world drew (the grass would
+    // then pass every test, in front of the actors that hide it - the user's
+    // 12/22 Items screen), and a blended cover after them is the screen dim
+    // the grass belongs under.
+    uint64_t CoverOpaqueAfter = 0, CoverBlendedAfter = 0;
     // config/grass_hold: the scene's wait for its first grass (frame start,
     // GrassBeginFrame), its draw points without a cull before that grass,
     // and the waits of the log window.
@@ -1165,15 +1175,21 @@ void GrassEndFrame(uint64_t frame) {
             static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Transfer)),
             static_cast<unsigned long long>(state->Points.AfterOverlay),
             static_cast<unsigned long long>(state->Points.SourcesAfter));
-        // The letterbox band: how many of the window's grass draws saw a
-        // bar pair recorded, and how many got their scissor clipped by it;
-        // how many frames of the window matched a bar pair at all, and how
-        // many full-target cover quads (the depth reset, a fade) the
-        // classifier saw.
-        Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu, full covers %llu",
+        // The letterbox band and the frame's full-target covers: bar pairs
+        // and how many grass draws clipped to them; the opaque covers (the
+        // depth reset, a backdrop copy) and the blended ones (a screen dim),
+        // each again counted only when the frame's grounds had been drawn
+        // already (an opaque cover after the grounds wipes the world's depth;
+        // a blended one is a dim over it); and how many frames drew their
+        // grass at the Cover point, before such a cover.
+        Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu | covers %llu opaque (%llu after the "
+            "grounds), %llu blended (%llu after) | at a cover %llu",
             static_cast<unsigned long long>(frame), static_cast<unsigned long long>(state->BandClipped),
             static_cast<unsigned long long>(state->BandFrames), static_cast<unsigned long long>(state->BarPairs),
-            static_cast<unsigned long long>(state->CoverDraws));
+            static_cast<unsigned long long>(state->CoverOpaque), static_cast<unsigned long long>(state->CoverOpaqueAfter),
+            static_cast<unsigned long long>(state->CoverBlended),
+            static_cast<unsigned long long>(state->CoverBlendedAfter),
+            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Cover)));
     }
     state->Frames = 0;
     state->Published = 0;
@@ -1196,7 +1212,8 @@ void GrassEndFrame(uint64_t frame) {
     state->OtherTargetRanges = 0;
     state->GapsBase = state->Gaps.Gaps;
     state->InBetweenFrames = state->InBetweenWithoutCamera = 0;
-    state->BandFrames = state->BandClipped = state->BarPairs = state->CoverDraws = 0;
+    state->BandFrames = state->BandClipped = state->BarPairs = 0;
+    state->CoverOpaque = state->CoverBlended = state->CoverOpaqueAfter = state->CoverBlendedAfter = 0;
     state->HoldMicros = state->HoldFrames = state->HoldTimeouts = 0;
     state->Points = {};
     state->StaleBase = state->Slots.StaleFrames;
@@ -1243,23 +1260,33 @@ void GfxRenderingAPIDeko3d::RememberGrassScene(const Deko3d::PicaTarget& target,
 // recorded per target and frame from the opaque world draws that are not
 // grass sources (gfx_deko3d_api.h, mGrassBarBand). Both run on the render
 // thread inside RecordPicaDraw.
-void GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& target, const GfxNativePicaDrawView& draw,
-                                                 const Deko3d::PicaRect& viewport) {
+Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& target,
+                                                                  const GfxNativePicaDrawView& draw,
+                                                                  bool grassSource) {
+    using Kind = Oot3d::GrassCoverKind;
     // Only the usual full-screen top target: tall split screen and zoom
     // already place the bars through their canvas (PlanPicaCanvasAtEdge).
-    if (target.Extent.WideFactor < 1.0F || target.Extent.CanvasFactor < 1.0F) {
-        return;
+    if (grassSource || target.Extent.WideFactor < 1.0F || target.Extent.CanvasFactor < 1.0F) {
+        return Kind::None;
     }
-    // A placed-UI or partial-viewport draw is not a bar: the bars' guest
-    // viewport covers the whole framebuffer (the tall rule's own gate).
-    if (!(viewport.X <= 0 && viewport.Y <= 0 &&
-          static_cast<int64_t>(viewport.X) + viewport.Width >= static_cast<int64_t>(target.Extent.Width) &&
-          static_cast<int64_t>(viewport.Y) + viewport.Height >= static_cast<int64_t>(target.Extent.Height))) {
-        return;
+    // A placed-UI or partial-viewport draw is neither a bar nor a cover:
+    // both cover the whole guest framebuffer (the tall rule's own gate). The
+    // raw fields, so this runs at the top of RecordPicaDraw, before the
+    // target's viewport is planned; the scissor is checked the same way.
+    const auto fbWidth = static_cast<float>(draw.FramebufferWidth);
+    const auto fbHeight = static_cast<float>(draw.FramebufferHeight);
+    if (!(draw.ViewportX <= 0.0F && draw.ViewportY <= 0.0F &&
+          draw.ViewportX + draw.ViewportWidth >= fbWidth && draw.ViewportY + draw.ViewportHeight >= fbHeight)) {
+        return Kind::None;
+    }
+    if (draw.ScissorMode == 3U &&
+        !(draw.ScissorX1 <= 0U && draw.ScissorY1 <= 0U && static_cast<float>(draw.ScissorX2) + 1.0F >= fbWidth &&
+          static_cast<float>(draw.ScissorY2) + 1.0F >= fbHeight)) {
+        return Kind::None;
     }
     if (draw.VertexUniformBytes.size() <
         Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
-        return;
+        return Kind::None;
     }
     uint32_t booleanUniforms = 0U;
     std::memcpy(&booleanUniforms, draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexBooleanMaskOffset,
@@ -1267,14 +1294,14 @@ void GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& targe
     const auto bounds = Renderer3ds::PicaDrawGeometryNdcBounds(
         draw, booleanUniforms, draw.VertexUniformBytes.subspan(Oot3d::kPicaPackedVertexFloatOffset));
     if (!bounds.has_value()) {
-        return;
+        return Kind::None;
     }
     const auto& minimum = bounds->Minimum;
     const auto& maximum = bounds->Maximum;
     constexpr float kEdge = 1.0F - 1.0e-3F;
-    // Every one of these quads spans the whole presented width (NDC axis 1).
+    // Bars and covers both span the whole presented width (NDC axis 1).
     if (!(minimum[1] <= -kEdge) || !(maximum[1] >= kEdge)) {
-        return;
+        return Kind::None;
     }
     const uint64_t frame = mDevice.Frame();
     if (mGrassBarBand.Target != &target || mGrassBarBand.Frame != frame) {
@@ -1282,15 +1309,31 @@ void GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& targe
     }
     auto* state = gGrass.load(std::memory_order_acquire);
     // A quad spanning the whole presented vertical is never a band edge (the
-    // classifier rejects it); counted for the log only (the frame's depth
-    // reset always is one).
+    // classifier rejects it): it is the frame's full-target world cover.
+    // Counted split by blend (the depth reset writes without blending, a
+    // screen dim blends) and by place (after this frame's grounds: the Items
+    // screen's second one). Only the world's own layers count; the point
+    // itself asks the gate, which grants it only after the frame's grounds.
     if (minimum[0] <= -kEdge && maximum[0] >= kEdge) {
-        if (state != nullptr) ++state->CoverDraws;
-        return;
+        if (draw.CompositionDomain != Renderer3ds::PicaCompositionDomain::Scene ||
+            draw.Composition.Layer != Renderer3ds::PicaCompositionLayer::OpaqueWorld) {
+            return Kind::None;
+        }
+        if (state != nullptr) {
+            const bool afterGrounds = state->SourceFrame == frame;
+            if (draw.Blend.Enabled) {
+                ++state->CoverBlended;
+                state->CoverBlendedAfter += afterGrounds ? 1U : 0U;
+            } else {
+                ++state->CoverOpaque;
+                state->CoverOpaqueAfter += afterGrounds ? 1U : 0U;
+            }
+        }
+        return Kind::Cover;
     }
     const auto bar = ClassifyPicaLetterboxBar(target.Extent, minimum, maximum);
     if (!bar.has_value()) {
-        return;
+        return Kind::None;
     }
     const bool pairBefore = mGrassBarBand.StartSeen && mGrassBarBand.EndSeen;
     if (bar->Edge == Deko3d::PicaEdgeBar::Start) {
@@ -1305,6 +1348,7 @@ void GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::PicaTarget& targe
         mGrassBarBand.EndSeen = true;
     }
     if (state != nullptr && !pairBefore && mGrassBarBand.StartSeen && mGrassBarBand.EndSeen) ++state->BarPairs;
+    return Kind::Bar;
 }
 
 void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target,

@@ -2319,6 +2319,8 @@ struct GrassFrameDraw {
     PicaCompositionLayer Layer = PicaCompositionLayer::OpaqueWorld;
     bool Source = false;   // a grass source (a ground)
     bool Transfer = false; // the display transfer of the target
+    bool Cover = false;    // a full-target world cover (the reset; after the
+                           // grounds, the Items screen's second write)
     int Target = 0;        // 0: the top screen (TopScreen HUD included); 1: the bottom screen
 };
 
@@ -2327,6 +2329,10 @@ constexpr GrassFrameDraw kGround{PicaCompositionDomain::Scene, PicaCompositionLa
 constexpr GrassFrameDraw kActor{PicaCompositionDomain::Scene, PicaCompositionLayer::OpaqueWorld};
 constexpr GrassFrameDraw kTranslucent{PicaCompositionDomain::Scene, PicaCompositionLayer::TransparentWorld};
 constexpr GrassFrameDraw kFog{PicaCompositionDomain::Scene, PicaCompositionLayer::Atmosphere};
+// A full-target world cover (the backend classifies it by its projected
+// geometry, NotePicaLetterboxBar): the frame's depth reset is one, and the
+// Items screen's backdrop holds a second one after its grounds.
+constexpr GrassFrameDraw kCover{PicaCompositionDomain::Scene, PicaCompositionLayer::OpaqueWorld, false, false, true};
 // The HUD phase's lists (the frontend's UI attribution): hearts, the
 // TopScreen minimap, the area title card.
 constexpr GrassFrameDraw kHud{PicaCompositionDomain::Ui, PicaCompositionLayer::Ui};
@@ -2353,6 +2359,11 @@ GrassFrameOutcome RunGrassFrame(GrassDrawPointGate<int>& gate, GrassDrawPointCou
         if (draw.Source) sourceTarget = draw.Target;
         std::optional<GrassDrawPoint> point =
             draw.Transfer ? std::optional{GrassDrawPoint::Transfer} : GrassDrawPointOf(draw.Domain, draw.Layer);
+        // The cover point comes first of the three for its own draw: the
+        // backend classifies the small quads at the top of RecordPicaDraw,
+        // before the draw's composition point would be asked (an opaque
+        // world draw is no point of its own).
+        if (!point && draw.Cover) point = GrassDrawPoint::Cover;
         if (point == GrassDrawPoint::Overlay && !overlayPoints) point.reset();
         if (point) {
             const auto reach = gate.Reach(*point, draw.Target, frame, sourceTarget == draw.Target);
@@ -2415,6 +2426,40 @@ TEST(Oot3dGrassDrawPoint, TheLostWoodsTitleCardAndMinimapStayOverTheGrass) {
     EXPECT_EQ(counts.At(GrassDrawPoint::Overlay), 1U);
     EXPECT_EQ(counts.At(GrassDrawPoint::Transfer), 0U);
     EXPECT_EQ(counts.AfterOverlay, 0U);
+}
+
+// The Items screen's backdrop (user, 12/22: the grass bright, flat, and in
+// front of Link). Its frames re-render the world (its grounds draw, and the
+// grass draws with them), then a SECOND full-target world cover follows
+// (deko3d.txt `depth (frame): always=2 full=2` there, one a frame normally):
+// it overwrites the depth the world drew, so the grass - which at the old
+// points came after it - passed every test. The Cover point puts the grass
+// before that cover; the world's own depth then hides what should be hidden.
+TEST(Oot3dGrassDrawPoint, AFullTargetCoverAfterTheGroundsTakesTheGrass) {
+    const std::array itemsBackdrop{kCover, kGround, kActor, kActor, kCover, kHud, kHud, kTransfer};
+    GrassDrawPointGate<int> gate;
+    GrassDrawPointCounts counts;
+    const auto outcome = RunGrassFrame(gate, counts, 1U, itemsBackdrop);
+    EXPECT_TRUE(outcome.Point == GrassDrawPoint::Cover);
+    EXPECT_EQ(outcome.Before, 4U); // before the second cover, after the world
+    EXPECT_EQ(counts.At(GrassDrawPoint::Cover), 1U);
+    EXPECT_EQ(counts.At(GrassDrawPoint::Overlay), 0U);
+    EXPECT_EQ(counts.At(GrassDrawPoint::Transfer), 0U);
+    // The frame's own reset comes before its grounds (deko3d.txt `first
+    // .../full`: the reset is the frame's first depth write): the cover
+    // point never opens there, and the normal frame keeps its point.
+    const std::array field{kCover, kSky, kGround, kActor, kTranslucent, kHud, kTransfer};
+    GrassDrawPointGate<int> normalGate;
+    GrassDrawPointCounts normalCounts;
+    const auto normal = RunGrassFrame(normalGate, normalCounts, 1U, field);
+    EXPECT_TRUE(normal.Point == GrassDrawPoint::Translucent);
+    EXPECT_EQ(normal.Before, 4U);
+    EXPECT_EQ(normalCounts.At(GrassDrawPoint::Cover), 0U);
+    // A cover with no grounds in the frame (the pause screen draws none):
+    // the gate's sources rule refuses, as ever.
+    const std::array paused{kCover, kSky, kActor, kCover, kHud, kTransfer};
+    GrassDrawPointGate<int> pauseGate;
+    EXPECT_FALSE(RunGrassFrame(pauseGate, normalCounts, 2U, paused).Point.has_value());
 }
 
 // A frame with a translucent world draw before its HUD draws where test.16 did.
