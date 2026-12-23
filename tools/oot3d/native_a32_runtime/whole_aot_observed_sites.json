@@ -787,18 +787,6 @@
    "pc": "0x004790AC",
    "use": "unmirrored Master Quest: after the mirror read of r0 at 0x004790A8"
   },
-  {
-   "pc": "0x004848F0",
-   "use": "cf hint movie 4e4"
-  },
-  {
-   "pc": "0x00484944",
-   "use": "cf hint movie 4e8"
-  },
-  {
-   "pc": "0x004849B0",
-   "use": "cf hint movie 4ec"
-  },
  {
   "pc": "0x001008D8",
   "use": "copied enemy hits: native accepted attack, original-spawn provenance or verified continuation"

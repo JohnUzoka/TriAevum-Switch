@@ -3739,10 +3739,14 @@ int main() {
   }
 
   const auto flowContracts = TopScreenVerifiedControlFlowContracts();
-  Require(flowContracts.size() == 9U,
+  Require(flowContracts.size() == 6U,
           "TopScreen control-flow contract count is incorrect");
   Require(!ResolveTopScreenControlFlow(0x0041EB40U, nullptr),
           "the pause scene dim is skipped beside the page");
+  for (const std::uint32_t visionSite : {0x004848F0U, 0x00484944U, 0x004849B0U}) {
+    Require(!ResolveTopScreenControlFlow(visionSite, nullptr),
+            "the vision menu renderer pushes are skipped again (issue #52)");
+  }
   for (const auto &contract : flowContracts) {
     std::uint32_t target = 0U;
     Require(ResolveTopScreenControlFlow(contract.Entry, &target) &&
@@ -3757,12 +3761,12 @@ int main() {
   Require(!ResolveTopScreenControlFlow(0x002E278CU, nullptr),
           "record-91 contract still intercepts before the IPS patch site");
   for (const std::uint32_t callsite :
-       {0x004848F0U, 0x00484944U, 0x004849B0U, 0x00324638U, 0x0032464CU,
+       {0x00324638U, 0x0032464CU,
         0x00324658U, 0x00324664U}) {
     std::uint32_t nopTarget = 0U;
     Require(ResolveTopScreenControlFlow(callsite, &nopTarget) &&
                 nopTarget == callsite + 4U,
-            "records 104-110 do not preserve exact NOP continuation");
+            "records 107-110 do not preserve exact NOP continuation");
   }
   Require(!ResolveTopScreenControlFlow(0x00100000U, nullptr),
           "TopScreen control-flow accepted an unrelated entry");
