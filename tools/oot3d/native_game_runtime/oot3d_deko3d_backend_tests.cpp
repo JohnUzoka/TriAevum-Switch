@@ -9,6 +9,7 @@
 #include "fast/oot3d/scene_presentation_policy.h"
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
+#include "fast/backends/gfx_deko3d_saltynx.h"
 #include "fast/backends/gfx_deko3d_texture_filter.h"
 #include "fast/backends/gfx_deko3d_ui_plan.h"
 #include "fast/renderer3ds/pica_framebuffer_encode.h"
@@ -217,6 +218,64 @@ void TestFrameBreakdown() {
 
 // ZCULL study: the depth line of logs/deko3d.txt (how the game resets depth,
 // draws whose program writes gl_FragDepth).
+void TestSaltynxFpsBlock() {
+  // The overlays' frame counter (gfx_deko3d_saltynx.h): the block the
+  // console's Status Monitor reads, and the math of a frame presented.
+  using Fast::Deko3d::NxFpsBlock;
+  using Fast::Deko3d::SaltynxFps;
+  Require(sizeof(NxFpsBlock) == 174U, "the overlay asserts a 174-byte block");
+  std::array<uint8_t, 0x1000U> page{};
+  Require(SaltynxFps::FindBlock(page.data(), page.size()) == nullptr, "an empty page has no block");
+  auto* block = reinterpret_cast<NxFpsBlock*>(page.data() + 16U);
+  block->Magic = Fast::Deko3d::kNxFpsMagic;
+  Require(SaltynxFps::FindBlock(page.data(), page.size()) == page.data() + 16U, "the magic is found");
+  std::array<uint8_t, 0x1000U> ragged{};
+  auto* nearEnd = reinterpret_cast<NxFpsBlock*>(ragged.data() + (0x1000U - 8U));
+  nearEnd->Magic = Fast::Deko3d::kNxFpsMagic;
+  Require(SaltynxFps::FindBlock(ragged.data(), ragged.size()) == nullptr,
+          "a magic with no room for the block is not a block");
+
+  // 60 presents a second: ticks, the moving average, the per-second count.
+  SaltynxFps fps;
+  constexpr uint64_t hz = 19200000ULL;
+  fps.Attach(reinterpret_cast<uint8_t*>(block), 0ULL, hz);
+  Require(block->PluginActive && block->Api == 1U, "attach seeds the liveness and API");
+  for (uint32_t i = 1U; i <= 120U; ++i) {
+    fps.Present(1280U, 720U, i * (hz / 60ULL), hz);
+  }
+  Require(block->Ticks[0] == static_cast<uint32_t>(hz / 60ULL), "the tick ring holds the frame gap");
+  Require(block->Fps == 60U, "the per-second present count");
+  Require(block->FrameNumber == 120ULL, "the frame number counts presents");
+  Require(block->FpsAvg > 59.5F && block->FpsAvg < 60.5F, "the moving average rate");
+
+  // The overlay's resolution handshake: it writes 0xFFFF and the next
+  // present answers with the tables.
+  block->RenderCalls[0].Calls = Fast::Deko3d::kNxFpsAsk;
+  fps.Present(1280U, 720U, 121U * (hz / 60ULL), hz);
+  Require(block->RenderCalls[0].Width == 1280U && block->RenderCalls[0].Height == 720U &&
+              block->RenderCalls[0].Calls != Fast::Deko3d::kNxFpsAsk,
+          "the resolution answer after the request");
+  Require(block->ViewportCalls[0].Width == 1280U, "the viewport table answers too");
+
+  // The page is shared: a block whose magic went is dropped, and the rate
+  // keeps being measured so a block found late is seeded at once.
+  block->Magic = 0U;
+  fps.Present(1280U, 720U, 122U * (hz / 60ULL), hz);
+  auto* late = reinterpret_cast<NxFpsBlock*>(page.data() + 320U);
+  late->Magic = Fast::Deko3d::kNxFpsMagic;
+  fps.Attach(reinterpret_cast<uint8_t*>(late), 123U * (hz / 60ULL), hz);
+  Require(late->Fps == 60U && late->Ticks[0] != 0U, "a late block is seeded with what was measured");
+
+  // A pause of two seconds or more restarts the one-second window instead
+  // of reporting the stale one, and the next full window recovers the rate.
+  fps.Present(1280U, 720U, 300ULL * hz, hz); // two seconds later
+  for (uint32_t i = 1U; i <= 30U; ++i) {
+    fps.Present(1280U, 720U, 300ULL * hz + i * (hz / 60ULL), hz);
+  }
+  fps.Present(1280U, 720U, 301ULL * hz, hz); // closes that window
+  Require(late->Fps >= 28U && late->Fps <= 32U, "the rate recovers after the pause");
+}
+
 void TestDepthBreakdown() {
   using namespace Fast::Deko3d;
   // The generator's raster-depth case: z-buffering, scale -1, offset 0.
@@ -1486,6 +1545,7 @@ int main() {
   TestSavestateRestoreValidation();
   TestFrameBreakdown();
   TestDepthBreakdown();
+  TestSaltynxFpsBlock();
   std::puts("oot3d_deko3d_backend_tests: ok");
   return 0;
 }

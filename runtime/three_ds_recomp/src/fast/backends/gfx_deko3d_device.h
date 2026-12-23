@@ -16,6 +16,7 @@
 #include <switch.h>
 
 #include "fast/backends/gfx_deko3d_pica_plan.h"
+#include "fast/backends/gfx_deko3d_saltynx.h"
 
 #include <array>
 #include <condition_variable>
@@ -230,6 +231,8 @@ class Device {
     void MailboxLoop();
     int AcquireMailbox();
     void QueueMailbox();
+
+    SaltynxLink mSaltynx; // the overlays' frame counter (gfx_deko3d_saltynx.h)
 
     DkDevice mDevice = nullptr;
     DkQueue mQueue = nullptr;
