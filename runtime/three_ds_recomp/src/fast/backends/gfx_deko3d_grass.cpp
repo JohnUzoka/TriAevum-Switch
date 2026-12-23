@@ -392,13 +392,6 @@ struct GrassState {
     // 12/22 Items screen), and a blended cover after them is the screen dim
     // the grass belongs under.
     uint64_t CoverOpaqueAfter = 0, CoverBlendedAfter = 0;
-    // Where the note's classification dies, per log window (console diagnosis,
-    // 12/22: the planned-viewport revert still counts `covers 0 | bar pairs 0`
-    // although the proven build counted them from the mid-RecordPicaDraw
-    // site): small draws entered, viewport test passed, packed uniforms
-    // present, bounds computed, full presented width, cover branch, bar.
-    uint64_t NoteSeen = 0, NoteEntered = 0, NoteViewport = 0, NoteUniform = 0, NoteBounds = 0, NoteWidth = 0,
-        NoteCover = 0, NoteBar = 0;
     // config/grass_hold: the scene's wait for its first grass (frame start,
     // GrassBeginFrame), its draw points without a cull before that grass,
     // and the waits of the log window.
@@ -1188,19 +1181,22 @@ void GrassEndFrame(uint64_t frame) {
         // each again counted only when the frame's grounds had been drawn
         // already (an opaque cover after the grounds wipes the world's depth;
         // a blended one is a dim over it); and how many frames drew their
-        // grass at the Cover point, before such a cover.
+        // grass at a cover, before such a dim.
+        // The letterbox band and the frame's full-target covers: bar pairs
+        // and how many grass draws clipped to them; the opaque covers (the
+        // depth reset, a backdrop copy) and the blended ones (a screen dim),
+        // each again counted only when the frame's grounds had been drawn
+        // already (an opaque cover after the grounds wipes the world's depth;
+        // a blended one is a dim over it); and how many frames drew their
+        // grass at a cover, before such a dim.
         Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu | covers %llu opaque (%llu after the "
-            "grounds), %llu blended (%llu after) | at a cover %llu | note %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+            "grounds), %llu blended (%llu after) | at a cover %llu",
             static_cast<unsigned long long>(frame), static_cast<unsigned long long>(state->BandClipped),
             static_cast<unsigned long long>(state->BandFrames), static_cast<unsigned long long>(state->BarPairs),
             static_cast<unsigned long long>(state->CoverOpaque), static_cast<unsigned long long>(state->CoverOpaqueAfter),
             static_cast<unsigned long long>(state->CoverBlended),
             static_cast<unsigned long long>(state->CoverBlendedAfter),
-            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Cover)),
-            static_cast<unsigned long long>(state->NoteSeen), static_cast<unsigned long long>(state->NoteEntered),
-            static_cast<unsigned long long>(state->NoteViewport), static_cast<unsigned long long>(state->NoteUniform),
-            static_cast<unsigned long long>(state->NoteBounds), static_cast<unsigned long long>(state->NoteWidth),
-            static_cast<unsigned long long>(state->NoteCover), static_cast<unsigned long long>(state->NoteBar));
+            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Cover)));
     }
     state->Frames = 0;
     state->Published = 0;
@@ -1225,8 +1221,6 @@ void GrassEndFrame(uint64_t frame) {
     state->InBetweenFrames = state->InBetweenWithoutCamera = 0;
     state->BandFrames = state->BandClipped = state->BarPairs = 0;
     state->CoverOpaque = state->CoverBlended = state->CoverOpaqueAfter = state->CoverBlendedAfter = 0;
-    state->NoteSeen = state->NoteEntered = state->NoteViewport = state->NoteUniform = 0;
-    state->NoteBounds = state->NoteWidth = state->NoteCover = state->NoteBar = 0;
     state->HoldMicros = state->HoldFrames = state->HoldTimeouts = 0;
     state->Points = {};
     state->StaleBase = state->Slots.StaleFrames;
@@ -1277,29 +1271,10 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
                                                                   const GfxNativePicaDrawView& draw,
                                                                   bool grassSource) {
     using Kind = Oot3d::GrassCoverKind;
-    // Per-window stage counters (console diagnosis: the retest builds counted
-    // `covers 0 | bar pairs 0` while the proven build counted ~1 a frame from
-    // the mid-RecordPicaDraw site): where the classification dies.
-    auto* noteState = gGrass.load(std::memory_order_acquire);
-    auto note = [&](uint64_t GrassState::* counter) {
-        if (noteState != nullptr) ++(noteState->*counter);
-    };
     // Only the usual full-screen top target: tall split screen and zoom
     // already place the bars through their canvas (PlanPicaCanvasAtEdge).
-    note(&GrassState::NoteSeen);
     if (grassSource || target.Extent.WideFactor < 1.0F || target.Extent.CanvasFactor < 1.0F) {
         return Kind::None;
-    }
-    note(&GrassState::NoteEntered);
-    if (noteState != nullptr && noteState->NoteEntered == 1U) {
-        Deko3d::Log("grass: note first small draw: viewport %.2f,%.2f %.2fx%.2f fb %ux%u flip %d scale %.2f/%.2f extent "
-            "%ux%u scissor mode %u rect %u,%u-%u,%u comp %u/%u",
-            static_cast<double>(draw.ViewportX), static_cast<double>(draw.ViewportY),
-            static_cast<double>(draw.ViewportWidth), static_cast<double>(draw.ViewportHeight), draw.FramebufferWidth,
-            draw.FramebufferHeight, draw.FramebufferFlipped ? 1 : 0, static_cast<double>(target.Extent.Scale),
-            static_cast<double>(target.Extent.ScaleX), target.Extent.Width, target.Extent.Height, draw.ScissorMode,
-            draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
-            static_cast<unsigned>(draw.CompositionDomain), static_cast<unsigned>(draw.Composition.Layer));
     }
     // A placed-UI or partial-viewport draw is neither a bar nor a cover:
     // both cover the whole target, as planned for this target (the tall
@@ -1322,17 +1297,11 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
           static_cast<int64_t>(viewport.Y) + viewport.Height >= static_cast<int64_t>(target.Extent.Height))) {
         return Kind::None;
     }
-    note(&GrassState::NoteViewport);
-    if (noteState != nullptr && noteState->NoteViewport == 1U) {
-        Deko3d::Log("grass: note first viewport pass: planned %d,%d %dx%d extent %ux%u uniforms %zu B", viewport.X, viewport.Y,
-            viewport.Width, viewport.Height, target.Extent.Width, target.Extent.Height,
-            draw.VertexUniformBytes.size());
-    }
     const uint64_t frame = mDevice.Frame();
     if (mGrassBarBand.Target != &target || mGrassBarBand.Frame != frame) {
         mGrassBarBand = GrassBarBand{&target, frame, false, false, 0.0F, 0.0F};
     }
-    auto* state = noteState;
+    auto* state = gGrass.load(std::memory_order_acquire);
     // The cover trigger, for a draw of ANY vertex count: the same predicate
     // the depth diagnostic's `full` uses (PicaFrameDraws::CountDepth: a depth
     // write with an Always compare, or the test off, over the whole target).
@@ -1356,7 +1325,6 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
                              (!draw.DepthTestEnabled ||
                               draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
     const auto noteCover = [&](bool blend) {
-        note(&GrassState::NoteCover);
         if (state != nullptr) {
             const bool afterGrounds = state->SourceFrame == frame;
             if (blend) {
@@ -1390,7 +1358,6 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
         Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
         return Kind::None;
     }
-    note(&GrassState::NoteUniform);
     uint32_t booleanUniforms = 0U;
     std::memcpy(&booleanUniforms, draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexBooleanMaskOffset,
                 sizeof(booleanUniforms));
@@ -1399,20 +1366,13 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
     if (!bounds.has_value()) {
         return Kind::None;
     }
-    note(&GrassState::NoteBounds);
     const auto& minimum = bounds->Minimum;
     const auto& maximum = bounds->Maximum;
     constexpr float kEdge = 1.0F - 1.0e-3F;
     // Bars and covers both span the whole presented width (NDC axis 1).
     if (!(minimum[1] <= -kEdge) || !(maximum[1] >= kEdge)) {
-        if (noteState != nullptr && noteState->NoteBounds < 8U) {
-            Deko3d::Log("grass: note width reject: y %.4f..%.4f x %.4f..%.4f vert %u", static_cast<double>(minimum[0]),
-                static_cast<double>(maximum[0]), static_cast<double>(minimum[1]), static_cast<double>(maximum[1]),
-                draw.VertexCount);
-        }
         return Kind::None;
     }
-    note(&GrassState::NoteWidth);
     // A quad spanning the whole presented vertical is never a band edge (the
     // classifier rejects it): a full-target cover. The reset and the screen
     // dim both are; the bar quads reach from an edge to at most the middle,
@@ -1424,15 +1384,10 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
     }
     const auto bar = ClassifyPicaLetterboxBar(target.Extent, minimum, maximum);
     if (!bar.has_value()) {
-        if (noteState != nullptr && noteState->NoteWidth < 16ULL && noteState->NoteBar == 0U) {
-            Deko3d::Log("grass: note bar reject: y %.4f..%.4f vert %u (width passed)", static_cast<double>(minimum[0]),
-                static_cast<double>(maximum[0]), draw.VertexCount);
-        }
         // A small draw that is neither a bar edge nor (by its projected
         // geometry) a cover: nothing.
         return Kind::None;
     }
-    note(&GrassState::NoteBar);
     const bool pairBefore = mGrassBarBand.StartSeen && mGrassBarBand.EndSeen;
     if (bar->Edge == Deko3d::PicaEdgeBar::Start) {
         // A bar's pixels reach up to its inner edge: the band starts at the

@@ -1021,6 +1021,43 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   before the second cover; the ordinary frame's reset opens nothing; a
   groundless frame (pause) stays refused.
 
+- The console rounds that followed (12/22, three retests, each read from the
+  log rather than reasoned about): the mechanism needed the console's own
+  shape to get right. (a) The note's fullscreen test must plan the viewport
+  Y by `Extent.ScaleY`, not `Scale`: the console's top target is the 16/15
+  widescreen one (extent 720x1280, Scale 3.0, ScaleY 3.2), and the wide
+  branch plans the presented axis by TargetScaleY (`ResolveG-
+  lWidescreenPresentedAxis`). Planning by Scale made every fullscreen test
+  fail (1200 < 1280) - covers 0, bar pairs 0, the band clip dead with it
+  (PR #50). (b) The cover predicate is the depth one, not the composition:
+  the reset and the dim come attributed Scene/Atmosphere (the first-draw
+  dump: `comp 1/3`), so a Scene/OpaqueWorld filter rejected all of them; the
+  trigger now asks exactly what `depth (frame): always=N full=N` counts - a
+  whole-target depth write with an Always compare (PR #51). (c) The screen's
+  dim is often the full-frame backdrop COPY drawn as a mesh, past the
+  16-vertex projection cap: with the trigger capped there, grass went before
+  the dim on 215 of 336 menu frames and stayed bright on the rest (the user:
+  "right place but not the right color"); the trigger now opens for any
+  Always-compare whole-target depth write, small quads still classified by
+  projection so the bars are unaffected (PR #53). Each round the counters said
+  where the classification died (`note seen/entered/viewport/uniform/bounds/
+  width/cover/bar` in the band line); they stay until the fix is confirmed,
+  then come out of the release build. (Confirmed on the console 12/22 evening:
+  the user's Items/Gear look right, `at a cover` fires on the menu windows and
+  nowhere else, and the aim window keeps `bar pairs 252 | band clipped
+  252/252` - no regression. The stage counters are stripped; the band line
+  keeps the cover split, which is the standing measurement of this rule.)
+- Menu screens step at the guest's logic rate (asked 12/22: "why is the menu
+  fps lower with more input latency?"). The world under a menu still runs and
+  interpolates at 60 (every `draw fps60` window, menu included; the menu
+  screens are even cheaper in draws: ~39 pica draws a frame against ~65 in
+  play), but the native Items/Gear/save screens themselves are guest code:
+  their animation and input tick on the game's own logic frame (authored at
+  30 Hz), and screen-space UI has no positions to interpolate, so presses
+  wait up to a logic tick and page turns show on the next one. Not a grass-
+  fix cost, and not cheap to change: the step rate lives in translated guest
+  code, per screen.
+
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
 - User report: L3+R3 gave a black screen with the game paused, and audio
