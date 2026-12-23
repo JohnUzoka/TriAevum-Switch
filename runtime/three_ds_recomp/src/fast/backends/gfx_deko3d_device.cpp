@@ -437,10 +437,14 @@ bool Device::Create(uint32_t width, uint32_t height, std::string* error) {
     gPerfLive.store(true, std::memory_order_release);
     Log("deko3d: ready (window image %u KiB x %u, %u frames in flight)", imageSize >> 10, mSwapchainCount,
         kFramesInFlight);
+    // The overlays' frame counter (gfx_deko3d_saltynx.h): SaltyNX's page,
+    // if SaltyNX is installed.
+    mSaltynx.Start();
     return true;
 }
 
 void Device::Destroy() noexcept {
+    mSaltynx.Shutdown();
     StopPresentThread();
     FlushLog();
     if (mQueue != nullptr) {
@@ -686,6 +690,9 @@ void Device::EndFrame(AcquireHook hook) {
     } else {
         dkQueuePresentImage(mQueue, mSwapchain, mWindowSlot);
     }
+    // The overlays' counter counts every frame the game swaps, whichever
+    // present path took it to the window (gfx_deko3d_saltynx.h).
+    mSaltynx.NotePresent(mWidth, mHeight);
     const uint64_t presentNs = NowNanoseconds() - presentBegin;
     NoteCpuWait(gPresentWait, presentNs);
     gLastSwap.PresentMs = static_cast<float>(static_cast<double>(presentNs) / 1.0e6);

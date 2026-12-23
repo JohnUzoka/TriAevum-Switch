@@ -2460,7 +2460,7 @@ int main(int argc, char** argv) try {
     Check(topScreen->Snapshot().Config.HudScale == 0.75F, "stale draft overwrote external TopScreen");
     size = ImVec2(520, 400);
     Frame(); Frame();
-    Find("Save TopScreen");
+    Find("Save HUD");
     Click("Controls");
     for (const char* section : {"Bindings", "Camera", "Devices", "Shortcuts"}) {
         Click(section);

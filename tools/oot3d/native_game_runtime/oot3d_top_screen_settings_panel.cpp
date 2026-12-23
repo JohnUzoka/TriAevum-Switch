@@ -71,7 +71,7 @@ public:
     if (!mRuntime->Persistent()) {
       ImGui::BeginDisabled();
     }
-    if (ImGui::Button("Save TopScreen")) {
+    if (ImGui::Button("Save HUD")) {
       std::string error;
       if (mRuntime->Apply(mDraft, &error)) {
         mObservedRevision = mRuntime->Snapshot().Revision;

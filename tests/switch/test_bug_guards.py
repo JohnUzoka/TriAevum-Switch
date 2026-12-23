@@ -72,6 +72,12 @@ GUARDS = [
           r'return finishWithUnread\(RomFsModsOutcome::NoMods\);',
           "oot3d_romfs_mods_tests (TestUnread)"),
     # --- 11/09 (0.2.1): the TopScreen pause menu at 60 FPS, and a button piece beside Save/Quit ---
+    Guard("[decision] overlays get the frame rate from us (gfx_deko3d_saltynx.h): the NX-FPS block is "
+          "written at every frame the game swaps and the page is taken through SaltyNX's own port; the "
+          "pure block math is host-tested",
+          "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp",
+          r'mSaltynx\.Start\(\);\s*return true;',
+          "oot3d_deko3d_backend_tests (TestSaltynxFpsBlock)"),
     Guard("the TopScreen pause menu animated janky at 60 FPS (interpolated positions with stepped alpha, "
           "~1 s of governor drops after each opening): with a pause page up the in-between frame shows "
           "the step image without asking the governor",

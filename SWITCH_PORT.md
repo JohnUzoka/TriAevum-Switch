@@ -1069,6 +1069,63 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   interp_menu_fresh = "0". The world outside a held page keeps the delayed
   pair exactly as before.
 
+## The console's overlays get our frame rate (SaltyNX's NX-FPS block, 2026-12-23)
+
+- Status Monitor and its forks showed no frame rate over the port (asked 12/23: "the fps thing
+  that fh2 does"). Their FPS is not measured by the overlay: it comes from the NX-FPS block that
+  SaltyNX's core writes inside retail games by hooking their egl/NVN present. SaltyNX never
+  injects into a homebrew NRO (its attach is gated on a retail title id) and our present is
+  `dkQueuePresentImage`, which NX-FPS has no hook for. The homebrew that solved this write the
+  block themselves (the FH2-recompiled Switch fork, Ounce2NX's `fpsblock.c`, SwitchWakerHD's
+  `docs/saltynx-plan.md`): map the shared page SaltyNX's own port hands out (SaltySD command 7
+  returns the handle, command 6 reserves the block, command 0 closes the session; the port serves
+  one session at a time and the overlays need it back, so it is never held), create the 174-byte
+  block (magic `0x465053`, Status Monitor's `NxFpsSharedBlock` layout; a magic from an earlier run
+  is reused - the service never gives its reservations back to homebrew), and fill it at every
+  frame the game swaps: the 10-entry tick ring, the per-second present count, the frame number,
+  `PluginActive` (the overlay drops the numbers after 100 ms without it), `Api=1` (NVN), and the
+  render/viewport tables once the overlay asks (its `0xFFFF` write in `RenderCalls[0].Calls`).
+  The session the port needs has to be made room for: the process' own session cap is raised
+  (SVC 0x7E, honoured only when the NPDM hints it) or, failing that, the name-service session is
+  released for the attempt and restored. Without SaltyNX installed the port does not exist: one
+  `saltynx:` line in `deko3d.txt`, and nothing else runs. The rate is measured whether or not a
+  block exists, so a block found late (the overlay opened minutes into play) is seeded at once
+  instead of showing `inf` until the next second. Code: `gfx_deko3d_saltynx.h` (the block, the
+  math; host-tested by `oot3d_deko3d_backend_tests` `TestSaltynxFpsBlock`), `gfx_deko3d_saltynx.cpp`
+  (the port, the page, the session room), and three lines in `gfx_deko3d_device.cpp` (start, the
+  frame-swap note on all three present paths, shutdown).
+
+## Single Screen came back after every reboot (2026-12-23)
+
+- The user switched to Single Screen ("it doesn't change on reboot even when I select save
+  TopScreen, and it shouldn't be save TopScreen, it should just be Save"): the interface choice
+  was lost at every start. Two things, found on the card:
+  - `config/defaults_applied` (oot3d_config_defaults.h) listed every default except
+    `interface_saria`, while the game log repeated `config defaults: seeded=interface_saria` at
+    three boots that morning. The seeding is by the record: a name absent from it is seeded
+    again whenever its file is missing, so the deletion never stuck. The record is written by
+    `SeedConfigDefaults` itself, and a pre-0.2.9 NRO (build 60, seen in `update.txt` and in the
+    log: two 12-06 boots seeded it, and the record's mtime is shared with a `fps60_mode` edit)
+    held the old default list without `interface_saria` and rewrote the record without it.
+    A per-version record is correct - a build that never ships a default must not record it -
+    so nothing in the game changed; the card was repaired (the name put back in
+    `defaults_applied`, the file left deleted; the next boot logged no seeding and Single
+    Screen held).
+  - The HUD panel's save button read "Save TopScreen" under a panel whose Interface combo
+    saves itself when changed - it read as if the button saved the interface choice. Renamed
+    to "Save HUD" (`oot3d_top_screen_settings_panel.cpp`; `f1_settings_panel_smoke.cpp` finds
+    it by the new name).
+- What SariaUI does and does not adapt (asked 12/23: "check if SariaUI adapts the hints
+  interface for single screen"): SariaUI is a skin over the Single Screen (TopScreen) profile
+  (oot3d_saria_interface.h); each screen ported so far (the title's PRESS START, the gameplay
+  HUD with SariaUI's own button bubbles) draws its way, the rest stay Single Screen. The
+  Items hint piece (oot3d_top_screen_items_hint.h) is the TopScreen mod's own overlay, and it
+  is skipped while SariaUI's pause presentation is up (`!mSariaPausePresentation` in
+  oot3d_native_ui_lifecycle_bridge.cpp:682): "Render Items hint" therefore only takes effect
+  in Single Screen - correct behaviour (SariaUI shows its own button bubbles instead), but
+  the HUD panel's text does not say so; it only names the scale, margins and magic bar as
+  Single-Screen-only. Noted here rather than expanded in the panel text for now.
+
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
 - User report: L3+R3 gave a black screen with the game paused, and audio
