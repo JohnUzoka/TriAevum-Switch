@@ -1328,6 +1328,64 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
             viewport.Width, viewport.Height, target.Extent.Width, target.Extent.Height,
             draw.VertexUniformBytes.size());
     }
+    const uint64_t frame = mDevice.Frame();
+    if (mGrassBarBand.Target != &target || mGrassBarBand.Frame != frame) {
+        mGrassBarBand = GrassBarBand{&target, frame, false, false, 0.0F, 0.0F};
+    }
+    auto* state = noteState;
+    // The cover trigger, for a draw of ANY vertex count: the same predicate
+    // the depth diagnostic's `full` uses (PicaFrameDraws::CountDepth: a depth
+    // write with an Always compare, or the test off, over the whole target).
+    // The vertex-cap geometry test below could only ever see the 4-vertex
+    // reset; the Items screen's dim is often a full-frame backdrop COPY (a
+    // mesh), so on those frames the cover never fired and the grass fell
+    // through to the bright point (log 12/22: `at a cover 215` against 316
+    // drawn frames, and the user's photo: vivid blades over the dimmed
+    // world). Full target: the planned viewport AND scissor cover the
+    // target (the pure planners, as above). The gate grants the grass point
+    // only after this frame's grounds, so normal play's single reset (its
+    // first depth write, before the grounds) opens nothing.
+    const Deko3d::PicaRect scissor =
+        Deko3d::PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
+                                target.Extent.ScaleX, target.Extent.ScaleY, target.Extent.Width,
+                                target.Extent.Height);
+    const bool scissorFull = scissor.X <= 0 && scissor.Y <= 0 &&
+                             static_cast<int64_t>(scissor.X) + scissor.Width >= static_cast<int64_t>(target.Extent.Width) &&
+                             static_cast<int64_t>(scissor.Y) + scissor.Height >= static_cast<int64_t>(target.Extent.Height);
+    const bool alwaysWrite = draw.DepthWriteEnabled &&
+                             (!draw.DepthTestEnabled ||
+                              draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
+    const auto noteCover = [&](bool blend) {
+        note(&GrassState::NoteCover);
+        if (state != nullptr) {
+            const bool afterGrounds = state->SourceFrame == frame;
+            if (blend) {
+                ++state->CoverBlended;
+                state->CoverBlendedAfter += afterGrounds ? 1U : 0U;
+            } else {
+                ++state->CoverOpaque;
+                state->CoverOpaqueAfter += afterGrounds ? 1U : 0U;
+            }
+        }
+    };
+    // The trigger splits by vertex count. PicaDrawGeometryNdcBounds caps at
+    // 16, so a bigger full-target always-write depth quad (the Items screen's
+    // backdrop copy, drawn as a mesh) never reaches the projection below -
+    // on those frames the cover missed and the grass fell to the bright point
+    // (log 12/22: `at a cover 215` against 316 drawn frames, and the user's
+    // photo: vivid blades over the dimmed world). For a draw over 16 vertices
+    // there is no projection to read, so the depth predicate plus the full
+    // target (planned viewport and scissor, the diagnostic's own `full`) is
+    // the cover: bars are 4-vertex quads (they stay on the projection path
+    // below) and the grounds are sources (skipped at the top), so nothing but
+    // a full-target backdrop or reset can match here.
+    if (draw.VertexCount > 16U) {
+        if (alwaysWrite && scissorFull) {
+            noteCover(draw.Blend.Enabled);
+            return Kind::Cover;
+        }
+        return Kind::None;
+    }
     if (draw.VertexUniformBytes.size() <
         Oot3d::kPicaPackedVertexFloatOffset + 4U * Oot3d::kPicaPackedVec4Bytes) {
         return Kind::None;
@@ -1355,44 +1413,13 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
         return Kind::None;
     }
     note(&GrassState::NoteWidth);
-    const uint64_t frame = mDevice.Frame();
-    if (mGrassBarBand.Target != &target || mGrassBarBand.Frame != frame) {
-        mGrassBarBand = GrassBarBand{&target, frame, false, false, 0.0F, 0.0F};
-    }
-    auto* state = gGrass.load(std::memory_order_acquire);
     // A quad spanning the whole presented vertical is never a band edge (the
-    // classifier rejects it): the frame's full-target world cover. Counted
-    // split by blend (the depth reset writes without blending, a screen dim
-    // blends) and by place (after this frame's grounds: the Items screen's
-    // second one). The point itself asks the gate, which grants it only after
-    // the frame's grounds.
+    // classifier rejects it): a full-target cover. The reset and the screen
+    // dim both are; the bar quads reach from an edge to at most the middle,
+    // so they never match here. Counted split by blend and by place (after
+    // this frame's grounds: the Items screen's second one).
     if (minimum[0] <= -kEdge && maximum[0] >= kEdge) {
-        // The trigger's predicate, same as the depth diagnostic's `full`
-        // (PicaFrameDraws::CountDepth): a full-target depth write with an
-        // Always compare (or the test off). The frame's reset is one a frame;
-        // the Items screen's frames hold a SECOND one after the grounds
-        // (`always=2 full=2`). Not the composition: the reset quads come
-        // attributed Scene/Atmosphere (the first-draw dump, 12/22), and the
-        // proven build's counter had no composition filter either. The sky
-        // dome is a full-target quad without a depth write, so it never
-        // matches this.
-        const bool alwaysWrite = draw.DepthWriteEnabled &&
-                                 (!draw.DepthTestEnabled ||
-                                  draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
-        if (!alwaysWrite) {
-            return Kind::None;
-        }
-        note(&GrassState::NoteCover);
-        if (state != nullptr) {
-            const bool afterGrounds = state->SourceFrame == frame;
-            if (draw.Blend.Enabled) {
-                ++state->CoverBlended;
-                state->CoverBlendedAfter += afterGrounds ? 1U : 0U;
-            } else {
-                ++state->CoverOpaque;
-                state->CoverOpaqueAfter += afterGrounds ? 1U : 0U;
-            }
-        }
+        noteCover(draw.Blend.Enabled);
         return Kind::Cover;
     }
     const auto bar = ClassifyPicaLetterboxBar(target.Extent, minimum, maximum);

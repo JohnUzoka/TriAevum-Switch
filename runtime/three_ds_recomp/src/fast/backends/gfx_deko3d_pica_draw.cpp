@@ -696,21 +696,25 @@ bool GfxRenderingAPIDeko3d::RecordPicaDraw(const GfxNativePicaDrawView& draw, co
         ++mCounters.PicaNoEffectSkipped;
         return false;
     }
-    if (mGrassDraws && draw.VertexCount <= 16U) {
+    if (mGrassDraws && (draw.VertexCount <= 16U || (draw.DepthWriteEnabled &&
+                                                    (!draw.DepthTestEnabled ||
+                                                     draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always)))) {
         // The aim/cutscene bar quads and the frame's full-target world
-        // covers: screen quads, four to sixteen vertices (ground draws carry
-        // far more, and PicaDrawGeometryNdcBounds caps at 16). The band
-        // between the bars is where the grass may draw; a COVER that comes
-        // after the frame's grounds is the Items screen's second full-target
-        // world write (deko3d.txt `depth (frame): always=2 full=2` on those
-        // frames against `always=1 full=1` normally), which overwrites the
-        // depth the world drew - the grass goes before it, so the backdrop
-        // keeps its painter order instead of the blades standing in front of
-        // everything (the user's 12/22 Items screen).
+        // covers. Bars and small covers (the depth reset) are four- to
+        // sixteen-vertex quads read by projection; the Items screen's dim is
+        // often a full-frame backdrop COPY drawn as a mesh (over 16 vertices,
+        // past PicaDrawGeometryNdcBounds' cap), so the call also opens for any
+        // draw that writes depth with an Always compare - the diagnostic's own
+        // cover predicate - and ordinary lit meshes (a Less compare) still cost
+        // a near-zero early return. The band between the bars is where the
+        // grass may draw; a COVER that comes after the frame's grounds is the
+        // Items screen's second full-target world write (deko3d.txt `depth
+        // (frame): always=2 full=2` there against `always=1 full=1` normally):
+        // the grass goes before it so the dim blends over the blades exactly as
+        // it does over the world behind them - the look of the pause/save
+        // screen (the user, 12/22), not a second bright grass layer over it.
         // Before any bind of this draw: DrawGrass rebinds the whole pipeline,
-        // and this draw's own binds then follow. The note reads only the
-        // draw's raw fields and the target extent, so it runs here as well
-        // as it did after the viewport.
+        // and this draw's own binds then follow.
         const auto kind = NotePicaLetterboxBar(target, draw, grassSource);
         if (kind == Oot3d::GrassCoverKind::Cover) DrawGrass(key, target, Oot3d::GrassDrawPoint::Cover);
     }

@@ -28,20 +28,19 @@
 namespace Fast::Oot3d {
 
 // Translucent, Overlay and Transfer are points by composition alone. Cover
-// is the fourth: the frame's full-target world COVER (the quad that projects
-// onto the whole target - its geometry says so, the viewport alone does not:
-// every ground has a full framebuffer viewport) that arrives AFTER the
-// frame's grounds. Normal play has exactly one such cover, the depth reset,
-// and deko3d.txt's `first .../full` says it is the frame's FIRST depth
-// write, before the grounds, so the point never opens there. The Items
-// screen's frames hold a SECOND one (deko3d.txt `depth (frame): always=2
-// full=2` there against `always=1 full=1` normally): it overwrites the depth
-// the world drew, so every blade drawn after it passes every test - the
-// user's 12/22 Items screen, grass bright and flat and in front of Link,
-// while the pause screen (which draws no grounds, so the gate's rule already
-// refuses grass) looks right. The backend classifies the small quads
-// (NotePicaLetterboxBar, GrassCoverKind) and asks this point before the
-// cover's own pixels go out.
+// is the fourth: the frame's full-target world COVER (an always-compare
+// depth write over the whole target, whatever its vertex count: the
+// predicate of the depth diagnostic's `full`, `depth (frame): always=N
+// full=N`) that arrives AFTER the frame's grounds - the Items/Gear screen's
+// dim over its re-rendered backdrop (its frames hold two of them, normal
+// play one: the reset, before the grounds). The grass goes BEFORE that dim,
+// so it is dimmed exactly like the world it stands in: the user's target
+// look (12/22) is the save/pause screen's - "the same as the game but just
+// looks like its paused with a dark overlay", grass visible and normal, not
+// grass removed (their words asking for the inventory menu to look that
+// way). Drawing after the dim left the blades a second, un-dimmed layer
+// (user: "right place but not the right color"): bright saturated blades
+// over a dark world.
 enum class GrassDrawPoint : uint8_t { Translucent, Overlay, Cover, Transfer };
 inline constexpr size_t kGrassDrawPointKinds = 4U;
 
