@@ -4452,7 +4452,7 @@ def check_master_quest_mirror_sites() -> str | None:
                          .read_text(encoding="utf-8"))
     sites = {int(site["pc"], 16) for site in catalog["sites"]}
     missing = sorted(hooks - sites)
-    if len(hooks) != 33 or missing:
+    if len(hooks) != 34 or missing:
         return f"{len(hooks)} mirror hooks; not in whole_aot_observed_sites.json: " + ", ".join(
             f"0x{pc:08X}" for pc in missing)
     return None
@@ -4460,7 +4460,7 @@ def check_master_quest_mirror_sites() -> str | None:
 
 CHECKS = [
     ("overrides measured slower than the translation remain disabled", check_overrides),
-    ("the 33 unmirrored Master Quest hooks start blocks (whole_aot_observed_sites.json)",
+    ("the 34 unmirrored Master Quest hooks start blocks (whole_aot_observed_sites.json)",
      check_master_quest_mirror_sites),
 ]
 

@@ -616,6 +616,7 @@
     "0x00419890",
     "0x004198B0",
     "0x00419904",
+    "0x0041AB38",
     "0x0041AFAC",
     "0x0041C97C",
     "0x0041C9AC",
@@ -2667,6 +2668,9 @@
     "0x00419904": [
       "master_quest_mirror"
     ],
+    "0x0041AB38": [
+      "master_quest_mirror"
+    ],
     "0x0041AFAC": [
       "pica_composition"
     ],
@@ -2834,7 +2838,8 @@
       "pica_composition"
     ],
     "0x0042CBCC": [
-      "pica_composition"
+      "pica_composition",
+      "saria_songs"
     ],
     "0x0042CF04": [
       "master_quest_mirror"
