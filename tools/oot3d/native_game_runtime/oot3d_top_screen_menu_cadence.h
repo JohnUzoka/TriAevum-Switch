@@ -16,11 +16,17 @@
 //
 // While a page is up, each in-between frame shows the step image again, as a
 // dropped one does, without asking the governor: the menu at the game's own
-// 30 Hz, as the 3DS draws it. The step frames are unchanged (the delayed
-// presentation of oot3d_native_frame_rate.h), so entering and leaving the
-// menu neither skips nor repeats a picture. 30 FPS, the other UI profiles and
-// everything outside the pause pages are unchanged. config/interp_menu "1"
-// (desktop: TRIAEVUM_INTERP_MENU) interpolates the menu as before (A/B).
+// 30 Hz, as the 3DS draws it. config/interp_menu_fresh ("0" restores the old
+// shape): the step frames of a held page then present the guest frame just
+// drawn instead of the delayed previous one, so the page and its input
+// response arrive one guest step (33 ms) earlier; each step is still shown
+// exactly twice, and a page's first picture is its own (not the frame before
+// it). Outside a held page the delayed pair presentation of
+// oot3d_native_frame_rate.h is untouched, so entering and leaving the menu
+// neither skips nor repeats a picture beyond that first one. 30 FPS, the
+// other UI profiles and everything outside the pause pages are unchanged.
+// config/interp_menu "1" (desktop: TRIAEVUM_INTERP_MENU) interpolates the
+// menu as before (A/B).
 
 #include "oot3d_native_a32_memory.h"
 #include "oot3d_native_interpolation_pacing.h"

@@ -875,6 +875,12 @@ private:
     // config/interp_menu = 1: the TopScreen pause menu's in-between frames
     // interpolated as before (oot3d_top_screen_menu_cadence.h; A/B).
     bool MenuInterpolation = false;
+    // config/interp_menu_fresh ("0": off): with a held TopScreen pause page,
+    // the step frame presents the guest frame just drawn instead of the
+    // delayed previous one; the held in-between still repeats it, so each
+    // step shows exactly twice, one step fresher (oot3d_top_screen_menu_
+    // cadence.h).
+    bool MenuStepCurrent = true;
   } interpolationPacingOptions;
   Oot3dNativeGame::InterpolationPacingGovernor interpolationPacing;
   // Dynamic resolution of the top-screen scene (render thread).

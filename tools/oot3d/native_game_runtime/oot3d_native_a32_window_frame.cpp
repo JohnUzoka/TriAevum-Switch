@@ -4318,12 +4318,22 @@ void NativeA32WindowSession::PresentVisualFrame(
                 const float sampleAlpha =
                     visualSampleCadence.Resolve(
                         true, visualInterpolationAlpha);
+                // A held TopScreen pause page presents this step's own guest
+                // frame (below), so the pair's blended sample is not drawn;
+                // the pair is still prepared, for the continuity tracking and
+                // for the first blended in-between after the page closes
+                // (oot3d_top_screen_menu_cadence.h).
+                const bool freshMenuStep =
+                    topScreenMenuHold &&
+                    interpolationPacingOptions.MenuStepCurrent &&
+                    transitionPrepared;
                 const bool visualSampleReady =
                     transitionPrepared &&
-                    preparedVisualTransition.Sample(
-                        *latestVisualFrame, *currentVisualFrame,
-                        sampleAlpha, sample,
-                        &visualInterpolationTiming);
+                    (freshMenuStep ||
+                     preparedVisualTransition.Sample(
+                         *latestVisualFrame, *currentVisualFrame,
+                         sampleAlpha, sample,
+                         &visualInterpolationTiming));
                 ++visualStats.TransitionCount;
                 visualStats.MatchedDrawCount += transition.MatchedDraws;
                 visualStats.StrictUniqueMatchedDrawCount +=
@@ -4427,31 +4437,70 @@ void NativeA32WindowSession::PresentVisualFrame(
                   });
                 }
                 if (continuousTransition && visualSampleReady) {
-                  const auto temporalSample =
-                      Fast::Oot3d::BuildNativeFrameTemporalSample(
-                          frameCompositionPolicy,
-                          Fast::Oot3d::NativeFrameTemporalSampleKind::
-                              Transition,
-                          latestVisualFrame->Sequence,
-                          currentVisualFrame->Sequence,
-                          visualContinuityEpoch, sampleAlpha,
-                          static_cast<float>(
-                              presentationElapsedSeconds));
-                  ExecuteVisualSample(
-                      sample,
-                      Oot3dNativeGame::
-                          Oot3dPicaPresentationExecutionKind::
-                              InterpolatedFrame,
-                      true, temporalSample);
-                  ++visualStats.SamplesPresented;
-                  visualStats.SampleDrawCount += sample.Draws.size();
-                  visualStats.InterpolatedDrawCount +=
-                      sample.InterpolatedDraws;
-                  visualStats.InterpolatedPerInstanceVertexDrawCount +=
-                      sample.InterpolatedPerInstanceVertexDraws;
-                  visualStats.InterpolatedPerVertexDrawCount +=
-                      sample.InterpolatedPerVertexDraws;
-                  presentedVisualSample = true;
+                  bool freshStepSample = false;
+                  if (freshMenuStep) {
+                    // The pair's blended sample was not drawn: put this
+                    // step's own guest frame in its place.
+                    freshStepSample = Oot3dNativeGame::ViewOot3dPicaVisualFrame(
+                        *currentVisualFrame, sample);
+                  }
+                  if (!freshMenuStep || freshStepSample) {
+                    const auto temporalSample =
+                        freshStepSample
+                            ? Fast::Oot3d::BuildNativeFrameTemporalSample(
+                                  frameCompositionPolicy,
+                                  Fast::Oot3d::NativeFrameTemporalSampleKind::
+                                      Authoritative,
+                                  currentVisualFrame->Sequence,
+                                  currentVisualFrame->Sequence,
+                                  visualContinuityEpoch, 1.0F,
+                                  static_cast<float>(
+                                      presentationElapsedSeconds))
+                            : Fast::Oot3d::BuildNativeFrameTemporalSample(
+                                  frameCompositionPolicy,
+                                  Fast::Oot3d::NativeFrameTemporalSampleKind::
+                                      Transition,
+                                  latestVisualFrame->Sequence,
+                                  currentVisualFrame->Sequence,
+                                  visualContinuityEpoch, sampleAlpha,
+                                  static_cast<float>(
+                                      presentationElapsedSeconds));
+                    // A held TopScreen pause page has no 60 Hz blend to
+                    // feed: its in-between repeats this step image anyway.
+                    // The step frame therefore shows the guest frame just
+                    // drawn rather than the delayed previous one: the page,
+                    // its input response and the HUD pieces drawn from the
+                    // newest guest state all arrive one step (one third of a
+                    // second of the menu's own clock: 33 ms) earlier; each
+                    // step is still shown exactly twice, and leaving the
+                    // page re-enters the blended pair as before
+                    // (config/interp_menu_fresh,
+                    // oot3d_top_screen_menu_cadence.h).
+                    ExecuteVisualSample(
+                        sample,
+                        freshStepSample
+                            ? Oot3dNativeGame::
+                                  Oot3dPicaPresentationExecutionKind::
+                                  CurrentFrame
+                            : Oot3dNativeGame::
+                                  Oot3dPicaPresentationExecutionKind::
+                                  InterpolatedFrame,
+                        true, temporalSample);
+                    if (freshStepSample) {
+                      ++visualStats.DirectFramesPresented;
+                    }
+                    ++visualStats.SamplesPresented;
+                    visualStats.SampleDrawCount += sample.Draws.size();
+                    visualStats.InterpolatedDrawCount +=
+                        sample.InterpolatedDraws;
+                    visualStats.InterpolatedPerInstanceVertexDrawCount +=
+                        sample.InterpolatedPerInstanceVertexDraws;
+                    visualStats.InterpolatedPerVertexDrawCount +=
+                        sample.InterpolatedPerVertexDraws;
+                    presentedVisualSample = true;
+                  } else {
+                    resynchronizeVisualNamespace = true;
+                  }
                 } else {
                   resynchronizeVisualNamespace = true;
                 }

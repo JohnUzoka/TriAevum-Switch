@@ -1182,13 +1182,6 @@ void GrassEndFrame(uint64_t frame) {
         // already (an opaque cover after the grounds wipes the world's depth;
         // a blended one is a dim over it); and how many frames drew their
         // grass at a cover, before such a dim.
-        // The letterbox band and the frame's full-target covers: bar pairs
-        // and how many grass draws clipped to them; the opaque covers (the
-        // depth reset, a backdrop copy) and the blended ones (a screen dim),
-        // each again counted only when the frame's grounds had been drawn
-        // already (an opaque cover after the grounds wipes the world's depth;
-        // a blended one is a dim over it); and how many frames drew their
-        // grass at a cover, before such a dim.
         Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu | covers %llu opaque (%llu after the "
             "grounds), %llu blended (%llu after) | at a cover %llu",
             static_cast<unsigned long long>(frame), static_cast<unsigned long long>(state->BandClipped),
@@ -1302,28 +1295,6 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
         mGrassBarBand = GrassBarBand{&target, frame, false, false, 0.0F, 0.0F};
     }
     auto* state = gGrass.load(std::memory_order_acquire);
-    // The cover trigger, for a draw of ANY vertex count: the same predicate
-    // the depth diagnostic's `full` uses (PicaFrameDraws::CountDepth: a depth
-    // write with an Always compare, or the test off, over the whole target).
-    // The vertex-cap geometry test below could only ever see the 4-vertex
-    // reset; the Items screen's dim is often a full-frame backdrop COPY (a
-    // mesh), so on those frames the cover never fired and the grass fell
-    // through to the bright point (log 12/22: `at a cover 215` against 316
-    // drawn frames, and the user's photo: vivid blades over the dimmed
-    // world). Full target: the planned viewport AND scissor cover the
-    // target (the pure planners, as above). The gate grants the grass point
-    // only after this frame's grounds, so normal play's single reset (its
-    // first depth write, before the grounds) opens nothing.
-    const Deko3d::PicaRect scissor =
-        Deko3d::PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2, draw.ScissorY2,
-                                target.Extent.ScaleX, target.Extent.ScaleY, target.Extent.Width,
-                                target.Extent.Height);
-    const bool scissorFull = scissor.X <= 0 && scissor.Y <= 0 &&
-                             static_cast<int64_t>(scissor.X) + scissor.Width >= static_cast<int64_t>(target.Extent.Width) &&
-                             static_cast<int64_t>(scissor.Y) + scissor.Height >= static_cast<int64_t>(target.Extent.Height);
-    const bool alwaysWrite = draw.DepthWriteEnabled &&
-                             (!draw.DepthTestEnabled ||
-                              draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
     const auto noteCover = [&](bool blend) {
         if (state != nullptr) {
             const bool afterGrounds = state->SourceFrame == frame;
@@ -1342,15 +1313,30 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
     // on those frames the cover missed and the grass fell to the bright point
     // (log 12/22: `at a cover 215` against 316 drawn frames, and the user's
     // photo: vivid blades over the dimmed world). For a draw over 16 vertices
-    // there is no projection to read, so the depth predicate plus the full
-    // target (planned viewport and scissor, the diagnostic's own `full`) is
-    // the cover: bars are 4-vertex quads (they stay on the projection path
-    // below) and the grounds are sources (skipped at the top), so nothing but
-    // a full-target backdrop or reset can match here.
+    // there is no projection to read, so the cover is the predicate the depth
+    // diagnostic's `full` uses (PicaFrameDraws::CountDepth: a depth write
+    // with an Always compare, or the test off) over the whole target (the
+    // planned viewport above AND the planned scissor): bars are 4-vertex
+    // quads (they stay on the projection path below) and the grounds are
+    // sources (skipped at the top), so nothing but a full-target backdrop or
+    // reset can match here. The gate grants the grass point only after this
+    // frame's grounds, so normal play's single reset (its first depth write,
+    // before the grounds) opens nothing.
     if (draw.VertexCount > 16U) {
-        if (alwaysWrite && scissorFull) {
-            noteCover(draw.Blend.Enabled);
-            return Kind::Cover;
+        const bool alwaysWrite = draw.DepthWriteEnabled &&
+                                 (!draw.DepthTestEnabled ||
+                                  draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
+        if (alwaysWrite) {
+            const Deko3d::PicaRect scissor =
+                Deko3d::PlanPicaScissor(draw.ScissorMode, draw.ScissorX1, draw.ScissorY1, draw.ScissorX2,
+                                        draw.ScissorY2, target.Extent.ScaleX, target.Extent.ScaleY,
+                                        target.Extent.Width, target.Extent.Height);
+            if (scissor.X <= 0 && scissor.Y <= 0 &&
+                static_cast<int64_t>(scissor.X) + scissor.Width >= static_cast<int64_t>(target.Extent.Width) &&
+                static_cast<int64_t>(scissor.Y) + scissor.Height >= static_cast<int64_t>(target.Extent.Height)) {
+                noteCover(draw.Blend.Enabled);
+                return Kind::Cover;
+            }
         }
         return Kind::None;
     }
