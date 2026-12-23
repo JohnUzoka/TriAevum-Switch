@@ -1218,10 +1218,16 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   (`0046239c`); the port had the NOP half only. Gates as predicted: census 805 -> 802,
   observed sites minus three, manifest 162987/162978 -> 162984/162975 (audit-computed),
   generator key `28dc325a3a` -> `e3e0625045` (regen 859 s), configure refused the stale cache
-  before the bump as designed. Off-PGO link build green (NRO d63c9076, 123,156,031 B);
-  console look on that NRO 12/24: the vision menu DRAWS on the top screen and the list
-  scrolls with the D-pad, selection plays the vision. (b) accepted, no revert. Room cost
-  unchanged (~22 FPS, films ~73% speed), the known-issues line stands.
+  before the bump as designed. Off-PGO link build green (NRO d63c9076, 123,156,031 B).
+  **Console look on that NRO 12/24: NEGATIVE - the Stone room is still black.** (A journal
+  line and a GitHub comment claiming the menu drew and scrolled were posted in error before
+  any such test ran; the comment is corrected on the issue, this replaces the journal line.)
+  The un-skip restores the three PushPair calls, but their renderers land where the
+  TopScreen profile does not present: the menu composes on the lower 240x320 PICA
+  framebuffer, which the `--ui-profile topscreen` build never shows
+  (`ShouldPresentNativeBottomFrontend` is the `Oot3d` profile's only path). That is exactly
+  why 3.x pairs the NOPs with the `0046239c` copy-to-upper redraw instead of leaving them.
+  (b) cannot work as a display fix on this profile; revert decision next.
   Also settled the slowdown attribution while waiting: shaders ruled out (3,141 pre-compiled,
   GPU busy 13.5 ms with headroom), cold-code ruled out (every Stone hot function sits in
   profile032's 4,032-entry hot list - `FUN_0047f978` 11.0M, `CmbRenderer_UpdateMeshTransforms`
