@@ -1184,9 +1184,12 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   PGO: `profile032` no longer applies as-is - the #33 change lands inside
   `tools/oot3d/native_a32_runtime`, so build-fork.sh's generator key moves, a fresh whole-AOT
   cache regenerates, and the old profile's `.gcda` files are named after the old key (PGO=use
-  refuses the mismatch by design). 0.4.0's first builds run `PGO=` (off) or a fresh console
-  `PGO=generate` run; decide whether to pay the generate round against an off-PGO A/B in
-  Castle Town, as 0.3.5's profile round did.
+  refuses the mismatch by design, checked at configure). `release-fork.sh` requires `PGO=use`,
+  so a fresh console generate round is mandatory before the 0.4.0 cut: build-fork.sh
+  `PGO=generate` at the new key, play a coverage session on the console (the streams land in
+  `sdmc:/switch/oot3dre/pgo/`, 516 gcda once converted for profile032), then the release build
+  `PGO=use PGO_PROFILE=<new profile>`. The off-PGO link check (12/23: fork build at the new
+  key, product audit green, NRO links) validates the pipeline only - it is not releasable.
 - **0.3.5's console verification of the NX-FPS counter: passed 12/23** (deko3d.txt: session cap
   raised 1 -> 5, block created, "overlays get the frame rate (API NVN)"; Status Monitor read
   21.9 FPS inside the Sheikah Stone room, matching hitches.txt's dt 45.6 ms exactly - the
