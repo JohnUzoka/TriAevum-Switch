@@ -1169,6 +1169,36 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   for 2.1.1 (its own project, upstream had it for 3.x). Console test first: enter the stone and
   press A blindly - if a vision starts, the content works and only its menu is invisible, which
   (b)/(c) fix; if not, more is missing.
+- **#52 guest spike capture (12/23, diagnostic build).** The release NRO cannot host the spike
+  profiler (it refuses on `--sparse-block-entries`, setup.cpp:535), so a one-off diagnostic NRO
+  was built `AOT_GEN_FLAGS='--fold-vfp-literals'` (no sparse entries, `68c11975` cache, audit
+  green, product not pinned to the flag) as `0.3.5-spike`/690 and installed. In the Stone
+  (scene `0x55`): 751 frames, 672 spikes, guest_ms median 53 / mean 47 (= 21.9 FPS, matching
+  hitches.txt dt 45.6 and the NX-FPS overlay). No single culprit: the top entry is
+  `FUN_0047f978` at 3.2% of spike time (`FUN_004a39a0` 3.0, `LightEvent_Wait` 2.3,
+  `FUN_003f96bc` 2.1, `UpdateParams` 1.5, `CmbRenderer_UpdateMeshTransforms`,
+  `CmbRenderState_PrepareLights`, `PicaMaterialState_Emit{Lighting,TevStage,FramebufferAccess}`,
+  `CsabCurve_SampleRotation`, `Runtime_Memcpy` follow). Each is present in ~280-309 of 309
+  spike frames at a steady per-frame cost, not as hitches; `LightEvent_Wait` ~10.6 ms/frame is
+  the guest spinning on its lighting sync. That is Sheikah's Vision re-rendering the whole
+  scene each frame: inherent guest cost, in the same class as the Fire Temple lag (#19), not
+  recoverable with a hook or a contract skip. The perf half of #52 is a known-issues note, not
+  a fix. The black-room half (top screen shows nothing because the vision menu is bottom-screen
+  content the TopScreen profile never presents) is a separate question; console blind-press
+  test decides (b)/(c) vs (a) below. Diagnostic build only - it is not the shipping NRO and
+  its guest_ms carries every-block entry overhead (the release 21.9 FPS stands on its own).
+- **#52 black room, contract-skip anatomy (12/23, disassembly).** The three skipped `bl`s
+  (0x004848F0/44/B0, all in the vision draw function 0x00483D10) call `0x00328350` =
+  `RendererSubmissionGroup_PushPair`, each pushing renderers `r4+0x4E4/0x4E8/0x4EC` into
+  submission lane 6 (`r1=6, r3=2`), each followed by `RendererSubmissionGroup_InsertLastPairSorted`
+  (0x0030FDA8). So the skips gate real renderer submissions, not cheap setters - the earlier
+  "the skips cost nothing" reading is corrected. The mod (2.1.1 -> 3.x TopScreen lineage) skipped
+  them because its 3.x profile redraws the vision lists on the upper screen (fix `0046239c`);
+  this port carries the skips but not that redraw, so the submission never happens and nothing
+  is drawn where native would draw it. Option (b) is better motivated than it looked: removing
+  the three contracts restores native flow - the renderers join the same submission groups the
+  port already presents on the top screen. Cost: 3 contract entries + test pins
+  (mod_profile_tests:3760), one fork build, one console round; outcome uncertain until seen.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's
