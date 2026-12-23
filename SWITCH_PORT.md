@@ -1190,6 +1190,9 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   `sdmc:/switch/oot3dre/pgo/`, 516 gcda once converted for profile032), then the release build
   `PGO=use PGO_PROFILE=<new profile>`. The off-PGO link check (12/23: fork build at the new
   key, product audit green, NRO links) validates the pipeline only - it is not releasable.
+  Sequencing: the #52 work lands before the generate round, not after - if its fix adds an
+  observed site (another hook round), the key moves again and the profile is thrown away with
+  it. Same reason the 0.3.5 profile was collected after the grass rounds settled.
 - **0.3.5's console verification of the NX-FPS counter: passed 12/23** (deko3d.txt: session cap
   raised 1 -> 5, block created, "overlays get the frame rate (API NVN)"; Status Monitor read
   21.9 FPS inside the Sheikah Stone room, matching hitches.txt's dt 45.6 ms exactly - the
