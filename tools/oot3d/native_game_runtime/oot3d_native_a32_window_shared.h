@@ -72,6 +72,7 @@
 #include "oot3d_top_screen_pause_transaction.h"
 #include "oot3d_top_screen_item_description_runtime.h"
 #include "oot3d_top_screen_wide_items_runtime.h"
+#include "oot3d_top_screen_visions_runtime.h"
 #include "oot3d_roll_dash_runtime.h"
 #include "oot3d_link_ghost.h"
 #include "oot3d_lan_multiplayer.h"
@@ -553,6 +554,7 @@ struct NativeCandidateDispatchState {
   Oot3dNativeGame::SariaDeathRuntime *SariaDeath = nullptr;
   Oot3dNativeGame::TopScreenItemDescriptionRuntime *ItemDescription = nullptr;
   Oot3dNativeGame::TopScreenWideItemsRuntime *WideItems = nullptr;
+  Oot3dNativeGame::TopScreenVisionsRuntime *Visions = nullptr;
   // Sorted TopScreen entries the product hook owns (product builds only).
   std::vector<uint32_t> ProductTopScreenBlocks;
   uint64_t TopScreenAimProjectileCycleAttempts = 0U;
@@ -587,6 +589,14 @@ struct NativeCandidateDispatchState {
   uint8_t TopScreenPauseControllerDrawPhase = 0U;
   std::array<uint32_t, 2> TopScreenPauseControllerVisibleRenderers{};
   Oot3dNativeGame::TopScreenItemDispatchRuntime TopScreenItems;
+  // SingleScreen 3.1 0x005D67DC before the upper transfer in scene mode 7:
+  // +0x6AC (list routed), +0x990 (fade step), the draw sequence and what it
+  // saves (0x005CB848's six pause words, the transfer arguments).
+  bool TopScreenVisionsRouted = false;
+  int32_t TopScreenVisionsFadeStep = 0;
+  uint8_t TopScreenVisionsDrawPhase = 0U;
+  std::array<uint32_t, 4> TopScreenVisionsRegisters{};
+  std::array<uint32_t, 6> TopScreenVisionsPauseWords{};
   uint32_t SampleState = 0xA32C0DE1U;
   uint64_t Calls = 0;
   uint64_t Samples = 0;
