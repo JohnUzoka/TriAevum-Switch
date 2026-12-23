@@ -1126,6 +1126,58 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   the HUD panel's text does not say so; it only names the scale, margins and magic bar as
   Single-Screen-only. Noted here rather than expanded in the panel text for now.
 
+## Preparing 0.4.0: issues #52 and #33 (2026-12-23)
+
+- **#33, "Inverted controls on master quest unmirrored" - root cause pinned from the code.**
+  `code.bin` (the EUR game, read on the card 12/23) at `0x0041AB34` in
+  `Input_UpdateGlobalStateAndCopySnapshot`'s stick pass:
+
+  ```
+  0x0041AB34: ldrb  r0, [fp, #0xE]     ; gSaveContext.masterQuestFlag
+  0x0041AB38: cmp   r0, #0
+  0x0041AB3C: vnegne.f32 s0, s0        ; Master Quest: negate the stick's x
+  0x0041AB44: vstrne s0, [r5, #0x24]
+  ```
+
+  The game negates the analog stick's x in Master Quest because the world is mirrored; Unmirrored
+  takes the world mirror away but that input compensation is one of the two reads the header says
+  are "left as the mod leaves them" (oot3d_master_quest_mirror.h), so with the option on the stick
+  still inverts while the world does not: exactly the report. The negation is not a separate read
+  to keep - it is conditional on the flag register this very instruction loads, and the hook
+  design (clear the register after the load) covers it. The fix: table entry
+  `{0x0041AB38U, 0U}` (the hook after the load; sorted between `0x00419904` and `0x0042AE20`),
+  observed_sites + hook_gates updated with it, and the whole-AOT title module regenerated - the
+  window refuses a hook its title module does not gate, and the product refuses a title module
+  without a block start at it, so the table alone would brick product builds. The 33-hook
+  regeneration of 11/14 ("the next release needs the whole-AOT code regenerated with both files",
+  "Unmirrored Master Quest") is the precedent for the pipeline. The mod's own input hook at
+  `0x00416350` (D-pad-as-stick, adds its stick after the negation and negates it by the mod's
+  flag copy) is not patched here, so with the mod installed the D-pad half follows the mod's own
+  flag - unchanged behaviour, worth noting in the console check: stick first, then D-pad.
+- **#52, "Entering the Sheikah Stone" - mechanism confirmed, decision deferred.** The Sheikah
+  Stone's vision menu is lower-screen content; the Switch build hard-codes the TopScreen profile
+  (oot3d_native_game.cpp: `--ui-profile topscreen`) and that profile never presents the bottom
+  screen (`ShouldPresentNativeBottomFrontend`: the native bottom path is the `Oot3d` profile's
+  only), so the player has no way to choose. Three of the hint-movie renderer submissions are
+  additionally skipped by contract (`hint_movie_skip_renderer_4e4/4e8/4ec`,
+  oot3d_top_screen_mod_profile_internal.h:613-619), and the upstream fix (`0046239c`, vision
+  lists on the upper screen) is on the not-ported list ("large features on code this branch does
+  not have", 11/21) - it sits on the 3.x profile this port does not carry. 0.4.0 options, in
+  cost order: (a) known-issues note with the blind-press workaround; (b) un-skip the three
+  contract submissions and see what lands where (cheap probe: the offsets are renderers at
+  +0x4E4/4E8/4EC, not yet mapped to screens); (c) port the vision-list-to-upper-screen behaviour
+  for 2.1.1 (its own project, upstream had it for 3.x). Console test first: enter the stone and
+  press A blindly - if a vision starts, the content works and only its menu is invisible, which
+  (b)/(c) fix; if not, more is missing.
+- **0.4.0 build side:** version 0.4.0, build 70 (stable channel, the updater compares build
+  numbers only); RELEASE_VERSION/RELEASE_BUILD are arguments, nothing to change in the tree.
+  PGO: reuse `profile032` (0.3.5's) unless a hot path changed enough to matter - the saltynx
+  counter adds one store-pass per present, far below the profile's granularity; decide with a
+  frame-window A/B of 0.3.5-vs-0.4.0 in Castle Town, not by default.
+- **0.3.5's console verification of the NX-FPS counter is a gate for all of this**: boot,
+  SaltyNX + Status Monitor, the FPS row must read about 60 over the game (or `deko3d.txt` says
+  which stage of `saltynx:` failed).
+
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
 - User report: L3+R3 gave a black screen with the game paused, and audio
