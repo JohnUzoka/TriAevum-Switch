@@ -1169,6 +1169,16 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   for 2.1.1 (its own project, upstream had it for 3.x). Console test first: enter the stone and
   press A blindly - if a vision starts, the content works and only its menu is invisible, which
   (b)/(c) fix; if not, more is missing.
+- **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
+  `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
+  `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's
+  product audit refused the regenerated program ("block count mismatch", "dispatcher entry count
+  mismatch") until 162,986/162,977 became 162,987/162,978, exactly what the audit itself
+  computes - run `audit_whole_aot_product.audit_product` on the fresh cache to get them rather
+  than arithmetic. And note the manifest lives inside `tools/oot3d/native_a32_runtime`, so
+  touching it moves the generator cache key once more (one 866 s regen per site-round:
+  fork-gen-f86e0ced8d -> 28dc325a3a). Precedents: 29d03751 (47 TopScreen sites), 02006a24 (the
+  33 mirror hooks).
 - **0.4.0 build side:** version 0.4.0, build 70 (stable channel, the updater compares build
   numbers only); RELEASE_VERSION/RELEASE_BUILD are arguments, nothing to change in the tree.
   PGO: `profile032` no longer applies as-is - the #33 change lands inside
