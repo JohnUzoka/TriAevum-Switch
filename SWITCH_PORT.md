@@ -1171,12 +1171,16 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   (b)/(c) fix; if not, more is missing.
 - **0.4.0 build side:** version 0.4.0, build 70 (stable channel, the updater compares build
   numbers only); RELEASE_VERSION/RELEASE_BUILD are arguments, nothing to change in the tree.
-  PGO: reuse `profile032` (0.3.5's) unless a hot path changed enough to matter - the saltynx
-  counter adds one store-pass per present, far below the profile's granularity; decide with a
-  frame-window A/B of 0.3.5-vs-0.4.0 in Castle Town, not by default.
-- **0.3.5's console verification of the NX-FPS counter is a gate for all of this**: boot,
-  SaltyNX + Status Monitor, the FPS row must read about 60 over the game (or `deko3d.txt` says
-  which stage of `saltynx:` failed).
+  PGO: `profile032` no longer applies as-is - the #33 change lands inside
+  `tools/oot3d/native_a32_runtime`, so build-fork.sh's generator key moves, a fresh whole-AOT
+  cache regenerates, and the old profile's `.gcda` files are named after the old key (PGO=use
+  refuses the mismatch by design). 0.4.0's first builds run `PGO=` (off) or a fresh console
+  `PGO=generate` run; decide whether to pay the generate round against an off-PGO A/B in
+  Castle Town, as 0.3.5's profile round did.
+- **0.3.5's console verification of the NX-FPS counter: passed 12/23** (deko3d.txt: session cap
+  raised 1 -> 5, block created, "overlays get the frame rate (API NVN)"; Status Monitor read
+  21.9 FPS inside the Sheikah Stone room, matching hitches.txt's dt 45.6 ms exactly - the
+  counter is live and the room really runs that slow).
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
