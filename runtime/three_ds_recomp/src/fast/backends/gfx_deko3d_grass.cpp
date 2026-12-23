@@ -1361,17 +1361,28 @@ Oot3d::GrassCoverKind GfxRenderingAPIDeko3d::NotePicaLetterboxBar(const Deko3d::
     }
     auto* state = gGrass.load(std::memory_order_acquire);
     // A quad spanning the whole presented vertical is never a band edge (the
-    // classifier rejects it): it is the frame's full-target world cover.
-    // Counted split by blend (the depth reset writes without blending, a
-    // screen dim blends) and by place (after this frame's grounds: the Items
-    // screen's second one). Only the world's own layers count; the point
-    // itself asks the gate, which grants it only after the frame's grounds.
+    // classifier rejects it): the frame's full-target world cover. Counted
+    // split by blend (the depth reset writes without blending, a screen dim
+    // blends) and by place (after this frame's grounds: the Items screen's
+    // second one). The point itself asks the gate, which grants it only after
+    // the frame's grounds.
     if (minimum[0] <= -kEdge && maximum[0] >= kEdge) {
-        note(&GrassState::NoteCover);
-        if (draw.CompositionDomain != Renderer3ds::PicaCompositionDomain::Scene ||
-            draw.Composition.Layer != Renderer3ds::PicaCompositionLayer::OpaqueWorld) {
+        // The trigger's predicate, same as the depth diagnostic's `full`
+        // (PicaFrameDraws::CountDepth): a full-target depth write with an
+        // Always compare (or the test off). The frame's reset is one a frame;
+        // the Items screen's frames hold a SECOND one after the grounds
+        // (`always=2 full=2`). Not the composition: the reset quads come
+        // attributed Scene/Atmosphere (the first-draw dump, 12/22), and the
+        // proven build's counter had no composition filter either. The sky
+        // dome is a full-target quad without a depth write, so it never
+        // matches this.
+        const bool alwaysWrite = draw.DepthWriteEnabled &&
+                                 (!draw.DepthTestEnabled ||
+                                  draw.DepthCompare == Renderer3ds::PicaCompareFunction::Always);
+        if (!alwaysWrite) {
             return Kind::None;
         }
+        note(&GrassState::NoteCover);
         if (state != nullptr) {
             const bool afterGrounds = state->SourceFrame == frame;
             if (draw.Blend.Enabled) {
