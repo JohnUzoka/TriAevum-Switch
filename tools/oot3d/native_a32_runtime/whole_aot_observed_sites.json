@@ -628,6 +628,10 @@
    "use": "unmirrored Master Quest: after the mirror read of r0 at 0x00419900 (GameRuntime_InitializeRenderSubsystemState)"
   },
   {
+   "pc": "0x0041AB38",
+   "use": "unmirrored Master Quest: after the mirror read of r0 at 0x0041AB34 (the stick pass's x negation, issue #33)"
+  },
+  {
    "pc": "0x0041E984",
    "use": "touch coordinate update call"
   },

@@ -11,17 +11,22 @@
 // the motion sensors). "OoT3D: Single Screen Experience" 3.2.2 by M-1 makes 25
 // of them read its own copy of the flag, taken where
 // FileSelect_CopyActiveSaveBuffer reads it (a file load, the pause menu's
-// close); the table adds 8 it leaves (below). Here a hook at the instruction
+// close); the table adds 9 it leaves (below). Here a hook at the instruction
 // after each read clears the register it loaded, so they see a normal world
 // while everything else stays Master Quest, and the setting applies at that
 // same save-buffer read. The reads that depend on it run every frame or every
 // use (the cull mode at 0x0054CC30 included, set by the per-frame
 // GameRuntime_InitializeRenderSubsystemState), so a change at the pause
-// menu's close takes effect whole. Left as the mod leaves them: the analog
-// stick's x negation (0x0041AB34, Input_UpdateGlobalStateAndCopySnapshot's
-// stick pass) and the mirror of a view built on Gameplay_Draw's stack
-// (Gameplay_UpdateViewProjectionState, 0x0046406C). Hooks reach only
-// whole-AOT block starts: the 33 hook pcs are in whole_aot_observed_sites.json.
+// menu's close takes effect whole. Left as the mod leaves it: the mirror of a
+// view built on Gameplay_Draw's stack (Gameplay_UpdateViewProjectionState,
+// 0x0046406C). The stick pass's x negation is not left (issue #33, 12/23): its
+// gate IS a flag read (ldrb r0, [fp, #0xE] at 0x0041AB34, then
+// vnegne/vstrne at 0x0041AB3C/0x0041AB44 in the EUR code), so the table hooks
+// that read and the negation sees zero: the stick keeps its direction while
+// the world stays unmirrored. The mod's own D-pad-as-stick input hook at
+// 0x00416350 still applies the mod's flag copy to its synthesized stick, as
+// the mod does. Hooks reach only
+// whole-AOT block starts: the 34 hook pcs are in whole_aot_observed_sites.json.
 // The table is checked against the EUR code.bin in SWITCH_PORT.md
 // "Unmirrored Master Quest".
 
@@ -43,12 +48,14 @@ struct MasterQuestMirrorRead {
   std::uint8_t Register = 0U;
 };
 
-// Sorted by HookPc. "+" marks the 8 the mod leaves: the motion sensors'
+// Sorted by HookPc. "+" marks the 9 the mod leaves (or, for the stick read,
+// the one it left that this table now hooks): the motion sensors'
 // inversion (Graph_ThreadEntry stores the flag for
-// HidCalibration_UpdateMotionState, which negates two of their axes) and
+// HidCalibration_UpdateMotionState, which negates two of their axes),
 // seven pause reads that run the same mirroring as the mod's read of their
-// function on another branch (width - x, 320 - x, 116 - x, a left/right swap).
-inline constexpr std::array<MasterQuestMirrorRead, 33> kMasterQuestMirrorReads{{
+// function on another branch (width - x, 320 - x, 116 - x, a left/right swap),
+// and the stick pass's x negation gate (issue #33).
+inline constexpr std::array<MasterQuestMirrorRead, 34> kMasterQuestMirrorReads{{
     {0x001C2538U, 0U}, // textbox (MessageContext reset, 001C23A4)
     {0x00228000U, 1U}, // EffectBlure_Draw
     {0x00230B60U, 1U}, // textbox (MessageContext reset, 00230A54)
@@ -72,6 +79,11 @@ inline constexpr std::array<MasterQuestMirrorRead, 33> kMasterQuestMirrorReads{{
     {0x00416370U, 0U}, // + Graph_ThreadEntry (the motion sensors)
     {0x00419020U, 0U}, // GraphRenderer_DrawFrame
     {0x00419904U, 0U}, // GameRuntime_InitializeRenderSubsystemState (cull mode, every frame)
+    {0x0041AB38U, 0U}, // + Input_UpdateGlobalStateAndCopySnapshot (the stick pass): the flag read at
+                       // 0x0041AB34 gates the analog stick's x negation (vnegne/vstrne at
+                       // 0x0041AB3C/0x0041AB44, EUR code.bin read 12/23). Hooking the read makes
+                       // the negation see zero: the stick keeps its direction while the world
+                       // stays unmirrored (issue #33).
     {0x0042AE20U, 0U}, // PauseQuestPage_UpdateCursorGeometry
     {0x0042B014U, 0U}, // + PauseQuestPage_UpdateCursorGeometry
     {0x0042CF04U, 1U}, // PauseDungeonItemPanel_SubmitModels
