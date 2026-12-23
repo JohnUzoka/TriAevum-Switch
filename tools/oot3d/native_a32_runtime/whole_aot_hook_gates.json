@@ -793,6 +793,9 @@
     "0x00480BA0",
     "0x00480BBC",
     "0x00480BD8",
+    "0x004848F0",
+    "0x00484944",
+    "0x004849B0",
     "0x00488B2C",
     "0x0048B5D8",
     "0x00490D60",
@@ -3216,6 +3219,15 @@
     ],
     "0x00480BD8": [
       "ui_lifecycle"
+    ],
+    "0x004848F0": [
+      "top_screen_control_flow_contracts"
+    ],
+    "0x00484944": [
+      "top_screen_control_flow_contracts"
+    ],
+    "0x004849B0": [
+      "top_screen_control_flow_contracts"
     ],
     "0x00488B2C": [
       "saria_rumble"

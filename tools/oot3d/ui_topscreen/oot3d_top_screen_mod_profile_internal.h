@@ -611,12 +611,12 @@ constexpr std::array kVerifiedControlFlowContracts{
     TopScreenControlFlowContract{
         0x002E27C0U, 0x002E2A04U,
         "gameplay_draw_skip_native_lower_screen_composition"},
-    // The 3.x mod skips the vision menu's three renderer pushes (0x004848F0/44/B0,
-    // RendererSubmissionGroup_PushPair into lane 6) because its profile redraws the
-    // vision lists on the upper screen (upstream 0046239c). This branch has the
-    // 2.1.1 profile and no such redraw: with the skips the Stone's menu draws
-    // nowhere (issue #52). The skips are removed; the native pushes run and the
-    // menu joins the top screen's submission groups.
+    TopScreenControlFlowContract{0x004848F0U, 0x004848F4U,
+                                 "hint_movie_skip_renderer_4e4_submission"},
+    TopScreenControlFlowContract{0x00484944U, 0x00484948U,
+                                 "hint_movie_skip_renderer_4e8_submission"},
+    TopScreenControlFlowContract{0x004849B0U, 0x004849B4U,
+                                 "hint_movie_skip_renderer_4ec_submission"},
     TopScreenControlFlowContract{0x00324638U, 0x0032463CU,
                                  "transform_uniforms_skip_command_bind"},
     TopScreenControlFlowContract{0x0032464CU, 0x00324650U,
