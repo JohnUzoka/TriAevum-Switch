@@ -1199,6 +1199,17 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   the three contracts restores native flow - the renderers join the same submission groups the
   port already presents on the top screen. Cost: 3 contract entries + test pins
   (mod_profile_tests:3760), one fork build, one console round; outcome uncertain until seen.
+- **#52 console blind-press test (12/23, user): a vision starts.** Enter the Stone (black),
+  press A: the vision plays, visibly slow. The game's logic, input and movie playback at
+  `0x00483D10` are intact; only the menu page's renderer submissions are skipped. The slow
+  playback explains itself: the movie advances per game step, the room steps at the measured
+  ~21.9/s instead of 30/s, so the film runs at ~73% speed (on 3DS the room holds 30 and the
+  films are normal). fps60 cannot fix that: the guest code itself needs 45.6 ms a step. The
+  known-issues workaround ("press A in the dark") is confirmed, with its exact flaw. Decision
+  status: user chose (a) with (c) next, then withdrew (a) pending this test; pick pending.
+  (a) costs nothing and the key stays `28dc325a3a`; (b) drops three contract entries, moves
+  observed sites/census/manifest counts, one regen + fork build (~1 h), and if chosen must
+  land before the PGO generate round.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's
