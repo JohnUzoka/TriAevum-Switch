@@ -1048,15 +1048,26 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   252/252` - no regression. The stage counters are stripped; the band line
   keeps the cover split, which is the standing measurement of this rule.)
 - Menu screens step at the guest's logic rate (asked 12/22: "why is the menu
-  fps lower with more input latency?"). The world under a menu still runs and
-  interpolates at 60 (every `draw fps60` window, menu included; the menu
-  screens are even cheaper in draws: ~39 pica draws a frame against ~65 in
-  play), but the native Items/Gear/save screens themselves are guest code:
-  their animation and input tick on the game's own logic frame (authored at
-  30 Hz), and screen-space UI has no positions to interpolate, so presses
-  wait up to a logic tick and page turns show on the next one. Not a grass-
-  fix cost, and not cheap to change: the step rate lives in translated guest
-  code, per screen.
+  fps lower with more input latency?"). First answer given from the counters
+  (guest code, 30 Hz logic tick) was right about the page content but missed
+  the host's own part, which the 12/23 investigation pinned: at fps60 the
+  step frame presents the PREVIOUS guest frame (the exact-step delayed
+  sample, oot3d_native_frame_rate.h) and the in-between blends the pair; the
+  TopScreen pause pages additionally force every in-between to re-show that
+  delayed step image (oot3d_top_screen_menu_cadence.h, on by default), so a
+  menu runs at the guest's 30 Hz AND one full step behind, and the pieces
+  the frontend draws from the newest guest state (hearts, minimap) led the
+  page by one step. The 30 Hz page animation and its input sampling are the
+  guest's own tick (not cheap to change: translated code, per screen); the
+  step of staleness is not. Fix: with a held page there is no 60 Hz blend to
+  feed, so the step frame now presents the guest frame it just drew
+  (ViewOot3dPicaVisualFrame of the current frame instead of the pair's
+  alpha-0 sample; the pair is still prepared for the continuity tracking and
+  the first blended in-between after the page closes). Each step is still
+  shown exactly twice; the page arrives 33 ms earlier, input answers one step
+  sooner, and the leading pieces match the page. A/B: config/
+  interp_menu_fresh = "0". The world outside a held page keeps the delayed
+  pair exactly as before.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 

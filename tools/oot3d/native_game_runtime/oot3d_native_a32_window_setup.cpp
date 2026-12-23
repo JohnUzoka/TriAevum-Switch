@@ -2226,6 +2226,12 @@ void NativeA32WindowSession::Setup() {
     // frames show the step image (oot3d_top_screen_menu_cadence.h).
     if (const auto text = readText("interp_menu", "TRIAEVUM_INTERP_MENU"))
       options.MenuInterpolation = trimmed(*text) == "1";
+    // config/interp_menu_fresh (TRIAEVUM_INTERP_MENU_FRESH): "0" keeps the
+    // delayed step image under a held TopScreen pause page (A/B,
+    // oot3d_top_screen_menu_cadence.h).
+    if (const auto text =
+            readText("interp_menu_fresh", "TRIAEVUM_INTERP_MENU_FRESH"))
+      options.MenuStepCurrent = trimmed(*text) != "0";
     // config/dynamic_resolution (TRIAEVUM_DYNAMIC_RESOLUTION): present = on;
     // optional text = lowest scale (oot3d_native_dynamic_resolution.h).
     if (const auto text =
