@@ -76,7 +76,7 @@ GUARDS = [
           "written at every frame the game swaps and the page is taken through SaltyNX's own port; the "
           "pure block math is host-tested",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp",
-          r'mSaltynx\.Start\(\);\s+\return true;',
+          r'mSaltynx\.Start\(\);\s*return true;',
           "oot3d_deko3d_backend_tests (TestSaltynxFpsBlock)"),
     Guard("the TopScreen pause menu animated janky at 60 FPS (interpolated positions with stepped alpha, "
           "~1 s of governor drops after each opening): with a pause page up the in-between frame shows "
