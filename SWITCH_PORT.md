@@ -1218,8 +1218,10 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   (`0046239c`); the port had the NOP half only. Gates as predicted: census 805 -> 802,
   observed sites minus three, manifest 162987/162978 -> 162984/162975 (audit-computed),
   generator key `28dc325a3a` -> `e3e0625045` (regen 859 s), configure refused the stale cache
-  before the bump as designed. Off-PGO link build green (NRO d63c9076, 123,156,031 B); the
-  test NRO goes to the console for the drawn-menu look (visible? placement? selection?).
+  before the bump as designed. Off-PGO link build green (NRO d63c9076, 123,156,031 B);
+  console look on that NRO 12/24: the vision menu DRAWS on the top screen and the list
+  scrolls with the D-pad, selection plays the vision. (b) accepted, no revert. Room cost
+  unchanged (~22 FPS, films ~73% speed), the known-issues line stands.
   Also settled the slowdown attribution while waiting: shaders ruled out (3,141 pre-compiled,
   GPU busy 13.5 ms with headroom), cold-code ruled out (every Stone hot function sits in
   profile032's 4,032-entry hot list - `FUN_0047f978` 11.0M, `CmbRenderer_UpdateMeshTransforms`
