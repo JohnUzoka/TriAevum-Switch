@@ -1210,6 +1210,24 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   (a) costs nothing and the key stays `28dc325a3a`; (b) drops three contract entries, moves
   observed sites/census/manifest counts, one regen + fork build (~1 h), and if chosen must
   land before the PGO generate round.
+- **#52 (b) un-skip landed (12/24, 57b9b0ef, merge 5b58bf8e).** The three
+  `hint_movie_skip_renderer_*` contracts are gone: the vision menu's native
+  `RendererSubmissionGroup_PushPair` calls (0x004848F0/44/B0, lane 6) run again and their
+  renderers join the top screen's submission groups. The contracts came from mirroring the
+  mod's IPS records (104-110) whose 3.x companions carry the upper-screen vision redraw
+  (`0046239c`); the port had the NOP half only. Gates as predicted: census 805 -> 802,
+  observed sites minus three, manifest 162987/162978 -> 162984/162975 (audit-computed),
+  generator key `28dc325a3a` -> `e3e0625045` (regen 859 s), configure refused the stale cache
+  before the bump as designed. Off-PGO link build green (NRO d63c9076, 123,156,031 B); the
+  test NRO goes to the console for the drawn-menu look (visible? placement? selection?).
+  Also settled the slowdown attribution while waiting: shaders ruled out (3,141 pre-compiled,
+  GPU busy 13.5 ms with headroom), cold-code ruled out (every Stone hot function sits in
+  profile032's 4,032-entry hot list - `FUN_0047f978` 11.0M, `CmbRenderer_UpdateMeshTransforms`
+  9.7M, `CsabCurve_SampleRotation` 9.0M, `LightEvent_Wait` 1.6M entries): the PGO release
+  already optimizes the scene. The 22 FPS is the menu's 3D-preview machinery plus the
+  render-sync spin (`LightEvent_Wait` ~10.6 ms/frame), the #19/#18 family. The 0.4.0 coverage
+  tour must enter the Stone (30 s, beside Link's house) so the un-skipped menu code is in
+  the new profile.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's
