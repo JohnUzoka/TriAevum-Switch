@@ -3,6 +3,7 @@
 #include "oot3d_game_language.h"
 #include <array>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -34,6 +35,7 @@
 #include "oot3d_update_panel.h"
 #include "oot3d_whole_aot_gcov.h"
 #include "oot3d_switch_console_screen.h"
+#include "oot3d_ui_language.h"
 #include "oot3d_switch_rom_import.h"
 #include "oot3d_switch_topscreen_import.h"
 #include "oot3d_native_status_file.h"
@@ -238,6 +240,12 @@ int main(int argc, char** argv) {
                 Oot3dNativeGame::SeedConfigDefaults("sdmc:/switch/oot3dre/config"));
             !line.empty())
             Oot3dNativeGame::WriteGameLog(std::move(line));
+        // The port's own UI language (config/ui_language) applies to the
+        // start-up console screens below (ROM import, HUD textures, mods) too;
+        // NativeA32WindowSession::Setup loads it again for the game itself.
+        Fast::Oot3d::UiI18n::SetLanguage(Oot3dNativeGame::ReadUiLanguage(
+            std::filesystem::path("sdmc:/switch/oot3dre/config") /
+            Oot3dNativeGame::kUiLanguageConfigName));
         PlaceSwitchMainThread();
         // Instrumented (PGO generate) build only: stream the counts to
         // sdmc:/switch/oot3dre/pgo (oot3d_whole_aot_gcov.h).
@@ -269,9 +277,9 @@ int main(int argc, char** argv) {
             "sdmc:/switch/oot3dre/game/romfs_mods.o3ro",
             "sdmc:/switch/oot3dre/game/romfs_mods.json",
             [] {
-                Oot3dNativeGame::StartupScreen("Ocarina of Time 3D - mods").Show(
-                    "Applying the mods in switch/oot3dre/mods/ to the game's files...\n"
-                    "This happens again only when a mod file changes.\n");
+                Oot3dNativeGame::StartupScreen(Fast::Oot3d::UiI18n::Tr("Ocarina of Time 3D - mods")).Show(
+                    Fast::Oot3d::UiI18n::Tr("Applying the mods in switch/oot3dre/mods/ to the game's files...\n"
+                                             "This happens again only when a mod file changes.\n"));
             }});
         for (const std::string& line : romFsMods.LogLines)
             Oot3dNativeGame::WriteGameLog(line);
