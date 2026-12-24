@@ -1280,10 +1280,60 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   in that upper pass, so the pillars over the film are 3.1's design; the user asked to hide
   them during the film, so `TopScreenVisionsRuntime` now reports the list as drawn (which is
   what makes the dispatch set the edge geometry) for submodes 0 and 1 only (visions runtime
-  test: the film's upper pass still runs its five calls, `TakeUpperDrawn()` is false); the
-  console look of it rides the PGO coverage tour; (3) the HD textures: the lists are
-  guest-drawn native draws, the pack path covers only what it has entries for; not
-  investigated.
+  test: the film's upper pass still runs its five calls, `TakeUpperDrawn()` is false); (3) the
+  HD textures: the lists are guest-drawn native draws, the pack path covers only what it has
+  entries for. **Console, release candidate (12/24, user): the pillars are gone during the film
+  and the Stone ran at 60 FPS in the last run.** The earlier 19-22 FPS readings came from the
+  black room on 0.3.5/69 (also a profiled build, so profiling alone does not explain the
+  change) and from the list screenshot on the off-PGO test build `94df2a1d`. Why the candidate
+  holds 60 is not established (candidates: the visible list changing what the game waits on,
+  or a loading transient in that earlier screenshot; nothing measured), so the notes make no
+  performance claim about the Stone. HD textures: the pack in use is Henriko Magnifico's 4K
+  pack v5.0.0
+  (Citra-style `tex1_WxH_HASH_fmt_mip0.png`, hash-matched; its `UI` folder holds 116 files, 53
+  of them 256x32 strips); the Stone list showed low-resolution textures, most likely because
+  the pack has no images for these panels (inference; the Stone textures' hashes were not
+  computed).
+- **0.4.0 build 70 release candidate and pre-release audit (12/24).** Built with the 0.3.x
+  profile `profile032`: only ONE function's generated code differs from the code it was
+  collected on (`FUN_00416f48`, +block `0x0041AB38`, shard_140, plus the dispatcher tables in
+  `generated.cpp`), so 255 of 256 shards still take their profile, and
+  `-Wno-error=coverage-mismatch` makes the one changed function simply lose its counts. Because
+  a profile's file names embed the generated path, the current generation was put under the old
+  key's name (`AOT_GENERATOR=a33592eb24`, the old caches kept as `.pre-alias`): the documented
+  alias, with a regeneration (the plain alias would compile the OLD cache and fail the product
+  audit on the missing 34th block). No console coverage tour was needed. Artifacts
+  (`releases/0.4.0`): nro `48aa5a196716`, `deko3d.pack` `756e329640fb`, `deko3d_reference.pack`
+  `e9ce19a43b45`, `resources.o2r` `fc862cdf57cb`, built from `44974740` (tree identical to
+  `english`), all verified on the card by fresh download (an earlier installer re-read its own
+  stale temp file after failed GETs; fixed to delete it first and use `curl -f`). Audit by a
+  read-only reviewer over every commit after `2bcde86c`, reading the code and the EUR
+  disassembly: **no blockers** (the Visions state machine, the `0x0041952C` upper-transfer
+  branch, the #33 hook, the un-skip's net-zero revert, the NX-FPS page writes all hold). Fixed
+  in this round (no binary change): `oot3d_top_screen_visions_runtime_tests` added to the
+  suite runner's `UNIT_TESTS`, the "Unmirrored Master Quest" reference section (the stick is the
+  34th hook since #33; 38 hooks, 34 mirror hooks), the Visions doc (edges not over the film),
+  a stale guard comment. **Deferred, would change the binary (post-0.4.0 cleanup):**
+  `ResetAfterStateLoad` does not reset `mTopScreenVisionsEdgeGeometry` (stale pillars for one
+  frame after a state load made in the Stone menu: the next `0x0041952C` clears it);
+  `TopScreenVisionsRuntime::Reset` leaves `mControllerArgument`; the viewport, queue-6, play-sound
+  and six-pause-word constants are duplicated between the runtime and the dispatch
+  (`oot3d_native_a32_window_guest_pcs.h` has most); `kLowerBackdropDraw` is named for 3.1's
+  backdrop but is the submode-3/4 handler; `SaltynxFps::Presented()` and `SaltynxLink::Fps()`
+  are never called; `NotePresent` sits inside the present timing window (inflates
+  `PresentMs` only while SaltyNX is absent and `TryAttach` retries); the panel's sibling
+  button still reads "Reload TopScreen" beside "Save HUD"; `dc445fcd` also carries an
+  equivalent restructuring of the grass cover predicate unrelated to its title.
+  **Full regression runner** (`tests/switch/run.sh` inside `oot3d-host-tests:local`, 17 min,
+  host tree `build-host-english`): 106 passed, 1 skipped (`oot3d_native_audio_tests`), 1
+  failed: `oot3d_native_audio_dsp_mix_aarch64`, which needs devkitA64 AND `qemu-aarch64`; the
+  host-test image has no devkitA64, and neither it nor the Switch toolchain image
+  (`retuned-switch-prep:local`, devkitA64 present) nor the WSL host has qemu, so the script
+  exits before building. Environment gap, not a regression: no audio source changed in the
+  audited range, and the one audio change of this release (`2c4af39c`, the 60 ms DSP gap)
+  shipped in the 0.3.5 work; its DSP digests were NOT re-checked in this round (install
+  `qemu-user-static` to close it). The runner also ran the guards (771), the census check, the
+  whole-AOT PGO tests and the grass LOD test, all green.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's
@@ -7627,7 +7677,7 @@ Checked against deko3d 0.5.0's source (`source/maxwell/gpu_base.cpp`, `dk_queue.
   too (`0x0054CC30`, 0x901 normal, 0x900 mirrored, read by `CmbRenderer_SetRenderState` and
   `PicaMaterialState_EmitCullMode`, written every frame by `GameRuntime_InitializeRenderSubsystemState`
   inside `Graph_ThreadEntry`'s frame loop, `0x004162CC..0x004163C8`). **The table adds 8 reads the mod
-  leaves** (33 in all), each the same mirroring as a read the mod patches: the motion sensors
+  leaves** (33 in all; the analog stick came later as the 34th, see below), each the same mirroring as a read the mod patches: the motion sensors
   (`Graph_ThreadEntry` stores the flag at `0x005C594C` +160 every frame, and
   `HidCalibration_UpdateMotionState` negates two of their axes when it is set: the Switch's gyro aim reaches
   the game through that path, so without it the aim would turn the wrong way in the unmirrored world) and
@@ -7635,22 +7685,24 @@ Checked against deko3d 0.5.0's source (`source/maxwell/gpu_base.cpp`, `dk_queue.
   (`PauseTouchButtons_UpdateActionGridGeometry` twice: (s17 - x)·s20 - s18 and 320 - x;
   `PauseRenderGroup_DrawAnimatedMask`: x reflected about 160; `PauseDetail_UpdateDungeonMapMarkers` twice:
   116 - x; `PauseQuestPage_UpdateCursorGeometry`: s21 - x for each corner; `PauseDungeonItemPanel_SubmitModels`:
-  the left/right layout). Left as the mod leaves them, so the port does what the mod does: the analog
-  stick's x negation (`0x0041AB34`, in the stick pass that `Input_UpdateGlobalStateAndCopySnapshot`
-  tail-calls; the mod's input hook at `0x00416350` adds its D-pad-as-stick after it and negates that the
-  same way) and the mirror of a view built on `Gameplay_Draw`'s own stack
+  the left/right layout). The mirror of a view built on `Gameplay_Draw`'s own stack
   (`Gameplay_UpdateViewProjectionState`, `0x0046406C`: diag(-1, 1, 1) into its three matrices, as the mod's
-  read `0x004790A8` does to another view). The port's own Master Quest readers follow what the game runs with
+  read `0x004790A8` does to another view) is left as the mod leaves it. **The analog stick's x negation
+  (`0x0041AB34`, in the stick pass that `Input_UpdateGlobalStateAndCopySnapshot` tail-calls; the mod's input
+  hook at `0x00416350` adds its D-pad-as-stick after it and negates that the same way) was left too until
+  issue #33 (12/23): the game compensates the mirror in the stick itself, so unmirrored Master Quest turned
+  Link the wrong way on left and right. It is now the 34th hook, `0x0041AB38`, which clears the loaded
+  flag so the `vnegne` at `0x0041AB3C` does not run.** The port's own Master Quest readers follow what the game runs with
   (`MasterQuestMirrorShown`): the TopScreen free camera's horizontal inversion
   (`oot3d_top_screen_camera_guest.cpp`) and the pause map's inset (`oot3d_top_screen_mod_profile_quest.cpp`).
   The UI contract keeps the flag only as save content.
-- **Hooks and the title module:** all 37 are always in the block-entry list (sources `gameplay_options` and
+- **Hooks and the title module:** all 38 are always in the block-entry list (sources `gameplay_options` and
   `master_quest_mirror` of `oot3d_native_block_entry_hooks.cpp`), inert while their option is off:
-  `0x00352DBC`, `0x003C49CC`, `0x002EAFBC`, `0x00297E04` and the 33 mirror hooks. `whole_aot_hook_gates.json`
-  gates them (372 PCs, 37 new; the census check passes). The damage, put-away, apply and shadow PCs, the
+  `0x00352DBC`, `0x003C49CC`, `0x002EAFBC`, `0x00297E04` and the 34 mirror hooks. `whole_aot_hook_gates.json`
+  gates them (372 PCs, 37 new at the time; the census check passes). The damage, put-away, apply and shadow PCs, the
   put-away store and the shadow's return to Actor_Draw (`0x002D649C`) are already block starts and dispatch
   entries of the current title module (`fork-gen-432c798dde-674182a5-pgo`);
-  the 33 mirror hooks fall inside blocks, so `whole_aot_observed_sites.json` lists them (80 sites, 33 new)
+  the 34 mirror hooks fall inside blocks, so `whole_aot_observed_sites.json` lists them (80 sites, 33 new at the time; the 34th added one)
   for the generator to start a block at each. No guest override covers a hook. **The next release needs the
   whole-AOT code regenerated with both files:** the window refuses a hook its title module does not gate
   (`Oot3dWholeAotHookGatesError`), and product builds refuse a title module that does not start a block at
@@ -7776,7 +7828,7 @@ Checked against deko3d 0.5.0's source (`source/maxwell/gpu_base.cpp`, `dk_queue.
   gl_Position, the frame bridge), `oot3d_gameplay_options_log_tests`, `oot3d_native_block_entry_hooks_tests`
   (the hooks in every configuration), the census check. Guards "Damage taken", "Quick put away", "Unmirrored
   Master Quest", "Simple shadow" (two passes, cover and texture among them), "Gameplay options" and the
-  observed-sites check of the 33 mirror hooks.
+  observed-sites check of the 34 mirror hooks.
 
 ### Version, Exit game and OTA updates: L3+R3 > Updates
 - Version: CMake cache variables `OOT3D_RELEASE_VERSION` (semver, at most 15 characters, the NACP
