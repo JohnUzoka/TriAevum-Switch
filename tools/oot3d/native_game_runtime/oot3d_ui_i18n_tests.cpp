@@ -85,7 +85,7 @@ void TestUiI18n() {
 
     // TrFormat formats the translated template; placeholders stay printf.
     CHECK(TrFormat("Could not write config/%s.", "ui_language") ==
-          "No se pudo escribir config/ui_language.");
+          "No se pudo escribir en config/ui_language.");
     CHECK(TrFormat("Joined %s after %d s (%.1f%%)", "Link", 3, 12.5) ==
           "Joined Link after 3 s (12.5%)");
     CHECK(TrFormat("Unknown key") == "Unknown key");
