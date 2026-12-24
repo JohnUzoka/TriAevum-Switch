@@ -1500,6 +1500,7 @@ void NativeA32WindowSession::Setup() {
   widescreenProjection.ItemDescription = &itemDescription;
   auto &wideItems = wideItemsStorage.emplace(process.Memory());
   nativeCandidateDispatch.WideItems = &wideItems;
+  nativeCandidateDispatch.Visions = &visionsStorage.emplace(process.Memory());
   // Roll dash (L3+R3 > Game > Gameplay, config/roll_dash; oot3d_roll_dash.h):
   // its block-entry hooks are always in the list, inert while it is off.
 #if defined(__SWITCH__)

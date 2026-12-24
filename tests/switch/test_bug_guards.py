@@ -4458,10 +4458,34 @@ def check_master_quest_mirror_sites() -> str | None:
     return None
 
 
+def check_top_screen_hooks_reach_product() -> str | None:
+    # A TopScreen source-port PC in the census list (block_entry_hooks.cpp) that
+    # BuildTopScreenHookBlocks().Product lacks is never dispatched in the product
+    # (candidate_dispatch returns early): the feature built on it is inert. This
+    # shipped once as a black Sheikah Stone (#52) with every host test green.
+    root = ROOT / "tools/oot3d/native_game_runtime"
+    hooks_text = (root / "oot3d_native_block_entry_hooks.cpp").read_text(encoding="utf-8")
+    census = re.search(r'add\("top_screen_source_port",\s*std::array\{(.*?)\}\);', hooks_text, re.S)
+    if census is None:
+        return "the top_screen_source_port list is not in oot3d_native_block_entry_hooks.cpp"
+    wanted = {name.split("::")[-1] for name in re.findall(r'[A-Za-z0-9_:]*\bk[A-Z][A-Za-z0-9_]*', census.group(1))}
+    input_text = (root / "oot3d_native_a32_window_top_screen_input.cpp").read_text(encoding="utf-8")
+    builder = re.search(r'TopScreenHookBlocks BuildTopScreenHookBlocks\(\) \{(.*?)\n\}\n', input_text, re.S)
+    if builder is None or not wanted:
+        return "BuildTopScreenHookBlocks or the census list could not be read"
+    have = {name.split("::")[-1] for name in re.findall(r'[A-Za-z0-9_:]*\bk[A-Z][A-Za-z0-9_]*', builder.group(1))}
+    missing = sorted(wanted - have)
+    if missing:
+        return "census hooks the product never dispatches: " + ", ".join(missing)
+    return None
+
+
 CHECKS = [
     ("overrides measured slower than the translation remain disabled", check_overrides),
     ("the 34 unmirrored Master Quest hooks start blocks (whole_aot_observed_sites.json)",
      check_master_quest_mirror_sites),
+    ("TopScreen source-port census hooks are in the product's dispatch list (#52)",
+     check_top_screen_hooks_reach_product),
 ]
 
 

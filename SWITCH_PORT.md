@@ -1200,12 +1200,14 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   port already presents on the top screen. Cost: 3 contract entries + test pins
   (mod_profile_tests:3760), one fork build, one console round; outcome uncertain until seen.
 - **#52 console blind-press test (12/23, user): a vision starts.** Enter the Stone (black),
-  press A: the vision plays, visibly slow. The game's logic, input and movie playback at
-  `0x00483D10` are intact; only the menu page's renderer submissions are skipped. The slow
-  playback explains itself: the movie advances per game step, the room steps at the measured
-  ~21.9/s instead of 30/s, so the film runs at ~73% speed (on 3DS the room holds 30 and the
-  films are normal). fps60 cannot fix that: the guest code itself needs 45.6 ms a step. The
-  known-issues workaround ("press A in the dark") is confirmed, with its exact flaw. Decision
+  press A: the vision plays. The game's logic, input and movie playback at
+  `0x00483D10` are intact; only the menu page's renderer submissions are skipped. The user
+  found the film slow; I inferred "~73% speed" from the room's measured ~21.9 steps/s
+  (45.6 ms a step) with the movie advancing per step. **Withdrawn 12/24:** the user's
+  screenshot of the film playing shows the overlay at 60 FPS, max 34.7 ms, speed 100%, so the
+  film runs at full speed and the slow look is most likely how the film is animated; the
+  ~22 steps/s is the room with the list open (the list screenshot reads 19 FPS, 52.4 ms,
+  speed 65%). The known-issues workaround ("press A in the dark") was confirmed. Decision
   status: user chose (a) with (c) next, then withdrew (a) pending this test; pick pending.
   (a) costs nothing and the key stays `28dc325a3a`; (b) drops three contract entries, moves
   observed sites/census/manifest counts, one regen + fork build (~1 h), and if chosen must
@@ -1236,6 +1238,49 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   render-sync spin (`LightEvent_Wait` ~10.6 ms/frame), the #19/#18 family. The 0.4.0 coverage
   tour must enter the Stone (30 s, beside Link's house) so the un-skipped menu code is in
   the new profile.
+- **#52 attempt 3: port of upstream 0046239c, and why its first console test was inert
+  (12/24).** Upstream has the fix after all: `TopScreenVisionsRuntime` (186 lines, all stock
+  EUR addresses) runs the game's OWN lower list handler with the upper viewport (0,40,480,320)
+  at the two hint-movie dispatch entries `0x00471F60` (upper pass) and `0x00477E30` (lower
+  pass), after `PauseUi_Draw` with the six pause words cleared, then the edges; L/R page by
+  three. Plus the submode-4 transfer branch at `0x0041952C`. The un-skip alone (the revert
+  above) could not show the menu because it restores the draws without that routing. Ported
+  as commit `1a7cf678` with our tree's drift resolved by hand (upstream's gameplay-runtime,
+  object-bank and rain-adapter neighbours were not part of the commit and stay out); the three
+  `hint_movie_skip` contracts stay, as upstream keeps them. Host tests (new visions test,
+  mod-profile, hook list), census (805, both PCs already gates and block starts, no
+  observed-site or manifest bump), guards, unittest all green; fork build linked clean at key
+  `4ab62b9b71`.
+  **First console look (NRO ce5b6c9a): still black, ~20 FPS: inert.** Cause: in the product
+  build the TopScreen hook only receives PCs in `BuildTopScreenHookBlocks().Product`
+  (`oot3d_native_a32_window_top_screen_input.cpp`; `candidate_dispatch.cpp` returns early for
+  any other pc), and the two Visions PCs were registered only in the census list
+  (`oot3d_native_block_entry_hooks.cpp`). `Visions->Execute` was never called; every host test
+  passed because they do not run the product dispatch. Fixed by adding them to
+  `sourcePort`, with a guard (`check_top_screen_hooks_reach_product`, 771 guards) that fails
+  when a `top_screen_source_port` census PC is missing from that builder (checked both ways:
+  passes with the fix, names the two PCs without it). The lesson is the same as the
+  `ProductTopScreenBlocks` note: a hook has THREE places, the census, the observed sites if
+  mid-block, and the product block list.
+  **Second console look (NRO 94df2a1d, card hash-verified, 12/24, user): the UI now shows** on
+  the top screen in the Stone. Two console screenshots (retained in
+  `workshop-OOT/logs/issue52-vision/`): the "Select a location." list (Hyrule / Bonus / Ice
+  Cavern, full width, grey stone pillars either side, overlay 19 FPS, max 52.4 ms, speed 65%),
+  and the Desert Journey film playing (overlay 60 FPS, max 34.7 ms, speed 100%, the pillars
+  still over its edges). Also reported: the list does not use the HD texture pack (the
+  screenshot shows low-resolution textures), and the side bars stay up during the film. Not
+  reported either way (unverified): D-pad movement, L/R paging by three, starting a vision
+  from the list. Reading: (1) the room with the list open is ~19-22 steps/s (the measured
+  guest cost); the film itself runs at 60 FPS / 100% speed, so the earlier "films at ~73%
+  speed" is withdrawn (see the blind-press entry), and a slow-looking film is most likely how
+  it is animated; (2) the bars: the callback tables at `0x00534C80`/`0x00534C94` have a
+  4-byte stub as the lower handler of submode 2 (`0x0028932C`, 4 bytes before submode 0's
+  `0x00289330`), which fits submode 2 being the film (drawn through the lane-6 pushes, not
+  the tables); upstream's runtime owns submodes 0..2 and draws the edges in that upper pass,
+  so the bars during the film are most likely the 3.1 design, not a port bug (inference from
+  the table and the commit text); hiding them while the film plays is a one-line choice (draw
+  the edges for submodes 0..1 only); (3) the HD textures: the lists are guest-drawn native
+  draws, the pack path covers only what it has entries for; not investigated.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's

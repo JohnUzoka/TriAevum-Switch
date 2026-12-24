@@ -541,6 +541,7 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   systemPageStorage->Reset();
   itemDescriptionStorage->Reset();
   wideItemsStorage->Reset();
+  if (visionsStorage) visionsStorage->Reset();
   // Simple shadow: the loaded memory holds the actor's own shadow alpha.
   simpleShadow.Reset();
   // SariaUI's guest meshes and pending native calls belong to the old memory.
@@ -593,6 +594,9 @@ bool NativeA32WindowSession::LoadState(const std::filesystem::path &path,
   nativeCandidateDispatch.TopScreenPauseController = {};
   nativeCandidateDispatch.TopScreenPauseControllerDrawPhase = 0U;
   nativeCandidateDispatch.TopScreenPauseControllerVisibleRenderers = {};
+  nativeCandidateDispatch.TopScreenVisionsRouted = false;
+  nativeCandidateDispatch.TopScreenVisionsFadeStep = 0;
+  nativeCandidateDispatch.TopScreenVisionsDrawPhase = 0U;
   nativeCandidateDispatch.TopScreenItems.PendingSelection = 0U;
   nativeCandidateDispatch.TopScreenItems.PreviousSelectionButtons = 0U;
   nativeCandidateDispatch.TopScreenItems.PreviousSelectionPressed = 0U;

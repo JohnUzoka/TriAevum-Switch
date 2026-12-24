@@ -658,6 +658,7 @@ private:
   std::optional<Oot3dNativeGame::TopScreenSystemPageRuntime> systemPageStorage;
   std::optional<Oot3dNativeGame::TopScreenItemDescriptionRuntime> itemDescriptionStorage;
   std::optional<Oot3dNativeGame::TopScreenWideItemsRuntime> wideItemsStorage;
+  std::optional<Oot3dNativeGame::TopScreenVisionsRuntime> visionsStorage;
   std::optional<Oot3dNativeGame::RollDashRuntime> rollDashStorage;
   std::optional<Oot3dNativeGame::LinkGhostRuntime> linkGhostStorage;
   // LAN multiplayer (L3+R3 > Game > Multiplayer, oot3d_lan_multiplayer.h):

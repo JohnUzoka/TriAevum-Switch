@@ -2632,6 +2632,7 @@
       "master_quest_mirror"
     ],
     "0x0041952C": [
+      "pica_composition",
       "top_screen_source_port"
     ],
     "0x00419824": [
@@ -3164,7 +3165,8 @@
       "ui_lifecycle"
     ],
     "0x00471F60": [
-      "pica_composition"
+      "pica_composition",
+      "top_screen_source_port"
     ],
     "0x00475CA8": [
       "ui_lifecycle"
@@ -3173,7 +3175,8 @@
       "ui_lifecycle"
     ],
     "0x00477E30": [
-      "pica_composition"
+      "pica_composition",
+      "top_screen_source_port"
     ],
     "0x004788DC": [
       "typed_gameplay_exits"

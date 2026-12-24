@@ -29,6 +29,7 @@
 #include "oot3d_top_screen_item_dispatch.h"
 #include "oot3d_top_screen_mod_profile.h"
 #include "oot3d_top_screen_pause_transaction.h"
+#include "oot3d_top_screen_visions_runtime.h"
 #include "oot3d_top_screen_wide_items_runtime.h"
 #include "oot3d_typed_gameplay_bridge.h"
 #include "oot3d_native_wallet.h"
@@ -128,6 +129,8 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
                                       kTopScreenItemsPageDrawCall,
                                       kTopScreenItemsCursorDrawCallA,
                                       kTopScreenItemsCursorDrawCallB,
+                                      kTopScreenVisionsUpperDispatch,
+                                      kTopScreenVisionsLowerDispatch,
                                   });
     for (const auto &contract : TopScreenVerifiedControlFlowContracts())
       hooks.push_back({contract.Entry, "top_screen_control_flow_contracts"});
