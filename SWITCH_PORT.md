@@ -1273,14 +1273,17 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   from the list. Reading: (1) the room with the list open is ~19-22 steps/s (the measured
   guest cost); the film itself runs at 60 FPS / 100% speed, so the earlier "films at ~73%
   speed" is withdrawn (see the blind-press entry), and a slow-looking film is most likely how
-  it is animated; (2) the bars: the callback tables at `0x00534C80`/`0x00534C94` have a
-  4-byte stub as the lower handler of submode 2 (`0x0028932C`, 4 bytes before submode 0's
-  `0x00289330`), which fits submode 2 being the film (drawn through the lane-6 pushes, not
-  the tables); upstream's runtime owns submodes 0..2 and draws the edges in that upper pass,
-  so the bars during the film are most likely the 3.1 design, not a port bug (inference from
-  the table and the commit text); hiding them while the film plays is a one-line choice (draw
-  the edges for submodes 0..1 only); (3) the HD textures: the lists are guest-drawn native
-  draws, the pack path covers only what it has entries for; not investigated.
+  it is animated; (2) the bars: `HintMovie_StartPlayback` (`0x001CEF3C`) stores 2 in `+0x104`
+  and `HintMovie_FinishPlayback` stores 3 then 4, so submode 2 IS the film (the callback
+  tables at `0x00534C80`/`0x00534C94` hold a 4-byte stub for it, `0x0028932C`, the film being
+  drawn through the lane-6 pushes). Upstream's runtime owns submodes 0..2 and draws the edges
+  in that upper pass, so the pillars over the film are 3.1's design; the user asked to hide
+  them during the film, so `TopScreenVisionsRuntime` now reports the list as drawn (which is
+  what makes the dispatch set the edge geometry) for submodes 0 and 1 only (visions runtime
+  test: the film's upper pass still runs its five calls, `TakeUpperDrawn()` is false); the
+  console look of it rides the PGO coverage tour; (3) the HD textures: the lists are
+  guest-drawn native draws, the pack path covers only what it has entries for; not
+  investigated.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's

@@ -107,9 +107,12 @@ bool TopScreenVisionsRuntime::ExecuteUpper(oot3d::recomp::a32::GuestState &state
     return Call(site, kGlViewport, {0U, 0U, 480U, 400U}, state, result, blocksConsumed);
   default:
     // 0x005D56F4: the edges (0x005D52E8), then a tail call of the queue-6
-    // draw that returns to the dispatcher's caller.
+    // draw that returns to the dispatcher's caller. Submode 2 is the film
+    // (HintMovie_StartPlayback, 0x001CEF3C, stores 2 in +0x104): 3.1 draws
+    // its edges over it too, the port leaves them off so the film shows
+    // without the pillars (the list's submodes 0 and 1 keep them).
     mStep = 0U;
-    mUpperDrawn = true;
+    mUpperDrawn = mSubmode < 2U;
     state = mCaller;
     state.r[0] = mControllerArgument;
     state.r[15] = kQueueSixDraw;
