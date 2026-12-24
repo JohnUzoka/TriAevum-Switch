@@ -591,6 +591,7 @@ private:
   Oot3dNativeGame::Oot3dPicaCompositionDomain picaRefreshCompositionDomain{};
   Oot3dNativeGame::NativeA32CtrHostConfig hostConfig;
   std::shared_ptr<Oot3dNativeGame::GameLanguageSettings> languageSettings{};
+  std::shared_ptr<Oot3dNativeGame::UiLanguageSettings> uiLanguageSettings{};
   std::filesystem::path saveDataDirectory{};
   // The RomFS mods overlay the host services serve (shared with the
   // split-screen probe's instance).

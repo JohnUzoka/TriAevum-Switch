@@ -484,6 +484,23 @@ add_executable(oot3d_config_defaults_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_config_defaults_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_config_defaults_tests FOLDER Tests)
 
+# Port UI translation core (ui_i18n) and config/ui_language parsing, fallback
+# and atomic save. English is the default fast path.
+add_executable(oot3d_ui_i18n_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_ui_i18n_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_ui_language.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
+    runtime/three_ds_recomp/src/ship/config/ConfigPersistence.cpp
+)
+target_compile_features(oot3d_ui_i18n_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_ui_i18n_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
+target_compile_definitions(oot3d_ui_i18n_tests PRIVATE OOT3D_UI_I18N_TEST_CONFIG_WRITER=1)
+target_link_libraries(oot3d_ui_i18n_tests PRIVATE nlohmann_json::nlohmann_json)
+oot3d_target_defaults(oot3d_ui_i18n_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # Texture pack size cap, mipmaps and the HD textures setting (pure parts).
 add_executable(oot3d_texture_pack_scale_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_texture_pack_scale_tests.cpp
@@ -864,6 +881,7 @@ target_link_libraries(oot3d_native_game PRIVATE
     oot3d_native_control_config
     oot3d_ui_topscreen)
 target_sources(oot3d_native_game PRIVATE tools/oot3d/native_game_runtime/oot3d_game_language.cpp)
+target_sources(oot3d_native_game PRIVATE tools/oot3d/native_game_runtime/oot3d_ui_language.cpp)
 if (WIN32)
     # LAN multiplayer sockets and adapters (oot3d_lan_socket.cpp).
     target_link_libraries(oot3d_native_game PRIVATE ws2_32 iphlpapi)
