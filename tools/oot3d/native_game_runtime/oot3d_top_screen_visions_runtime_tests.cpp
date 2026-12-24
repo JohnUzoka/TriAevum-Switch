@@ -95,6 +95,15 @@ void TestUpperDrawsListOnTop(NativeA32Memory &memory) {
   Require(runtime.TakeUpperDrawn() && !runtime.TakeUpperDrawn(),
           "the upper pass did not report its list once");
 
+  // Submode 2 is the film: the same draw sequence runs, but no edges follow it.
+  Write(memory, 0x00534C94U + 8U, 0x0028932CU);
+  Write(memory, kPlay + 0x104U, 2U);
+  auto film = Caller(kTopScreenVisionsUpperDispatch);
+  Require(Run(runtime, kTopScreenVisionsUpperDispatch, film).size() == 5U,
+          "the film's upper pass must still draw (the film is queue 6)");
+  Require(!runtime.TakeUpperDrawn(),
+          "the film's upper pass reported its list: the side pillars would stay over it");
+
   Write(memory, kPlay + 0x104U, 3U);
   auto movie = Caller(kTopScreenVisionsUpperDispatch);
   Require(Run(runtime, kTopScreenVisionsUpperDispatch, movie).empty(),
