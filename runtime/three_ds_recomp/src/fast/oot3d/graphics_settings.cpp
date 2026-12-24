@@ -1,6 +1,7 @@
 #include "fast/oot3d/graphics_settings.h"
 #include "fast/oot3d/graphics_settings_persistence.h"
 #include "fast/oot3d/grass_blade_geometry.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <limits>
 
 namespace Fast::Oot3d {
+using Fast::Oot3d::UiI18n::Tr;
 
 const GrassMaskRule* FindGrassMaskRule(const std::vector<GrassMaskRule>& rules, uint64_t hash, uint16_t width,
                                        uint16_t height) {
@@ -278,7 +280,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         !capabilities.Has(GraphicsCapability::NativeSurfaceLighting)) {
         value.Effects.SurfaceLighting = SurfaceLightingMode::Native;
         Correct(result.Issues, "Graphics.Effects.SurfaceLighting",
-                capabilities.Get(GraphicsCapability::NativeSurfaceLighting).Reason);
+                Tr(capabilities.Get(GraphicsCapability::NativeSurfaceLighting).Reason.c_str()));
     }
     value.Effects.AoQuality = std::min<uint8_t>(value.Effects.AoQuality, 1U);
     value.Effects.AoRadius = std::clamp(value.Effects.AoRadius, 0.05F, 100.0F);
@@ -357,8 +359,8 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         directionalShadows.Mode = DirectionalShadowMode::Off;
         Correct(result.Issues,
                 "Graphics.Effects.DirectionalShadows.Mode",
-                capabilities.Get(
-                    GraphicsCapability::NriDirectionalShadows).Reason);
+                Tr(capabilities.Get(
+                    GraphicsCapability::NriDirectionalShadows).Reason.c_str()));
     }
     directionalShadows.PcfRadius =
         std::min<uint8_t>(directionalShadows.PcfRadius, 2U);
@@ -376,7 +378,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         !capabilities.Has(GraphicsCapability::NriDirectionalShadows)) {
         pointShadows.Mode = PointShadowMode::Off;
         Correct(result.Issues, "Graphics.Effects.PointShadows.Mode",
-                capabilities.Get(GraphicsCapability::NriDirectionalShadows).Reason);
+                Tr(capabilities.Get(GraphicsCapability::NriDirectionalShadows).Reason.c_str()));
     }
     auto& globalIllumination = value.Effects.GlobalIllumination;
     globalIllumination.DiffuseIntensity =
@@ -405,13 +407,13 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
          !capabilities.Has(GraphicsCapability::ValidViewMetadata))) {
         globalIllumination.Mode = GlobalIlluminationMode::Off;
         Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode",
-                "Global illumination requires NRI, sampled depth, normal/material guides, "
-                "motion vectors and view metadata");
+                Tr("Global illumination requires NRI, sampled depth, normal/material guides, "
+                   "motion vectors and view metadata"));
     } else if (globalIllumination.Mode == GlobalIlluminationMode::BrixelizerGi &&
                !capabilities.Has(GraphicsCapability::BrixelizerGlobalIllumination)) {
         globalIllumination.Mode = GlobalIlluminationMode::Off;
         Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode",
-                capabilities.Get(GraphicsCapability::BrixelizerGlobalIllumination).Reason);
+                Tr(capabilities.Get(GraphicsCapability::BrixelizerGlobalIllumination).Reason.c_str()));
     }
     // Screen-space GI: transport and quality on the pass's supported grid.
     auto& screenSpace = globalIllumination.ScreenSpace;
@@ -437,7 +439,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         : std::clamp(screenSpace.HighlightClamp, 0.05F, 16.0F);
     if (globalIllumination.Mode > GlobalIlluminationMode::ScreenSpace) {
         globalIllumination.Mode = GlobalIlluminationMode::Off;
-        Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode", "unknown global illumination mode");
+        Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode", Tr("unknown global illumination mode"));
     } else if (globalIllumination.Mode == GlobalIlluminationMode::ScreenSpace &&
                (!capabilities.Has(GraphicsCapability::NriInterop) ||
                 !capabilities.Has(GraphicsCapability::SampledDepth) ||
@@ -445,12 +447,12 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
                 !capabilities.Has(GraphicsCapability::ValidViewMetadata))) {
         globalIllumination.Mode = GlobalIlluminationMode::Off;
         Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode",
-                "Screen-space global illumination requires NRI, sampled depth, motion vectors and view metadata");
+                Tr("Screen-space global illumination requires NRI, sampled depth, motion vectors and view metadata"));
     } else if (globalIllumination.Mode == GlobalIlluminationMode::ScreenSpace &&
                !capabilities.Has(GraphicsCapability::ScreenSpaceGlobalIllumination)) {
         globalIllumination.Mode = GlobalIlluminationMode::Off;
         Correct(result.Issues, "Graphics.Effects.GlobalIllumination.Mode",
-                capabilities.Get(GraphicsCapability::ScreenSpaceGlobalIllumination).Reason);
+                Tr(capabilities.Get(GraphicsCapability::ScreenSpaceGlobalIllumination).Reason.c_str()));
     }
     value.Effects.ReflectionStrength =
         std::clamp(value.Effects.ReflectionStrength, 0.0F, 2.0F);
@@ -470,7 +472,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         value.Effects.ReflectionMaterials.resize(256U);
         Correct(result.Issues,
                 "Graphics.Effects.Reflections.Materials",
-                "reflection material rules truncated to 256 entries");
+                Tr("reflection material rules truncated to 256 entries"));
     }
     uint32_t nextReflectionRuleId = 1U;
     for (const auto& rule : value.Effects.ReflectionMaterials) {
@@ -723,7 +725,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
     grassGeneration.BladeWidthMax = std::clamp(grassGeneration.BladeWidthMax, grassGeneration.BladeWidthMin, 500.0F);
     if (value.Grass.Masks.size() > 256U) {
         value.Grass.Masks.resize(256U);
-        Correct(result.Issues, "Graphics.Grass.Masks", "mask rules truncated to 256 entries");
+        Correct(result.Issues, "Graphics.Grass.Masks", Tr("mask rules truncated to 256 entries"));
     }
     std::vector<GrassTextureSelector> maskTargets;
     std::erase_if(value.Grass.Masks, [&](auto& mask) {
@@ -735,7 +737,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
                                         previous.Height == target.Height;
                              });
         if (invalid)
-            Correct(result.Issues, "Graphics.Grass.Masks", "invalid or duplicate mask target removed");
+            Correct(result.Issues, "Graphics.Grass.Masks", Tr("invalid or duplicate mask target removed"));
         else
             maskTargets.push_back(target);
         return invalid;
@@ -743,7 +745,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
     if (value.Grass.Rules.size() > 256U) {
         value.Grass.Rules.resize(256U);
         Correct(result.Issues, "Graphics.Grass.Rules",
-                "grass placement rules truncated to 256 entries");
+                Tr("grass placement rules truncated to 256 entries"));
     }
     uint32_t nextGrassRuleId = 1U;
     for (const auto& rule : value.Grass.Rules) {
@@ -771,7 +773,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
                 nextGrassRuleId = 1U;
             }
             Correct(result.Issues, "Graphics.Grass.Rules.RuleId",
-                    "missing or duplicate grass rule id regenerated");
+                    Tr("missing or duplicate grass rule id regenerated"));
         }
         grassRuleIds.push_back(rule.RuleId);
         rule.Target.MapperSlotMask &= 0x07U;
@@ -814,13 +816,13 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
          !capabilities.Has(GraphicsCapability::ValidViewMetadata))) {
         value.AntiAliasing = AntiAliasingMode::Off;
         Correct(result.Issues, "Graphics.AA.Mode",
-                "TAA requires motion vectors, temporal history and valid view metadata");
+                Tr("TAA requires motion vectors, temporal history and valid view metadata"));
     }
     if (value.AntiAliasing == AntiAliasingMode::Smaa1x &&
         !capabilities.Has(GraphicsCapability::Smaa1x)) {
         value.AntiAliasing = AntiAliasingMode::Off;
         Correct(result.Issues, "Graphics.AA.Mode",
-                "SMAA 1x requires the three-stage NRI compute pipeline");
+                Tr("SMAA 1x requires the three-stage NRI compute pipeline"));
     }
     if (value.AntiAliasing == AntiAliasingMode::Upscaler) {
         const bool temporal = IsTemporalUpscaler(value.Upscaler);
@@ -847,14 +849,14 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
             value.AntiAliasing = AntiAliasingMode::Off;
             Correct(result.Issues, "Graphics.AA.Upscaler",
                     temporal
-                        ? "the selected temporal NRI upscaler or its guides are unavailable"
-                        : "NRI NIS is unavailable in this build or on this GPU");
+                        ? Tr("the selected temporal NRI upscaler or its guides are unavailable")
+                        : Tr("NRI NIS is unavailable in this build or on this GPU"));
         }
     }
     if (!IsMsaaCount(value.MsaaSamples)) {
         value.MsaaSamples = 1;
         Correct(result.Issues, "Graphics.AA.MsaaSamples",
-                "unsupported sample count reset to 1");
+                Tr("unsupported sample count reset to 1"));
     }
     if (value.AntiAliasing == AntiAliasingMode::Msaa) {
         const GraphicsCapability sampleCapability =
@@ -867,7 +869,7 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
             value.AntiAliasing = AntiAliasingMode::Off;
             value.MsaaSamples = 1;
             Correct(result.Issues, "Graphics.AA.MsaaSamples",
-                    "the selected color/depth MSAA resolve is unavailable on this GPU");
+                    Tr("the selected color/depth MSAA resolve is unavailable on this GPU"));
         }
     } else {
         value.MsaaSamples = 1;
@@ -877,13 +879,13 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
         !capabilities.Has(GraphicsCapability::ExclusiveFullscreen)) {
         value.Window = WindowMode::Borderless;
         Correct(result.Issues, "Graphics.Window.Mode",
-                capabilities.Get(GraphicsCapability::ExclusiveFullscreen).Reason);
+                Tr(capabilities.Get(GraphicsCapability::ExclusiveFullscreen).Reason.c_str()));
     }
     if (value.FrameRate == FrameRateMode::Uncapped && !value.VSync &&
         !capabilities.Has(GraphicsCapability::PresentTearing)) {
         value.VSync = true;
         Correct(result.Issues, "Graphics.Presentation.VSync",
-                capabilities.Get(GraphicsCapability::PresentTearing).Reason);
+                Tr(capabilities.Get(GraphicsCapability::PresentTearing).Reason.c_str()));
     }
     if (value.Effects.AmbientOcclusion != AmbientOcclusionMode::Off &&
         (!capabilities.Has(GraphicsCapability::NriInterop) ||
@@ -892,19 +894,19 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
          !capabilities.Has(GraphicsCapability::ValidViewMetadata))) {
         value.Effects.AmbientOcclusion = AmbientOcclusionMode::Off;
         Correct(result.Issues, "Graphics.Effects.AO.Mode",
-                "AO requires NRI, sampled depth, normals and valid view metadata");
+                Tr("AO requires NRI, sampled depth, normals and valid view metadata"));
     }
     if (value.Effects.AmbientOcclusion == AmbientOcclusionMode::Cacao &&
         !capabilities.Has(GraphicsCapability::FidelityFxCacao)) {
         value.Effects.AmbientOcclusion = AmbientOcclusionMode::Off;
         Correct(result.Issues, "Graphics.Effects.AO.Mode",
-                capabilities.Get(GraphicsCapability::FidelityFxCacao).Reason);
+                Tr(capabilities.Get(GraphicsCapability::FidelityFxCacao).Reason.c_str()));
     }
     if (value.Effects.AmbientOcclusion == AmbientOcclusionMode::Mxao &&
         !capabilities.Has(GraphicsCapability::ImmerseMxao)) {
         value.Effects.AmbientOcclusion = AmbientOcclusionMode::Off;
         Correct(result.Issues, "Graphics.Effects.AO.Mode",
-                capabilities.Get(GraphicsCapability::ImmerseMxao).Reason);
+                Tr(capabilities.Get(GraphicsCapability::ImmerseMxao).Reason.c_str()));
     }
     if (value.Effects.Reflections != ReflectionMode::Off &&
         (!capabilities.Has(GraphicsCapability::NriInterop) ||
@@ -915,8 +917,8 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
          !capabilities.Has(GraphicsCapability::ValidViewMetadata))) {
         value.Effects.Reflections = ReflectionMode::Off;
         Correct(result.Issues, "Graphics.Effects.Reflections.Mode",
-                "SSR requires NRI, sampled color/depth, normal/material guides "
-                "and view metadata");
+                Tr("SSR requires NRI, sampled color/depth, normal/material guides "
+                   "and view metadata"));
     }
     if (value.Effects.Reflections == ReflectionMode::FidelityFxSssr &&
         (!capabilities.Has(GraphicsCapability::FidelityFxSssr) ||
@@ -926,9 +928,9 @@ GraphicsSettingsValidation GraphicsSettingsService::Validate(
              GraphicsCapability::LinearHdrWorkingColor))) {
         value.Effects.Reflections = ReflectionMode::HiZ;
         Correct(result.Issues, "Graphics.Effects.Reflections.Mode",
-                "FidelityFX SSSR requires its Vulkan provider, motion vectors, "
-                "temporal history and linear HDR working color; falling back "
-                "to Hi-Z SSR");
+                Tr("FidelityFX SSSR requires its Vulkan provider, motion vectors, "
+                   "temporal history and linear HDR working color; falling back "
+                   "to Hi-Z SSR"));
     }
     if (value.Preset == GraphicsPreset::Authentic) {
         auto grassRules = std::move(value.Grass.Rules);

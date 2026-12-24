@@ -1,5 +1,7 @@
 #include "oot3d_native_preparation_screen.h"
 
+#include "fast/oot3d/ui_i18n.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -7,6 +9,9 @@
 #include <cstdio>
 
 namespace Oot3dNativeGame {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
 
 void NativePreparationScreen::Draw(const Fast::Renderer3ds::PicaPreparationStatus& status) const {
     if (!CoversFrame()) return;
@@ -19,13 +24,14 @@ void NativePreparationScreen::Draw(const Fast::Renderer3ds::PicaPreparationStatu
     char detail[96];
     float fraction = 1.0F;
     if (mPhase == Phase::Programs && !status.ProgramsReady) {
-        std::snprintf(detail, sizeof(detail), "Programs %zu / %zu", status.PreparedParts, status.Parts);
+        std::snprintf(detail, sizeof(detail), "%s",
+                      TrFormat("Programs %zu / %zu", status.PreparedParts, status.Parts).c_str());
         fraction = status.Parts == 0U ? 1.0F
             : static_cast<float>(status.PreparedParts) / static_cast<float>(status.Parts);
     } else if (mPhase == Phase::Programs) {
-        std::snprintf(detail, sizeof(detail), "Upscaler");
+        std::snprintf(detail, sizeof(detail), "%s", Tr("Upscaler"));
     } else {
-        std::snprintf(detail, sizeof(detail), "First frames");
+        std::snprintf(detail, sizeof(detail), "%s", Tr("First frames"));
         fraction = static_cast<float>(std::min(mSteadyFrames, kSteadyFrames)) / static_cast<float>(kSteadyFrames);
     }
 
@@ -33,7 +39,7 @@ void NativePreparationScreen::Draw(const Fast::Renderer3ds::PicaPreparationStatu
     const float scale = std::max(1.0F, size.y / 720.0F);
     const float titleSize = ImGui::GetFontSize() * 1.6F * scale;
     const float detailSize = ImGui::GetFontSize() * 1.1F * scale;
-    const char* title = "Preparing the renderer";
+    const char* title = Tr("Preparing the renderer");
     const ImVec2 titleExtent = font->CalcTextSizeA(titleSize, FLT_MAX, 0.0F, title);
     const ImVec2 detailExtent = font->CalcTextSizeA(detailSize, FLT_MAX, 0.0F, detail);
     const float centerX = origin.x + size.x * 0.5F;

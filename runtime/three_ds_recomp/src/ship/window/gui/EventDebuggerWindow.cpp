@@ -7,7 +7,11 @@
 #include "ship/events/EventSystem.h"
 #include "ship/Context.h"
 
+#include "fast/oot3d/ui_i18n.h"
+
 namespace Ship {
+
+using Fast::Oot3d::UiI18n::Tr;
 
 static bool hookOptCollapseAll;
 static bool hookOptExpandAll;
@@ -64,13 +68,13 @@ void DrawEventListenerInfo(std::string& name, const EventRegistration& registry)
             ImGui::TableNextColumn();
             switch (listener.Priority) {
                 case EVENT_PRIORITY_LOW:
-                    ImGui::TextColored(ImVec4(0.75, 0.75, 0.75, 1), "Low");
+                    ImGui::TextColored(ImVec4(0.75, 0.75, 0.75, 1), "%s", Tr("Low"));
                     break;
                 case EVENT_PRIORITY_NORMAL:
-                    ImGui::TextColored(ImVec4(1, 1, 0, 1), "Normal");
+                    ImGui::TextColored(ImVec4(1, 1, 0, 1), "%s", Tr("Normal"));
                     break;
                 case EVENT_PRIORITY_HIGH:
-                    ImGui::TextColored(ImVec4(1, 0, 0, 1), "High");
+                    ImGui::TextColored(ImVec4(1, 0, 0, 1), "%s", Tr("High"));
                     break;
             }
         }

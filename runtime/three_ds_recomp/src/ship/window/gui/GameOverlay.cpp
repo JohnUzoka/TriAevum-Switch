@@ -1,5 +1,6 @@
 #include "ship/window/gui/GameOverlay.h"
 
+#include "fast/oot3d/ui_i18n.h"
 #include "ship/config/ConsoleVariable.h"
 #include "ship/resource/File.h"
 #include "ship/window/gui/resource/Font.h"
@@ -11,6 +12,9 @@
 #include "ship/utils/StringHelper.h"
 
 namespace Ship {
+
+using Fast::Oot3d::UiI18n::Tr;
+
 GameOverlay::GameOverlay() {
 }
 
@@ -175,9 +179,9 @@ void GameOverlay::SetCurrentFont(const std::string& name) {
 
 void GameOverlay::DrawSettings() {
     ImGui::Text("Overlays Text Font");
-    if (ImGui::BeginCombo("##TextFont", mCurrentFont.c_str())) {
+    if (ImGui::BeginCombo("##TextFont", Tr(mCurrentFont.c_str()))) {
         for (auto& [name, font] : mFonts) {
-            if (ImGui::Selectable(name.c_str(), name == mCurrentFont)) {
+            if (ImGui::Selectable(Tr(name.c_str()), name == mCurrentFont)) {
                 SetCurrentFont(name);
             }
         }

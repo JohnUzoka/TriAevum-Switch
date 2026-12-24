@@ -102,16 +102,26 @@ oot3d_target_defaults(oot3d_deko3d_lighting_tests NO_WARNING_OVERRIDE FOLDER Tes
 # On-screen FPS counter (config/fps_counter; header-only).
 add_executable(oot3d_fps_counter_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_fps_counter_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_fps_counter_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_fps_counter_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_fps_counter_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # L3+R3 > Video > Performance mode: files, apm configurations, restore rules
 # and the CPU clock keeper (oot3d_switch_performance.h; header-only).
 add_executable(oot3d_switch_performance_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_switch_performance_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_switch_performance_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_switch_performance_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_switch_performance_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Game log lines kept until the logger exists (oot3d_game_log.h; header-only).
@@ -139,8 +149,13 @@ oot3d_target_defaults(oot3d_n64_idle_animations_tests NO_WARNING_OVERRIDE FOLDER
 # Damage taken at Health_ChangeBy (config/damage_multiplier; header-only).
 add_executable(oot3d_damage_multiplier_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_damage_multiplier_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_damage_multiplier_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_damage_multiplier_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_damage_multiplier_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Quick put away at the item-use wait (config/quick_put_away; header-only).
@@ -801,6 +816,7 @@ set_property(TARGET oot3d_native_a32_actor_visibility_tests PROPERTY FOLDER Test
 # tools/oot3d/native_a32_runtime/whole_aot_hook_gates.json (the gate list of
 # --sparse-block-entries; tests/switch/run.sh runs --check), and its tests.
 set(OOT3D_BLOCK_ENTRY_HOOK_SOURCES
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
     tools/oot3d/native_game_runtime/oot3d_native_block_entry_hooks.cpp
     tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp

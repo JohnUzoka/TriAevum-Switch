@@ -1,5 +1,6 @@
 #include "oot3d_top_screen_settings_panel.h"
 #include "oot3d_saria_interface.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <imgui.h>
 
@@ -11,6 +12,8 @@
 
 namespace Oot3dNativeGame {
 namespace {
+
+using Fast::Oot3d::UiI18n::Tr;
 
 constexpr std::array<const char *, 13> kHudScaleLabels{
     "0.60x", "0.65x", "0.70x", "0.75x", "0.80x", "0.85x", "0.90x",
@@ -53,11 +56,11 @@ public:
     DrawInterface();
     DrawHud();
     ImGui::PopItemWidth();
-    ImGui::SeparatorText("Credits");
-    ImGui::TextWrapped("HUD and layout from the TopScreen mod by M-1 (gamebanana.com/mods/695893). "
-                       "Thanks to the author.");
-    ImGui::TextWrapped("SariaUI interface ported from tgacquin's SariaUI "
-                       "(github.com/tgacquin/oot3d-sariaui, GPL-2.0-or-later). Thanks to the author.");
+    ImGui::SeparatorText(Tr("Credits"));
+    ImGui::TextWrapped(Tr("HUD and layout from the TopScreen mod by M-1 (gamebanana.com/mods/695893). "
+                          "Thanks to the author."));
+    ImGui::TextWrapped(Tr("SariaUI interface ported from tgacquin's SariaUI "
+                          "(github.com/tgacquin/oot3d-sariaui, GPL-2.0-or-later). Thanks to the author."));
     ImGui::EndChild();
     if (mDraft != frameStartDraft) {
       mRuntime->Preview(mDraft);
@@ -65,18 +68,18 @@ public:
       mDraft = preview.Config;
       mObservedRevision = preview.Revision;
       mDirty = true;
-      mStatus = "Live preview";
+      mStatus = Tr("Live preview");
     }
 
     if (!mRuntime->Persistent()) {
       ImGui::BeginDisabled();
     }
-    if (ImGui::Button("Save HUD")) {
+    if (ImGui::Button(Tr("Save HUD"))) {
       std::string error;
       if (mRuntime->Apply(mDraft, &error)) {
         mObservedRevision = mRuntime->Snapshot().Revision;
         mDirty = false;
-        mStatus = "Saved";
+        mStatus = Tr("Saved");
       } else {
         mStatus = std::move(error);
       }
@@ -84,14 +87,14 @@ public:
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
       ImGui::SetTooltip("%s", mRuntime->Path().string().c_str());
     ImGui::SameLine();
-    if (ImGui::Button("Reload TopScreen")) {
+    if (ImGui::Button(Tr("Reload TopScreen"))) {
       std::string error;
       if (mRuntime->Reload(&error)) {
         const auto reloaded = mRuntime->Snapshot();
         mDraft = reloaded.Config;
         mObservedRevision = reloaded.Revision;
         mDirty = false;
-        mStatus = "Reloaded";
+        mStatus = Tr("Reloaded");
       } else {
         mStatus = std::move(error);
       }
@@ -99,11 +102,11 @@ public:
     if (!mRuntime->Persistent()) {
       ImGui::EndDisabled();
       ImGui::TextDisabled(
-          "Live preview only; no configuration path is active");
+          Tr("Live preview only; no configuration path is active"));
     }
 
     if (mDirty) {
-      ImGui::TextDisabled("Unsaved changes");
+      ImGui::TextDisabled(Tr("Unsaved changes"));
     }
     if (!mStatus.empty()) {
       ImGui::TextWrapped("%s", mStatus.c_str());
@@ -113,58 +116,58 @@ public:
 private:
   // A file, read when the window starts (oot3d_saria_interface.h).
   void DrawInterface() {
-    static constexpr const char *kInterfaceLabels[] = {"Single Screen", "SariaUI"};
-    ImGui::SeparatorText("Interface");
+    const char *const interfaceLabels[] = {Tr("Single Screen"), Tr("SariaUI")};
+    ImGui::SeparatorText(Tr("Interface"));
     int choice = mSaria ? 1 : 0;
-    if (ImGui::Combo("Interface", &choice, kInterfaceLabels, IM_ARRAYSIZE(kInterfaceLabels)) &&
+    if (ImGui::Combo(Tr("Interface"), &choice, interfaceLabels, IM_ARRAYSIZE(interfaceLabels)) &&
         (choice == 1) != mSaria) {
       mSaria = choice == 1;
       mInterfaceError = !SaveSariaInterface(mConfig, mSaria);
     }
-    ImGui::TextWrapped("SariaUI is being ported one screen at a time; so far, the title's PRESS START and "
-                       "the gameplay HUD (its layout, styling, HD numbers and own button bubbles; your own "
-                       "offsets: config/saria_hud.ini, SariaUI's UserHUD keys). Its other screens stay as in "
-                       "Single Screen; with SariaUI the HUD scale, margins and magic bar Y below apply to "
-                       "Single Screen only. Applies at the next start.");
-    if (mSaria != mBootSaria) ImGui::TextUnformatted("Restart required.");
+    ImGui::TextWrapped(Tr("SariaUI is being ported one screen at a time; so far, the title's PRESS START and "
+                          "the gameplay HUD (its layout, styling, HD numbers and own button bubbles; your own "
+                          "offsets: config/saria_hud.ini, SariaUI's UserHUD keys). Its other screens stay as in "
+                          "Single Screen; with SariaUI the HUD scale, margins and magic bar Y below apply to "
+                          "Single Screen only. Applies at the next start."));
+    if (mSaria != mBootSaria) ImGui::TextUnformatted(Tr("Restart required."));
     if (mInterfaceError)
-      ImGui::TextWrapped("Could not write config/%s.", kSariaInterfaceConfigName);
+      ImGui::TextWrapped(Tr("Could not write config/%s."), kSariaInterfaceConfigName);
   }
   void DrawHud() {
     ImGui::SeparatorText("HUD");
-    mDirty |= ImGui::Checkbox("Render HUD", &mDraft.RenderHud);
+    mDirty |= ImGui::Checkbox(Tr("Render HUD"), &mDraft.RenderHud);
     mDirty |=
-        ImGui::Checkbox("Render D-pad icons", &mDraft.RenderDpadIcons);
+        ImGui::Checkbox(Tr("Render D-pad icons"), &mDraft.RenderDpadIcons);
     mDirty |=
-        ImGui::Checkbox("Render Items hint", &mDraft.RenderItemsHint);
+        ImGui::Checkbox(Tr("Render Items hint"), &mDraft.RenderItemsHint);
     int scaleIndex = HudScaleIndex(mDraft.HudScale);
-    if (ImGui::Combo("HUD scale", &scaleIndex, kHudScaleLabels.data(),
+    if (ImGui::Combo(Tr("HUD scale"), &scaleIndex, kHudScaleLabels.data(),
                      static_cast<int>(kHudScaleLabels.size()))) {
       mDraft.HudScale =
           kTopScreenHudScaleMinimum +
           static_cast<float>(scaleIndex) * kTopScreenHudScaleStep;
       mDirty = true;
     }
-    if (ImGui::Checkbox("Show minimap", &mDraft.MinimapVisible)) {
+    if (ImGui::Checkbox(Tr("Show minimap"), &mDraft.MinimapVisible)) {
       mDirty = true;
     }
 
     int marginX = mDraft.HudMarginX;
     int marginY = mDraft.HudMarginY;
     int magicBarY = mDraft.MagicBarY;
-    if (ImGui::SliderInt("Horizontal margin", &marginX,
+    if (ImGui::SliderInt(Tr("Horizontal margin"), &marginX,
                          kTopScreenHudMarginMinimum,
                          kTopScreenHudMarginMaximum)) {
       mDraft.HudMarginX = static_cast<std::int8_t>(marginX);
       mDirty = true;
     }
-    if (ImGui::SliderInt("Vertical margin", &marginY,
+    if (ImGui::SliderInt(Tr("Vertical margin"), &marginY,
                          kTopScreenHudMarginMinimum,
                          kTopScreenHudMarginMaximum)) {
       mDraft.HudMarginY = static_cast<std::int8_t>(marginY);
       mDirty = true;
     }
-    if (ImGui::SliderInt("Magic bar Y", &magicBarY, 0, 10)) {
+    if (ImGui::SliderInt(Tr("Magic bar Y"), &magicBarY, 0, 10)) {
       mDraft.MagicBarY = static_cast<std::uint8_t>(magicBarY);
       mDirty = true;
     }

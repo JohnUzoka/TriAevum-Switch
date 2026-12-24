@@ -1,5 +1,6 @@
 #include "three_ds_recomp/legacy/window/gui/GfxDebuggerWindow.h"
 #include <imgui.h>
+#include "fast/oot3d/ui_i18n.h"
 #include <spdlog/spdlog.h>
 #include "ship/Context.h"
 #include "fast/debug/GfxDebugger.h"
@@ -15,6 +16,7 @@
 #endif
 
 using namespace Fast;
+using Fast::Oot3d::UiI18n::Tr;
 
 namespace ThreeDsRecomp::Legacy {
 
@@ -490,7 +492,7 @@ void GfxDebuggerWindow::DrawDisasNode(const F3DGfx* cmd, std::vector<const F3DGf
 
             case OTR_G_PUSH_SHADER: {
                 const char* shader = (const char*)cmd->words.w1;
-                nodeWithText(cmd0, fmt::format("G_PUSH_SHADER: {}", shader == nullptr ? "None" : shader));
+                nodeWithText(cmd0, fmt::format("G_PUSH_SHADER: {}", shader == nullptr ? Tr("None") : shader));
                 cmd++;
                 break;
             }

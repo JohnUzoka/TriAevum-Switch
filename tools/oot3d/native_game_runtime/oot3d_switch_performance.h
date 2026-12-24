@@ -40,6 +40,8 @@
 #include <string>
 #include <system_error>
 
+#include "fast/oot3d/ui_i18n.h"
+
 namespace Oot3dNativeGame {
 
 inline constexpr const char *kCpuPerformanceConfigName = "cpu_performance";
@@ -72,13 +74,13 @@ constexpr PerformanceMode DerivePerformanceMode(PerformanceChoice choice) {
   return PerformanceMode::Custom;
 }
 
-constexpr const char *PerformanceModeName(PerformanceMode mode) {
+inline const char *PerformanceModeName(PerformanceMode mode) {
   switch (mode) {
-  case PerformanceMode::On: return "On";
-  case PerformanceMode::Custom: return "Custom";
+  case PerformanceMode::On: return Fast::Oot3d::UiI18n::Tr("On");
+  case PerformanceMode::Custom: return Fast::Oot3d::UiI18n::Tr("Custom");
   case PerformanceMode::Off: break;
   }
-  return "Off";
+  return Fast::Oot3d::UiI18n::Tr("Off");
 }
 
 // The configurations the game itself may request besides the default.
@@ -370,9 +372,11 @@ struct PerformanceBlocks {
 inline std::string PerformanceChoiceText(PerformanceChoice choice) {
   const PerformanceMode mode = DerivePerformanceMode(choice);
   if (mode != PerformanceMode::Custom) return PerformanceModeName(mode);
-  const auto level = [](bool high) { return high ? "High" : "Standard"; };
-  return std::string("Custom: CPU ") + level(choice.Cpu) + ", GPU " + level(choice.Gpu) + ", memory " +
-         level(choice.Memory);
+  const auto level = [](bool high) {
+    return high ? Fast::Oot3d::UiI18n::Tr("High") : Fast::Oot3d::UiI18n::Tr("Standard");
+  };
+  return Fast::Oot3d::UiI18n::TrFormat("Custom: CPU %s, GPU %s, memory %s", level(choice.Cpu),
+                                       level(choice.Gpu), level(choice.Memory));
 }
 
 class SplitScreenClocks {

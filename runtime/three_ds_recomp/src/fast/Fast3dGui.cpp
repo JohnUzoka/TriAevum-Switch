@@ -1,5 +1,6 @@
 #include "fast/Fast3dGui.h"
 
+#include "fast/oot3d/ui_i18n.h"
 #include "fast/Fast3dWindow.h"
 #include "ship/Context.h"
 #include "ship/config/Config.h"
@@ -30,6 +31,8 @@ void FlushDeferredWindowClear(); // gfx_opengl.h (its GL headers stay out)
 #include "ship/resource/File.h"
 
 #include <cstdlib>
+
+using Fast::Oot3d::UiI18n::Tr;
 
 #ifdef __APPLE__
 #include <SDL_hints.h>
@@ -96,7 +99,7 @@ class Oot3dGraphicsSettingsWindow final : public Ship::GuiWindow {
   public:
     Oot3dGraphicsSettingsWindow()
         : GuiWindow("gOpenWindows.Oot3dGraphics", false,
-                    "OOT3D Graphics", ImVec2(560.0F, 760.0F)) {
+                    Tr("OOT3D Graphics"), ImVec2(560.0F, 760.0F)) {
         // A previous session may have saved the window open. Always start closed.
         SetVisibility(false);
     }
@@ -331,7 +334,7 @@ namespace {
 class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
   public:
     Oot3dDebugMenuWindow()
-        : GuiWindow("gOpenWindows.TriAevumDebug", false, "TriAevum Debug",
+        : GuiWindow("gOpenWindows.TriAevumDebug", false, Tr("TriAevum Debug"),
                     ImVec2(900.0F, 600.0F)) {
         SetVisibility(false);
     }
@@ -381,9 +384,9 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
         std::array<std::int16_t, 4> feedSticks{};
         // Opened by a split-screen player's chord: a Joy-Con closes it with
         // the same chord.
-        ImGui::TextDisabled("%s", Oot3d::DebugMenuPad().Read(&feedButtons, &feedSticks)
-                                ? "L3+R3 or a Joy-Con's stick click + its +/- closes  |  A selects  B back"
-                                : "L3+R3 closes  |  A selects  B back  L/R switches tab");
+        ImGui::TextDisabled("%s", Tr(Oot3d::DebugMenuPad().Read(&feedButtons, &feedSticks)
+                                         ? "L3+R3 or a Joy-Con's stick click + its +/- closes  |  A selects  B back"
+                                         : "L3+R3 closes  |  A selects  B back  L/R switches tab"));
         DrawExitGame(fontScale);
         Oot3d::DrawApplicationSettingsTabs();
     }
@@ -392,8 +395,8 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
     // "Exit game" at the end of the first line, behind a confirmation: it
     // closes the game the way HOME > Close does (Oot3d::RequestExitGame).
     static void DrawExitGame(float fontScale) {
-        constexpr const char* kConfirm = "Exit game?";
-        const char* label = "Exit game";
+        const char* kConfirm = Tr("Exit game?");
+        const char* label = Tr("Exit game");
         const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0F;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - width));
         if (ImGui::Button(label)) ImGui::OpenPopup(kConfirm);
@@ -406,17 +409,17 @@ class Oot3dDebugMenuWindow final : public Ship::GuiWindow {
         }
         ImGui::SetWindowFontScale(fontScale);
         // Split screen: one exit closes both players' games.
-        ImGui::TextUnformatted(Oot3d::DebugMenuTwoPlayersFlag().load(std::memory_order_relaxed)
-                                   ? "Both players' progress since their last save will be lost."
-                                   : "Progress since your last save will be lost.");
-        if (ImGui::Button("Exit game")) {
+        ImGui::TextUnformatted(Tr(Oot3d::DebugMenuTwoPlayersFlag().load(std::memory_order_relaxed)
+                                      ? "Both players' progress since their last save will be lost."
+                                      : "Progress since your last save will be lost."));
+        if (ImGui::Button(Tr("Exit game"))) {
             Oot3d::RequestExitGame();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         // B is Cancel (ImGui closes no modal on it; a sideways Joy-Con's B
         // arrives as the same key).
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        if (ImGui::Button(Tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
             ImGui::CloseCurrentPopup();
         // The safe choice has the controller's focus.
         ImGui::SetItemDefaultFocus();
@@ -567,7 +570,7 @@ void Fast3dGui::ToggleOot3dGraphicsWindow() {
     if (mImpl.Backend != WindowBackend::FAST3D_SDL_OOT3D_VULKAN) {
         return;
     }
-    const auto settingsWindow = GetGuiWindow("OOT3D Graphics");
+    const auto settingsWindow = GetGuiWindow(Tr("OOT3D Graphics"));
     if (settingsWindow != nullptr) {
         settingsWindow->ToggleVisibility();
     }

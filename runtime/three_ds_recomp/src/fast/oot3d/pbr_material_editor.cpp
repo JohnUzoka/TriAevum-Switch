@@ -1,4 +1,5 @@
 #include "fast/oot3d/pbr_material_editor.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "ship/config/ConfigPersistence.h"
 
 #include <algorithm>
@@ -9,6 +10,10 @@
 #include <stdexcept>
 
 namespace Fast::Oot3d {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 using namespace ::Oot3d::Renderer;
 
@@ -23,14 +28,14 @@ std::filesystem::path Inside(const std::filesystem::path &root, const std::files
     const auto destination = std::filesystem::weakly_canonical(path);
     const auto relative = destination.lexically_relative(base);
     if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
-        throw std::runtime_error("Material destination escapes its texture pack");
+        throw std::runtime_error(Tr("Material destination escapes its texture pack"));
     return destination;
 }
 
 void ValidateImage(const AzaharTextureReplacement &image) {
     if (!image.Width || !image.Height || !image.Rgba8 ||
         uint64_t(image.Width) * image.Height * 4U != image.Rgba8->size())
-        throw std::runtime_error("Invalid material image dimensions");
+        throw std::runtime_error(Tr("Invalid material image dimensions"));
 }
 
 std::filesystem::path ImportImage(const PbrMaterialDocument &document, size_t slot,
@@ -53,7 +58,8 @@ nlohmann::json RelativeImage(const std::filesystem::path &root,
         return nullptr;
     const auto safe = Inside(root, path);
     if (!std::filesystem::is_regular_file(safe))
-        throw std::runtime_error("A material image no longer exists: " + path.string());
+        throw std::runtime_error(
+            TrFormat("A material image no longer exists: %s", path.string().c_str()));
     const auto relative = safe.lexically_relative(descriptor.parent_path()).generic_u8string();
     return std::string(relative.begin(), relative.end());
 }
@@ -65,38 +71,38 @@ std::string ValidateMaterialParameters(const Renderer3ds::PicaPbrMaterialParamet
     };
     for (float value : p.BaseColorFactor)
         if (!valid(value, 0, 1))
-            return "Base color factor must be in 0..1";
+            return Tr("Base color factor must be in 0..1");
     if (p.BaseColorFactor[3] != 1)
-        return "Material factors cannot change native alpha";
+        return Tr("Material factors cannot change native alpha");
     for (float value : p.EmissiveFactor)
         if (!valid(value, 0, 65504))
-            return "Emissive factor must be in 0..65504";
+            return Tr("Emissive factor must be in 0..65504");
     if (!valid(p.NormalScale, 0, 8))
-        return "Normal strength must be in 0..8";
+        return Tr("Normal strength must be in 0..8");
     if (p.NormalYSign != 1 && p.NormalYSign != -1)
-        return "Normal convention must be +Y or -Y";
+        return Tr("Normal convention must be +Y or -Y");
     if (!valid(p.OcclusionStrength, 0, 1) || !valid(p.RoughnessFactor, 0, 1) ||
         !valid(p.MetallicFactor, 0, 1))
-        return "ORM factors must be in 0..1";
+        return Tr("ORM factors must be in 0..1");
     if (!valid(p.GlossinessStrength, 0, 2))
-        return "Glossiness strength must be in 0..2";
+        return Tr("Glossiness strength must be in 0..2");
     if (!valid(p.SpecularLevel, 0, 2))
-        return "Dielectric reflectance must be in 0..2";
+        return Tr("Dielectric reflectance must be in 0..2");
     if (!valid(p.SpecularWeight, 0, 1))
-        return "Specular weight must be in 0..1";
+        return Tr("Specular weight must be in 0..1");
     if (!valid(p.ScreenSpaceReflectionWeight, 0, 2))
-        return "Screen-space reflection weight must be in 0..2";
+        return Tr("Screen-space reflection weight must be in 0..2");
     if (!valid(p.SeamStrength, 0, 1) || !valid(p.SeamWidth, 0.001F, 0.25F) ||
         (p.SeamChannels & ~63U) != 0)
-        return "UV seam strength must be in 0..1, width in 0.001..0.25, with valid channels";
+        return Tr("UV seam strength must be in 0..1, width in 0.001..0.25, with valid channels");
     if (!valid(p.MinimumRoughness, 0.045F, 1))
-        return "Minimum roughness must be in 0.045..1";
+        return Tr("Minimum roughness must be in 0.045..1");
     if (!valid(p.HeightScale, 0, 0.1F))
-        return "Height depth must be in 0..0.1 UV";
+        return Tr("Height depth must be in 0..0.1 UV");
     if (p.TextureSlot != 0xffU && p.TextureSlot > 2)
-        return "Texture slot must be automatic, 0, 1 or 2";
+        return Tr("Texture slot must be automatic, 0, 1 or 2");
     if (p.DebugView > Renderer3ds::PicaPbrDebugView::Roughness)
-        return "Invalid material preview view";
+        return Tr("Invalid material preview view");
     return {};
 }
 
@@ -169,11 +175,11 @@ PackMaterialOrm(const PbrMaterialDocument &document) {
     for (size_t channel = 0; channel < 3; ++channel) {
         const auto &source = document.Images[5 + channel];
         if (source.Loading.valid() || !source.Error.empty())
-            throw std::runtime_error("An ORM channel is not ready");
+            throw std::runtime_error(Tr("An ORM channel is not ready"));
         if (document.OrmSourceChannels[channel] < 0 || document.OrmSourceChannels[channel] > 3 ||
             !std::isfinite(document.OrmConstants[channel]) || document.OrmConstants[channel] < 0 ||
             document.OrmConstants[channel] > 1)
-            throw std::runtime_error("Invalid ORM source channel or constant");
+            throw std::runtime_error(Tr("Invalid ORM source channel or constant"));
         if (!source.Pixels)
             continue;
         ValidateImage(*source.Pixels);
@@ -181,8 +187,8 @@ PackMaterialOrm(const PbrMaterialDocument &document) {
             width = source.Pixels->Width;
             height = source.Pixels->Height;
         } else if (width != source.Pixels->Width || height != source.Pixels->Height)
-            throw std::runtime_error("ORM channel images must have identical dimensions; no "
-                                     "implicit resizing is performed");
+            throw std::runtime_error(Tr("ORM channel images must have identical dimensions; no "
+                                        "implicit resizing is performed"));
     }
     if (!width)
         width = height = 1;
@@ -209,7 +215,7 @@ bool SaveMaterialDocument(PbrMaterialDocument &document) {
         if (!invalid.empty())
             throw std::runtime_error(invalid);
         if (MaterialImagesPending(document))
-            throw std::runtime_error("Wait for image imports to complete before saving");
+            throw std::runtime_error(Tr("Wait for image imports to complete before saving"));
         const auto descriptor = Inside(document.Root, document.Descriptor);
         std::array<std::filesystem::path, 5> paths;
         std::shared_ptr<const AzaharTextureReplacement> packed;

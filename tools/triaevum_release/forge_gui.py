@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
-    from . import ctr_rom, forge, extracted_inputs, game_language
+    from . import ctr_rom, forge, extracted_inputs, game_language, forge_ui_i18n
     from .bundle_paths import installation_path
     from .common import load_json_object
     from .installed_runtime import validate_installed_runtime
@@ -34,6 +34,7 @@ except ImportError:
     import forge
     import extracted_inputs
     import game_language
+    import forge_ui_i18n
     from bundle_paths import installation_path
     from common import load_json_object
     from installed_runtime import validate_installed_runtime
@@ -47,6 +48,7 @@ except ImportError:
     import portal_picker
 
 
+tr = forge_ui_i18n.tr
 StageReporter = Callable[[str, str], None]
 
 
@@ -72,10 +74,10 @@ class ActiveTitle:
 def load_recipe_options(path: Path = forge.DEFAULT_RECIPES) -> tuple[RecipeOption, ...]:
     payload = load_json_object(path)
     if payload.get("format") != "triaevum_supported_revisions_v1":
-        raise forge.ForgeError("unsupported supported-revision recipe format")
+        raise forge.ForgeError(tr("unsupported supported-revision recipe format"))
     recipes = payload.get("recipes")
     if not isinstance(recipes, list):
-        raise forge.ForgeError("supported-revision recipe list is malformed")
+        raise forge.ForgeError(tr("supported-revision recipe list is malformed"))
 
     options: list[RecipeOption] = []
     for item in recipes:
@@ -86,7 +88,7 @@ def load_recipe_options(path: Path = forge.DEFAULT_RECIPES) -> tuple[RecipeOptio
         label = f"{title} ({region})" if region else title
         options.append(RecipeOption(str(item["id"]), label))
     if not options:
-        raise forge.ForgeError("no supported title revisions are available")
+        raise forge.ForgeError(tr("no supported title revisions are available"))
     return tuple(options)
 
 
@@ -96,10 +98,10 @@ def match_extracted_recipe(
 ) -> dict[str, Any]:
     payload = load_json_object(path)
     if payload.get("format") != "triaevum_supported_revisions_v1":
-        raise forge.ForgeError("unsupported supported-revision recipe format")
+        raise forge.ForgeError(tr("unsupported supported-revision recipe format"))
     recipes = payload.get("recipes")
     if not isinstance(recipes, list):
-        raise forge.ForgeError("supported-revision recipe list is malformed")
+        raise forge.ForgeError(tr("supported-revision recipe list is malformed"))
 
     matches: list[dict[str, Any]] = []
     actual = extracted.by_kind()
@@ -130,11 +132,12 @@ def match_extracted_recipe(
             matches = [recipe for recipe in candidates if expected(recipe, 'source') == actual_family]
     if not matches:
         raise forge.ForgeError(
-            "the decrypted ROM does not match any supported game revision "
-            f"(program ID {extracted.program_id:016X})"
+            tr("the decrypted ROM does not match any supported game revision (program ID {program_id:016X})").format(
+                program_id=extracted.program_id
+            )
         )
     if len(matches) != 1:
-        raise forge.ForgeError("the decrypted ROM matches multiple revision recipes")
+        raise forge.ForgeError(tr("the decrypted ROM matches multiple revision recipes"))
     return matches[0]
 
 
@@ -177,25 +180,26 @@ def install_private_title(
     started = time.perf_counter()
     data_root = (request.data_root or default_gui_data_root()).expanduser().resolve()
     data_root.mkdir(parents=True, exist_ok=True)
+    forge_ui_i18n.apply_preference(data_root)
     output_root = data_root / "titles"
     staging = data_root / f".rom-import-{uuid.uuid4().hex}"
     try:
-        report("preflight", "Checking the playable runtime and precompiled title catalog...")
+        report("preflight", tr("Checking the playable runtime and precompiled title catalog..."))
         forge.query_product(runtime_path())
         root = runtime_path().parent
         catalog = load_catalog(root)
-        report("extract", "Extracting native title data from the decrypted ROM...")
+        report("extract", tr("Extracting native title data from the decrypted ROM..."))
         if request.rom.expanduser().is_dir():
             extracted = extracted_inputs.stage_directory(request.rom, staging)
         else:
             extracted = ctr_rom.extract_decrypted_rom(request.rom, staging)
 
-        report("verify", "Identifying and verifying the supported game revision...")
+        report("verify", tr("Identifying and verifying the supported game revision..."))
         recipe = match_extracted_recipe(extracted)
         select_title(root, recipe, catalog=catalog)
         adaptation = None
         if recipe.get("input_adapter") is not None:
-            report("adapt", "Adapting this ROM for the existing title module (no compilation)...")
+            report("adapt", tr("Adapting this ROM for the existing title module (no compilation)..."))
             extracted, adaptation = adapt_extracted_inputs(
                 extracted, recipe, root=root, output=staging / "normalized")
         languages = game_language.discover(runtime_path(), extracted.romfs.path)
@@ -211,7 +215,7 @@ def install_private_title(
             cache=cache,
         )
 
-        report("prepare", "Preparing the private local title index...")
+        report("prepare", tr("Preparing the private local title index..."))
         prepared = forge.prepare_content(
             recipe,
             verified,
@@ -222,7 +226,7 @@ def install_private_title(
 
         report(
             "activate",
-            "Installing the verified precompiled title...",
+            tr("Installing the verified precompiled title..."),
         )
         built = install_precompiled_title(
             prepared_directory,
@@ -239,7 +243,7 @@ def install_private_title(
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
 
-    report("ready", "The title is ready to play.")
+    report("ready", tr("The title is ready to play."))
     return {
         "status": "ready",
         "recipe": recipe["id"],
@@ -256,38 +260,43 @@ def runtime_path() -> Path:
 
 def launch_runtime(data_root: Path | None = None) -> subprocess.Popen[bytes]:
     try:
+        private_root = (data_root or default_gui_data_root()).expanduser().resolve()
+        forge_ui_i18n.apply_preference(private_root)
         from tools.triaevum_release.package_update import refresh_packaged_runtime
         layout = for_package(runtime_path().parent)
         with installation_lock(layout.activation):
             if journal_path(layout.activation).exists():
-                raise forge.ForgeError("An activation was interrupted; run Forge again before playing")
+                raise forge.ForgeError(tr("An activation was interrupted; run Forge again before playing"))
         if (runtime_path().parent / "recipes/precompiled-titles.json").is_file():
-            private_root = (data_root or default_gui_data_root()).expanduser().resolve()
             active = load_active_title(private_root / "active-title.json")
             if active is not None:
                 refresh_packaged_runtime(executable=runtime_path(), title=active.directory,
                     data_root=private_root, recipe_id=active.recipe_id, recipes=forge.DEFAULT_RECIPES)
         with installation_lock(layout.activation):
             if journal_path(layout.activation).exists():
-                raise forge.ForgeError("An activation was interrupted; run Forge again before playing")
+                raise forge.ForgeError(tr("An activation was interrupted; run Forge again before playing"))
             return _launch_runtime_locked(data_root)
     except (OSError, ValueError) as exc:
-        raise forge.ForgeError(f"Cannot launch the installed title: {exc}") from exc
+        raise forge.ForgeError(
+            tr("Cannot launch the installed title: {error}").format(error=exc)
+        ) from exc
 
 
 def _launch_runtime_locked(data_root: Path | None) -> subprocess.Popen[bytes]:
     executable = runtime_path()
     if not executable.is_file():
-        raise forge.ForgeError(f"TriAevum runtime is missing: {executable}")
+        raise forge.ForgeError(
+            tr("TriAevum runtime is missing: {executable}").format(executable=executable)
+        )
     private_root = (data_root or default_gui_data_root()).expanduser().resolve()
     active = load_active_title(private_root / "active-title.json")
     if active is None:
-        raise forge.ForgeError("No valid active title in the selected data folder; run Forge first")
+        raise forge.ForgeError(tr("No valid active title in the selected data folder; run Forge first"))
     try:
         prepared = forge.load_prepared_content(active.directory, required_inputs=())
         runtime = prepared.state.get("runtime")
         if not isinstance(runtime, dict):
-            raise ValueError("The active title has no playable runtime receipt")
+            raise ValueError(tr("The active title has no playable runtime receipt"))
         profile = validate_installed_runtime(executable, active.directory, private_root, runtime)
     except (OSError, ValueError) as exc:
         raise forge.ForgeError(str(exc)) from exc
@@ -326,16 +335,18 @@ class ForgeWindow:
         self.worker_process = None
         self.closing = threading.Event()
 
-        self.root.title("TriAevum Forge — Echoes of Time")
+        self.data_root = default_gui_data_root()
+        self.boot_ui_language = forge_ui_i18n.apply_preference(self.data_root)
+        self.root.title(tr("TriAevum Forge — Echoes of Time"))
         self.root.geometry("760x390")
         self.root.minsize(760, 390)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
 
-        self.data_root = default_gui_data_root()
         self.rom = tk.StringVar()
         self.language = tk.StringVar()
         self.language_options = []
-        self.status = tk.StringVar(value="Checking the local installation...")
+        self.ui_language = tk.StringVar(value=forge_ui_i18n.display_name(self.boot_ui_language))
+        self.status = tk.StringVar(value=tr("Checking the local installation..."))
 
         self._build_layout()
         self.rom.trace_add("write", lambda *_args: self._refresh_actions())
@@ -361,12 +372,12 @@ class ForgeWindow:
         outer.columnconfigure(1, weight=1)
 
         title = self.ttk.Label(
-            outer, text="TriAevum Forge", font=("Segoe UI", 18, "bold")
+            outer, text=tr("TriAevum Forge"), font=("Segoe UI", 18, "bold")
         )
         title.grid(row=0, column=0, columnspan=3, sticky="w")
         subtitle = self.ttk.Label(
             outer,
-            text=(
+            text=tr(
                 "Select your own decrypted Nintendo 3DS cartridge image. Forge "
                 "accepts .3ds and .cci ROMs, extracts the required native data, "
                 "and does not handle encryption keys. You can also select a folder "
@@ -383,49 +394,58 @@ class ForgeWindow:
         self._file_row(
             outer,
             2,
-            "Decrypted ROM",
+            tr("Decrypted ROM"),
             self.rom,
-            "Select a decrypted .3ds or .cci ROM",
+            tr("Select a decrypted .3ds or .cci ROM"),
             filetypes=(
-                ("Nintendo 3DS ROM", "*.3ds *.cci"),
-                ("3DS image", "*.3ds"),
-                ("CCI image", "*.cci"),
+                (tr("Nintendo 3DS ROM"), "*.3ds *.cci"),
+                (tr("3DS image"), "*.3ds"),
+                (tr("CCI image"), "*.cci"),
             ),
         )
         private_path = self.ttk.Label(
             outer,
-            text=f"Private generated data: {self.data_root}",
+            text=tr("Private generated data: {path}").format(path=self.data_root),
             wraplength=700,
             justify="left",
         )
         private_path.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         self.ttk.Button(
-            outer, text="Use extracted data...", command=self._browse_extracted
+            outer, text=tr("Use extracted data..."), command=self._browse_extracted
         ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(5, 0))
 
-        self.ttk.Label(outer, text="Game language").grid(row=5, column=0, sticky="w")
+        self.ttk.Label(outer, text=tr("Game language")).grid(row=5, column=0, sticky="w")
         self.language_combo = self.ttk.Combobox(outer, textvariable=self.language, state="disabled")
         self.language_combo.grid(row=5, column=1, columnspan=2, sticky="ew", pady=(10, 0))
         self.language_combo.bind("<<ComboboxSelected>>", self._select_language)
+        self.ttk.Label(outer, text=tr("Interface language")).grid(row=6, column=0, sticky="w")
+        self.ui_language_combo = self.ttk.Combobox(
+            outer,
+            textvariable=self.ui_language,
+            values=[forge_ui_i18n.display_name(code) for code in forge_ui_i18n.LANGUAGE_CODES],
+            state="readonly",
+        )
+        self.ui_language_combo.grid(row=6, column=1, columnspan=2, sticky="ew", pady=(10, 0))
+        self.ui_language_combo.bind("<<ComboboxSelected>>", self._select_ui_language)
         separator = self.ttk.Separator(outer)
-        separator.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(18, 14))
+        separator.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(18, 14))
 
         self.status_label = self.ttk.Label(
             outer, textvariable=self.status, wraplength=700, justify="left"
         )
-        self.status_label.grid(row=7, column=0, columnspan=3, sticky="ew")
+        self.status_label.grid(row=8, column=0, columnspan=3, sticky="ew")
         self.progress = self.ttk.Progressbar(outer, mode="indeterminate")
-        self.progress.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(10, 18))
+        self.progress.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(10, 18))
 
         actions = self.ttk.Frame(outer)
-        actions.grid(row=9, column=0, columnspan=3, sticky="ew")
+        actions.grid(row=10, column=0, columnspan=3, sticky="ew")
         actions.columnconfigure(0, weight=1)
         self.install_button = self.ttk.Button(
-            actions, text="Prepare and install", command=self._install
+            actions, text=tr("Prepare and install"), command=self._install
         )
         self.install_button.grid(row=0, column=1, padx=(8, 0))
         self.launch_button = self.ttk.Button(
-            actions, text="Launch game", command=self._launch
+            actions, text=tr("Launch game"), command=self._launch
         )
         self.launch_button.grid(row=0, column=2, padx=(8, 0))
 
@@ -433,9 +453,11 @@ class ForgeWindow:
         if self.busy or self.picking:
             return
         if for_package(runtime_path().parent).use_file_portal:
-            self._portal_browse(self.rom, "Select extracted title data", directory=True)
+            self._portal_browse(self.rom, tr("Select extracted title data"), directory=True)
             return
-        selected = self.filedialog.askdirectory(title="Select extracted title data", parent=self.root)
+        selected = self.filedialog.askdirectory(
+            title=tr("Select extracted title data"), parent=self.root
+        )
         if selected:
             self.rom.set(selected)
             self._refresh_actions()
@@ -457,7 +479,7 @@ class ForgeWindow:
         entry.grid(row=row, column=1, sticky="ew", pady=5)
         button = self.ttk.Button(
             parent,
-            text="Browse...",
+            text=tr("Browse..."),
             command=lambda: self._browse(variable, dialog_title, filetypes),
         )
         button.grid(row=row, column=2, padx=(8, 0), pady=5)
@@ -507,10 +529,14 @@ class ForgeWindow:
         active = load_active_title(self.data_root / "active-title.json")
         if active is None:
             self.active_title = None
-            self.status.set("No active title is installed. Select a decrypted ROM.")
+            self.status.set(tr("No active title is installed. Select a decrypted ROM."))
         else:
             self.active_title = active
-            self.status.set(f"Ready to play: {active.recipe_id}\n{active.directory}")
+            self.status.set(
+                tr("Ready to play: {recipe_id}\n{directory}").format(
+                    recipe_id=active.recipe_id, directory=active.directory
+                )
+            )
         self._refresh_languages()
 
     def _refresh_languages(self) -> None:
@@ -523,9 +549,11 @@ class ForgeWindow:
                 self.language_combo.configure(values=[v["label"] for v in self.language_options])
                 self.language.set(next(v["label"] for v in self.language_options if v["code"] == document["selected"]))
             except (OSError, ValueError) as exc:
-                self.status.set(f"Cannot read game language settings: {exc}")
+                self.status.set(
+                    tr("Cannot read game language settings: {error}").format(error=exc)
+                )
         if not self.language_options:
-            self.language.set("Available after ROM preparation")
+            self.language.set(tr("Available after ROM preparation"))
 
     def _select_language(self, _event=None) -> None:
         if self.busy or self.picking:
@@ -533,13 +561,33 @@ class ForgeWindow:
         try:
             code = next(v["code"] for v in self.language_options if v["label"] == self.language.get())
             game_language.select(self.data_root, code)
-            self.status.set("Game language saved. Applies on the next full game start.")
+            self.status.set(tr("Game language saved. Applies on the next full game start."))
         except (OSError, ValueError, StopIteration) as exc:
-            self.messagebox.showerror("TriAevum Forge", str(exc), parent=self.root)
+            self.messagebox.showerror(tr("TriAevum Forge"), str(exc), parent=self.root)
             self._refresh_languages()
+
+    def _refresh_ui_language(self) -> None:
+        self.ui_language.set(
+            forge_ui_i18n.display_name(forge_ui_i18n.read_preference(self.data_root))
+        )
+
+    def _select_ui_language(self, _event=None) -> None:
+        if self.busy or self.picking:
+            return
+        try:
+            code = next(
+                code for code in forge_ui_i18n.LANGUAGE_CODES
+                if forge_ui_i18n.display_name(code) == self.ui_language.get()
+            )
+            forge_ui_i18n.write_preference(self.data_root, code)
+            self.status.set(tr("Interface language saved. Applies on the next Forge start."))
+        except (OSError, ValueError, StopIteration) as exc:
+            self.messagebox.showerror(tr("TriAevum Forge"), str(exc), parent=self.root)
+            self._refresh_ui_language()
 
     def _refresh_actions(self) -> None:
         self.language_combo.configure(state="readonly" if self.language_options and not self.busy and not self.picking else "disabled")
+        self.ui_language_combo.configure(state="readonly" if not self.busy and not self.picking else "disabled")
         complete = bool(self.rom.get().strip())
         self.install_button.configure(
             state="normal" if complete and not self.busy and not self.picking else "disabled"
@@ -556,7 +604,7 @@ class ForgeWindow:
         request = self._request()
         self.busy = True
         self.progress.start(12)
-        self.status.set("Starting title preparation...")
+        self.status.set(tr("Starting title preparation..."))
         self._refresh_actions()
 
         def worker() -> None:
@@ -593,10 +641,14 @@ class ForgeWindow:
                 self.worker_process = None
                 if terminal and not self.closing.is_set():
                     if code and terminal[0] == "complete":
-                        raise RuntimeError(f"Forge installation worker failed after reporting success ({code})")
+                        raise RuntimeError(
+                            tr("Forge installation worker failed after reporting success ({code})").format(code=code)
+                        )
                     self.events.put(terminal)
                 if not terminal and not self.closing.is_set():
-                    raise RuntimeError(f"Forge installation worker exited without a result ({code})")
+                    raise RuntimeError(
+                        tr("Forge installation worker exited without a result ({code})").format(code=code)
+                    )
             except Exception as exc:
                 self.events.put(("error", str(exc)))
             finally:
@@ -608,7 +660,7 @@ class ForgeWindow:
         try:
             launch_runtime(self.data_root)
         except (OSError, forge.ForgeError) as exc:
-            self.messagebox.showerror("TriAevum Forge", str(exc), parent=self.root)
+            self.messagebox.showerror(tr("TriAevum Forge"), str(exc), parent=self.root)
 
     def _poll_events(self) -> None:
         try:
@@ -620,7 +672,7 @@ class ForgeWindow:
                     if selected is not None:
                         variable.set(str(selected))
                     if error:
-                        self.messagebox.showerror("TriAevum Forge", error, parent=self.root)
+                        self.messagebox.showerror(tr("TriAevum Forge"), error, parent=self.root)
                     self._refresh_actions()
                 elif event == "stage":
                     _stage, message = payload
@@ -628,9 +680,9 @@ class ForgeWindow:
                 elif event == "error":
                     self.busy = False
                     self.progress.stop()
-                    self.status.set("Title preparation failed.")
+                    self.status.set(tr("Title preparation failed."))
                     self.messagebox.showerror(
-                        "TriAevum Forge", str(payload), parent=self.root
+                        tr("TriAevum Forge"), str(payload), parent=self.root
                     )
                     self._refresh_actions()
                 elif event == "complete":
@@ -639,8 +691,8 @@ class ForgeWindow:
                     self._refresh_active_title()
                     self._refresh_actions()
                     self.messagebox.showinfo(
-                        "TriAevum Forge",
-                        "The title is ready. You can launch TriAevum — Echoes of Time now.",
+                        tr("TriAevum Forge"),
+                        tr("The title is ready. You can launch TriAevum — Echoes of Time now."),
                         parent=self.root,
                     )
         except queue.Empty:
@@ -649,8 +701,8 @@ class ForgeWindow:
 
     def _close(self) -> None:
         if self.busy and not self.messagebox.askyesno(
-            "TriAevum Forge",
-            "Title preparation is still running. Close Forge?",
+            tr("TriAevum Forge"),
+            tr("Title preparation is still running. Close Forge?"),
             parent=self.root,
         ):
             return
@@ -674,10 +726,14 @@ def present_window(root: Any) -> None:
 
 def main(*, startup_error: str | None = None) -> int:
     try:
+        forge_ui_i18n.apply_preference(default_gui_data_root())
+    except (OSError, ValueError, forge.ForgeError):
+        forge_ui_i18n.set_language(forge_ui_i18n.ENGLISH)
+    try:
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
     except ImportError as exc:
-        print(f"TriAevum Forge GUI is unavailable: {exc}")
+        print(tr("TriAevum Forge GUI is unavailable: {error}").format(error=exc))
         return 1
 
     try:
@@ -685,9 +741,9 @@ def main(*, startup_error: str | None = None) -> int:
         ForgeWindow(root, tk, ttk, filedialog, messagebox)
     except (OSError, ValueError, forge.ForgeError) as exc:
         try:
-            messagebox.showerror("TriAevum Forge", str(exc))
+            messagebox.showerror(tr("TriAevum Forge"), str(exc))
         except Exception:
-            print(f"TriAevum Forge GUI failed: {exc}")
+            print(tr("TriAevum Forge GUI failed: {error}").format(error=exc))
         return 1
 
     _hide_explorer_console()

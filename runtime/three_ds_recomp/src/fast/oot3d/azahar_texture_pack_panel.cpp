@@ -1,10 +1,14 @@
 #include "fast/oot3d/azahar_texture_pack_panel.h"
 
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d/renderer/azahar_texture_pack.h"
 
 #include <imgui.h>
 
 namespace Fast::Oot3d {
+
+using Fast::Oot3d::UiI18n::Tr;
+
 namespace {
 
 int ResizeStringInput(ImGuiInputTextCallbackData* data) {
@@ -21,7 +25,7 @@ bool DrawDirectoryInput(const char* label, std::string& value) {
     if (value.capacity() < 256U) {
         value.reserve(256U);
     }
-    return ImGui::InputTextWithHint(label, "Azahar default", value.data(), value.capacity() + 1U,
+    return ImGui::InputTextWithHint(label, Tr("Azahar default"), value.data(), value.capacity() + 1U,
                                     ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackResize,
                                     ResizeStringInput, &value);
 }
@@ -43,17 +47,17 @@ void SynchronizeDirectoryInputs(const AzaharTexturePackSettings& settings, Azaha
 bool DrawAzaharTexturePackPanel(AzaharTexturePackSettings& settings, AzaharTexturePackPanelState& state) {
     SynchronizeDirectoryInputs(settings, state);
     bool changed = false;
-    changed |= ImGui::Checkbox("Load custom textures", &settings.LoadCustomTextures);
-    changed |= ImGui::Checkbox("Dump native textures", &settings.DumpTextures);
+    changed |= ImGui::Checkbox(Tr("Load custom textures"), &settings.LoadCustomTextures);
+    changed |= ImGui::Checkbox(Tr("Dump native textures"), &settings.DumpTextures);
 
-    ImGui::SeparatorText("Folders");
-    bool applyDirectories = DrawDirectoryInput("Custom texture folder", state.LoadDirectoryInput);
-    applyDirectories |= DrawDirectoryInput("Texture dump folder", state.DumpDirectoryInput);
-    if (ImGui::Button("Apply folders")) {
+    ImGui::SeparatorText(Tr("Folders"));
+    bool applyDirectories = DrawDirectoryInput(Tr("Custom texture folder"), state.LoadDirectoryInput);
+    applyDirectories |= DrawDirectoryInput(Tr("Texture dump folder"), state.DumpDirectoryInput);
+    if (ImGui::Button(Tr("Apply folders"))) {
         applyDirectories = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Use Azahar defaults")) {
+    if (ImGui::Button(Tr("Use Azahar defaults"))) {
         state.LoadDirectoryInput.clear();
         state.DumpDirectoryInput.clear();
         applyDirectories = true;
@@ -67,29 +71,29 @@ bool DrawAzaharTexturePackPanel(AzaharTexturePackSettings& settings, AzaharTextu
     }
 
     auto& texturePacks = ::Oot3d::Renderer::AzaharTexturePackRuntime::Instance();
-    if (ImGui::Button("Reload custom textures")) {
+    if (ImGui::Button(Tr("Reload custom textures"))) {
         texturePacks.Reload();
-        state.Status = "Custom texture and material reload requested";
+        state.Status = Tr("Custom texture and material reload requested");
     }
 
     const auto status = texturePacks.Snapshot();
-    ImGui::SeparatorText("Resolved paths");
-    ImGui::TextWrapped("Load: %s", status.LoadDirectory.string().c_str());
-    ImGui::TextWrapped("Dump: %s", status.DumpDirectory.string().c_str());
+    ImGui::SeparatorText(Tr("Resolved paths"));
+    ImGui::TextWrapped(Tr("Load: %s"), status.LoadDirectory.string().c_str());
+    ImGui::TextWrapped(Tr("Dump: %s"), status.DumpDirectory.string().c_str());
     ImGui::Text(
-        "Indexed: %zu  Loaded: %zu  Loading: %zu  Failed: %zu",
+        Tr("Indexed: %zu  Loaded: %zu  Loading: %zu  Failed: %zu"),
         status.IndexedTextures, status.LoadedTextures,
         status.PendingLoads, status.FailedLoads);
-    ImGui::Text("PBR materials: %zu indexed  %zu loaded  %zu failed",
+    ImGui::Text(Tr("PBR materials: %zu indexed  %zu loaded  %zu failed"),
                 status.IndexedMaterials, status.LoadedMaterials, status.FailedMaterials);
-    if (status.IndexPending) ImGui::TextDisabled("Indexing texture and material files...");
-    ImGui::Text("Dumped: %zu  Pending dumps: %zu",
+    if (status.IndexPending) ImGui::TextDisabled(Tr("Indexing texture and material files..."));
+    ImGui::Text(Tr("Dumped: %zu  Pending dumps: %zu"),
                 status.DumpedTextures, status.PendingDumps);
     if (status.UnsupportedTextureFiles != 0U) {
-        ImGui::TextDisabled("DDS/KTX awaiting compressed GPU upload: %zu", status.UnsupportedTextureFiles);
+        ImGui::TextDisabled(Tr("DDS/KTX awaiting compressed GPU upload: %zu"), status.UnsupportedTextureFiles);
     }
     if (!status.LastError.empty()) {
-        ImGui::TextWrapped("Error: %s", status.LastError.c_str());
+        ImGui::TextWrapped(Tr("Error: %s"), status.LastError.c_str());
     } else if (!state.Status.empty()) {
         ImGui::TextDisabled("%s", state.Status.c_str());
     }

@@ -4,6 +4,7 @@
 
 #include "oot3d_rom_import.h"
 #include "oot3d_switch_console_screen.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <switch.h>
 
@@ -16,6 +17,9 @@
 #include <vector>
 
 namespace Oot3dNativeGame {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -27,13 +31,14 @@ constexpr const char* kGame = "sdmc:/switch/oot3dre/game";
 class ImportCancelled : public std::exception {};
 
 std::string Where() {
-    return "Copy your own decrypted cartridge dump (.3ds or .cci) to\n"
-           "  sdmc:/switch/oot3dre/\n"
-           "or code.bin, exheader.bin and romfs.bin (from a decrypted dump) to\n"
-           "  sdmc:/switch/oot3dre/import/\n"
-           "and start the game again.\n\n"
-           "Supported dumps:\n" + ri::SupportedRevisionsText() +
-           "\nEncrypted dumps and .cia files are not supported.\n";
+    return std::string(Tr("Copy your own decrypted cartridge dump (.3ds or .cci) to\n"
+                          "  sdmc:/switch/oot3dre/\n"
+                          "or code.bin, exheader.bin and romfs.bin (from a decrypted dump) to\n"
+                          "  sdmc:/switch/oot3dre/import/\n"
+                          "and start the game again.\n\n"
+                          "Supported dumps:")) +
+           "\n" + ri::SupportedRevisionsText() + "\n" +
+           Tr("Encrypted dumps and .cia files are not supported.") + "\n";
 }
 
 void Log(const std::string& line) {
@@ -69,9 +74,10 @@ bool RunSwitchRomImport() {
     if (sources.empty() && haveGame)
         return true;
 
-    SwitchConsoleScreen& screen = StartupScreen("Ocarina of Time 3D - game data import");
+    SwitchConsoleScreen& screen = StartupScreen(Tr("Ocarina of Time 3D - game data import"));
     if (sources.empty()) {
-        screen.Show("No game data was found.\n\n" + Where() + "\nPress + to exit.\n");
+        screen.Show(std::string(Tr("No game data was found.")) + "\n\n" + Where() + "\n" +
+                    Tr("Press + to exit.") + "\n");
         (void)screen.Wait(HidNpadButton_Plus);
         return false;
     }
@@ -80,7 +86,7 @@ bool RunSwitchRomImport() {
     std::optional<ri::Plan> plan;
     std::string rejected;
     for (const ri::Source& source : sources) {
-        screen.Show("Checking " + source.Path.filename().string() + "...\n");
+        screen.Show(TrFormat("Checking %s...\n", source.Path.filename().string().c_str()));
         try {
             plan = ri::Identify(source);
             break;
@@ -90,21 +96,22 @@ bool RunSwitchRomImport() {
     }
     if (!plan) {
         Log("rejected: " + rejected);
-        const std::string message = "This dump cannot be used:\n\n" + rejected + Where();
+        const std::string message = std::string(Tr("This dump cannot be used:")) + "\n\n" + rejected + Where();
         if (haveGame) {
-            screen.Show(message + "\nPress A to start with the existing game data, + to exit.\n");
+            screen.Show(message + "\n" + Tr("Press A to start with the existing game data, + to exit.") + "\n");
             const auto button = screen.Wait(HidNpadButton_A | HidNpadButton_Plus);
             return button && (*button & HidNpadButton_A);
         }
-        screen.Show(message + "\nPress + to exit.\n");
+        screen.Show(message + "\n" + Tr("Press + to exit.") + "\n");
         (void)screen.Wait(HidNpadButton_Plus);
         return false;
     }
 
-    const std::string header = "Preparing the game from " + plan->Input.Path.filename().string() +
-                               "\n(" + plan->Recipe->Name + ")\n\n"
-                               "This happens once and takes about a minute.\n"
-                               "Do not remove the SD card or close the app.\n\n";
+    const std::string header =
+        TrFormat("Preparing the game from %s\n(%s)\n\n"
+                 "This happens once and takes about a minute.\n"
+                 "Do not remove the SD card or close the app.\n\n",
+                 plan->Input.Path.filename().string().c_str(), plan->Recipe->Name);
     screen.Show(header);
     appletSetAutoSleepDisabled(true);
     const auto started = std::chrono::steady_clock::now();
@@ -136,24 +143,24 @@ bool RunSwitchRomImport() {
     const bool haveGameNow = fs::is_regular_file(game / ri::kManifestName, error);
     if (!failure.empty()) {
         Log("failed: " + failure);
-        const std::string message = "The import failed:\n\n" + failure + "\n\n" + Where();
+        const std::string message = std::string(Tr("The import failed:")) + "\n\n" + failure + "\n\n" + Where();
         if (haveGameNow) {
-            screen.Show(message + "\nPress A to start with the existing game data, + to exit.\n");
+            screen.Show(message + "\n" + Tr("Press A to start with the existing game data, + to exit.") + "\n");
             const auto button = screen.Wait(HidNpadButton_A | HidNpadButton_Plus);
             return button && (*button & HidNpadButton_A);
         }
-        screen.Show(message + "\nPress + to exit.\n");
+        screen.Show(message + "\n" + Tr("Press + to exit.") + "\n");
         (void)screen.Wait(HidNpadButton_Plus);
         return false;
     }
 
     // Keeping the dump is the default; deleting it is the player's choice.
     const bool cartridge = plan->Input.Kind == ri::SourceKind::Cartridge;
-    screen.Show(header + "Done. The game data is in sdmc:/switch/oot3dre/game/.\n\n" +
-                (cartridge ? "Keep " + plan->Input.Path.filename().string() + "?\n"
-                           : std::string("Keep the files in import/?\n")) +
-                "  A: keep it and start the game\n"
-                "  Y: delete it to free space and start the game\n");
+    screen.Show(header + Tr("Done. The game data is in sdmc:/switch/oot3dre/game/.") + "\n\n" +
+                (cartridge ? TrFormat("Keep %s?\n", plan->Input.Path.filename().string().c_str())
+                           : std::string(Tr("Keep the files in import/?")) + "\n") +
+                Tr("  A: keep it and start the game") + "\n" +
+                Tr("  Y: delete it to free space and start the game") + "\n");
     const auto button = screen.Wait(HidNpadButton_A | HidNpadButton_B | HidNpadButton_Plus | HidNpadButton_Y);
     if (!button)
         return false;
@@ -163,8 +170,7 @@ bool RunSwitchRomImport() {
             Log("deleted " + plan->Input.Path.string());
         } catch (const std::exception& ex) {
             Log(std::string("delete failed: ") + ex.what());
-            screen.Show(std::string("Could not delete the dump: ") + ex.what() +
-                        "\n\nPress A to start the game.\n");
+            screen.Show(TrFormat("Could not delete the dump: %s\n\nPress A to start the game.\n", ex.what()));
             if (!screen.Wait(HidNpadButton_A))
                 return false;
         }

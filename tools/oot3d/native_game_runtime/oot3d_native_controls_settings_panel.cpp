@@ -5,6 +5,7 @@
 #include "oot3d_top_screen_control_widgets.h"
 #include "oot3d_saria_rumble.h"
 #include "fast/oot3d/config_writer.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <imgui.h>
 
@@ -16,6 +17,9 @@
 
 namespace Oot3dNativeGame {
 namespace {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrLabel;
 
 template <typename Enum, std::size_t Size>
 bool EnumCombo(const char* label, Enum* value,
@@ -33,7 +37,7 @@ bool EnumCombo(const char* label, Enum* value,
   const std::string id = cell ? label : ControlWidgets::Field(label);
   const auto preview = ControlWidgets::DisplayName(name(*value));
   if (ImGui::BeginCombo(id.c_str(), preview.c_str())) {
-    if (listen && ImGui::Button("Listen...", ImVec2(-1.0F, 0.0F))) {
+    if (listen && ImGui::Button(Tr("Listen..."), ImVec2(-1.0F, 0.0F))) {
       *listen = true;
       ImGui::CloseCurrentPopup();
       ImGui::EndCombo();
@@ -45,7 +49,7 @@ bool EnumCombo(const char* label, Enum* value,
         ImGui::SetKeyboardFocusHere();
       }
       ImGui::SetNextItemWidth(-1.0F);
-      ImGui::InputTextWithHint("##BindingSearch", "Find input...", search, searchSize);
+      ImGui::InputTextWithHint("##BindingSearch", Tr("Find input..."), search, searchSize);
     }
     for (std::size_t index = 0; index < values.size(); ++index) {
       const auto option = ControlWidgets::DisplayName(name(values[index]));
@@ -220,7 +224,7 @@ class NativeControlsSettingsPanel final
   }
 
   [[nodiscard]] const char* Label() const noexcept override {
-    return "Controls";
+    return Tr("Controls");
   }
 
   void Draw() override {
@@ -232,16 +236,17 @@ class NativeControlsSettingsPanel final
     DrawProfile();
     bool rumble = SariaRumbleEnabled().load(std::memory_order_relaxed);
     ImGui::BeginDisabled(mConfigDirectory.empty());
-    if (ImGui::Checkbox("Rumble (P1 and P2)", &rumble)) {
+    if (ImGui::Checkbox(Tr("Rumble (P1 and P2)"), &rumble)) {
       mRumbleError = !SaveSariaRumble(mConfigDirectory, rumble);
       if (!mRumbleError) SariaRumbleEnabled().store(rumble, std::memory_order_relaxed);
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip(mConfigDirectory.empty() ? "No configuration path available for saving rumble." :
-                        "Live in either interface. Each player's events vibrate only their assigned controller. "
-                        "Switch Lite's built-in controls have no rumble motor.");
-    if (mRumbleError) ImGui::TextWrapped("Could not write config/%s.", kSariaRumbleConfigName);
+      ImGui::SetTooltip("%s", mConfigDirectory.empty()
+                                ? Tr("No configuration path available for saving rumble.")
+                                : Tr("Live in either interface. Each player's events vibrate only their assigned controller. "
+                                     "Switch Lite's built-in controls have no rumble motor."));
+    if (mRumbleError) ImGui::TextWrapped(Tr("Could not write config/%s."), kSariaRumbleConfigName);
     if (ImGui::BeginTabBar("##ControlSections")) {
       const auto section = [&](const char* label, auto draw) {
         if (ImGui::BeginTabItem(label)) {
@@ -253,18 +258,18 @@ class NativeControlsSettingsPanel final
           ImGui::EndTabItem();
         }
       };
-      section("Bindings", [&] { DrawBindings(); });
-      section("Camera", [&] {
-        if (ImGui::CollapsingHeader("Free camera", ImGuiTreeNodeFlags_DefaultOpen)) DrawFreeCamera();
-        if (ImGui::CollapsingHeader("Aiming")) DrawNativeAim();
-        if (mTopScreen && ImGui::CollapsingHeader("C-stick aiming")) DrawTopScreenStickAiming(mTopDraft);
+      section(Tr("Bindings"), [&] { DrawBindings(); });
+      section(Tr("Camera"), [&] {
+        if (ImGui::CollapsingHeader(Tr("Free camera"), ImGuiTreeNodeFlags_DefaultOpen)) DrawFreeCamera();
+        if (ImGui::CollapsingHeader(Tr("Aiming"))) DrawNativeAim();
+        if (mTopScreen && ImGui::CollapsingHeader(Tr("C-stick aiming"))) DrawTopScreenStickAiming(mTopDraft);
       });
-      section("Devices", [&] {
+      section(Tr("Devices"), [&] {
         DrawDevices(); DrawControllerSelection();
-        if (ImGui::CollapsingHeader("Analog sticks and triggers")) DrawAnalog();
-        if (ImGui::CollapsingHeader("Motion calibration")) DrawCalibration();
+        if (ImGui::CollapsingHeader(Tr("Analog sticks and triggers"))) DrawAnalog();
+        if (ImGui::CollapsingHeader(Tr("Motion calibration"))) DrawCalibration();
       });
-      section("Shortcuts", [&] {
+      section(Tr("Shortcuts"), [&] {
         const auto gamepad = [&](NativeControlAction action) {
           return mControlDraft.Bindings[static_cast<std::size_t>(action)].Gamepad;
         };
@@ -273,7 +278,7 @@ class NativeControlsSettingsPanel final
               mTopDraft, gamepad(NativeControlAction::Zr) == NativeGamepadButton::RightShoulder,
               gamepad(NativeControlAction::Zl) == NativeGamepadButton::LeftShoulder);
           DrawSariaPauseButtons();
-        } else ImGui::TextDisabled("TopScreen profile is not active");
+        } else ImGui::TextDisabled(Tr("TopScreen profile is not active"));
       });
       ImGui::EndTabBar();
     }
@@ -284,7 +289,7 @@ class NativeControlsSettingsPanel final
         const auto preview = mControls->Snapshot();
         mControlDraft = preview.Config;
         mObservedControlRevision = preview.Revision;
-        mStatus = "Live preview";
+        mStatus = Tr("Live preview");
       } else {
         mStatus = std::move(error);
       }
@@ -293,7 +298,7 @@ class NativeControlsSettingsPanel final
       mTopScreen->Preview(mTopDraft);
       mTopDraft = mTopScreen->Snapshot().Config;
       mCameraDirty = true;
-      mStatus = "Live preview";
+      mStatus = Tr("Live preview");
     }
     DrawPersistence();
   }
@@ -311,14 +316,15 @@ class NativeControlsSettingsPanel final
 
   void DrawBindingCapture() {
     if (mOpenCapture) {
-      ImGui::OpenPopup("Assign input");
+      ImGui::OpenPopup(Tr("Assign input"));
       mOpenCapture = false;
     }
-    if (!ImGui::BeginPopupModal("Assign input", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (!ImGui::BeginPopupModal(Tr("Assign input"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     using Phase = ThreeDsRecomp::Input::BindingCapturePhase;
     const auto status = mControls->BindingCaptureStatus();
-    constexpr std::array<const char*, 4> slots{"Primary key", "Alternate key", "Mouse button", "Controller button"};
-    ImGui::Text("%s: %s", kActionLabels[mCaptureAction], slots[static_cast<std::size_t>(mCaptureSlot)]);
+    const std::array<const char*, 4> slots{
+        Tr("Primary key"), Tr("Alternate key"), Tr("Mouse button"), Tr("Controller button")};
+    ImGui::Text("%s: %s", Tr(kActionLabels[mCaptureAction]), slots[static_cast<std::size_t>(mCaptureSlot)]);
     if (status.Phase == Phase::Complete) {
       auto& binding = mControlDraft.Bindings[mCaptureAction];
       switch (mCaptureSlot) {
@@ -333,8 +339,8 @@ class NativeControlsSettingsPanel final
     } else if (status.Phase == Phase::Cancelled) {
       ImGui::CloseCurrentPopup();
     } else {
-      ImGui::TextUnformatted(status.Phase == Phase::Release ? "Release held inputs..." : "Press the input to assign...");
-      if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+      ImGui::TextUnformatted(status.Phase == Phase::Release ? Tr("Release held inputs...") : Tr("Press the input to assign..."));
+      if (ImGui::Button(Tr("Cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
           ImGui::GetTime() - mCaptureStarted > 20.0) {
         mControls->CancelBindingCapture();
         ImGui::CloseCurrentPopup();
@@ -344,18 +350,18 @@ class NativeControlsSettingsPanel final
   }
 
   void DrawProfile() {
-    if (ImGui::Button("Presets...")) {
+    if (ImGui::Button(Tr("Presets..."))) {
       if (mControlDraft.Profile != NativeControlProfile::Custom) mPresetSelection = mControlDraft.Profile;
-      ImGui::OpenPopup("Load control preset");
+      ImGui::OpenPopup(Tr("Load control preset"));
     }
     ImGui::SameLine();
     ImGui::TextUnformatted(ControlWidgets::DisplayName(NativeControlProfileName(mControlDraft.Profile)).c_str());
-    if (ImGui::BeginPopupModal("Load control preset", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal(Tr("Load control preset"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
       ImGui::PushItemWidth(300.0F);
       EnumCombo("##Preset", &mPresetSelection, kProfiles, NativeControlProfileName, true);
       ImGui::PopItemWidth();
-      ImGui::TextUnformatted("Replace bindings and device settings?");
-      if (ImGui::Button("Apply preset")) {
+      ImGui::TextUnformatted(Tr("Replace bindings and device settings?"));
+      if (ImGui::Button(Tr("Apply preset"))) {
         const auto previous = mControlDraft;
         mControlDraft = NativeControlPreset(mPresetSelection);
         mControlDraft.PreferredControllerGuid = previous.PreferredControllerGuid;
@@ -370,7 +376,7 @@ class NativeControlsSettingsPanel final
         ImGui::CloseCurrentPopup();
       }
       ImGui::SameLine();
-      if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+      if (ImGui::Button(Tr("Cancel"))) ImGui::CloseCurrentPopup();
       ImGui::EndPopup();
     }
   }
@@ -382,15 +388,15 @@ class NativeControlsSettingsPanel final
 #endif
     bool deviceSelectionChanged = false;
     deviceSelectionChanged |=
-        ImGui::Checkbox("Keyboard", &mControlDraft.KeyboardEnabled);
+        ImGui::Checkbox(Tr("Keyboard"), &mControlDraft.KeyboardEnabled);
     deviceSelectionChanged |=
-        ImGui::Checkbox("Mouse", &mControlDraft.MouseEnabled);
+        ImGui::Checkbox(Tr("Mouse"), &mControlDraft.MouseEnabled);
     deviceSelectionChanged |=
-        ImGui::Checkbox("Controller", &mControlDraft.ControllerEnabled);
+        ImGui::Checkbox(Tr("Controller"), &mControlDraft.ControllerEnabled);
     if (deviceSelectionChanged) {
       MarkCustom(mControlDraft, mControlDirty);
     }
-    if (ImGui::Checkbox("Capture mouse during gameplay",
+    if (ImGui::Checkbox(Tr("Capture mouse during gameplay"),
                         &mControlDraft.CaptureMouseInGameplay)) {
       MarkCustom(mControlDraft, mControlDirty);
     }
@@ -412,12 +418,12 @@ class NativeControlsSettingsPanel final
   }
 
   void DrawControllerSelection() {
-    ImGui::SeparatorText("Controller");
-    if (ImGui::Checkbox("Controller touchpad", &mControlDraft.ControllerTouchpadEnabled)) {
+    ImGui::SeparatorText(Tr("Controller"));
+    if (ImGui::Checkbox(Tr("Controller touchpad"), &mControlDraft.ControllerTouchpadEnabled)) {
       MarkCustom(mControlDraft, mControlDirty);
     }
     if (mControlDraft.ControllerTouchpadEnabled &&
-        ImGui::SliderInt("Touchpad index", &mControlDraft.ControllerTouchpadIndex, 0, 15)) {
+        ImGui::SliderInt(Tr("Touchpad index"), &mControlDraft.ControllerTouchpadIndex, 0, 15)) {
       MarkCustom(mControlDraft, mControlDirty);
     }
     const auto devices = mControls->DevicesSnapshot();
@@ -427,17 +433,17 @@ class NativeControlsSettingsPanel final
         devices, mControlDraft.PreferredControllerGuid,
         mControlDraft.PreferredControllerSerial, activeInstance);
     std::string preview = mControlDraft.PreferredControllerGuid.empty()
-        ? "Automatic" : "Configured controller (disconnected)";
+        ? Tr("Automatic") : Tr("Configured controller (disconnected)");
     for (const auto& device : devices) {
       if (!mControlDraft.PreferredControllerGuid.empty() && device.InstanceId == draftInstance) {
         preview = device.Name;
         break;
       }
     }
-    if (ImGui::BeginCombo(ControlWidgets::Field("Active controller").c_str(), preview.c_str())) {
+    if (ImGui::BeginCombo(ControlWidgets::Field(Tr("Active controller")).c_str(), preview.c_str())) {
       const bool automatic =
           mControlDraft.PreferredControllerGuid.empty();
-      if (ImGui::Selectable("Automatic", automatic)) {
+      if (ImGui::Selectable(Tr("Automatic"), automatic)) {
         mControlDraft.PreferredControllerGuid.clear();
         mControlDraft.PreferredControllerSerial.clear();
         MarkCustom(mControlDraft, mControlDirty);
@@ -452,7 +458,8 @@ class NativeControlsSettingsPanel final
             (device.Serial.empty()
                  ? mControlDraft.PreferredControllerGuid == device.Guid && mControlDraft.PreferredControllerSerial.empty()
                  : device.InstanceId == draftInstance);
-        std::string label = device.Name + (device.Serial.empty() ? " (model)" : " [" + std::to_string(device.InstanceId) + "]") + "##" +
+        std::string label = device.Name + (device.Serial.empty() ? std::string(" ") + Tr("(model)")
+                                                               : " [" + std::to_string(device.InstanceId) + "]") + "##" +
                             std::to_string(device.InstanceId);
         if (ImGui::Selectable(label.c_str(), selected)) {
           mControlDraft.PreferredControllerGuid = device.Guid;
@@ -463,17 +470,21 @@ class NativeControlsSettingsPanel final
       ImGui::EndCombo();
     }
     if (devices.empty()) {
-      ImGui::TextDisabled("No SDL controller connected");
+      ImGui::TextDisabled(Tr("No SDL controller connected"));
     } else {
       for (const auto& device : devices) {
+        const std::string active =
+            device.Selected && mControlDraft.ControllerEnabled ? std::string(" ") + Tr("| active") : std::string();
+        const std::string gyro = device.HasGyroscope ? std::string(" ") + Tr("| gyro") : std::string();
+        const std::string accelerometer =
+            device.HasAccelerometer ? std::string(" ") + Tr("| accelerometer") : std::string();
+        const std::string touchpad =
+            device.TouchpadCount > 0 ? std::string(" ") + Tr("| touchpad") : std::string();
         ImGui::TextWrapped(
             "%s%s%s%s%s", device.Name.c_str(),
-            device.Selected && mControlDraft.ControllerEnabled ? " | active" : "",
-            device.HasGyroscope ? " | gyro" : "",
-            device.HasAccelerometer ? " | accelerometer" : "",
-            device.TouchpadCount > 0 ? " | touchpad" : "");
+            active.c_str(), gyro.c_str(), accelerometer.c_str(), touchpad.c_str());
         if (device.InstanceId == draftInstance && device.Serial.empty()) {
-          ImGui::TextDisabled("No serial available: preference identifies the controller model.");
+          ImGui::TextDisabled(Tr("No serial available: preference identifies the controller model."));
         }
       }
     }
@@ -489,15 +500,15 @@ class NativeControlsSettingsPanel final
              std::pair{"Mouse", BindingDevice::Mouse},
              std::pair{"Controller", BindingDevice::Controller}}) {
       if (device != BindingDevice::Keyboard) ImGui::SameLine();
-      if (ImGui::RadioButton(label, mBindingDevice == device)) mBindingDevice = device;
+      if (ImGui::RadioButton(Tr(label), mBindingDevice == device)) mBindingDevice = device;
     }
 #endif
     ImGui::SetNextItemWidth(-1.0F);
-    ImGui::InputTextWithHint("##ActionFilter", "Find control...", mActionFilter.data(), mActionFilter.size());
+    ImGui::InputTextWithHint("##ActionFilter", Tr("Find control..."), mActionFilter.data(), mActionFilter.size());
     const bool enabled = mBindingDevice == BindingDevice::Keyboard ? mControlDraft.KeyboardEnabled :
         mBindingDevice == BindingDevice::Mouse ? mControlDraft.MouseEnabled : mControlDraft.ControllerEnabled;
-    if (!enabled) ImGui::TextDisabled("Device disabled");
-    if (mBindingDevice == BindingDevice::Controller && ImGui::Button("Swap shoulders / triggers")) {
+    if (!enabled) ImGui::TextDisabled(Tr("Device disabled"));
+    if (mBindingDevice == BindingDevice::Controller && ImGui::Button(Tr("Swap shoulders / triggers"))) {
       ThreeDsRecomp::Input::SwapGamepadSources(
           mControlDraft.Bindings, NativeGamepadButton::LeftShoulder,
           NativeGamepadButton::LeftTrigger);
@@ -507,21 +518,22 @@ class NativeControlsSettingsPanel final
       MarkCustom(mControlDraft, mControlDirty);
     }
     if (mBindingDevice == BindingDevice::Controller && ImGui::IsItemHovered()) {
-      ImGui::SetTooltip(TRIAEVUM_KEY_HINT("Exchange both pairs of controller bindings.",
-                                        "Exchange both pairs of controller bindings. Keyboard and mouse bindings are unchanged."));
+      ImGui::SetTooltip("%s", TRIAEVUM_KEY_HINT(
+                                  Tr("Exchange both pairs of controller bindings."),
+                                  Tr("Exchange both pairs of controller bindings. Keyboard and mouse bindings are unchanged.")));
     }
     ImGui::PushID(static_cast<int>(mBindingDevice));
     bool any = false;
     for (const auto& group : kBindingGroups) {
       bool matches = false;
       for (auto i = group.First; i < group.End; ++i)
-        matches |= ControlWidgets::Contains(kActionLabels[i], mActionFilter.data());
+        matches |= ControlWidgets::Contains(Tr(kActionLabels[i]), mActionFilter.data());
       if (!matches) continue;
       any = true;
       if (mActionFilter[0]) ImGui::SetNextItemOpen(true);
-      if (ImGui::CollapsingHeader(group.Name, ImGuiTreeNodeFlags_DefaultOpen)) DrawBindingGroup(group);
+      if (ImGui::CollapsingHeader(Tr(group.Name), ImGuiTreeNodeFlags_DefaultOpen)) DrawBindingGroup(group);
     }
-    if (!any) ImGui::TextDisabled("No matching controls");
+    if (!any) ImGui::TextDisabled(Tr("No matching controls"));
     ImGui::PopID();
   }
 
@@ -537,28 +549,28 @@ class NativeControlsSettingsPanel final
       ImGui::PopID();
       return;
     }
-    ImGui::TableSetupColumn("Game control", ImGuiTableColumnFlags_WidthStretch, 1.3F);
-    ImGui::TableSetupColumn(keyboard ? "Primary key" : "Button", ImGuiTableColumnFlags_WidthStretch, keyboard ? 1.0F : 2.0F);
-    if (keyboard) ImGui::TableSetupColumn("Alternate key", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+    ImGui::TableSetupColumn(Tr("Game control"), ImGuiTableColumnFlags_WidthStretch, 1.3F);
+    ImGui::TableSetupColumn(keyboard ? Tr("Primary key") : Tr("Button"), ImGuiTableColumnFlags_WidthStretch, keyboard ? 1.0F : 2.0F);
+    if (keyboard) ImGui::TableSetupColumn(Tr("Alternate key"), ImGuiTableColumnFlags_WidthStretch, 1.0F);
     ImGui::TableHeadersRow();
     for (std::size_t index = group.First; index < group.End; ++index) {
-      if (!ControlWidgets::Contains(kActionLabels[index], mActionFilter.data())) continue;
+      if (!ControlWidgets::Contains(Tr(kActionLabels[index]), mActionFilter.data())) continue;
       auto& binding = mControlDraft.Bindings[index];
       ImGui::PushID(static_cast<int>(index));
       ImGui::TableNextRow();
       ImGui::TableSetColumnIndex(0);
       ImGui::AlignTextToFramePadding();
-      ImGui::TextWrapped("%s", kActionLabels[index]);
+      ImGui::TextWrapped("%s", Tr(kActionLabels[index]));
       std::string shared;
       for (std::size_t other = 0; other < kNativeControlActionCount; ++other) {
         if (other != index && SharesBinding(binding, mControlDraft.Bindings[other], mBindingDevice)) {
           if (!shared.empty()) shared += ", ";
-          shared += kActionLabels[other];
+          shared += Tr(kActionLabels[other]);
         }
       }
       if (!shared.empty()) {
-        ImGui::TextDisabled("Shared");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Also assigned to: %s", shared.c_str());
+        ImGui::TextDisabled(Tr("Shared"));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(Tr("Also assigned to: %s"), shared.c_str());
       }
       ImGui::TableSetColumnIndex(1);
       ImGui::SetNextItemWidth(-1.0F);
@@ -591,18 +603,18 @@ class NativeControlsSettingsPanel final
   }
 
   void DrawAnalog() {
-    ImGui::SeparatorText("Movement");
+    ImGui::SeparatorText(Tr("Movement"));
     bool changed =
-        EnumCombo("Movement stick", &mControlDraft.MovementStick,
+        EnumCombo(Tr("Movement stick"), &mControlDraft.MovementStick,
                   kAnalogSticks, NativeAnalogStickName);
     changed |= ControlWidgets::SliderInt(
-        "Movement dead zone",
+        Tr("Movement dead zone"),
         &mControlDraft.MovementStickDeadZonePercent, 0, 50, "%d%%");
     changed |= ControlWidgets::SliderInt(
-        "Look dead zone", &mControlDraft.LookStickDeadZonePercent,
+        Tr("Look dead zone"), &mControlDraft.LookStickDeadZonePercent,
         0, 50, "%d%%");
     changed |= ControlWidgets::SliderInt(
-        "Trigger dead zone", &mControlDraft.TriggerDeadZonePercent,
+        Tr("Trigger dead zone"), &mControlDraft.TriggerDeadZonePercent,
         0, 50, "%d%%");
     if (changed) {
       MarkCustom(mControlDraft, mControlDirty);
@@ -611,14 +623,14 @@ class NativeControlsSettingsPanel final
 
   void DrawNativeAim() {
     bool changed =
-        EnumCombo("Aim source", &mControlDraft.NativeAimSource,
+        EnumCombo(Tr("Aim source"), &mControlDraft.NativeAimSource,
                   kMotionSources, NativeMotionSourceName);
     if (SourceUses(mControlDraft.NativeAimSource,
                    NativeMotionSource::Mouse)) {
       changed |= ControlWidgets::SliderFloat(
-          "Mouse aim sensitivity",
+          Tr("Mouse aim sensitivity"),
           &mControlDraft.MouseAimDegreesPerPixel,
-          0.01F, 2.0F, "%.2f deg/px",
+          0.01F, 2.0F, Tr("%.2f deg/px"),
           ImGuiSliderFlags_Logarithmic);
     }
     if (SourceUses(mControlDraft.NativeAimSource,
@@ -626,16 +638,16 @@ class NativeControlsSettingsPanel final
         SourceUses(mControlDraft.NativeAimSource,
                    NativeMotionSource::DigitalLook)) {
       changed |= ControlWidgets::SliderFloat(
-          "Right-stick aim speed",
+          Tr("Right-stick aim speed"),
           &mControlDraft.RightStickAimMaximumDegreesPerSecond,
-          30.0F, 720.0F, "%.0f deg/s");
+          30.0F, 720.0F, Tr("%.0f deg/s"));
     }
     if (SourceUses(mControlDraft.NativeAimSource,
                    NativeMotionSource::ControllerGyroscope) ||
         mControlDraft.NativeAimSource ==
             NativeMotionSource::ControllerMotion) {
       changed |= ControlWidgets::SliderFloat(
-          "Gyroscope sensitivity",
+          Tr("Gyroscope sensitivity"),
           &mControlDraft.ControllerGyroscopeSensitivity,
           0.1F, 4.0F, "%.2fx");
     }
@@ -644,19 +656,19 @@ class NativeControlsSettingsPanel final
         mControlDraft.NativeAimSource ==
             NativeMotionSource::ControllerMotion) {
       changed |= ControlWidgets::SliderFloat(
-          "Accelerometer sensitivity",
+          Tr("Accelerometer sensitivity"),
           &mControlDraft.ControllerAccelerometerSensitivity,
           0.1F, 4.0F, "%.2fx");
     }
 #if defined(__SWITCH__)
     // Console build: a finger that lands outside the HUD controls in
     // gameplay aims (Automatic, Mouse, Right stick and Digital look sources).
-    changed |= ImGui::Checkbox("Touchscreen drag aim",
+    changed |= ImGui::Checkbox(Tr("Touchscreen drag aim"),
                                &mControlDraft.TouchAimEnabled);
     if (mControlDraft.TouchAimEnabled) {
       changed |= ControlWidgets::SliderFloat(
-          "Touch aim sensitivity", &mControlDraft.TouchAimDegreesPerPixel,
-          0.02F, 1.0F, "%.2f deg/px", ImGuiSliderFlags_Logarithmic);
+          Tr("Touch aim sensitivity"), &mControlDraft.TouchAimDegreesPerPixel,
+          0.02F, 1.0F, Tr("%.2f deg/px"), ImGuiSliderFlags_Logarithmic);
     }
     // Detached Joy-Cons: which one's motion sensor aims (the other one only
     // while it stays disconnected; oot3d_switch_motion.h).
@@ -666,14 +678,14 @@ class NativeControlsSettingsPanel final
             NativeMotionSource::ControllerAccelerometer ||
         mControlDraft.NativeAimSource ==
             NativeMotionSource::ControllerMotion) {
-      changed |= EnumCombo("Gyro Joy-Con (detached)", &mControlDraft.GyroJoyCon,
+      changed |= EnumCombo(Tr("Gyro Joy-Con (detached)"), &mControlDraft.GyroJoyCon,
                            kGyroJoyCons, NativeGyroJoyConName);
     }
 #endif
     changed |= ImGui::Checkbox(
-        "Invert native aim X", &mControlDraft.NativeAimInvertX);
+        Tr("Invert native aim X"), &mControlDraft.NativeAimInvertX);
     changed |= ImGui::Checkbox(
-        "Invert native aim Y", &mControlDraft.NativeAimInvertY);
+        Tr("Invert native aim Y"), &mControlDraft.NativeAimInvertY);
     if (changed) {
       MarkCustom(mControlDraft, mControlDirty);
     }
@@ -681,20 +693,20 @@ class NativeControlsSettingsPanel final
 
   void DrawFreeCamera() {
     if (mTopScreen == nullptr) {
-      ImGui::TextDisabled("TopScreen profile is not active");
+      ImGui::TextDisabled(Tr("TopScreen profile is not active"));
       return;
     }
     DrawTopScreenCameraBehavior(mTopDraft);
     DrawFreeCameraSmoothing();
     const bool enabled = mTopDraft.FreeCameraEnabled;
     bool controlChanged =
-        EnumCombo("Free-camera source",
+        EnumCombo(Tr("Free-camera source"),
                   &mControlDraft.FreeCameraSource,
                   kCameraSources, NativeMotionSourceName);
     if (SourceUses(mControlDraft.FreeCameraSource,
                    NativeMotionSource::Mouse)) {
       controlChanged |= ControlWidgets::SliderFloat(
-          "Free-camera mouse sensitivity",
+          Tr("Free-camera mouse sensitivity"),
           &mControlDraft.MouseFreeCameraUnitsPerPixel,
           0.25F, 16.0F, "%.2f",
           ImGuiSliderFlags_Logarithmic);
@@ -703,16 +715,16 @@ class NativeControlsSettingsPanel final
       MarkCustom(mControlDraft, mControlDirty);
     }
     if (!enabled) {
-      ImGui::TextDisabled("Free camera disabled");
+      ImGui::TextDisabled(Tr("Free camera disabled"));
     }
   }
 
   // Applied and saved at once, outside Save/Revert: it has its own file
   // (oot3d_free_camera_smoothing_config.h).
   void DrawFreeCameraSmoothing() {
-    constexpr const char* labels[]{"On (default)", "Off"};
+    const char* labels[]{Tr("On (default)"), Tr("Off")};
     int choice = mFreeCameraSmoothing ? 0 : 1;
-    if (ControlWidgets::Combo("Smoothing##freecam", &choice, labels, 2)) {
+    if (ControlWidgets::Combo(TrLabel("Smoothing##freecam"), &choice, labels, 2)) {
       mFreeCameraSmoothing = choice == 0;
       LiveFreeCameraSmoothing().store(mFreeCameraSmoothing,
                                       std::memory_order_relaxed);
@@ -725,17 +737,17 @@ class NativeControlsSettingsPanel final
       }
     }
     if (Fast::Oot3d::SettingsConfigWriter().Failed(kFreeCameraSmoothingConfigName))
-      ImGui::TextWrapped("Could not write config/%s.", kFreeCameraSmoothingConfigName);
-    ImGui::TextDisabled("Off: the camera stops as soon as you let go of the stick. Applies at once.");
+      ImGui::TextWrapped(Tr("Could not write config/%s."), kFreeCameraSmoothingConfigName);
+    ImGui::TextDisabled(Tr("Off: the camera stops as soon as you let go of the stick. Applies at once."));
   }
 
   // SariaUI's pause pages (oot3d_saria_pause_buttons.h): its own file,
   // applied and saved at once like the smoothing.
   void DrawSariaPauseButtons() {
-    ImGui::SeparatorText("SariaUI pause menu");
-    constexpr const char* labels[]{"Triggers change tabs (default)", "Bumpers change tabs (SariaUI original)"};
+    ImGui::SeparatorText(Tr("SariaUI pause menu"));
+    const char* labels[]{Tr("Triggers change tabs (default)"), Tr("Bumpers change tabs (SariaUI original)")};
     int choice = mSariaPauseButtons == SariaPauseButtons::Bumpers ? 1 : 0;
-    if (ControlWidgets::Combo("SariaUI pause buttons", &choice, labels, 2)) {
+    if (ControlWidgets::Combo(Tr("SariaUI pause buttons"), &choice, labels, 2)) {
       mSariaPauseButtons = choice == 1 ? SariaPauseButtons::Bumpers : SariaPauseButtons::Triggers;
       LiveSariaPauseButtons().store(mSariaPauseButtons, std::memory_order_relaxed);
       if (!mConfigDirectory.empty()) {
@@ -747,21 +759,21 @@ class NativeControlsSettingsPanel final
       }
     }
     if (Fast::Oot3d::SettingsConfigWriter().Failed(kSariaPauseButtonsConfigName))
-      ImGui::TextWrapped("Could not write config/%s.", kSariaPauseButtonsConfigName);
-    ImGui::TextDisabled("With HUD > Interface: SariaUI and the default bindings. Applies at once.");
-    ImGui::TextDisabled("Triggers: ZL/ZR change tabs, R/L equip to I/II.");
-    ImGui::TextDisabled("Bumpers: L/R change tabs, ZL/ZR equip to I/II.");
+      ImGui::TextWrapped(Tr("Could not write config/%s."), kSariaPauseButtonsConfigName);
+    ImGui::TextDisabled(Tr("With HUD > Interface: SariaUI and the default bindings. Applies at once."));
+    ImGui::TextDisabled(Tr("Triggers: ZL/ZR change tabs, R/L equip to I/II."));
+    ImGui::TextDisabled(Tr("Bumpers: L/R change tabs, ZL/ZR equip to I/II."));
   }
 
   void DrawCalibration() {
     const auto calibration = mControls->CalibrationStatus();
     const auto motion = mControls->MotionStatus();
-    ImGui::TextDisabled("Sensor samples: gyro %s | accelerometer %s",
-        motion.GyroscopeValid ? "received" : "unavailable",
-        motion.AccelerometerValid ? "received" : "unavailable");
+    ImGui::TextDisabled(Tr("Sensor samples: gyro %s | accelerometer %s"),
+        motion.GyroscopeValid ? Tr("received") : Tr("unavailable"),
+        motion.AccelerometerValid ? Tr("received") : Tr("unavailable"));
     if (!calibration.Active) {
       ImGui::BeginDisabled(!motion.GyroscopeValid && !motion.AccelerometerValid);
-      if (ImGui::Button("Calibrate controller motion")) {
+      if (ImGui::Button(Tr("Calibrate controller motion"))) {
         mControls->BeginMotionCalibration();
       }
       ImGui::EndDisabled();
@@ -771,21 +783,21 @@ class NativeControlsSettingsPanel final
               static_cast<float>(
                   std::max(1U, calibration.SamplesRequired)),
           ImVec2(-1.0F, 0.0F));
-      if (ImGui::Button("Cancel calibration")) {
+      if (ImGui::Button(Tr("Cancel calibration"))) {
         mControls->CancelMotionCalibration();
       }
-      if (calibration.WaitingForStillness) ImGui::TextDisabled("Waiting for a stationary controller");
+      if (calibration.WaitingForStillness) ImGui::TextDisabled(Tr("Waiting for a stationary controller"));
     }
     if (!calibration.Error.empty()) ImGui::TextWrapped("%s", calibration.Error.c_str());
-    if (ImGui::Button("Reset motion calibration")) {
+    if (ImGui::Button(Tr("Reset motion calibration"))) {
       std::string error;
       if (!mControls->ResetMotionCalibration(&error)) {
         mStatus = std::move(error);
       } else {
-        mStatus = "Motion calibration reset";
+        mStatus = Tr("Motion calibration reset");
       }
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Calibrate with the controller still in its neutral aiming position.");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", Tr("Calibrate with the controller still in its neutral aiming position."));
   }
 
   void DrawPersistence() {
@@ -793,7 +805,7 @@ class NativeControlsSettingsPanel final
     if (!mControls->Persistent()) {
       ImGui::BeginDisabled();
     }
-    if (ImGui::Button("Save controls")) {
+    if (ImGui::Button(Tr("Save controls"))) {
       std::string error;
       bool saved = mControls->Apply(mControlDraft, &error);
       if (saved) mSavedControls = mControlDraft;
@@ -807,7 +819,7 @@ class NativeControlsSettingsPanel final
       if (saved) {
         mObservedControlRevision = mControls->Snapshot().Revision;
         mControlDirty = false;
-        mStatus = "Saved";
+        mStatus = Tr("Saved");
       } else {
         mStatus = std::move(error);
       }
@@ -816,7 +828,7 @@ class NativeControlsSettingsPanel final
       ImGui::SetTooltip("%s", mControls->Path().string().c_str());
     if (!mControls->Persistent()) ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Revert changes")) {
+    if (ImGui::Button(Tr("Revert changes"))) {
       std::string error;
       NativeControlConfig loadedControls = mSavedControls;
       TopScreenUiConfig loadedTop = mSavedTop;
@@ -846,15 +858,15 @@ class NativeControlsSettingsPanel final
         mControlDirty = false;
         mSavedControls = loadedControls;
         mSavedTop = loadedTop;
-        mStatus = "Restored saved controls";
+        mStatus = Tr("Restored saved controls");
       } else {
         mStatus = std::move(error);
       }
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip("Restore saved bindings, camera and shortcuts. HUD layout is unchanged.");
-    ImGui::TextUnformatted(mControlDirty || mCameraDirty ? "Unsaved changes" : "No pending changes");
-    if (!mStatus.empty() && mStatus != "Live preview") {
+      ImGui::SetTooltip("%s", Tr("Restore saved bindings, camera and shortcuts. HUD layout is unchanged."));
+    ImGui::TextUnformatted(mControlDirty || mCameraDirty ? Tr("Unsaved changes") : Tr("No pending changes"));
+    if (!mStatus.empty() && mStatus != Tr("Live preview")) {
       ImGui::TextUnformatted(mStatus.c_str());
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", mStatus.c_str());
     }

@@ -3,15 +3,18 @@
 #include "fast/oot3d/dlss_module_loader.h"
 #endif
 #include "fast/oot3d/settings_panel_widgets.h"
+#include "fast/oot3d/ui_i18n.h"
 
 namespace Fast::Oot3d {
+using Fast::Oot3d::UiI18n::Tr;
+
 bool GraphicsSettingsPanel::DrawAntialiasingSettings(
     GraphicsSettings& settings, const GraphicsCapabilities& capabilities) {
     bool changed = false;
-    ImGui::SeparatorText("Antialiasing and upscaling");
-    const char* const modes[] = {"Off", "FXAA", "SMAA 1x (High)", "MSAA", "Temporal AA", "NRI Upscaler"};
+    ImGui::SeparatorText(Tr("Antialiasing and upscaling"));
+    const char* const modes[] = {Tr("Off"), "FXAA", Tr("SMAA 1x (High)"), "MSAA", Tr("Temporal AA"), Tr("NRI Upscaler")};
     changed |= SettingsUi::ValidatedCombo<AntiAliasingMode>(
-        "Mode", settings, capabilities, modes,
+        Tr("Mode"), settings, capabilities, modes,
         [&](auto& value, auto mode) {
             value.AntiAliasing = mode;
             if (mode == AntiAliasingMode::Msaa && value.MsaaSamples < 2U)
@@ -35,7 +38,7 @@ bool GraphicsSettingsPanel::DrawAntialiasingSettings(
     if (settings.AntiAliasing == AntiAliasingMode::Msaa) {
         const char* const samples[] = {"2x", "4x", "8x"};
         changed |= SettingsUi::ValidatedCombo<int>(
-            "Samples", settings, capabilities, samples,
+            Tr("Samples"), settings, capabilities, samples,
             [](auto& value, int index) { value.MsaaSamples = static_cast<uint8_t>(2U << index); },
             [](const auto& value) {
                 return value.AntiAliasing != AntiAliasingMode::Msaa ? -1
@@ -43,14 +46,14 @@ bool GraphicsSettingsPanel::DrawAntialiasingSettings(
             });
     }
     if (settings.AntiAliasing == AntiAliasingMode::Taa) {
-        changed |= ImGui::SliderFloat("History weight", &settings.TaaHistoryWeight, 0.0F, 0.98F, "%.2f");
-        changed |= ImGui::SliderFloat("Clamp expansion", &settings.TaaClampExpansion, 0.0F, 0.5F, "%.3f");
-        changed |= ImGui::SliderFloat("Sharpness", &settings.TaaSharpness, 0.0F, 1.0F, "%.2f");
+        changed |= ImGui::SliderFloat(Tr("History weight"), &settings.TaaHistoryWeight, 0.0F, 0.98F, "%.2f");
+        changed |= ImGui::SliderFloat(Tr("Clamp expansion"), &settings.TaaClampExpansion, 0.0F, 0.5F, "%.3f");
+        changed |= ImGui::SliderFloat(Tr("Sharpness"), &settings.TaaSharpness, 0.0F, 1.0F, "%.2f");
     }
     if (settings.AntiAliasing == AntiAliasingMode::Upscaler) {
-        const char* const providers[] = {"NVIDIA Image Scaling (NIS)", "AMD FSR", "Intel XeSS", "NVIDIA DLSS"};
+        const char* const providers[] = {Tr("NVIDIA Image Scaling (NIS)"), Tr("AMD FSR"), Tr("Intel XeSS"), Tr("NVIDIA DLSS")};
         changed |= SettingsUi::ValidatedCombo<UpscalerProvider>(
-            "Provider", settings, capabilities, providers,
+            Tr("Provider"), settings, capabilities, providers,
             [](auto& value, auto provider) {
                 value.Upscaler = provider;
                 value.AntiAliasing = AntiAliasingMode::Upscaler;
@@ -58,15 +61,15 @@ bool GraphicsSettingsPanel::DrawAntialiasingSettings(
                 return value.AntiAliasing == AntiAliasingMode::Upscaler ? value.Upscaler
                      : static_cast<UpscalerProvider>(255);
             });
-        const char* const qualities[] = {"Native", "Ultra quality", "Quality", "Balanced", "Performance", "Ultra performance"};
-        changed |= SettingsUi::EnumCombo("Quality", settings.UpscalerMode, qualities);
+        const char* const qualities[] = {Tr("Native"), Tr("Ultra quality"), Tr("Quality"), Tr("Balanced"), Tr("Performance"), Tr("Ultra performance")};
+        changed |= SettingsUi::EnumCombo(Tr("Quality"), settings.UpscalerMode, qualities);
         if (settings.Upscaler == UpscalerProvider::Dlss) {
-            const char* const models[] = {"Default", "Transformer (K)", "CNN (E/F)"};
-            changed |= SettingsUi::EnumCombo("DLSS model", settings.UpscalerDlssModel, models);
+            const char* const models[] = {Tr("Default"), Tr("Transformer (K)"), Tr("CNN (E/F)")};
+            changed |= SettingsUi::EnumCombo(Tr("DLSS model"), settings.UpscalerDlssModel, models);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Transformer: the sharpest, most stable image. CNN: the convolutional network "
-                                  "(preset F at Ultra performance), about half the transformer's cost. Default: "
-                                  "the runtime's choice, the most expensive on the RTX 3060 measured.");
+                ImGui::SetTooltip(Tr("Transformer: the sharpest, most stable image. CNN: the convolutional network "
+                                     "(preset F at Ultra performance), about half the transformer's cost. Default: "
+                                     "the runtime's choice, the most expensive on the RTX 3060 measured."));
 #ifdef ENABLE_OOT3D_VULKAN
             // NVIDIA's DLSS SDK licence: DLSS is credited where it is offered.
             if (const auto* module = DlssModule(); module != nullptr && module->Attribution != nullptr)
@@ -75,7 +78,7 @@ bool GraphicsSettingsPanel::DrawAntialiasingSettings(
         }
         // Only NIS and FSR consume this setting. DLSS and XeSS do not.
         if (settings.Upscaler == UpscalerProvider::Nis || settings.Upscaler == UpscalerProvider::Fsr)
-            changed |= ImGui::SliderFloat("Sharpness", &settings.UpscalerSharpness, 0.0F, 1.0F, "%.2f");
+            changed |= ImGui::SliderFloat(Tr("Sharpness"), &settings.UpscalerSharpness, 0.0F, 1.0F, "%.2f");
     }
     return changed;
 }

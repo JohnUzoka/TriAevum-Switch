@@ -4,6 +4,7 @@
 #include "fast/oot3d/settings_panel_widgets.h"
 #include "fast/oot3d/host_notice.h"
 #include "fast/oot3d/debug_menu.h"
+#include "fast/oot3d/ui_i18n.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,8 @@
 #include <utility>
 
 namespace Fast::Oot3d {
+using Fast::Oot3d::UiI18n::Tr;
+
 namespace {
 std::mutex& PanelTabMutex() {
     static std::mutex mutex;
@@ -146,7 +149,7 @@ void DrawHostNotice(float fontScale) {
 void DrawDisplayConfirmation() {
     auto& runtime = GraphicsSettingsRuntime::Instance();
     const bool awaiting = runtime.PresentationStatus().Phase == PresentationTransactionPhase::AwaitingConfirmation;
-    constexpr const char* title = "Keep display settings?";
+    const char* const title = Tr("Keep display settings?");
     if (awaiting && !ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
     if (!awaiting && !ImGui::IsPopupOpen(title)) return;
     const auto* viewport = ImGui::GetMainViewport();
@@ -161,13 +164,13 @@ void DrawDisplayConfirmation() {
             runtime.PresentationConfirmationVisible();
             const auto metrics = runtime.DisplayMetrics();
             if (metrics.OutputWidth)
-                ImGui::Text("Output: %u x %u", metrics.OutputWidth, metrics.OutputHeight);
-            ImGui::Text("Reverting in %u seconds", (runtime.PresentationStatus().RemainingMilliseconds + 999U) / 1000U);
-            if (ImGui::Button("Keep display settings")) {
+                ImGui::Text(Tr("Output: %u x %u"), metrics.OutputWidth, metrics.OutputHeight);
+            ImGui::Text(Tr("Reverting in %u seconds"), (runtime.PresentationStatus().RemainingMilliseconds + 999U) / 1000U);
+            if (ImGui::Button(Tr("Keep display settings"))) {
                 runtime.ConfirmPresentation();
                 ImGui::CloseCurrentPopup();
             }
-            if (ImGui::Button("Revert display settings")) {
+            if (ImGui::Button(Tr("Revert display settings"))) {
                 runtime.RollbackPresentation();
                 ImGui::CloseCurrentPopup();
             }
@@ -182,28 +185,28 @@ void GraphicsSettingsPanel::DrawPresentationStatus() {
     const auto status = runtime.PresentationStatus();
     const auto rejection = runtime.LastPresentationRejection();
     if (!rejection.empty()) {
-        ImGui::TextWrapped("Display change reverted: %s", rejection.c_str());
+        ImGui::TextWrapped(Tr("Display change reverted: %s"), Tr(rejection.c_str()));
     }
     if (status.Phase == PresentationTransactionPhase::AwaitingConfirmation) {
-        ImGui::TextUnformatted("Waiting for display confirmation...");
+        ImGui::TextUnformatted(Tr("Waiting for display confirmation..."));
     } else if (status.Phase == PresentationTransactionPhase::ApplyRequested) {
-        ImGui::TextUnformatted("Applying display settings...");
+        ImGui::TextUnformatted(Tr("Applying display settings..."));
     } else if (status.Phase == PresentationTransactionPhase::RollbackRequested) {
-        ImGui::TextUnformatted("Restoring previous display settings...");
+        ImGui::TextUnformatted(Tr("Restoring previous display settings..."));
     }
     switch (runtime.SaveState()) {
         case GraphicsSettingsSaveState::Failed:
-            ImGui::TextWrapped("Settings applied, but could not be saved.");
-            if (ImGui::Button("Retry saving graphics")) runtime.RetrySave();
+            ImGui::TextWrapped(Tr("Settings applied, but could not be saved."));
+            if (ImGui::Button(Tr("Retry saving graphics"))) runtime.RetrySave();
             break;
         case GraphicsSettingsSaveState::SessionOnly:
-            ImGui::TextDisabled("Graphics: session only");
+            ImGui::TextDisabled(Tr("Graphics: session only"));
             break;
         case GraphicsSettingsSaveState::Pending:
-            ImGui::TextDisabled("Graphics: unsaved");
+            ImGui::TextDisabled(Tr("Graphics: unsaved"));
             break;
         case GraphicsSettingsSaveState::Saved:
-            ImGui::TextDisabled("Graphics: saved");
+            ImGui::TextDisabled(Tr("Graphics: saved"));
             break;
         case GraphicsSettingsSaveState::WaitingForDisplay:
             break;
@@ -214,16 +217,16 @@ void GraphicsSettingsPanel::Draw() {
     GrassSceneBridge::Instance().HighlightMask(std::nullopt);
     const bool nativeRequired = GraphicsSettingsRuntime::Instance().NativePresentationOverrideRequired();
     if (nativeRequired) {
-        ImGui::TextWrapped("Native presentation: Grass, Toon/outline, AO and reflections are unavailable in this build.");
+        ImGui::TextWrapped(Tr("Native presentation: Grass, Toon/outline, AO and reflections are unavailable in this build."));
     } else {
-        ImGui::TextWrapped("F2: quick native presentation - Grass, Toon/outline, AO and reflections off.");
+        ImGui::TextWrapped(Tr("F2: quick native presentation - Grass, Toon/outline, AO and reflections off."));
     }
     const bool nativeOverride = GraphicsSettingsRuntime::Instance().NativePresentationOverrideActive();
     ImGui::PushStyleColor(ImGuiCol_Text, nativeOverride ? ImVec4(1.0F, 0.78F, 0.25F, 1.0F)
                                                       : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped(nativeRequired ? "Vulkan/NRI active. Configured effect values are preserved." : nativeOverride
-        ? "F2 override ACTIVE. Configured effects are suspended; press F2 to restore."
-        : "F2 override inactive. Using configured effects.");
+    ImGui::TextWrapped(nativeRequired ? Tr("Vulkan/NRI active. Configured effect values are preserved.") : nativeOverride
+        ? Tr("F2 override ACTIVE. Configured effects are suspended; press F2 to restore.")
+        : Tr("F2 override inactive. Using configured effects."));
     ImGui::PopStyleColor();
     ImGui::Separator();
     DrawPresentationStatus();
@@ -255,21 +258,21 @@ void GraphicsSettingsPanel::Draw() {
         ImGui::PopID();
     };
     if (ImGui::BeginTabBar("##Oot3dSettingsTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
-        if (ImGui::BeginTabItem("Display")) {
+        if (ImGui::BeginTabItem(Tr("Display"))) {
             DrawSettingsPage("##DisplayContent", {&GraphicsSettingsPanel::DrawDisplaySettings,
                                                   &GraphicsSettingsPanel::DrawAntialiasingSettings,
                                                   &GraphicsSettingsPanel::DrawMotionSettings});
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Lighting")) {
+        if (ImGui::BeginTabItem(Tr("Lighting"))) {
             DrawLightingTab(lightingTabs);
             ImGui::EndTabItem();
         }
-        if (!nativeRequired && ImGui::BeginTabItem("Grass")) {
+        if (!nativeRequired && ImGui::BeginTabItem(Tr("Grass"))) {
             DrawGrassSettings();
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Materials")) {
+        if (ImGui::BeginTabItem(Tr("Materials"))) {
             DrawMaterialsTab();
             ImGui::EndTabItem();
         }
@@ -319,22 +322,22 @@ void GraphicsSettingsPanel::DrawPresetSelector() {
     auto settings = runtime.Snapshot();
     const auto userPresets = runtime.UserPresetNames();
     const auto activeUserPreset = runtime.ActiveUserPreset();
-    const char* const builtIns[] = {"Authentic", "Enhanced", "Toon"};
+    const char* const builtIns[] = {Tr("Authentic"), Tr("Enhanced"), Tr("Toon")};
     const bool custom = settings.Preset == GraphicsPreset::Custom;
     const std::string shown = !custom ? builtIns[static_cast<size_t>(settings.Preset)]
-                              : !activeUserPreset.empty() ? activeUserPreset : "Custom";
+                              : !activeUserPreset.empty() ? activeUserPreset : Tr("Custom");
     const auto applyBuiltIn = [&](GraphicsPreset preset) {
         settings = GraphicsSettingsService::PresetForCurrent(preset, settings);
         mRendererStatus = SettingsUi::DescribeApply(runtime.Apply(settings));
         mRenderScaleEditing = false;
         mOutputResolutionEditing = false;
     };
-    if (ImGui::BeginCombo("Graphics preset", shown.c_str())) {
+    if (ImGui::BeginCombo(Tr("Graphics preset"), shown.c_str())) {
         for (size_t index = 0; index < std::size(builtIns); ++index) {
             const auto preset = static_cast<GraphicsPreset>(index);
             if (ImGui::Selectable(builtIns[index], settings.Preset == preset)) applyBuiltIn(preset);
         }
-        if (!userPresets.empty()) ImGui::SeparatorText("Your presets");
+        if (!userPresets.empty()) ImGui::SeparatorText(Tr("Your presets"));
         ImGui::PushID("UserPresets");
         for (const auto& name : userPresets) {
             if (!ImGui::Selectable(name.c_str(), custom && name == activeUserPreset)) continue;
@@ -348,11 +351,11 @@ void GraphicsSettingsPanel::DrawPresetSelector() {
         }
         ImGui::PopID();
         ImGui::Separator();
-        if (ImGui::Selectable("Custom", custom && activeUserPreset.empty())) applyBuiltIn(GraphicsPreset::Custom);
+        if (ImGui::Selectable(Tr("Custom"), custom && activeUserPreset.empty())) applyBuiltIn(GraphicsPreset::Custom);
         ImGui::EndCombo();
     }
     DrawUserPresetControls(activeUserPreset);
-    if (!mRendererStatus.empty() && ImGui::TreeNode("Last change")) {
+    if (!mRendererStatus.empty() && ImGui::TreeNode(Tr("Last change"))) {
         ImGui::TextWrapped("%s", mRendererStatus.c_str());
         ImGui::TreePop();
     }
@@ -360,21 +363,21 @@ void GraphicsSettingsPanel::DrawPresetSelector() {
 
 void GraphicsSettingsPanel::DrawUserPresetControls(const std::string& activeUserPreset) {
     auto& runtime = GraphicsSettingsRuntime::Instance();
-    if (!ImGui::TreeNode("Save or delete presets")) return;
+    if (!ImGui::TreeNode(Tr("Save or delete presets"))) return;
     const auto readOnly = runtime.UserPresetsReadOnlyReason();
     if (!readOnly.empty()) {
-        ImGui::TextWrapped("%s Presets cannot be saved or deleted here.", readOnly.c_str());
+        ImGui::TextWrapped(Tr("%s Presets cannot be saved or deleted here."), readOnly.c_str());
         ImGui::TreePop();
         return;
     }
-    ImGui::TextWrapped("Built-in presets cannot be changed. Save the current settings as a preset of "
-                       "your own; window, output and texture packs stay as they are when it is loaded.");
-    ImGui::InputTextWithHint("Preset name", "Name of a new preset", mPresetName.data(), mPresetName.size());
+    ImGui::TextWrapped(Tr("Built-in presets cannot be changed. Save the current settings as a preset of "
+                          "your own; window, output and texture packs stay as they are when it is loaded."));
+    ImGui::InputTextWithHint(Tr("Preset name"), Tr("Name of a new preset"), mPresetName.data(), mPresetName.size());
     const std::string_view typed(mPresetName.data());
     const auto nameError = GraphicsPresetLibrary::ValidateName(typed);
     const bool replaces = nameError == GraphicsPresetNameError::None && runtime.HasUserPreset(typed);
     ImGui::BeginDisabled(nameError != GraphicsPresetNameError::None);
-    if (ImGui::Button(replaces ? "Overwrite preset" : "Save preset")) {
+    if (ImGui::Button(replaces ? Tr("Overwrite preset") : Tr("Save preset"))) {
         const auto change = runtime.SaveUserPreset(typed);
         mPresetStatus = change.Message;
         mPresetStatusFailed = !change.Succeeded;
@@ -387,30 +390,30 @@ void GraphicsSettingsPanel::DrawUserPresetControls(const std::string& activeUser
         ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.35F, 1.0F), "%s", GraphicsPresetLibrary::DescribeNameError(nameError));
     } else if (replaces) {
         ImGui::SameLine();
-        ImGui::TextDisabled("Replaces your preset of this name.");
+        ImGui::TextDisabled(Tr("Replaces your preset of this name."));
     }
 
     if (activeUserPreset.empty()) {
         ImGui::BeginDisabled();
-        ImGui::Button("Delete preset");
+        ImGui::Button(Tr("Delete preset"));
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextDisabled("Choose one of your presets above to delete it.");
+        ImGui::TextDisabled(Tr("Choose one of your presets above to delete it."));
     } else if (mPresetPendingDelete != activeUserPreset) {
-        if (ImGui::Button("Delete preset")) mPresetPendingDelete = activeUserPreset;
+        if (ImGui::Button(Tr("Delete preset"))) mPresetPendingDelete = activeUserPreset;
         ImGui::SameLine();
         ImGui::TextDisabled("\"%s\"", activeUserPreset.c_str());
     } else {
-        if (ImGui::Button("Confirm delete")) {
+        if (ImGui::Button(Tr("Confirm delete"))) {
             const auto change = runtime.DeleteUserPreset(activeUserPreset);
             mPresetStatus = change.Message;
             mPresetStatusFailed = !change.Succeeded;
             mPresetPendingDelete.clear();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) mPresetPendingDelete.clear();
+        if (ImGui::Button(Tr("Cancel"))) mPresetPendingDelete.clear();
         ImGui::SameLine();
-        ImGui::TextWrapped("Delete \"%s\"? The current settings stay as they are.", activeUserPreset.c_str());
+        ImGui::TextWrapped(Tr("Delete \"%s\"? The current settings stay as they are."), activeUserPreset.c_str());
     }
     if (!mPresetStatus.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, mPresetStatusFailed ? ImVec4(1.0F, 0.45F, 0.35F, 1.0F)
@@ -451,12 +454,12 @@ void GraphicsSettingsPanel::DrawLightingTab(
             ImGui::EndTabItem();
         }
     };
-    section("Lighting & GI", &GraphicsSettingsPanel::DrawLightingSettings);
+    section(Tr("Lighting & GI"), &GraphicsSettingsPanel::DrawLightingSettings);
     // Lights & Shadows: the application's scene lights (saved per scene) above
     // the renderer's shadows (every scene). Both act only in the Modern model,
     // so the section exists only while it is chosen.
     if (UsesFullSceneLighting(GraphicsSettingsRuntime::Instance().Snapshot().Effects.SurfaceLighting) &&
-        ImGui::BeginTabItem("Lights & Shadows")) {
+        ImGui::BeginTabItem(Tr("Lights & Shadows"))) {
         ImGui::BeginChild("##LightsAndShadows");
         for (const auto& tab : lightingTabs) {
             ImGui::PushID(tab->Label());
@@ -467,27 +470,27 @@ void GraphicsSettingsPanel::DrawLightingTab(
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
-    section("Ambient Occlusion", &GraphicsSettingsPanel::DrawAmbientOcclusionSettings);
-    section("Reflections", &GraphicsSettingsPanel::DrawReflectionSettings);
-    section("Toon", &GraphicsSettingsPanel::DrawToonSettings);
+    section(Tr("Ambient Occlusion"), &GraphicsSettingsPanel::DrawAmbientOcclusionSettings);
+    section(Tr("Reflections"), &GraphicsSettingsPanel::DrawReflectionSettings);
+    section(Tr("Toon"), &GraphicsSettingsPanel::DrawToonSettings);
     ImGui::EndTabBar();
 }
 
 void GraphicsSettingsPanel::DrawMaterialsTab() {
     if (!ImGui::BeginTabBar("##MaterialSections", ImGuiTabBarFlags_FittingPolicyScroll)) return;
-    if (ImGui::BeginTabItem("Texture packs")) {
+    if (ImGui::BeginTabItem(Tr("Texture packs"))) {
         ImGui::BeginChild("##TextureContent");
         DrawTextureSettings();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Material editor")) {
+    if (ImGui::BeginTabItem(Tr("Material editor"))) {
         ImGui::BeginChild("##MaterialEditorContent");
         DrawPbrMaterialEditor(mMaterialEditorState);
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Reflection materials")) {
+    if (ImGui::BeginTabItem(Tr("Reflection materials"))) {
         DrawSettingsPage("##ReflectionMaterialContent", {&GraphicsSettingsPanel::DrawReflectionMaterialSettings});
         ImGui::EndTabItem();
     }

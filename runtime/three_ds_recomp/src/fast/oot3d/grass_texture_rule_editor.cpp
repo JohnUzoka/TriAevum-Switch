@@ -2,6 +2,7 @@
 
 #include "fast/oot3d/grass_surface_extractor.h"
 #include "fast/oot3d/grass_texture_source_cache.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <imgui.h>
 
@@ -9,6 +10,9 @@
 #include <cmath>
 
 namespace Fast::Oot3d {
+
+using Fast::Oot3d::UiI18n::Tr;
+
 namespace {
 
 template <typename T, size_t N>
@@ -27,7 +31,7 @@ bool EnumCombo(const char* label, T& value,
 // it adds an active rectangle; right-click removes the one under the cursor.
 bool DrawMaskPreview(const GrassScalarMask& mask, GrassPlacementRule& rule, float strength) {
     if (mask.Samples.empty() || mask.Width == 0U || mask.Height == 0U) {
-        ImGui::TextDisabled("Mask preview unavailable");
+        ImGui::TextDisabled(Tr("Mask preview unavailable"));
         return false;
     }
 
@@ -147,7 +151,7 @@ bool DrawMaskPreview(const GrassScalarMask& mask, GrassPlacementRule& rule, floa
     const float sampleCount =
         static_cast<float>(columns * rows);
     ImGui::TextDisabled(
-        "Mean %.3f | present %.1f%% | full %.1f%%",
+        Tr("Mean %.3f | present %.1f%% | full %.1f%%"),
         static_cast<float>(total / sampleCount),
         100.0F * static_cast<float>(nonZero) / sampleCount,
         100.0F * static_cast<float>(full) / sampleCount);
@@ -164,63 +168,63 @@ bool DrawGrassTextureRuleControls(GrassPlacementRule& rule, bool surfaceControls
     const auto averageColor =
         GrassTextureSourceCache::Instance().AcquireAverageColor(
             rule.Target.Rgba8Hash);
-    ImGui::Text("Grass mask: %s (%ux%u)",
+    ImGui::Text(Tr("Grass mask: %s (%ux%u)"),
                 scalarMask.Samples.empty() ? "waiting" : "ready",
                 scalarMask.Width, scalarMask.Height);
     if (averageColor.has_value()) {
         ImGui::ColorButton(
-            "Texture average",
+            Tr("Texture average"),
             ImVec4((*averageColor)[0], (*averageColor)[1],
                    (*averageColor)[2], 1.0F),
             ImGuiColorEditFlags_NoTooltip,
             ImVec2(20.0F, 20.0F));
         ImGui::SameLine();
         ImGui::TextDisabled(
-            "alpha-weighted average RGB %.3f, %.3f, %.3f",
+            Tr("alpha-weighted average RGB %.3f, %.3f, %.3f"),
             (*averageColor)[0], (*averageColor)[1],
             (*averageColor)[2]);
     }
     const char* const channels[] = {
-        "Red", "Green", "Blue", "Alpha", "Luminance"};
+        Tr("Red"), Tr("Green"), Tr("Blue"), Tr("Alpha"), Tr("Luminance")};
     const char* const wraps[] = {
-        "Material", "Clamp", "Repeat", "Mirror"};
-    ImGui::SeparatorText("Texture mask");
+        Tr("Material"), Tr("Clamp"), Tr("Repeat"), Tr("Mirror")};
+    ImGui::SeparatorText(Tr("Texture mask"));
     changed |=
-        EnumCombo("Sample channel", rule.Channel, channels);
+        EnumCombo(Tr("Sample channel"), rule.Channel, channels);
     changed |=
-        EnumCombo("UV wrap", rule.Wrap, wraps);
+        EnumCombo(Tr("UV wrap"), rule.Wrap, wraps);
     changed |=
-        ImGui::Checkbox("Invert mask", &rule.Invert);
+        ImGui::Checkbox(Tr("Invert mask"), &rule.Invert);
     changed |= ImGui::SliderFloat(
-        "Input black", &rule.InputBlack,
+        Tr("Input black"), &rule.InputBlack,
         0.0F, rule.InputWhite - 0.001F, "%.3f");
     changed |= ImGui::SliderFloat(
-        "Input white", &rule.InputWhite,
+        Tr("Input white"), &rule.InputWhite,
         rule.InputBlack + 0.001F, 1.0F, "%.3f");
     changed |= ImGui::SliderFloat(
-        "Response exponent", &rule.ResponseExponent,
+        Tr("Response exponent"), &rule.ResponseExponent,
         0.05F, 8.0F,
         "%.2f", ImGuiSliderFlags_Logarithmic);
     changed |= ImGui::SliderFloat(
-        "Output black", &rule.OutputBlack,
+        Tr("Output black"), &rule.OutputBlack,
         0.0F, 1.0F, "%.3f");
-    changed |= ImGui::SliderFloat("Output white", &rule.OutputWhite, 0.0F, 1.0F, "%.3f");
+    changed |= ImGui::SliderFloat(Tr("Output white"), &rule.OutputWhite, 0.0F, 1.0F, "%.3f");
     changed |= DrawMaskPreview(GrassTextureSourceCache::Instance().AcquireMask(rule.Target.Rgba8Hash, rule.Channel),
                                rule, previewStrength);
 
-    ImGui::SeparatorText("Active rectangles");
+    ImGui::SeparatorText(Tr("Active rectangles"));
     if (rule.ActiveRects.empty())
-        ImGui::TextDisabled("None: the whole mask applies. Drag on the preview to add one.");
+        ImGui::TextDisabled(Tr("None: the whole mask applies. Drag on the preview to add one."));
     else
-        ImGui::TextDisabled("Only inside them the mask applies; elsewhere it is 0 (right-click removes).");
+        ImGui::TextDisabled(Tr("Only inside them the mask applies; elsewhere it is 0 (right-click removes)."));
     for (size_t i = 0; i < rule.ActiveRects.size(); ++i) {
         auto& rect = rule.ActiveRects[i];
         ImGui::PushID(static_cast<int>(i));
-        changed |= ImGui::DragFloatRange2("U", &rect.MinU, &rect.MaxU, 0.002F, 0.0F, 1.0F, "%.3f", "%.3f",
+        changed |= ImGui::DragFloatRange2(Tr("U"), &rect.MinU, &rect.MaxU, 0.002F, 0.0F, 1.0F, "%.3f", "%.3f",
                                           ImGuiSliderFlags_AlwaysClamp);
-        changed |= ImGui::DragFloatRange2("V", &rect.MinV, &rect.MaxV, 0.002F, 0.0F, 1.0F, "%.3f", "%.3f",
+        changed |= ImGui::DragFloatRange2(Tr("V"), &rect.MinV, &rect.MaxV, 0.002F, 0.0F, 1.0F, "%.3f", "%.3f",
                                           ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::SmallButton("Remove rectangle")) {
+        if (ImGui::SmallButton(Tr("Remove rectangle"))) {
             rule.ActiveRects.erase(rule.ActiveRects.begin() + static_cast<std::ptrdiff_t>(i));
             changed = true;
             ImGui::PopID();
@@ -228,13 +232,13 @@ bool DrawGrassTextureRuleControls(GrassPlacementRule& rule, bool surfaceControls
         }
         ImGui::PopID();
     }
-    if (rule.ActiveRects.size() < kMaximumGrassMaskRects && ImGui::Button("Add rectangle")) {
+    if (rule.ActiveRects.size() < kMaximumGrassMaskRects && ImGui::Button(Tr("Add rectangle"))) {
         rule.ActiveRects.push_back({0.25F, 0.25F, 0.75F, 0.75F});
         changed = true;
     }
     if (!rule.ActiveRects.empty()) {
         ImGui::SameLine();
-        if (ImGui::Button("Clear rectangles")) {
+        if (ImGui::Button(Tr("Clear rectangles"))) {
             rule.ActiveRects.clear();
             changed = true;
         }
@@ -242,13 +246,13 @@ bool DrawGrassTextureRuleControls(GrassPlacementRule& rule, bool surfaceControls
 
     if (!surfaceControls)
         return changed;
-    ImGui::SeparatorText("Surface filtering");
+    ImGui::SeparatorText(Tr("Surface filtering"));
     changed |= ImGui::SliderFloat(
-        "Maximum surface slope",
+        Tr("Maximum surface slope"),
         &rule.MaximumSlopeDegrees,
-        0.0F, 90.0F, "%.0f deg");
+        0.0F, 90.0F, Tr("%.0f deg"));
     changed |= ImGui::SliderFloat(
-        "Surface offset", &rule.NormalOffset,
+        Tr("Surface offset"), &rule.NormalOffset,
         -10.0F, 10.0F, "%.2f");
     return changed;
 }

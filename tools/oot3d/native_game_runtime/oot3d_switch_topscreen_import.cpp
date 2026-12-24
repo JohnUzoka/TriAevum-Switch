@@ -7,6 +7,7 @@
 #include "oot3d_switch_network.h"
 #include "oot3d_roll_dash.h"
 #include "oot3d_topscreen_import.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <switch.h>
 
@@ -25,6 +26,9 @@
 #include <vector>
 
 namespace Oot3dNativeGame {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -63,9 +67,7 @@ bool SaveOfferSetting(ts::OfferSetting setting) {
 }
 
 std::string Megabytes(std::uint64_t bytes) {
-    char text[32];
-    std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / 1e6);
-    return text;
+    return TrFormat("%.1f MB", static_cast<double>(bytes) / 1e6);
 }
 
 std::string Bar(std::uint64_t done, std::uint64_t total) {
@@ -78,10 +80,10 @@ std::string Bar(std::uint64_t done, std::uint64_t total) {
 }
 
 std::string Attribution(const ts::Archive& archive) {
-    return std::string("The HUD and menu art of this port comes from the mod\n  ") + ts::kModName + " " +
-           archive.Version + " by " + ts::kModAuthor + "\n  " + ts::kModPage +
-           "\nIts license (" + ts::kModLicense + ") lets you download and install\n"
-           "it, but not share it, so it is not included with this game.\n\n";
+    return TrFormat("The HUD and menu art of this port comes from the mod\n  %s %s by %s\n  %s\n"
+                    "Its license (%s) lets you download and install\n"
+                    "it, but not share it, so it is not included with this game.\n\n",
+                    ts::kModName, archive.Version, ts::kModAuthor, ts::kModPage, ts::kModLicense);
 }
 
 // `packExists` / `hdArtExists`: what is already installed; with both, the
@@ -92,27 +94,32 @@ std::string Offer(bool packExists, bool hdArtExists) {
     const std::string size = std::to_string((archive.Bytes + 500'000) / 1'000'000) + " MB";
     const std::string what =
         packExists && hdArtExists
-            ? "Roll dash (L3+R3 > Game > Gameplay) is on: Link dashes with the mod's\n"
-              "dash animations, which your HUD textures were built without. The\n"
-              "console can download the mod from GameBanana (" + size + ") and build them\n"
-              "again with the animations. Nothing else from the mod is installed, and\n"
-              "the download is deleted afterwards. Without them, Link dashes with his\n"
-              "normal run animation.\n\n"
+            ? TrFormat(
+                  "Roll dash (L3+R3 > Game > Gameplay) is on: Link dashes with the mod's\n"
+                  "dash animations, which your HUD textures were built without. The\n"
+                  "console can download the mod from GameBanana (%s) and build them\n"
+                  "again with the animations. Nothing else from the mod is installed, and\n"
+                  "the download is deleted afterwards. Without them, Link dashes with his\n"
+                  "normal run animation.\n\n",
+                  size.c_str())
         : packExists
-            ? "Your HUD textures were built by an earlier version. This one also\n"
-              "builds the mod's HD HUD art (sharp buttons, D-pad, labels, hearts\n"
-              "and cursor at 720p), which needs the mod again: the console can download it\n"
-              "from GameBanana (" + size + ") and rebuild the textures from your own\n"
-              "game data. Nothing else from the mod is installed, and the download\n"
-              "is deleted afterwards. Without it, the HUD keeps its current art.\n\n"
-            : "The console can download it from GameBanana (" + size + ") and build the\n"
-              "textures, the HD HUD art and the HD text font from your own game data.\n"
-              "Nothing else from the mod is installed, and the download is deleted\n"
-              "afterwards. Without them, parts of the HUD may be missing.\n\n";
+            ? TrFormat(
+                  "Your HUD textures were built by an earlier version. This one also\n"
+                  "builds the mod's HD HUD art (sharp buttons, D-pad, labels, hearts\n"
+                  "and cursor at 720p), which needs the mod again: the console can download it\n"
+                  "from GameBanana (%s) and rebuild the textures from your own\n"
+                  "game data. Nothing else from the mod is installed, and the download\n"
+                  "is deleted afterwards. Without it, the HUD keeps its current art.\n\n",
+                  size.c_str())
+            : TrFormat("The console can download it from GameBanana (%s) and build the\n"
+                       "textures, the HD HUD art and the HD text font from your own game data.\n"
+                       "Nothing else from the mod is installed, and the download is deleted\n"
+                       "afterwards. Without them, parts of the HUD may be missing.\n\n",
+                       size.c_str());
     return Attribution(archive) + what +
-           "  A  Download (" + size + ") and start the game\n"
-           "  B  Not now (ask again at the next start)\n"
-           "  X  Never ask again (L3+R3 > Updates can turn this back on)\n";
+           TrFormat("  A  Download (%s) and start the game\n", size.c_str()) +
+           Tr("  B  Not now (ask again at the next start)") + "\n" +
+           Tr("  X  Never ask again (L3+R3 > Updates can turn this back on)") + "\n";
 }
 
 struct Download {
@@ -134,12 +141,12 @@ void RunDownload(const ts::Archive& archive, const fs::path& path, Download& sta
     };
     SwitchNetwork::NetworkSession network;
     if (!network.Ready()) {
-        finish(false, "No network: connect the console to the internet and try again.");
+        finish(false, Tr("No network: connect the console to the internet and try again."));
         return;
     }
     std::unique_ptr<std::FILE, int (*)(std::FILE*)> out(std::fopen(path.c_str(), "wb"), &std::fclose);
     if (!out) {
-        finish(false, "Cannot write " + path.string() + ".");
+        finish(false, TrFormat("Cannot write %s.", path.string().c_str()));
         return;
     }
     std::vector<char> buffer(kWriteBuffer);
@@ -163,17 +170,19 @@ void RunDownload(const ts::Archive& archive, const fs::path& path, Download& sta
         std::to_string(transfer.Received) + " bytes, sha256 " + digest + (error.empty() ? "" : ", " + error));
     if (result == SwitchNetwork::GetResult::Cancelled) {
         state.Cancelled = true;
-        finish(false, "Download cancelled.");
+        finish(false, Tr("Download cancelled."));
     } else if (result == SwitchNetwork::GetResult::Failed) {
-        finish(false, "The download from GameBanana failed: " + error + ".");
+        finish(false, TrFormat("The download from GameBanana failed: %s.", error.c_str()));
     } else if (!closed) {
-        finish(false, "Cannot write " + path.string() + " (SD card full?).");
+        finish(false, TrFormat("Cannot write %s (SD card full?).", path.string().c_str()));
     } else if (transfer.Received != archive.Bytes || digest != archive.Sha256) {
-        finish(false, "GameBanana sent a different file than the " + std::string(archive.Version) +
-                          " release this\ngame knows (" + std::to_string(transfer.Received) +
-                          " bytes, SHA-256\n" + digest + ").\n"
-                          "The mod may have been updated; a later version of this game will\n"
-                          "support it. Nothing was installed.");
+        finish(false,
+               TrFormat("GameBanana sent a different file than the %s release this\n"
+                        "game knows (%llu bytes, SHA-256\n%s).\n"
+                        "The mod may have been updated; a later version of this game will\n"
+                        "support it. Nothing was installed.",
+                        archive.Version, static_cast<unsigned long long>(transfer.Received),
+                        digest.c_str()));
     } else {
         finish(true, {});
     }
@@ -184,7 +193,7 @@ enum class Outcome { Installed, Failed, Cancelled, Left };
 // Builds and installs from a verified archive.
 Outcome BuildFrom(SwitchConsoleScreen& screen, const fs::path& archivePath, const ts::Archive& archive,
                   const std::string& header, std::string* failure) {
-    screen.Show(header + "Building the textures from game/romfs.bin...\n");
+    screen.Show(header + Tr("Building the textures from game/romfs.bin...") + "\n");
     try {
         const ts::Outputs outputs = ts::Build(archivePath, archive, Root() / "game" / "romfs.bin");
         ts::Install(outputs, Config());
@@ -201,7 +210,7 @@ Outcome BuildFrom(SwitchConsoleScreen& screen, const fs::path& archivePath, cons
             " from " + archivePath.filename().string() + " " + archive.Version);
         return Outcome::Installed;
     } catch (const std::exception& error) {
-        *failure = std::string("Could not build the textures: ") + error.what() + ".";
+        *failure = TrFormat("Could not build the textures: %s.", error.what());
         return Outcome::Failed;
     }
 }
@@ -212,8 +221,10 @@ Outcome DownloadAndBuild(SwitchConsoleScreen& screen, std::string* failure) {
     std::error_code error;
     const auto space = fs::space(Root(), error);
     if (!error && space.available < archive.Bytes + kSpareBytes) {
-        *failure = "Not enough space on the SD card: " + Megabytes(archive.Bytes + kSpareBytes) + " needed, " +
-                   Megabytes(space.available) + " free.";
+        const std::string needed = Megabytes(archive.Bytes + kSpareBytes);
+        const std::string available = Megabytes(space.available);
+        *failure = TrFormat("Not enough space on the SD card: %s needed, %s free.", needed.c_str(),
+                            available.c_str());
         return Outcome::Failed;
     }
     fs::path partial = Root() / archive.FileName;
@@ -246,9 +257,12 @@ Outcome DownloadAndBuild(SwitchConsoleScreen& screen, std::string* failure) {
         if (percent != shownPercent || cancelling != shownCancel) {
             shownPercent = percent;
             shownCancel = cancelling;
-            screen.Show(header + "Downloading " + archive.FileName + " from GameBanana...\n" +
+            const std::string cancelLine =
+                cancelling ? "\n\n" + std::string(Tr("Cancelling...")) + "\n"
+                           : "\n\n" + std::string(Tr("  B  Cancel")) + "\n";
+            screen.Show(header + TrFormat("Downloading %s from GameBanana...\n", archive.FileName) +
                         Bar(done, archive.Bytes) + "  " + Megabytes(done) + " / " + Megabytes(archive.Bytes) +
-                        (cancelling ? "\n\nCancelling...\n" : "\n\n  B  Cancel\n"));
+                        cancelLine);
         }
     }
     worker.join();
@@ -305,16 +319,17 @@ bool RunSwitchTopScreenImport() {
     if (dashAnimationsMissing)
         Log("Roll dash is on without Link's dash animations (" + std::string(kRollDashAnimationsName) + ")");
 
-    SwitchConsoleScreen& screen = StartupScreen("Ocarina of Time 3D - HUD textures");
+    SwitchConsoleScreen& screen = StartupScreen(Tr("Ocarina of Time 3D - HUD textures"));
     std::string notice;
     if (local) {
         const fs::path& localPath = local->first;
         // The player copied the archive here: build from it without asking.
-        screen.Show("Checking " + localPath.filename().string() + "...\n");
+        screen.Show(TrFormat("Checking %s...\n", localPath.filename().string().c_str()));
         std::string reason;
         const ts::Archive* archive = ts::IdentifyArchiveFile(localPath, &reason, [&](std::uint64_t done, std::uint64_t total) {
             if (done % (8U << 20U) < (1U << 20U) || done == total)
-                screen.Show("Checking " + localPath.filename().string() + "...\n" + Bar(done, total) + "\n");
+                screen.Show(TrFormat("Checking %s...\n", localPath.filename().string().c_str()) +
+                            Bar(done, total) + "\n");
         });
         if (archive) {
             std::string failure;
@@ -323,10 +338,10 @@ bool RunSwitchTopScreenImport() {
             notice = failure + "\n\n";
         } else {
             Log("rejected " + localPath.string() + ": " + reason);
-            notice = reason + ".\nIt was left on the SD card untouched.\n\n";
+            notice = reason + Tr(".\nIt was left on the SD card untouched.") + "\n\n";
         }
         if (setting == ts::OfferSetting::Never) {
-            screen.Show(notice + "Press A to start the game.\n");
+            screen.Show(notice + Tr("Press A to start the game.") + "\n");
             return screen.Wait(HidNpadButton_A).has_value();
         }
     }
@@ -342,8 +357,8 @@ bool RunSwitchTopScreenImport() {
         if (*button & HidNpadButton_X) {
             Log("offer: never");
             if (!SaveOfferSetting(ts::OfferSetting::Never)) {
-                screen.Show("Could not write config/" + std::string(ts::kOfferSettingName) +
-                            ".\n\nPress A to start the game.\n");
+                screen.Show(TrFormat("Could not write config/%s.\n\nPress A to start the game.\n",
+                                     ts::kOfferSettingName));
                 return screen.Wait(HidNpadButton_A).has_value();
             }
             return true;
@@ -356,17 +371,19 @@ bool RunSwitchTopScreenImport() {
             return false;
         case Outcome::Cancelled:
             Log("download cancelled");
-            notice = "Download cancelled.\n\n";
+            notice = std::string(Tr("Download cancelled.")) + "\n\n";
             continue;
         case Outcome::Failed:
             break;
         }
         Log("failed: " + failure);
-        screen.Show(failure + "\n\nYou can also download " + ts::DownloadArchive().FileName + " from\n" +
-                    ts::kModPage + " on a PC and copy it to\nsdmc:/switch/oot3dre/; the next start builds from it.\n\n"
-                    "  A  Try again\n"
-                    "  B  Start the game without them (ask again next time)\n"
-                    "  X  Never ask again\n");
+        screen.Show(failure + TrFormat("\n\nYou can also download %s from\n"
+                                       "%s on a PC and copy it to\n"
+                                       "sdmc:/switch/oot3dre/; the next start builds from it.\n\n"
+                                       "  A  Try again\n"
+                                       "  B  Start the game without them (ask again next time)\n"
+                                       "  X  Never ask again\n",
+                                       ts::DownloadArchive().FileName, ts::kModPage));
         const auto choice = screen.Wait(HidNpadButton_A | HidNpadButton_B | HidNpadButton_X);
         if (!choice) return false;
         if (*choice & HidNpadButton_B) return true;

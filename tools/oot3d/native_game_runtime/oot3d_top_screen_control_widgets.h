@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_top_screen_config.h"
 #include "oot3d_control_settings_widgets.h"
 #include <imgui.h>
@@ -31,25 +32,27 @@ inline void CopyTopScreenControlSettings(const TopScreenUiConfig& source, TopScr
 }
 
 inline bool DrawTopScreenCameraBehavior(TopScreenUiConfig& config) {
-    bool changed = ImGui::Checkbox("Enabled##freecam", &config.FreeCameraEnabled);
+    using Fast::Oot3d::UiI18n::Tr;
+    using Fast::Oot3d::UiI18n::TrLabel;
+    bool changed = ImGui::Checkbox(TrLabel("Enabled##freecam"), &config.FreeCameraEnabled);
     int speed = config.FreeCameraSpeedLevel;
-    if (ControlWidgets::SliderInt("Speed##freecam", &speed, 0, 6)) {
+    if (ControlWidgets::SliderInt(TrLabel("Speed##freecam"), &speed, 0, 6)) {
         config.FreeCameraSpeedLevel = static_cast<uint8_t>(speed);
         changed = true;
     }
-    changed |= ImGui::Checkbox("Invert X##freecam", &config.FreeCameraInvertX);
-    changed |= ImGui::Checkbox("Invert Y##freecam", &config.FreeCameraInvertY);
+    changed |= ImGui::Checkbox(TrLabel("Invert X##freecam"), &config.FreeCameraInvertX);
+    changed |= ImGui::Checkbox(TrLabel("Invert Y##freecam"), &config.FreeCameraInvertY);
     int zoom = config.CameraZoomPercent, fov = config.CameraFovPercent;
-    if (ControlWidgets::SliderInt("Regular camera zoom", &zoom, kTopScreenCameraZoomMinimum, kTopScreenCameraZoomMaximum, "%d%%")) {
+    if (ControlWidgets::SliderInt(Tr("Regular camera zoom"), &zoom, kTopScreenCameraZoomMinimum, kTopScreenCameraZoomMaximum, "%d%%")) {
         config.CameraZoomPercent = static_cast<uint8_t>(zoom / 5 * 5);
         changed = true;
     }
     int freeZoom = config.FreeCameraZoomPercent;
-    if (ControlWidgets::SliderInt("Free camera zoom", &freeZoom, kTopScreenCameraZoomMinimum, kTopScreenCameraZoomMaximum, "%d%%")) {
+    if (ControlWidgets::SliderInt(Tr("Free camera zoom"), &freeZoom, kTopScreenCameraZoomMinimum, kTopScreenCameraZoomMaximum, "%d%%")) {
         config.FreeCameraZoomPercent = static_cast<uint8_t>(freeZoom / 5 * 5);
         changed = true;
     }
-    if (ControlWidgets::SliderInt("Field of view", &fov, kTopScreenCameraFovMinimum, kTopScreenCameraFovMaximum, "%d%%")) {
+    if (ControlWidgets::SliderInt(Tr("Field of view"), &fov, kTopScreenCameraFovMinimum, kTopScreenCameraFovMaximum, "%d%%")) {
         config.CameraFovPercent = static_cast<uint8_t>(fov / 5 * 5);
         changed = true;
     }
@@ -57,21 +60,23 @@ inline bool DrawTopScreenCameraBehavior(TopScreenUiConfig& config) {
 }
 
 inline bool DrawTopScreenStickAiming(TopScreenUiConfig& config) {
-    ImGui::SeparatorText("C-stick aiming");
+    using Fast::Oot3d::UiI18n::Tr;
+    using Fast::Oot3d::UiI18n::TrLabel;
+    ImGui::SeparatorText(Tr("C-stick aiming"));
     bool changed = false;
     int speed = config.CStickAimSpeedLevel;
-    if (ControlWidgets::SliderInt("Speed##aim", &speed, 0, 6)) {
+    if (ControlWidgets::SliderInt(TrLabel("Speed##aim"), &speed, 0, 6)) {
         config.CStickAimSpeedLevel = static_cast<uint8_t>(speed);
         changed = true;
     }
-    constexpr const char* smoothingLabels[]{"Off", "Light", "Medium", "Default", "Heavy"};
+    const char* smoothingLabels[]{Tr("Off"), Tr("Light"), Tr("Medium"), Tr("Default"), Tr("Heavy")};
     int smoothing = static_cast<int>(config.FreeCameraSmoothing);
-    if (ControlWidgets::Combo("Smoothing##aim", &smoothing, smoothingLabels, 5)) {
+    if (ControlWidgets::Combo(TrLabel("Smoothing##aim"), &smoothing, smoothingLabels, 5)) {
         config.FreeCameraSmoothing = static_cast<TopScreenFreeCameraSmoothing>(smoothing);
         changed = true;
     }
-    changed |= ImGui::Checkbox("Invert X##aim", &config.CStickAimInvertX);
-    changed |= ImGui::Checkbox("Invert Y##aim", &config.CStickAimInvertY);
+    changed |= ImGui::Checkbox(TrLabel("Invert X##aim"), &config.CStickAimInvertX);
+    changed |= ImGui::Checkbox(TrLabel("Invert Y##aim"), &config.CStickAimInvertY);
     return changed;
 }
 
@@ -79,18 +84,19 @@ inline bool DrawTopScreenStickAiming(TopScreenUiConfig& config) {
 // triggers"), else on R / L, as the HUD's labels say
 // (SetTopScreenSwappedItemLabels).
 inline bool DrawTopScreenActionBindings(TopScreenUiConfig& config, bool itemIZr, bool itemIIZl) {
-    const char* labels[]{"None", "View", "Ocarina", "Iron Boots", "Hover Boots",
-        itemIZr ? "Item ZR" : "Item R", itemIIZl ? "Item ZL" : "Item L", "Sword toggle",
-        "All boots", "Minimap toggle", "Boomerang", "Slingshot", "Tunic toggle",
-        "Shield toggle", "Item"};
-    constexpr const char* directions[]{"Up", "Down", "Left", "Right"};
-    constexpr const char* itemDirections[]{"Up item", "Down item", "Left item", "Right item"};
+    using Fast::Oot3d::UiI18n::Tr;
+    const char* labels[]{Tr("None"), Tr("View"), Tr("Ocarina"), Tr("Iron Boots"), Tr("Hover Boots"),
+        itemIZr ? Tr("Item ZR") : Tr("Item R"), itemIIZl ? Tr("Item ZL") : Tr("Item L"), Tr("Sword toggle"),
+        Tr("All boots"), Tr("Minimap toggle"), Tr("Boomerang"), Tr("Slingshot"), Tr("Tunic toggle"),
+        Tr("Shield toggle"), Tr("Item")};
+    const char* directions[]{Tr("Up"), Tr("Down"), Tr("Left"), Tr("Right")};
+    const char* itemDirections[]{Tr("Up item"), Tr("Down item"), Tr("Left item"), Tr("Right item")};
     // None, then kTopScreenDpadItemSlots in order.
-    constexpr const char* itemLabels[]{"None", "Deku Sticks", "Deku Nuts", "Bombs", "Bow",
-        "Din's Fire", "Slingshot", "Ocarina", "Bombchus", "Hookshot", "Farore's Wind",
-        "Boomerang", "Lens of Truth", "Magic Beans", "Megaton Hammer", "Nayru's Love",
-        "Bottle 1", "Bottle 2", "Bottle 3", "Bottle 4", "Adult trade item",
-        "Child trade item or mask"};
+    const char* itemLabels[]{Tr("None"), Tr("Deku Sticks"), Tr("Deku Nuts"), Tr("Bombs"), Tr("Bow"),
+        Tr("Din's Fire"), Tr("Slingshot"), Tr("Ocarina"), Tr("Bombchus"), Tr("Hookshot"), Tr("Farore's Wind"),
+        Tr("Boomerang"), Tr("Lens of Truth"), Tr("Magic Beans"), Tr("Megaton Hammer"), Tr("Nayru's Love"),
+        Tr("Bottle 1"), Tr("Bottle 2"), Tr("Bottle 3"), Tr("Bottle 4"), Tr("Adult trade item"),
+        Tr("Child trade item or mask")};
     static_assert(std::size(itemLabels) == kTopScreenDpadItemSlots.size() + 1);
     bool changed = false;
     const auto draw = [&](const char* id, auto& bindings, auto& slots) {
@@ -119,15 +125,15 @@ inline bool DrawTopScreenActionBindings(TopScreenUiConfig& config, bool itemIZr,
         }
         ImGui::PopID();
     };
-    draw("Child D-pad", config.ChildDpad, config.ChildDpadItemSlots);
-    draw("Adult D-pad", config.AdultDpad, config.AdultDpadItemSlots);
+    draw(Tr("Child D-pad"), config.ChildDpad, config.ChildDpadItemSlots);
+    draw(Tr("Adult D-pad"), config.AdultDpad, config.AdultDpadItemSlots);
     int select = static_cast<int>(config.SelectAction);
-    constexpr const char* actions[]{"Open Save screen", "Toggle minimap"};
-    if (ControlWidgets::Combo("SELECT action", &select, actions, 2)) {
+    const char* actions[]{Tr("Open Save screen"), Tr("Toggle minimap")};
+    if (ControlWidgets::Combo(Tr("SELECT action"), &select, actions, 2)) {
         config.SelectAction = static_cast<TopScreenSelectAction>(select);
         changed = true;
     }
-    changed |= ImGui::Checkbox("B exits Items to Save screen", &config.ExitItemsToSaveScreen);
+    changed |= ImGui::Checkbox(Tr("B exits Items to Save screen"), &config.ExitItemsToSaveScreen);
     return changed;
 }
 

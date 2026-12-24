@@ -1,5 +1,7 @@
 #include "oot3d_dev_tools_panel.h"
 
+#include "fast/oot3d/ui_i18n.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -8,6 +10,8 @@
 
 namespace Oot3dNativeGame {
 namespace {
+
+using Fast::Oot3d::UiI18n::Tr;
 
 class DevToolsPanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
  public:
@@ -35,10 +39,10 @@ class DevToolsPanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
 
  private:
   void DrawFreeCamera() {
-    ImGui::SeparatorText("Free camera");
+    ImGui::SeparatorText(Tr("Free camera"));
     bool active = mFreeCamera->Active();
 #if defined(__SWITCH__)
-    if (ImGui::Checkbox("Free camera", &active)) mFreeCamera->SetActive(active);
+    if (ImGui::Checkbox(Tr("Free camera"), &active)) mFreeCamera->SetActive(active);
     Tooltip("A camera detached from Link: the game draws from it and Link stays still. "
             "Left stick moves, right stick looks, L/R down/up.");
 #else
@@ -110,9 +114,9 @@ class DevToolsPanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
       ImGui::RadioButton("Adult", &age, 0);
       options.Age = age == 0 ? DevWarpAge::Adult : DevWarpAge::Child;
       int night = options.Night ? 1 : 0;
-      ImGui::RadioButton("Day", &night, 0);
+      ImGui::RadioButton(Tr("Day"), &night, 0);
       ImGui::SameLine();
-      ImGui::RadioButton("Night", &night, 1);
+      ImGui::RadioButton(Tr("Night"), &night, 1);
       options.Night = night != 0;
     } else {
       const auto scenes = DevWarpVanillaEntrances();

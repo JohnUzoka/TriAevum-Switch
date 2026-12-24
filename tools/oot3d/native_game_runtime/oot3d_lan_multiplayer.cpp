@@ -1,5 +1,6 @@
 #include "oot3d_lan_multiplayer.h"
 
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_game_log.h"
 #include "oot3d_lan_actors.h"
 #include "oot3d_native_a32_process.h"
@@ -22,6 +23,9 @@
 #endif
 
 namespace Oot3dNativeGame {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 
 using Oot3dA32Window::kNativeGameMode;
@@ -212,7 +216,7 @@ std::string DefaultName() {
   }
   if (!name.empty()) return name;
 #endif
-  return "Player";
+  return Tr("Player");
 }
 
 bool IsProgressMessage(std::span<const std::uint8_t> bytes) {
@@ -233,15 +237,15 @@ LanProgress::SceneView WalletGameplayView(NativeA32Memory &memory) {
 
 std::string DescribeLanDisconnect(Lan::DisconnectReason reason) {
   switch (reason) {
-  case Lan::DisconnectReason::Left: return "left the session";
-  case Lan::DisconnectReason::HostLeft: return "the host ended the session";
-  case Lan::DisconnectReason::TimedOut: return "lost the connection (no answer for 5 s)";
-  case Lan::DisconnectReason::NoAnswer: return "no host answered at that address";
-  case Lan::DisconnectReason::Full: return "the session is full";
-  case Lan::DisconnectReason::VersionMismatch: return "the host runs another version of the game";
-  case Lan::DisconnectReason::BadRequest: return "the host refused the request";
+  case Lan::DisconnectReason::Left: return Tr("left the session");
+  case Lan::DisconnectReason::HostLeft: return Tr("the host ended the session");
+  case Lan::DisconnectReason::TimedOut: return Tr("lost the connection (no answer for 5 s)");
+  case Lan::DisconnectReason::NoAnswer: return Tr("no host answered at that address");
+  case Lan::DisconnectReason::Full: return Tr("the session is full");
+  case Lan::DisconnectReason::VersionMismatch: return Tr("the host runs another version of the game");
+  case Lan::DisconnectReason::BadRequest: return Tr("the host refused the request");
   }
-  return "disconnected";
+  return Tr("disconnected");
 }
 
 LanMultiplayer::LanMultiplayer(std::filesystem::path config) : mConfig(std::move(config)) {
@@ -343,7 +347,7 @@ std::string LanMultiplayer::PlayerName(std::uint8_t player) const {
   if (mSession)
     for (const Lan::PlayerInfo &info : mSession->Players())
       if (info.Id == player) return info.Name;
-  return "Another player";
+  return Tr("Another player");
 }
 
 bool LanMultiplayer::EnsureSession() {
@@ -365,18 +369,19 @@ void LanMultiplayer::RunCommand(const PendingCommand &command) {
     if (inSession || !EnsureSession()) return;
     mSession->StopBrowsing();
     if (mSession->Host(name, kLanPlayersMax))
-      SetMessage("hosting on port " + std::to_string(mSession->LocalPort()) + " as " + mSession->LocalName());
+      SetMessage(TrFormat("hosting on port %u as %s", static_cast<unsigned>(mSession->LocalPort()),
+                          mSession->LocalName().c_str()));
     else
-      SetMessage("could not open a network socket to host");
+      SetMessage(Tr("could not open a network socket to host"));
     return;
   case Command::Join: {
     if (inSession || !EnsureSession()) return;
     mSession->StopBrowsing();
     if (!mSession->Join(command.Address, name)) {
-      SetMessage("not an address: " + command.Address);
+      SetMessage(TrFormat("not an address: %s", command.Address.c_str()));
       return;
     }
-    SetMessage("joining " + command.Address + "...");
+    SetMessage(TrFormat("joining %s...", command.Address.c_str()));
     {
       std::lock_guard lock(mMutex);
       mLastHost = command.Address;
@@ -401,7 +406,7 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
     mCopiedEnemyHits->Handle(event);
     switch (event.Type) {
     case Lan::EventType::Connected:
-      SetMessage("joined as " + event.Name);
+      SetMessage(TrFormat("joined as %s", event.Name.c_str()));
       mProgress.RequestSnapshot();
       mPuzzles.RequestSnapshot();
       mSettledBlocks.RequestSnapshot();
@@ -409,7 +414,7 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       break;
     case Lan::EventType::PlayerJoined:
       WriteGameLog("multiplayer: " + event.Name + " joined (player " + std::to_string(event.Player + 1) + ")");
-      PushFeed(event.Name + " joined");
+      PushFeed(TrFormat("%s joined", event.Name.c_str()));
       // Every player sends its progress to the newcomer's union.
       mProgress.RequestSnapshot();
       mPuzzles.RequestSnapshot();
@@ -422,7 +427,8 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       if (mSession->State() == Lan::SessionState::Host) RememberPlayer(event.Player);
       break;
     case Lan::EventType::PlayerLeft:
-      PushFeed(event.Name + (event.Leave == Lan::LeaveReason::TimedOut ? " lost the connection" : " left"));
+      PushFeed(event.Leave == Lan::LeaveReason::TimedOut ? TrFormat("%s lost the connection", event.Name.c_str())
+                                                         : TrFormat("%s left", event.Name.c_str()));
       if (event.Player < mRemotePoses.size()) mRemotePoses[event.Player].reset();
       mPuzzles.PeerLeft(event.Player);
       mSettledBlocks.PeerLeft(event.Player);
@@ -469,7 +475,7 @@ void LanMultiplayer::HandleEvents(const std::vector<Lan::Event> &events) {
       break;
     case Lan::EventType::Disconnected:
       SetMessage(DescribeLanDisconnect(event.Disconnect));
-      PushFeed("Multiplayer: " + DescribeLanDisconnect(event.Disconnect));
+      PushFeed(TrFormat("Multiplayer: %s", DescribeLanDisconnect(event.Disconnect).c_str()));
       mRemotePoses = {};
       mProgress.Reset();
       mPuzzles.Reset();
@@ -512,7 +518,7 @@ void LanMultiplayer::RunLobby(std::uint64_t nowMs) {
   case Lan::Lobby::ActionType::StartSearch:
     if (!EnsureSession()) break;
     mSession->SetKnownHosts(mKnownHosts);
-    if (!mSession->StartBrowsing()) SetMessage("could not search this network (no connection?)");
+    if (!mSession->StartBrowsing()) SetMessage(Tr("could not search this network (no connection?)"));
     break;
   case Lan::Lobby::ActionType::StopSearch:
     if (mSession) mSession->StopBrowsing();
@@ -522,20 +528,21 @@ void LanMultiplayer::RunLobby(std::uint64_t nowMs) {
     for (const Lan::SessionInfo &session : sessions)
       if (session.Host == action.Target) label = session.HostName + "'s game (" + label + ")";
     RunCommand({Command::Join, Lan::FormatAddress(action.Target)});
-    if (mSession && mSession->State() == Lan::SessionState::Joining) SetMessage("Play together: joining " + label);
+    if (mSession && mSession->State() == Lan::SessionState::Joining)
+      SetMessage(TrFormat("Play together: joining %s", label.c_str()));
     break;
   }
   case Lan::Lobby::ActionType::Host:
     RunCommand({Command::Host, {}});
     if (mSession && mSession->State() == Lan::SessionState::Host)
-      SetMessage("Play together: no game found nearby, so you are hosting; others will find yours");
+      SetMessage(Tr("Play together: no game found nearby, so you are hosting; others will find yours"));
     break;
   case Lan::Lobby::ActionType::Rejoin:
     WriteGameLog("multiplayer: another player hosted at the same moment; joining their game");
     RunCommand({Command::Leave, {}});
     RunCommand({Command::Join, Lan::FormatAddress(action.Target)});
     if (mSession && mSession->State() == Lan::SessionState::Joining)
-      SetMessage("Play together: joining the game another player started at the same moment");
+      SetMessage(Tr("Play together: joining the game another player started at the same moment"));
     break;
   }
 }
@@ -608,7 +615,9 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
     std::string error;
     if (process.InvokeFunction(LanProgress::kItemGive, arguments, kTopScreenDirectCallReturn, &error)) {
       ++mItemsGiven;
-      PushFeed(LanOverlay::ItemLine(PlayerName(give.From), give.Item));
+      const char *itemName = LanOverlay::ItemName(give.Item);
+      PushFeed(TrFormat("%s got %s!", PlayerName(give.From).c_str(),
+                        itemName != nullptr ? Tr(itemName) : Tr("an item")));
     } else
       WriteGameLog("multiplayer: giving item " + std::to_string(give.Item) + " failed: " + error);
   }
@@ -858,7 +867,7 @@ void LanMultiplayer::Unlink() {
   EndSession();
   mLinked = false;
   mLinkHost.reset();
-  SetMessage("split screen: the link ended (player 2 left)");
+  SetMessage(Tr("split screen: the link ended (player 2 left)"));
   std::lock_guard lock(mMutex);
   mStatus.Name = mName;
   mStatus.Linked = false;
@@ -869,11 +878,11 @@ void LanMultiplayer::RunLink(std::uint64_t nowMs) {
   mLinkRetryMs = nowMs + 1000U;
   if (!mLinkHost) {
     if (mSession->Host(mLinkName, 2))
-      SetMessage("split screen: hosting the other half's game as " + mSession->LocalName());
+      SetMessage(TrFormat("split screen: hosting the other half's game as %s", mSession->LocalName().c_str()));
     else
-      SetMessage("split screen: could not open the in-process link");
+      SetMessage(Tr("split screen: could not open the in-process link"));
   } else if (mSession->Join(*mLinkHost, mLinkName)) {
-    SetMessage("split screen: joining the other half's game as " + mLinkName);
+    SetMessage(TrFormat("split screen: joining the other half's game as %s", mLinkName.c_str()));
   }
 }
 
