@@ -2868,7 +2868,7 @@ GUARDS = [
           "oot3d_topscreen_import_tests (TestOffer)"),
     # --- 11/10: Damage taken, Quick put away, Unmirrored Master Quest, L3+R3 > Game > Gameplay (issue #8) ---
     # "OoT3D: Single Screen Experience" 3.2.2's options, off by default, always hooked and inert while
-    # off. The 33 mirror hooks are not block starts of a title module generated without
+    # off. The 34 mirror hooks are not block starts of a title module generated without
     # whole_aot_observed_sites.json (check_master_quest_mirror_sites).
     Guard("Damage taken: on by default would change the game (normal until config/damage_multiplier)",
           "tools/oot3d/native_game_runtime/oot3d_damage_multiplier.h",

@@ -441,7 +441,8 @@ lower one; a writer trace of that viewport word names 3.1 `005D5698`.
   (`PauseUi_Draw` with `00504484`, `0050AF68`, `0050672C`, `00506CE8`,
   `0050A530`, `005043F4` cleared); the native lower handler of the submode
   (`00534C94`+4n) with play; viewport (0,0,480,400); the edges of `005D52E8`
-  (host edge presentation); tail call of queue 6 `0041AFAC` with the argument
+  (host edge presentation; the port leaves them off in submode 2, the film,
+  so they stay in submodes 0 and 1 only); tail call of queue 6 `0041AFAC` with the argument
   `005D7438` kept from `0041988C`. The native upper handler is not called.
 - Lower `00477E30` -> `005D5C18`: native `003243A4`, then newly pressed L
   (0x200, top index above 2) or R (0x100, more than three entries below) move
