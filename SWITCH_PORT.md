@@ -1236,6 +1236,30 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   render-sync spin (`LightEvent_Wait` ~10.6 ms/frame), the #19/#18 family. The 0.4.0 coverage
   tour must enter the Stone (30 s, beside Link's house) so the un-skipped menu code is in
   the new profile.
+- **#52 attempt 3: port of upstream 0046239c, and why its first console test was inert
+  (12/24).** Upstream has the fix after all: `TopScreenVisionsRuntime` (186 lines, all stock
+  EUR addresses) runs the game's OWN lower list handler with the upper viewport (0,40,480,320)
+  at the two hint-movie dispatch entries `0x00471F60` (upper pass) and `0x00477E30` (lower
+  pass), after `PauseUi_Draw` with the six pause words cleared, then the edges; L/R page by
+  three. Plus the submode-4 transfer branch at `0x0041952C`. The un-skip alone (the revert
+  above) could not show the menu because it restores the draws without that routing. Ported
+  as commit `1a7cf678` with our tree's drift resolved by hand (upstream's gameplay-runtime,
+  object-bank and rain-adapter neighbours were not part of the commit and stay out); the three
+  `hint_movie_skip` contracts stay, as upstream keeps them. Host tests (new visions test,
+  mod-profile, hook list), census (805, both PCs already gates and block starts, no
+  observed-site or manifest bump), guards, unittest all green; fork build linked clean at key
+  `4ab62b9b71`.
+  **First console look (NRO ce5b6c9a): still black, ~20 FPS: inert.** Cause: in the product
+  build the TopScreen hook only receives PCs in `BuildTopScreenHookBlocks().Product`
+  (`oot3d_native_a32_window_top_screen_input.cpp`; `candidate_dispatch.cpp` returns early for
+  any other pc), and the two Visions PCs were registered only in the census list
+  (`oot3d_native_block_entry_hooks.cpp`). `Visions->Execute` was never called; every host test
+  passed because they do not run the product dispatch. Fixed by adding them to
+  `sourcePort`, with a guard (`check_top_screen_hooks_reach_product`, 771 guards) that fails
+  when a `top_screen_source_port` census PC is missing from that builder (checked both ways:
+  passes with the fix, names the two PCs without it). The lesson is the same as the
+  `ProductTopScreenBlocks` note: a hook has THREE places, the census, the observed sites if
+  mid-block, and the product block list.
 - **Product contract when adding a hook site (again, 12/23):** the pinned closure counts in
   `whole_aot_product_manifest.json` are the third gate an observed-site change must pass (after
   `whole_aot_observed_sites.json` and the regenerated `whole_aot_hook_gates.json`): configure's

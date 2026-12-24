@@ -37,7 +37,11 @@ TopScreenHookBlocks BuildTopScreenHookBlocks() {
       Oot3dNativeGame::kTopScreenPageProjectionUploadCall,
       Oot3dNativeGame::kTopScreenItemsPageDrawCall,
       Oot3dNativeGame::kTopScreenItemsCursorDrawCallA,
-      Oot3dNativeGame::kTopScreenItemsCursorDrawCallB};
+      Oot3dNativeGame::kTopScreenItemsCursorDrawCallB,
+      // The hint movie's two callback-table dispatches: the Visions lists
+      // (TopScreenVisionsRuntime) run here, upper pass and lower pass.
+      Oot3dNativeGame::kTopScreenVisionsUpperDispatch,
+      Oot3dNativeGame::kTopScreenVisionsLowerDispatch};
   for (const auto &contract : Oot3dNativeGame::TopScreenVerifiedControlFlowContracts())
     sourcePort.push_back(contract.Entry);
   for (const auto &contract : Oot3dNativeGame::TopScreenVerifiedFloatLoadContracts())
