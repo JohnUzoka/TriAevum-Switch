@@ -54,7 +54,7 @@ enum class LightingMode : uint8_t {
     PerPixel = 2,
 };
 
-// sdmc:/switch/oot3dre/config/lighting: first word `native` (or `off`),
+// sdmc:/switch/mm3d/config/lighting: first word `native` (or `off`),
 // `toon` or `perpixel`; absent, empty or anything else = per-pixel, the
 // default since 0.2.3 (before, no file meant native).
 inline constexpr const char* kLightingConfigName = "lighting";

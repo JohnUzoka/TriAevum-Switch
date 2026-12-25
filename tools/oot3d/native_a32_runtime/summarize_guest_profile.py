@@ -11,7 +11,7 @@ accesses, direct/indirect/tail calls, whether it is a leaf, and whether an
 override already exists in guest_overrides.json.
 
 --export-function-map writes the entry->name map that the console profile reads
-(copy to sdmc:/switch/oot3dre/config/guest_functions.txt).
+(copy to sdmc:/switch/mm3d/config/guest_functions.txt).
 """
 
 from __future__ import annotations

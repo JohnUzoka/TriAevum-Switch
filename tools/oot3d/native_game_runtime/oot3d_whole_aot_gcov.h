@@ -12,7 +12,7 @@
 // half-written .gcda. So the shards register their counters in a section
 // (-fprofile-info-section=gcov_info) and a service thread streams the whole
 // session (the counts only grow, nothing is reset) with __gcov_info_to_gcda
-// into sdmc:/switch/oot3dre/pgo/oot3d_pgo_<N>.stream, one file per session:
+// into sdmc:/switch/mm3d/pgo/oot3d_pgo_<N>.stream, one file per session:
 //   - every kOot3dWholeAotPgoPeriodSeconds, when the game loses focus (HOME,
 //     sleep, an applet) and at exit;
 //   - each dump goes to a .tmp file that replaces the previous one only when
@@ -34,7 +34,7 @@
 namespace Oot3dNativeGame {
 
 #ifndef OOT3D_WHOLE_AOT_GCOV_DIR
-#define OOT3D_WHOLE_AOT_GCOV_DIR "sdmc:/switch/oot3dre/pgo"
+#define OOT3D_WHOLE_AOT_GCOV_DIR "sdmc:/switch/mm3d/pgo"
 #endif
 
 inline constexpr uint32_t kOot3dWholeAotPgoPeriodSeconds = 180U;

@@ -1,7 +1,7 @@
 #pragma once
 
 // RomFS mods on the Switch: files the player puts in
-// sdmc:/switch/oot3dre/mods/<name>/romfs/ replace the game's own RomFS files
+// sdmc:/switch/mm3d/mods/<name>/romfs/ replace the game's own RomFS files
 // of the same path (e.g. a Link model: mods/vanilla_plus_link/romfs/actor/
 // zelda_link_boy_new.zar). L3+R3 > Game > Gameplay > "Mods (RomFS)"
 // (config/no_romfs_mods, present = off; on by default).

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 WORK_DIR = Path(os.environ.get('TRIAEVUM_PTBR', Path.home() / 'oot3d-work/ptbr'))
-ROMFS_ORIGINAL = Path(os.environ.get('TRIAEVUM_ROMFS', Path.home() / 'oot3d-work/sd/switch/oot3dre/game/romfs.bin'))
+ROMFS_ORIGINAL = Path(os.environ.get('TRIAEVUM_ROMFS', Path.home() / 'oot3d-work/sd/switch/mm3d/game/romfs.bin'))
 SOH_TEXT = Path(os.environ.get('TRIAEVUM_SOH_TEXT', Path.home() / 'oot3d-work/soh-ptbr/extracted/'
                                 'TraducaoPTBR-SolidOne-LordeJabiraca/text/nes_message_data_static/'
                                 'nes_message_data_static'))

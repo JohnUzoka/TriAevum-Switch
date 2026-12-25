@@ -654,7 +654,7 @@ NativeA32HostResult NativeA32CtrHostServices::HandleFsRequest(
                            IsCtrExtDataArchiveId(archive->Id)) {
                     // archive->Root / *relative, as in OpenFile and CreateFile: the
                     // decoded path has no root and no "..". No canonical() or
-                    // absolute(): the console's root "sdmc:/switch/oot3dre/savedata"
+                    // absolute(): the console's root "sdmc:/switch/mm3d/savedata"
                     // is relative to std::filesystem, which puts the cwd in front
                     // of it and names a path that does not exist, so erasing a file
                     // slot failed and the game called its fatal-error handler.

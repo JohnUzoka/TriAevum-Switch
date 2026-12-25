@@ -12,7 +12,7 @@ fixed bug never comes back without someone noticing, and that improvements are m
 | Guards | `tests/switch/run.sh --quick` | seconds | bug fix erased by merge/refactor |
 | Unit (PC) | `tests/switch/run.sh` | ~5 min (with cache) | runtime logic: pacing, audio, threads, watchdog, FS, pause, FPS counter |
 | DSP AArch64 | (included in `run.sh`) | ~1 min | audio mixing with the real Switch flags (devkitA64 + qemu) |
-| Eden | `tests/switch/run.sh --eden build/oot3d_native_game.nro` | ~4 min | .nro that doesn't open, hangs or doesn't get past N frames |
+| Eden | `tests/switch/run.sh --eden build/mm3d_switch.nro` | ~4 min | .nro that doesn't open, hangs or doesn't get past N frames |
 | Console | `tests/switch/perf_gate.py logs/perf.txt --mode 30` | — | FPS drop, game speed, stutters |
 
 ## Guards (`test_bug_guards.py`)
@@ -61,7 +61,7 @@ with `--update`.
 
 Uses Eden on the Ryzen (`D:\Emuladores\Eden-Windows-v0.2.1...`) in an interactive
 scheduled task (`/IT`), because a process opened over ssh has no screen. The folder
-`%APPDATA%\eden\sdmc\switch\oot3dre` must have `game/`, `config/` and
+`%APPDATA%\eden\sdmc\switch\mm3d` must have `game/`, `config/` and
 `resources.o2r`. The script closes any open Eden before running.
 
 It also fails when: Eden's SD doesn't match the reference SD (corrupted

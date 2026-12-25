@@ -41,7 +41,7 @@ namespace Fast::Oot3d {
 // viewport is widened by the same factor around the center (3D models in the
 // menus: Link in Equipment, spinning items), clipped to the frame.
 //
-// Read once: on the Switch from sdmc:/switch/oot3dre/config/widescreen_menus
+// Read once: on the Switch from sdmc:/switch/mm3d/config/widescreen_menus
 // ("0" turns it off; without the file, on); elsewhere from the
 // TRIAEVUM_GL_WIDESCREEN_MENUS variable (without it, on). Only has an effect with
 // widescreen on.
@@ -49,7 +49,7 @@ namespace Fast::Oot3d {
     static const bool enabled = [] {
         constexpr bool kDefault = true;
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/widescreen_menus");
+        std::ifstream file("sdmc:/switch/mm3d/config/widescreen_menus");
         std::string text;
         if (!file || !std::getline(file, text))
             return kDefault;
@@ -240,7 +240,7 @@ inline constexpr float kGlWidescreenAnisotropyTolerance = 0.03F;
     static const bool enabled = [] {
         constexpr bool kDefault = true;
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/widescreen_menu_corners");
+        std::ifstream file("sdmc:/switch/mm3d/config/widescreen_menu_corners");
         std::string text;
         if (!file || !std::getline(file, text))
             return kDefault;
@@ -321,7 +321,7 @@ inline constexpr std::int32_t kGlWidescreenCornerHeight = 40; // rows
     static const bool enabled = [] {
         constexpr bool kDefault = true;
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/menu_nearest");
+        std::ifstream file("sdmc:/switch/mm3d/config/menu_nearest");
         std::string text;
         if (!file || !std::getline(file, text))
             return kDefault;
@@ -635,7 +635,7 @@ struct GlWidescreenPointer {
 }
 
 // Classification diagnostics (off without the file): with
-// sdmc:/switch/oot3dre/config/widescreen_menus_log present (desktop: variable
+// sdmc:/switch/mm3d/config/widescreen_menus_log present (desktop: variable
 // TRIAEVUM_GL_WIDESCREEN_MENUS_LOG with the output file path), the
 // backend writes to logs/widescreen_menus.txt one line per distinct draw signature
 // in the widened target (viewport, projection, coverage, domain, layer,
@@ -763,14 +763,14 @@ struct GlWidescreenDrawLogFacts {
 [[nodiscard]] inline const std::string& GlWidescreenMenusLogPath() {
     static const std::string path = []() -> std::string {
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/widescreen_menus_log");
+        std::ifstream file("sdmc:/switch/mm3d/config/widescreen_menus_log");
         if (!file)
             return {};
         std::string text;
         std::getline(file, text);
         if (!ParseGlWidescreenSetting(text, true))
             return {};
-        return "sdmc:/switch/oot3dre/logs/widescreen_menus.txt";
+        return "sdmc:/switch/mm3d/logs/widescreen_menus.txt";
 #else
         const char* value = std::getenv("TRIAEVUM_GL_WIDESCREEN_MENUS_LOG");
         return value == nullptr ? std::string{} : std::string(value);

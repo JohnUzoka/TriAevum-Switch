@@ -4,7 +4,7 @@
 // a native override (oot3d_native_guest_overrides).
 //
 // Enabled by a config file (on Switch,
-// sdmc:/switch/oot3dre/config/guest_profile; on desktop, the path in
+// sdmc:/switch/mm3d/config/guest_profile; on desktop, the path in
 // TRIAEVUM_GUEST_PROFILE). When on, the block-entry callback is called on
 // every block ("all blocks" mode, which the runtime already supports): it
 // counts the block entry, adds the time since the last entry to the previous

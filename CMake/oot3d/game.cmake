@@ -462,7 +462,7 @@ add_executable(oot3d_roll_dash_runtime_tests EXCLUDE_FROM_ALL
 )
 target_link_libraries(oot3d_roll_dash_runtime_tests PRIVATE oot3d_native_a32_process)
 oot3d_target_defaults(oot3d_roll_dash_runtime_tests FOLDER Tests)
-# RomFS mods (sdmc:/switch/oot3dre/mods/<name>/romfs/, config/no_romfs_mods):
+# RomFS mods (sdmc:/switch/mm3d/mods/<name>/romfs/, config/no_romfs_mods):
 # the composer's O3RO overlay read back through the runtime's overlay (and the
 # import's message-table slot copy, applied to a USA mod's us.qm).
 add_executable(oot3d_romfs_mods_tests EXCLUDE_FROM_ALL
@@ -1174,10 +1174,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
         # oot3d_switch_controller_applet.cpp.
         -Wl,--wrap=hidLaShowControllerSupportForSystem)
     nx_generate_nacp(oot3d_native_game.nacp
-        NAME "The Legend of Zelda: Ocarina of Time 3D Recompiled"
-        AUTHOR "OoT3D Recompiled contributors"
+        NAME "The Legend of Zelda: Majora's Mask 3D Recompiled"
+        AUTHOR "TriAevum MM3D contributors"
         VERSION "${OOT3D_RELEASE_VERSION}")
     nx_create_nro(oot3d_native_game
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mm3d_switch.nro"
         NACP oot3d_native_game.nacp
         ICON ${CMAKE_CURRENT_SOURCE_DIR}/res/switch/icon.jpg)
 endif()

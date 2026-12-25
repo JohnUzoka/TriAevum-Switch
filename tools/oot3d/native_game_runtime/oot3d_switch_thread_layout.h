@@ -12,7 +12,7 @@
 // - a thread with a multi-core mask can be moved to an idle
 //   core; with a single-core mask, never.
 //
-// Layouts (file sdmc:/switch/oot3dre/config/thread_layout, first
+// Layouts (file sdmc:/switch/mm3d/config/thread_layout, first
 // word; absent = fixed):
 // - fixed  : game alone on core 0; render thread pinned to 2; plan
 //            worker, host audio and SDL audio on 1; service threads

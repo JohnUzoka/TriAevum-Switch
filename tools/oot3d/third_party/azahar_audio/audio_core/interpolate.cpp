@@ -545,7 +545,7 @@ std::atomic<int> g_override{-1};
 
 Quality ReadConfiguredQuality() {
 #if defined(__SWITCH__)
-    constexpr const char* source = "sdmc:/switch/oot3dre/config/audio_interpolation";
+    constexpr const char* source = "sdmc:/switch/mm3d/config/audio_interpolation";
     std::ifstream file(source);
     if (!file) return Quality::Original;
     const std::string text((std::istreambuf_iterator<char>(file)),

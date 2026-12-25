@@ -406,8 +406,8 @@ void TestIndirectCensusText() {
                "00100004 00461340 2\n"
                "002E4058 00461340 1\n",
                "census text");
-  RequireEqual(Oot3dWholeAotPgoIndirectPath("sdmc:/switch/oot3dre/pgo", 3U),
-               "sdmc:/switch/oot3dre/pgo/oot3d_pgo_3.indirect.txt", "census beside the stream");
+  RequireEqual(Oot3dWholeAotPgoIndirectPath("sdmc:/switch/mm3d/pgo", 3U),
+               "sdmc:/switch/mm3d/pgo/oot3d_pgo_3.indirect.txt", "census beside the stream");
 }
 
 // The dispatcher records on the game thread and the second-core thread at

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compiles the deko3d backend shaders (GLSL -> DKSH with devkitPro's uam)
-and writes the pack the game reads at sdmc:/switch/oot3dre/shadercache/deko3d.pack.
+and writes the pack the game reads at sdmc:/switch/mm3d/shadercache/deko3d.pack.
 
 Inputs (any combination, repeatable):
   --src DIR     .src (PGS1) files from the GL shader cache: each holds the

@@ -10,7 +10,7 @@ the SD card holds a fraction of the pack and the Switch decodes smaller PNGs.
     python3 shrink_texture_pack.py "OOT3D 4K 5.0a (1080p).zip" textures
 
 PACK is the downloaded zip or a folder extracted from it. OUTPUT must be new or
-empty; copy its contents (the folders and pack.json) to switch/oot3dre/textures/.
+empty; copy its contents (the folders and pack.json) to switch/mm3d/textures/.
 
   --world N      world and effect textures, N x the original (2)
   --models N     character, creature and Link textures, N x the original
@@ -241,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     left_out = ", ".join(f"{count} {what}" for what, count in skipped.items() if count)
     if left_out:
         print(f"  left out: {left_out}")
-    print(f"Copy the contents of {args.output} to switch/oot3dre/textures/ on the SD card.")
+    print(f"Copy the contents of {args.output} to switch/mm3d/textures/ on the SD card.")
     return 0
 
 

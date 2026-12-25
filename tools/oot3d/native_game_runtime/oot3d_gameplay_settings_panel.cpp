@@ -77,7 +77,7 @@ public:
                          "download) are not installed, so he dashes with his normal run. With "
                          "Roll dash on, the next start offers the download (if you chose "
                          "\"never\", L3+R3 > Updates turns the offer back on), or copy "
-                         "singlescreen_322.zip into switch/oot3dre/.",
+                         "singlescreen_322.zip into switch/mm3d/.",
                          kRollDashAnimationsName);
     if (mDashError)
       ImGui::TextWrapped("Could not write config/%s.", kRollDashConfigName);
@@ -136,7 +136,7 @@ public:
     ImGui::Separator();
     if (ImGui::Checkbox("Mods (RomFS)", &mRomFsMods))
       mRomFsModsError = !SaveRomFsModsEnabled(mConfig, mRomFsMods);
-    ImGui::TextWrapped("Replaces game files with the ones in switch/oot3dre/mods/<name>/romfs/ "
+    ImGui::TextWrapped("Replaces game files with the ones in switch/mm3d/mods/<name>/romfs/ "
                        "(e.g. a Link model). Applies at the next start.");
     const std::string &state = RomFsModsStartupState().PanelLine;
     if (!state.empty())

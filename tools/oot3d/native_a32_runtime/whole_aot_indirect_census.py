@@ -3,7 +3,7 @@
 The instrumented NRO (OOT3D_WHOLE_AOT_PROFILE_MODE=generate) counts every
 whole-AOT indirect call (BLX reg and computed ADD pc calls) per return address
 and target for the whole session and writes the pairs beside each PGO stream
-as sdmc:/switch/oot3dre/pgo/oot3d_pgo_<N>.indirect.txt
+as sdmc:/switch/mm3d/pgo/oot3d_pgo_<N>.indirect.txt
 (oot3d_native_indirect_profile.h, oot3d_whole_aot_pgo.cpp). Copy that folder
 to the PC, then:
 
@@ -236,7 +236,7 @@ def summary_text(result: dict, top: int) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("inputs", nargs="+", type=Path,
-                        help=".indirect.txt files or folders copied from sdmc:/switch/oot3dre/pgo")
+                        help=".indirect.txt files or folders copied from sdmc:/switch/mm3d/pgo")
     parser.add_argument("--program", type=Path, help="aot_program.json: name the call sites")
     parser.add_argument("--output", type=Path, help="write every site and target as JSON")
     parser.add_argument("--top", type=int, default=20, help="sites listed in the summary")

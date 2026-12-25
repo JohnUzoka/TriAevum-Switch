@@ -218,7 +218,7 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
 // (test words) boot at once with split=on.
 void NativeA32WindowSession::StartSplitScreenProbe() {
 #if defined(__SWITCH__)
-  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
+  const std::filesystem::path gameConfig = "sdmc:/switch/mm3d/config";
 #else
   const std::filesystem::path gameConfig =
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
@@ -291,7 +291,7 @@ void NativeA32WindowSession::StartSplitScreenProbe() {
 void NativeA32WindowSession::OpenSplitLog() {
   if (splitLog != nullptr) return;
 #if defined(__SWITCH__)
-  const std::filesystem::path logPath = "sdmc:/switch/oot3dre/logs/splitscreen_probe.txt";
+  const std::filesystem::path logPath = "sdmc:/switch/mm3d/logs/splitscreen_probe.txt";
 #else
   const std::filesystem::path logPath = "splitscreen_probe.txt";
 #endif

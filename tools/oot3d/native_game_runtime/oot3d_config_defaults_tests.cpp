@@ -315,7 +315,7 @@ void TestWriteFailure() {
 // leaves the settings as they were; the old one (config/ shipped) did not.
 void TestZipCopiedOverInstall() {
   TempDir root("oot3d_config_defaults_zip_copy");
-  const fs::path install = root.Path / "sd" / "switch" / "oot3dre";
+  const fs::path install = root.Path / "sd" / "switch" / "mm3d";
   const fs::path config = install / "config";
   (void)SeedConfigDefaults(config);
   fs::remove(config / "fps60");
@@ -324,8 +324,8 @@ void TestZipCopiedOverInstall() {
   Write(install / "savedata" / "save00.bin", "save");
   const auto settings = Snapshot(config);
 
-  const fs::path zipRoot = root.Path / "zip" / "switch" / "oot3dre";
-  Write(zipRoot / "oot3d_native_game.nro", "nro");
+  const fs::path zipRoot = root.Path / "zip" / "switch" / "mm3d";
+  Write(zipRoot / "mm3d_switch.nro", "nro");
   Write(zipRoot / "resources.o2r", "o2r");
   Write(zipRoot / "shadercache" / "deko3d.pack", "pack");
   Write(zipRoot / "shadercache" / "deko3d_reference.pack", "ref");
@@ -336,11 +336,11 @@ void TestZipCopiedOverInstall() {
   const auto start = SeedConfigDefaults(config);
   CHECK(start.Seeded.empty() && start.Errors.empty());
   CHECK(Snapshot(config) == settings);
-  CHECK(Read(install / "oot3d_native_game.nro") == "nro");
+  CHECK(Read(install / "mm3d_switch.nro") == "nro");
   CHECK(Read(install / "savedata" / "save00.bin") == "save");
 
   // What the 0.2.0 .. 0.2.6-test.2 zips did: config/fps60 back, the renderer reset.
-  for (const auto &entry : ConfigDefaults()) Write(root.Path / "old" / "switch" / "oot3dre" / "config" / entry.Name, entry.Contents);
+  for (const auto &entry : ConfigDefaults()) Write(root.Path / "old" / "switch" / "mm3d" / "config" / entry.Name, entry.Contents);
   fs::copy(root.Path / "old", root.Path / "sd", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
   CHECK(Snapshot(config) != settings);
   CHECK(Read(config / "renderer") == "deko3d");

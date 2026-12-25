@@ -21,7 +21,7 @@ inline constexpr uint64_t kCodePagesMinimumHeapLeft = 1536ULL * 1024U * 1024U;
 // SD file whose presence turns the remap off (read before the swap: sdmc is
 // mounted by libnx's __appInit, which runs before every constructor).
 inline constexpr const char* kCodePagesKillSwitchPath =
-    "sdmc:/switch/oot3dre/config/no_code_hugepages";
+    "sdmc:/switch/mm3d/config/no_code_hugepages";
 
 // Bytes the allocation needs so that a copy of `size` bytes can start at an
 // address congruent to the code modulo 2 MB, with whole pages on both ends

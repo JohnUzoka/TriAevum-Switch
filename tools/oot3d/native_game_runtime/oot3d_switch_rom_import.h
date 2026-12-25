@@ -1,7 +1,7 @@
 #pragma once
 
 // First-launch import of the player's decrypted dump into
-// sdmc:/switch/oot3dre/game/ (oot3d_rom_import.h), with a libnx console
+// sdmc:/switch/mm3d/game/ (oot3d_rom_import.h), with a libnx console
 // progress screen. Called at the start of main(), before the launch
 // arguments are built and anything reads game/.
 

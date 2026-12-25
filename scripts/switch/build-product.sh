@@ -68,7 +68,7 @@ cmake --build "${build_dir}" \
     --target oot3d_native_game_nro \
     -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
-nro=${build_dir}/oot3d_native_game.nro
+nro=${build_dir}/mm3d_switch.nro
 elf=${build_dir}/oot3d_native_game.elf
 if [[ ! -s ${nro} || ! -s ${elf} ]]; then
     printf 'Switch product outputs are missing.\n' >&2

@@ -1,15 +1,15 @@
-# oot3dre smoke test on Eden (Windows). Runs in the interactive session
+# MM3D smoke test on Eden (Windows). Runs in the interactive session
 # (scheduled task with /IT), opens the .nro, waits N s, closes it and collects the logs.
 param([int]$Seconds = 180, [switch]$Screenshot)
 $eden = "D:\Emuladores\Eden-Windows-v0.2.1-amd64-msvc-standard\eden.exe"
-$sd = "$env:APPDATA\eden\sdmc\switch\oot3dre"
+$sd = "$env:APPDATA\eden\sdmc\switch\mm3d"
 $out = "$env:USERPROFILE\eden-smoke"
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $out | Out-Null
 Remove-Item -Recurse -Force "$sd\logs", "$sd\boot-status.txt" -ErrorAction SilentlyContinue
 # The game only writes logs/perf.txt if the folder exists.
 New-Item -ItemType Directory "$sd\logs" | Out-Null
-$p = Start-Process $eden -ArgumentList "-g `"$sd\oot3d_native_game.nro`"" -PassThru
+$p = Start-Process $eden -ArgumentList "-g `"$sd\mm3d_switch.nro`"" -PassThru
 $t0 = Get-Date
 while (((Get-Date) - $t0).TotalSeconds -lt $Seconds -and -not $p.HasExited) {
   Start-Sleep 15

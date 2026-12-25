@@ -14,7 +14,7 @@ namespace Oot3dNativeGame {
 // skip this time (B) or never be asked again (X, saved in
 // config/topscreen_offer; L3+R3 > Updates turns the offer back on). An
 // official archive already on the SD card
-// (sdmc:/switch/oot3dre/singlescreen_322.zip, or a known older release such
+// (sdmc:/switch/mm3d/singlescreen_322.zip, or a known older release such
 // as singlescreen_321.zip, e.g. copied from a PC) is used without a download
 // (with a pack already there, only a release that carries what is missing).
 // Returns false only when the player leaves the app.

@@ -18,7 +18,7 @@
 namespace Oot3dNativeGame {
 
 inline constexpr std::string_view kLaunchedOtherNroMessage =
-    "Updates can only replace switch/oot3dre/oot3d_native_game.nro. Launch that file from the Homebrew Menu, "
+    "Updates can only replace switch/mm3d/mm3d_switch.nro. Launch that file from the Homebrew Menu, "
     "or recreate your HOME Menu forwarder to point to it, then check for updates. If the file is missing, "
     "extract the release ZIP over your existing installation without deleting the folder.";
 
@@ -38,7 +38,7 @@ public:
     bool Cancelling = false;
   };
 
-  // `root` is sdmc:/switch/oot3dre; `nroLaunchPath` is the loader's argv[0].
+  // `root` is sdmc:/switch/mm3d; `nroLaunchPath` is the loader's argv[0].
   SwitchUpdater(std::filesystem::path root, std::string repository, std::uint64_t installedBuild,
                 std::string_view nroLaunchPath);
   // Cancels what is running and waits for the thread.

@@ -141,8 +141,8 @@ std::optional<std::string> ReadFirstLine(const char* path) {
 
 // Same files and limits as the GL backend's ReadPicaGlResolutionScale.
 float ReadResolutionScale() {
-    const auto docked = ReadFirstLine("sdmc:/switch/oot3dre/config/resolution_scale_docked");
-    const auto common = ReadFirstLine("sdmc:/switch/oot3dre/config/resolution_scale");
+    const auto docked = ReadFirstLine("sdmc:/switch/mm3d/config/resolution_scale_docked");
+    const auto common = ReadFirstLine("sdmc:/switch/mm3d/config/resolution_scale");
     const float scale = PicaGlScale::SelectResolutionScale(docked ? &*docked : nullptr, common ? &*common : nullptr,
                                                            appletGetOperationMode() == AppletOperationMode_Console);
     return PicaGlScale::FitResolutionScale(scale, 16384);
@@ -266,30 +266,30 @@ void GfxRenderingAPIDeko3d::InitPica() {
         widescreen = Oot3d::GlWidescreenFactor(mDevice.Width(), mDevice.Height());
     }
     TopScreenLineSamples lines = TopScreenLineSamples::One;
-    if (const auto text = ReadFirstLine("sdmc:/switch/oot3dre/config/deko3d_line_samples")) {
+    if (const auto text = ReadFirstLine("sdmc:/switch/mm3d/config/deko3d_line_samples")) {
         lines = ParseTopScreenLineSamples(*text);
     }
     mTargets.Init(mDevice, mResources, ReadResolutionScale(), widescreen, lines);
-    if (const auto lean = ReadFirstLine("sdmc:/switch/oot3dre/config/gl_lean")) {
+    if (const auto lean = ReadFirstLine("sdmc:/switch/mm3d/config/gl_lean")) {
         mPicaLean = PicaGlScale::ParseLeanSetting(*lean, true);
     }
-    if (const auto invert = ReadFirstLine("sdmc:/switch/oot3dre/config/deko3d_cull_invert")) {
+    if (const auto invert = ReadFirstLine("sdmc:/switch/mm3d/config/deko3d_cull_invert")) {
         mCullInvert = invert->empty() || (*invert)[0] != '0';
     }
     // config/deko3d_clear_draw: present (and not "0") turns the depth reset
     // into fast clears where provable (SWITCH_PORT.md, "Depth reset as fast clears").
-    if (const auto clear = ReadFirstLine("sdmc:/switch/oot3dre/config/deko3d_clear_draw")) {
+    if (const auto clear = ReadFirstLine("sdmc:/switch/mm3d/config/deko3d_clear_draw")) {
         mClearDraw = clear->empty() || (*clear)[0] != '0';
-    } else if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_clear_draw", "rb")) {
+    } else if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_clear_draw", "rb")) {
         std::fclose(file); // an empty file has no first line
         mClearDraw = true;
     }
     Deko3d::SetPerfClearDraw(mClearDraw);
     Deko3d::Log("pica: clear draw %s", mClearDraw ? "on (config/deko3d_clear_draw)" : "off");
-    if (const auto flip = ReadFirstLine("sdmc:/switch/oot3dre/config/deko3d_flip_y")) {
+    if (const auto flip = ReadFirstLine("sdmc:/switch/mm3d/config/deko3d_flip_y")) {
         mFlipY = flip->empty() || (*flip)[0] != '0';
     }
-    if (const auto barrier = ReadFirstLine("sdmc:/switch/oot3dre/config/deko3d_barrier")) {
+    if (const auto barrier = ReadFirstLine("sdmc:/switch/mm3d/config/deko3d_barrier")) {
         mImageBarrierMode = DkBarrier_None;
         mImageBarrierFlags = 0U;
         const auto has = [&](const char* word) { return barrier->find(word) != std::string::npos; };
@@ -412,8 +412,8 @@ void LogFailedPicaDraw(const GfxNativePicaDrawView& draw, const Deko3d::PicaDraw
             std::fclose(file);
         }
     };
-    save("sdmc:/switch/oot3dre/logs/deko3d_failed_draw.vert", draw.VertexShaderSource);
-    save("sdmc:/switch/oot3dre/logs/deko3d_failed_draw.frag", draw.FragmentShaderSource);
+    save("sdmc:/switch/mm3d/logs/deko3d_failed_draw.vert", draw.VertexShaderSource);
+    save("sdmc:/switch/mm3d/logs/deko3d_failed_draw.frag", draw.FragmentShaderSource);
     Log("failed draw: vs %016llx fs %016llx topology %u indexed %d (16-bit %d, %u index bytes, base %d) vertices %u",
         static_cast<unsigned long long>(draw.VertexShaderKey), static_cast<unsigned long long>(draw.FragmentShaderKey),
         static_cast<unsigned>(draw.Topology), draw.Indexed ? 1 : 0, draw.IndicesAre16Bit ? 1 : 0, res.IndexBytes,

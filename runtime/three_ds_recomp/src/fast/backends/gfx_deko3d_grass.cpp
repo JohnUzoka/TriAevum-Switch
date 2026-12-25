@@ -613,7 +613,7 @@ void LogProfile(const GrassState& state) {
 // Deko3dConfigureGrass so L3+R3 > Video > "Grass" can build it while the
 // game runs too (the window's preset JSON and FPS are remembered for it).
 bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson, bool fps60) {
-    const std::filesystem::path config = "sdmc:/switch/oot3dre/config";
+    const std::filesystem::path config = "sdmc:/switch/mm3d/config";
     auto state = std::make_unique<GrassState>();
     state->Mode = mode;
     try {
@@ -635,7 +635,7 @@ bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson,
     // there (a save in the Forest Temple had none until Sacred Forest Meadow
     // was visited, in that session or, with the store, in an earlier one).
     const size_t kept = Oot3d::GrassTextureSourceCache::Instance().SetSignatureStore(
-        "sdmc:/switch/oot3dre/shadercache/grass_texture_signatures.bin");
+        "sdmc:/switch/mm3d/shadercache/grass_texture_signatures.bin");
     Deko3d::Log("grass: %zu rule texture signatures kept from earlier sessions "
                 "(shadercache/grass_texture_signatures.bin), %zu built-in twins of the rule textures",
                 kept, Oot3d::GrassKnownTwins().size());
@@ -657,7 +657,7 @@ bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson,
     // 2 s after its build, on the builder worker).
     const bool placementCache = Oot3d::ReadGrassPlacementCache(config);
     if (placementCache) {
-        state->Placements->SetCacheDirectory("sdmc:/switch/oot3dre/shadercache/grass_placements_v1",
+        state->Placements->SetCacheDirectory("sdmc:/switch/mm3d/shadercache/grass_placements_v1",
                                              Oot3d::kGrassPlacementCacheBytes, Oot3d::kGrassPlacementCacheEntries);
     }
     const bool reuse = Oot3d::ReadGrassPlacementReuse(config);
@@ -696,7 +696,7 @@ void Deko3dConfigureGrass(std::string_view graphicsJson, bool fps60) {
     // state is then built with the preset and FPS the start would have used.
     gGrassPresetJson = std::string(graphicsJson);
     gGrassPresetFps60 = fps60;
-    const std::filesystem::path config = "sdmc:/switch/oot3dre/config";
+    const std::filesystem::path config = "sdmc:/switch/mm3d/config";
     const auto mode = Oot3d::ReadGrassSwitchMode(config);
     if (mode == Oot3d::GrassSwitchMode::Off) {
         return;

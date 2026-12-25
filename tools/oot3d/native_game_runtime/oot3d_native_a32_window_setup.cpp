@@ -52,11 +52,11 @@ namespace {
 
 #if defined(__SWITCH__)
 constexpr const char *kSwitchAudioSampleRatePath =
-    "sdmc:/switch/oot3dre/config/audio_sample_rate";
+    "sdmc:/switch/mm3d/config/audio_sample_rate";
 constexpr const char *kSwitchAudioDumpFlagPath =
-    "sdmc:/switch/oot3dre/config/audio_dump";
+    "sdmc:/switch/mm3d/config/audio_dump";
 constexpr const char *kSwitchAudioDumpPath =
-    "sdmc:/switch/oot3dre/logs/audio_dump.wav";
+    "sdmc:/switch/mm3d/logs/audio_dump.wav";
 constexpr uint32_t kSwitchAudioDumpSeconds = 60U;
 // Horizon's renderer runs at 48 kHz: handing it 48 kHz PCM leaves no rate
 // conversion outside the game's own resampler.
@@ -93,7 +93,7 @@ uint32_t ReadSwitchAudioSampleRate() {
 // audren backend keeps only two such buffers, so this is the slack the SDL
 // audio thread has before the voice runs dry.
 uint32_t ReadSwitchAudioDeviceFrames() {
-  std::ifstream input("sdmc:/switch/oot3dre/config/audio_device_frames");
+  std::ifstream input("sdmc:/switch/mm3d/config/audio_device_frames");
   long long value = 0;
   if (!input || !(input >> value) || value < 256 || value > 4096) {
     return kSwitchAudioDeviceFrames;
@@ -108,7 +108,7 @@ uint32_t ReadSwitchAudioDeviceFrames() {
 bool ReadHostAudioSwitch(const char *configName, const char *environmentName) {
 #if defined(__SWITCH__)
   (void)environmentName;
-  std::ifstream input(std::string("sdmc:/switch/oot3dre/config/") + configName);
+  std::ifstream input(std::string("sdmc:/switch/mm3d/config/") + configName);
   if (!input) {
     return true;
   }
@@ -212,7 +212,7 @@ void NativeA32WindowSession::Setup() {
     // attribution (A/B for the per-pixel blink, SWITCH_PORT.md).
     std::error_code ignored;
 #if defined(__SWITCH__)
-    const std::filesystem::path configDirectory = "sdmc:/switch/oot3dre/config";
+    const std::filesystem::path configDirectory = "sdmc:/switch/mm3d/config";
 #else
     const std::filesystem::path configDirectory =
         std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
@@ -477,14 +477,14 @@ void NativeA32WindowSession::Setup() {
     // Both only read config files; without them nothing changes.
     std::filesystem::path guestProfileConfig;
 #if defined(__SWITCH__)
-    guestProfileConfig = "sdmc:/switch/oot3dre/config/guest_profile";
+    guestProfileConfig = "sdmc:/switch/mm3d/config/guest_profile";
     const std::filesystem::path guestProfileOutput =
-        "sdmc:/switch/oot3dre/logs/guest_profile.txt";
+        "sdmc:/switch/mm3d/logs/guest_profile.txt";
     const std::filesystem::path guestFunctionMap =
-        "sdmc:/switch/oot3dre/config/guest_functions.txt";
+        "sdmc:/switch/mm3d/config/guest_functions.txt";
     std::error_code overridesError;
     Oot3dNativeGame::SetOot3dGuestOverridesActive(!std::filesystem::exists(
-        "sdmc:/switch/oot3dre/config/guest_overrides_off", overridesError));
+        "sdmc:/switch/mm3d/config/guest_overrides_off", overridesError));
 #else
     if (const char *path = std::getenv("TRIAEVUM_GUEST_PROFILE")) {
       guestProfileConfig = path;
@@ -502,11 +502,11 @@ void NativeA32WindowSession::Setup() {
     // logs/guest_spikes_summary.txt (oot3d_guest_spike_profile.h).
     std::filesystem::path guestSpikeConfig;
 #if defined(__SWITCH__)
-    guestSpikeConfig = "sdmc:/switch/oot3dre/config/guest_spike_ms";
+    guestSpikeConfig = "sdmc:/switch/mm3d/config/guest_spike_ms";
     const std::filesystem::path guestSpikeLog =
-        "sdmc:/switch/oot3dre/logs/guest_spikes.txt";
+        "sdmc:/switch/mm3d/logs/guest_spikes.txt";
     const std::filesystem::path guestSpikeSummary =
-        "sdmc:/switch/oot3dre/logs/guest_spikes_summary.txt";
+        "sdmc:/switch/mm3d/logs/guest_spikes_summary.txt";
 #else
     if (const char *path = std::getenv("TRIAEVUM_GUEST_SPIKE_MS"))
       guestSpikeConfig = path;
@@ -603,7 +603,7 @@ void NativeA32WindowSession::Setup() {
   // Actor cost profile (config/actor_profile; off by default): its hooks
   // exist only while it is on (oot3d_native_actor_profile.h).
   if (std::error_code profileError;
-      std::filesystem::exists("sdmc:/switch/oot3dre/config/actor_profile", profileError)) {
+      std::filesystem::exists("sdmc:/switch/mm3d/config/actor_profile", profileError)) {
     actorProfile.emplace(Oot3dNativeGame::NativeProfileTicksPerMs());
     widescreenProjection.ActorProfile = &*actorProfile;
     blockEntryHookOptions.ActorProfile = true;
@@ -615,7 +615,7 @@ void NativeA32WindowSession::Setup() {
   // (oot3d_native_indirect_profile.h). A PGO generate build has installed its
   // session profile already (oot3d_whole_aot_pgo.cpp): the perf line reuses it.
   if (std::error_code profileError;
-      std::filesystem::exists("sdmc:/switch/oot3dre/config/indirect_profile", profileError)) {
+      std::filesystem::exists("sdmc:/switch/mm3d/config/indirect_profile", profileError)) {
     indirectProfile.emplace();
     std::fprintf(stderr, "TRIAEVUM_INDIRECT_PROFILE enabled=1 shared=%d\n",
                  indirectProfile->Shared() ? 1 : 0);
@@ -895,7 +895,7 @@ void NativeA32WindowSession::Setup() {
     // Debugging: forces Game Over after N seconds of gameplay (the file's
     // text is N; empty = 10). Without the file/variable, nothing changes.
 #if defined(__SWITCH__)
-    std::ifstream debugGameOver("sdmc:/switch/oot3dre/config/debug_force_game_over");
+    std::ifstream debugGameOver("sdmc:/switch/mm3d/config/debug_force_game_over");
     if (debugGameOver) {
       std::string text;
       std::getline(debugGameOver, text);
@@ -1044,8 +1044,8 @@ void NativeA32WindowSession::Setup() {
   picaPresentationScheduler.SetMoveFreeFinish(offload.Plan);
 #if defined(__SWITCH__)
   if (offload.Perf) {
-    perfWriter.emplace("sdmc:/switch/oot3dre/logs/perf.txt");
-    hitchWriter.emplace("sdmc:/switch/oot3dre/logs/hitches.txt", 64U);
+    perfWriter.emplace("sdmc:/switch/mm3d/logs/perf.txt");
+    hitchWriter.emplace("sdmc:/switch/mm3d/logs/hitches.txt", 64U);
     (void)hitchWriter->Push("session_start\n");
   }
   // config/async_status_writes: boot-status.txt's heartbeat through a
@@ -1073,12 +1073,12 @@ void NativeA32WindowSession::Setup() {
   {
     // A/B switch for the hand-written guest functions (no rebuild needed).
     std::error_code overridesError;
-    if (std::filesystem::exists("sdmc:/switch/oot3dre/config/no_guest_overrides", overridesError)) {
+    if (std::filesystem::exists("sdmc:/switch/mm3d/config/no_guest_overrides", overridesError)) {
       Oot3dNativeGame::SetOot3dGuestOverridesEnabled(false);
     }
     // Per-replacement A/B: hex entries and/or "mirror" (the Profile18
     // round's replacements); logs/perf.txt "natives:" shows the effect.
-    std::ifstream disableList("sdmc:/switch/oot3dre/config/guest_overrides_disable");
+    std::ifstream disableList("sdmc:/switch/mm3d/config/guest_overrides_disable");
     if (disableList) {
       const std::string list((std::istreambuf_iterator<char>(disableList)),
                              std::istreambuf_iterator<char>());
@@ -1129,9 +1129,9 @@ void NativeA32WindowSession::Setup() {
   }
 #if defined(__SWITCH__)
   // No environment on the console/emulator: config/dev_lab turns the channel
-  // on in sdmc:/switch/oot3dre/lab (warps in one session, e.g. a shader sweep).
-  else if (std::filesystem::exists("sdmc:/switch/oot3dre/config/dev_lab")) {
-    devLab = std::make_unique<Oot3dNativeGame::DevLabChannel>("sdmc:/switch/oot3dre/lab");
+  // on in sdmc:/switch/mm3d/lab (warps in one session, e.g. a shader sweep).
+  else if (std::filesystem::exists("sdmc:/switch/mm3d/config/dev_lab")) {
+    devLab = std::make_unique<Oot3dNativeGame::DevLabChannel>("sdmc:/switch/mm3d/lab");
   }
 #endif
   if (const char *emitters = std::getenv("TRIAEVUM_DEV_EMITTERS"); emitters != nullptr && *emitters != '\0') {
@@ -1154,7 +1154,7 @@ void NativeA32WindowSession::Setup() {
   if (launch.UiProfile ==
       Oot3dNativeGame::Oot3dUiProfile::TopScreen) {
 #if defined(__SWITCH__)
-    const std::filesystem::path interfaceConfig = "sdmc:/switch/oot3dre/config";
+    const std::filesystem::path interfaceConfig = "sdmc:/switch/mm3d/config";
 #else
     const std::filesystem::path interfaceConfig =
         std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
@@ -1167,7 +1167,7 @@ void NativeA32WindowSession::Setup() {
       Oot3dNativeGame::CreateSavestatePanel(savestateLibrary));
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameLanguagePanel(languageSettings));
 #if defined(__SWITCH__)
-  const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
+  const std::filesystem::path gameConfig = "sdmc:/switch/mm3d/config";
 #else
   const std::filesystem::path gameConfig =
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
@@ -1190,12 +1190,12 @@ void NativeA32WindowSession::Setup() {
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateSplitScreenPanel(gameConfig, splitJoinControl));
 #if defined(__SWITCH__)
   applicationSettingsTabs.push_back(
-      Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/oot3dre/config"));
+      Oot3dNativeGame::CreateVideoSettingsPanel("sdmc:/switch/mm3d/config"));
 #endif
 #if defined(__SWITCH__)
   // OTA updates from GitHub Releases, and the version at the top of the menu.
   applicationSettingsTabs.push_back(Oot3dNativeGame::CreateUpdatePanel(
-      "sdmc:/switch/oot3dre", launch.SwitchNroLaunchPath));
+      "sdmc:/switch/mm3d", launch.SwitchNroLaunchPath));
   Fast::Oot3d::DebugMenuTitleText().store(Oot3dNativeGame::BuildVersion(),
                                           std::memory_order_relaxed);
 #endif
@@ -1207,7 +1207,7 @@ void NativeA32WindowSession::Setup() {
     // The input bench (oot3d_input_bench.h): replay wins over record.
     using Bench = Oot3dNativeGame::InputBench;
     std::error_code ignored;
-    const std::filesystem::path root = "sdmc:/switch/oot3dre";
+    const std::filesystem::path root = "sdmc:/switch/mm3d";
     if (std::filesystem::exists(root / "config" / "bench_replay", ignored)) {
       try {
         inputBench = Bench(Bench::Mode::Replay,
@@ -1504,7 +1504,7 @@ void NativeA32WindowSession::Setup() {
   // Roll dash (L3+R3 > Game > Gameplay, config/roll_dash; oot3d_roll_dash.h):
   // its block-entry hooks are always in the list, inert while it is off.
 #if defined(__SWITCH__)
-  const std::filesystem::path rollDashConfig = "sdmc:/switch/oot3dre/config";
+  const std::filesystem::path rollDashConfig = "sdmc:/switch/mm3d/config";
 #else
   const std::filesystem::path rollDashConfig =
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
@@ -1667,7 +1667,7 @@ void NativeA32WindowSession::Setup() {
 #if defined(__SWITCH__)
     std::error_code secondCoreError;
     secondCore = std::filesystem::exists(
-        "sdmc:/switch/oot3dre/config/second_core", secondCoreError);
+        "sdmc:/switch/mm3d/config/second_core", secondCoreError);
 #else
     if (const char *value = std::getenv("TRIAEVUM_SECOND_CORE")) {
       secondCore = std::string_view(value) != "0";
@@ -1779,7 +1779,7 @@ void NativeA32WindowSession::Setup() {
   // config/audio_deferred: absent = on, "0" = DSP frames before the guest
   // refresh as before (A/B).
   {
-    std::ifstream audioDeferredFile("sdmc:/switch/oot3dre/config/audio_deferred");
+    std::ifstream audioDeferredFile("sdmc:/switch/mm3d/config/audio_deferred");
     const bool present = audioDeferredFile.good();
     std::string text;
     if (present) std::getline(audioDeferredFile, text);
@@ -1792,9 +1792,9 @@ void NativeA32WindowSession::Setup() {
   // 1). Off by default in this first version (A/B).
   {
     frameSpikesEnabled =
-        std::ifstream("sdmc:/switch/oot3dre/config/frame_spikes").good() ||
-        std::ifstream("sdmc:/switch/oot3dre/config/gpu_timing").good();
-    std::ifstream pacerVsyncFile("sdmc:/switch/oot3dre/config/pacer_vsync");
+        std::ifstream("sdmc:/switch/mm3d/config/frame_spikes").good() ||
+        std::ifstream("sdmc:/switch/mm3d/config/gpu_timing").good();
+    std::ifstream pacerVsyncFile("sdmc:/switch/mm3d/config/pacer_vsync");
     pacerVsyncConfigured = pacerVsyncFile.good();
     double offsetMs = 1.0;
     if (pacerVsyncConfigured && (pacerVsyncFile >> offsetMs) &&
@@ -1824,7 +1824,7 @@ void NativeA32WindowSession::Setup() {
               static_cast<int64_t>(pacerVsyncOffsetMs * 1.0e6)));
     }
     if (frameSpikesEnabled) {
-      spikeWriter.emplace("sdmc:/switch/oot3dre/logs/spikes.txt", 64U);
+      spikeWriter.emplace("sdmc:/switch/mm3d/logs/spikes.txt", 64U);
       char header[256];
       std::snprintf(header, sizeof(header),
                     "session_start vsync_clock=%d vsync_source=%s vsync_rc=0x%X "
@@ -1877,7 +1877,7 @@ void NativeA32WindowSession::Setup() {
     std::error_code skipBottomError;
     picaPresentationScheduler.SetSkipBottomScreen(
         launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen &&
-        std::filesystem::exists("sdmc:/switch/oot3dre/config/skip_bottom_screen",
+        std::filesystem::exists("sdmc:/switch/mm3d/config/skip_bottom_screen",
                                 skipBottomError));
   }
 #endif
@@ -1979,7 +1979,7 @@ void NativeA32WindowSession::Setup() {
     // On by default since it moved ~10 ms of GL work off the game thread on
     // the console; config/serial_presentation turns it off.
     openGlWorker = parallelPresentation &&
-        !std::filesystem::exists("sdmc:/switch/oot3dre/config/serial_presentation", optInError);
+        !std::filesystem::exists("sdmc:/switch/mm3d/config/serial_presentation", optInError);
 #endif
     parallelPresentation = openGlWorker;
   }
@@ -1997,7 +1997,7 @@ void NativeA32WindowSession::Setup() {
       SDL_Window* glWindow = SDL_GL_GetCurrentWindow();
       SDL_GLContext glContext = SDL_GL_GetCurrentContext();
 #if defined(__SWITCH__)
-      std::ofstream glTrace("sdmc:/switch/oot3dre/logs/glthread.txt", std::ios::trunc);
+      std::ofstream glTrace("sdmc:/switch/mm3d/logs/glthread.txt", std::ios::trunc);
       glTrace << "main thread=" << threadGetCurHandle() << " sdl_window=" << glWindow
               << " sdl_ctx=" << glContext << " egl_ctx=" << eglGetCurrentContext()
               << " egl_draw=" << eglGetCurrentSurface(EGL_DRAW)
@@ -2016,7 +2016,7 @@ void NativeA32WindowSession::Setup() {
       renderStream.Submit([glWindow, glContext] {
         const int result = SDL_GL_MakeCurrent(glWindow, glContext);
 #if defined(__SWITCH__)
-        std::ofstream trace("sdmc:/switch/oot3dre/logs/glthread.txt", std::ios::app);
+        std::ofstream trace("sdmc:/switch/mm3d/logs/glthread.txt", std::ios::app);
         trace << "worker thread=" << threadGetCurHandle() << " make_current=" << result
               << " err=" << SDL_GetError() << " egl_error=" << eglGetError()
               << " egl_ctx=" << eglGetCurrentContext() << " sdl_ctx=" << SDL_GL_GetCurrentContext()
@@ -2041,7 +2041,7 @@ void NativeA32WindowSession::Setup() {
     // it (SetMaxFramesInFlight, tested); the session does not yet.
     {
       std::error_code framesInFlightError;
-      if (std::filesystem::exists("sdmc:/switch/oot3dre/config/frames_in_flight",
+      if (std::filesystem::exists("sdmc:/switch/mm3d/config/frames_in_flight",
                                   framesInFlightError)) {
         std::fprintf(stderr, "TRIAEVUM frames_in_flight ignored (1 frame in flight)\n");
       }
@@ -2052,7 +2052,7 @@ void NativeA32WindowSession::Setup() {
     {
       std::ifstream earlySlotFile(
 #if defined(__SWITCH__)
-          "sdmc:/switch/oot3dre/config/early_frame_slot"
+          "sdmc:/switch/mm3d/config/early_frame_slot"
 #else
           "config/early_frame_slot"
 #endif
@@ -2090,9 +2090,9 @@ void NativeA32WindowSession::Setup() {
 #if defined(__SWITCH__)
     std::error_code picaPlanError;
     deferredPicaPlans = !std::filesystem::exists(
-        "sdmc:/switch/oot3dre/config/serial_pica", picaPlanError);
+        "sdmc:/switch/mm3d/config/serial_pica", picaPlanError);
     picaPlanWorker = !std::filesystem::exists(
-        "sdmc:/switch/oot3dre/config/pica_plan_render_thread", picaPlanError);
+        "sdmc:/switch/mm3d/config/pica_plan_render_thread", picaPlanError);
 #else
     const char* deferredPicaPlanEnvironment =
         std::getenv("TRIAEVUM_DEFERRED_PICA_PLAN");
@@ -2111,7 +2111,7 @@ void NativeA32WindowSession::Setup() {
 #ifdef __SWITCH__
     predecodeTextures = predecodeTextures &&
         !std::filesystem::exists(
-            "sdmc:/switch/oot3dre/config/no_texture_predecode", picaPlanError);
+            "sdmc:/switch/mm3d/config/no_texture_predecode", picaPlanError);
 #endif
     picaPlanBuilder.SetPredecodeTextures(predecodeTextures);
     // Plan build cost per draw (SWITCH_PORT.md): the canonical identity is
@@ -2127,11 +2127,11 @@ void NativeA32WindowSession::Setup() {
       bool oneLock = false;
 #if defined(__SWITCH__)
       fullIdentity = std::filesystem::exists(
-          "sdmc:/switch/oot3dre/config/plan_full_identity", picaPlanError);
+          "sdmc:/switch/mm3d/config/plan_full_identity", picaPlanError);
       copyBuild = std::filesystem::exists(
-          "sdmc:/switch/oot3dre/config/plan_copy_build", picaPlanError);
+          "sdmc:/switch/mm3d/config/plan_copy_build", picaPlanError);
       oneLock = std::filesystem::exists(
-          "sdmc:/switch/oot3dre/config/plan_one_lock", picaPlanError);
+          "sdmc:/switch/mm3d/config/plan_one_lock", picaPlanError);
 #else
       const char* planBuildEnvironment = std::getenv("TRIAEVUM_PLAN_BUILD");
       if (planBuildEnvironment != nullptr &&
@@ -2168,7 +2168,7 @@ void NativeA32WindowSession::Setup() {
         -> std::optional<std::string> {
 #if defined(__SWITCH__)
       (void)environment;
-      std::ifstream input(std::string("sdmc:/switch/oot3dre/config/") + file);
+      std::ifstream input(std::string("sdmc:/switch/mm3d/config/") + file);
       if (!input) return std::nullopt;
       std::string text;
       std::getline(input, text);

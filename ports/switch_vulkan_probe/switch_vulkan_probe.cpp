@@ -30,9 +30,9 @@ PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance,
 namespace {
 
 constexpr const char* kReceiptPath =
-    "sdmc:/switch/oot3dre/switch-vulkan-probe.txt";
+    "sdmc:/switch/mm3d/switch-vulkan-probe.txt";
 constexpr const char* kReceiptTemporaryPath =
-    "sdmc:/switch/oot3dre/switch-vulkan-probe.tmp";
+    "sdmc:/switch/mm3d/switch-vulkan-probe.tmp";
 constexpr uint32_t kDesiredImageCount = 3;
 constexpr uint32_t kFramesInFlight = 3;
 
@@ -74,7 +74,7 @@ void LoadDeviceFunction(T& destination,
 
 void EnsureReceiptDirectory() {
     mkdir("sdmc:/switch", 0777);
-    mkdir("sdmc:/switch/oot3dre", 0777);
+    mkdir("sdmc:/switch/mm3d", 0777);
 }
 
 void WriteReceipt(std::string_view status, std::string_view payload) {

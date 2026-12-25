@@ -12,7 +12,7 @@ corrigido nunca volte sem alguém perceber, e que as melhorias sejam medidas.
 | Guardas | `tests/switch/run.sh --quick` | segundos | correção de bug apagada por merge/refactor |
 | Unidade (PC) | `tests/switch/run.sh` | ~5 min (com cache) | lógica do runtime: pacing, áudio, threads, watchdog, FS, pausa, contador de FPS |
 | DSP AArch64 | (incluído em `run.sh`) | ~1 min | mixagem de áudio com as flags reais do Switch (devkitA64 + qemu) |
-| Eden | `tests/switch/run.sh --eden build/oot3d_native_game.nro` | ~4 min | .nro que não abre, trava ou não passa de N quadros |
+| Eden | `tests/switch/run.sh --eden build/mm3d_switch.nro` | ~4 min | .nro que não abre, trava ou não passa de N quadros |
 | Console | `tests/switch/perf_gate.py logs/perf.txt --mode 30` | — | queda de FPS, velocidade do jogo, travadinhas |
 
 ## Guardas (`test_bug_guards.py`)
@@ -62,7 +62,7 @@ com `--update`.
 
 Usa o Eden da Ryzen (`D:\Emuladores\Eden-Windows-v0.2.1...`) numa tarefa agendada
 interativa (`/IT`), porque um processo aberto pelo ssh não tem tela. A pasta
-`%APPDATA%\eden\sdmc\switch\oot3dre` precisa ter `game/`, `config/` e
+`%APPDATA%\eden\sdmc\switch\mm3d` precisa ter `game/`, `config/` e
 `resources.o2r`. O script fecha qualquer Eden aberto antes de rodar.
 
 Ele reprova também quando: o SD do Eden não bate com o SD de referência (cópia

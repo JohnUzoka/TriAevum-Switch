@@ -49,7 +49,7 @@
 // An emulator runs the NRO without hbloader (no process handle): the code
 // stays where it is and the swap is tested on two pages of its own instead.
 //
-// Kill switch: sdmc:/switch/oot3dre/config/no_code_hugepages. libnx's
+// Kill switch: sdmc:/switch/mm3d/config/no_code_hugepages. libnx's
 // __appInit mounts sdmc (fsdevMountSdmc) before __libc_init_array runs the
 // constructors, so the file is read directly here.
 //

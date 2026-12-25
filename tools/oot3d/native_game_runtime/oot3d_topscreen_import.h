@@ -123,7 +123,7 @@ enum class OfferSetting { Ask, Never };
 // animations are not installed (an install from before 0.2.1).
 [[nodiscard]] bool ShouldOffer(bool packExists, bool hdArtExists, bool dashAnimationsMissing,
                                bool romfsExists, OfferSetting setting);
-// Whether a verified archive the player copied to switch/oot3dre/ is built
+// Whether a verified archive the player copied to switch/mm3d/ is built
 // at start-up without asking: always without a pack; with a pack, only when
 // the HD art or the wanted dash animations are missing and that archive
 // carries them.

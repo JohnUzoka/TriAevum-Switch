@@ -1,7 +1,7 @@
 """Merges the console's PGO session streams into .gcda files for the use build.
 
 The instrumented NRO (OOT3D_WHOLE_AOT_PROFILE_MODE=generate, GCC) streams the
-whole-AOT shards' counters into sdmc:/switch/oot3dre/pgo/oot3d_pgo_<N>.stream,
+whole-AOT shards' counters into sdmc:/switch/mm3d/pgo/oot3d_pgo_<N>.stream,
 one file per session (oot3d_whole_aot_pgo.cpp). Copy that folder to the PC,
 then:
 
@@ -10,9 +10,9 @@ then:
 Inside the devkitPro image (aarch64-none-elf-gcov-tool of the compiler that
 built the NRO). For each session ``gcov-tool merge-stream`` adds the counts to
 the .gcda files the stream names: the instrumented build's runtime directory
-(OOT3D_WHOLE_AOT_GCC_PROFILE_RUNTIME_DIR, default sdmc:/switch/oot3dre/pgo)
+(OOT3D_WHOLE_AOT_GCC_PROFILE_RUNTIME_DIR, default sdmc:/switch/mm3d/pgo)
 plus the object's flattened path, e.g.
-``sdmc:/switch/oot3dre/pgo/CMakeFiles#oot3d_native_whole_aot.dir#home#...#oot3d_whole_aot_shard_000.cpp.gcda``.
+``sdmc:/switch/mm3d/pgo/CMakeFiles#oot3d_native_whole_aot.dir#home#...#oot3d_whole_aot_shard_000.cpp.gcda``.
 They are written under a scratch folder and moved, flat, into --output: the
 directory the use build reads (-DOOT3D_WHOLE_AOT_PROFILE_FILE).
 
@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Iterator, Sequence
 
 DEFAULT_GCOV_TOOL = "/opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcov-tool"
-DEFAULT_RUNTIME_DIR = "sdmc:/switch/oot3dre/pgo"
+DEFAULT_RUNTIME_DIR = "sdmc:/switch/mm3d/pgo"
 GCDA_MAGIC = 0x67636461  # "gcda"
 TAG_SUMMARY = 0xA1000000
 TAG_ARCS = 0x01A10000
@@ -153,7 +153,7 @@ def merge(streams_dir: Path, output: Path, runtime_dir: str, gcov_tool: str) -> 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--streams", type=Path, required=True,
-                        help="folder copied from sdmc:/switch/oot3dre/pgo")
+                        help="folder copied from sdmc:/switch/mm3d/pgo")
     parser.add_argument("--output", type=Path, required=True,
                         help="profile directory for -DOOT3D_WHOLE_AOT_PROFILE_FILE")
     parser.add_argument("--runtime-dir", default=DEFAULT_RUNTIME_DIR,

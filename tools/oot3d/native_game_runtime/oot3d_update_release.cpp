@@ -142,7 +142,7 @@ std::uint64_t U64At(const unsigned char *bytes) {
          static_cast<std::uint64_t>(U32At(bytes + 4)) << 32U;
 }
 
-constexpr const char *kPendingFormat = "oot3dre_switch_pending_v1";
+constexpr const char *kPendingFormat = "mm3d_switch_pending_v1";
 } // namespace
 
 // --- Versions -------------------------------------------------------------

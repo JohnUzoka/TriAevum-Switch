@@ -41,7 +41,7 @@ namespace Oot3dNativeGame {
 namespace {
 
 constexpr size_t kMinimumStackSize = 4U * 1024U * 1024U;
-constexpr const char* kLayoutPath = "sdmc:/switch/oot3dre/config/thread_layout";
+constexpr const char* kLayoutPath = "sdmc:/switch/mm3d/config/thread_layout";
 
 std::atomic<int> gNextCore{1};
 

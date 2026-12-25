@@ -10,7 +10,7 @@
 //
 // On Switch a service thread (0x3B) wakes every ~1 s; if the game or the
 // render thread goes more than 3 s without progress (with the app in focus), it writes
-// sdmc:/switch/oot3dre/logs/hang.txt ONCE through libnx's FS API (no
+// sdmc:/switch/mm3d/logs/hang.txt ONCE through libnx's FS API (no
 // malloc: the hang may be the malloc lock itself), with flush: the
 // stage and progress of each thread, PC/LR/FP and a return chain for
 // each registered thread (paused for an instant with svcSetThreadActivity,

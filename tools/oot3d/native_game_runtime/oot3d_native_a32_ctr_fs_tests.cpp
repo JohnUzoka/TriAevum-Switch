@@ -495,7 +495,7 @@ void RemoveDeepTree(const std::filesystem::path &base) {
 // an async file task of type 2 for "data:/save0N.bin"; its worker (0x41E7B8)
 // mounts "data:", calls nn::fs::TryDeleteFile and commits. A failed delete goes
 // to Result_ReportFatalToErrF, which asks srv for "err:f" and stops the game.
-// The console's save root "sdmc:/switch/oot3dre/savedata" is relative to
+// The console's save root "sdmc:/switch/mm3d/savedata" is relative to
 // std::filesystem, so absolute() and canonical() put the cwd in front of it and
 // name a path that does not exist. A cwd longer than PATH_MAX does the same on
 // the host: relative paths open, the root's absolute form cannot be resolved.
@@ -1336,11 +1336,11 @@ void TestBackupPruneKeepsOnlyCopies() {
 }
 
 // The save's sibling paths on the console: <save>.format beside the folder and
-// <save>-backups (sdmc:/switch/oot3dre/savedata-backups), never inside it.
+// <save>-backups (sdmc:/switch/mm3d/savedata-backups), never inside it.
 void TestSaveSiblingPaths() {
-    Require(CtrSaveFormatPath("sdmc:/switch/oot3dre/savedata/") == fs::path("sdmc:/switch/oot3dre/savedata.format") &&
-                CtrSaveBackupRoot("sdmc:/switch/oot3dre/savedata/") ==
-                    fs::path("sdmc:/switch/oot3dre/savedata-backups"),
+    Require(CtrSaveFormatPath("sdmc:/switch/mm3d/savedata/") == fs::path("sdmc:/switch/mm3d/savedata.format") &&
+                CtrSaveBackupRoot("sdmc:/switch/mm3d/savedata/") ==
+                    fs::path("sdmc:/switch/mm3d/savedata-backups"),
             "format/backup paths");
 }
 

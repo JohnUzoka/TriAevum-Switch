@@ -5,7 +5,7 @@
   "icon": "res/switch/icon.jpg",
   "platform": { "original": "3DS", "runs_on": ["switch"] },
   "install": {
-    "binary": "sdmc:/switch/oot3dre/oot3d_native_game.nro",
+    "binary": "sdmc:/switch/mm3d/mm3d_switch.nro",
     "steps": [{ "asset": "-switch.zip", "unzip": "sdmc:/" }]
   },
   "launch": {
@@ -16,7 +16,7 @@
     ]
   },
   "game_data": {
-    "dir": "sdmc:/switch/oot3dre",
+    "dir": "sdmc:/switch/mm3d",
     "inputs": [
       {
         "id": "game",
@@ -73,7 +73,7 @@
   },
   "steps": [
     "Have your own cartridge dump ready as a .3ds or .cci file (USA Rev 1, or European original or Rev 1). eShop copies (.cia) and other versions do not work.",
-    "Copy the .3ds or .cci file to switch/oot3dre/.",
+    "Copy the .3ds or .cci file to switch/mm3d/.",
     "Start the game with full memory. The first start imports the dump."
   ]
 }

@@ -62,15 +62,15 @@ void TestChannels() {
 }
 
 void TestPaths() {
-  for (const char *good : {"oot3d_native_game.nro", "resources.o2r", "shadercache/deko3d.pack",
+  for (const char *good : {"mm3d_switch.nro", "resources.o2r", "shadercache/deko3d.pack",
                            "licenses/LICENSE.txt"})
     Require(IsManagedInstallPath(good), "accept a runtime path");
   for (const char *bad :
-       {"", "/oot3d_native_game.nro", "../x", "a/../b", "./x", "game/romfs.bin", "Game/romfs.bin",
+       {"", "/mm3d_switch.nro", "../x", "a/../b", "./x", "game/romfs.bin", "Game/romfs.bin",
         "savedata/save.bin", "savedata/save00.bin.triaevum-tmp", "SaveData/system.dat",
         "savedata-backups/20261108-120000/save00.bin", "savedata-backups/incompleto-x/a.bin",
         "savedata.format", "savedata.icon", "savestates/state-1.oot3dsav", "logs/perf.txt", "config/renderer", "CONFIG/fps60", "update/pending.json",
-        "game_language.json", "oot3d_native_game.nro.old", "x.new", "x.tmp", "a//b", "a\\b",
+        "game_language.json", "mm3d_switch.nro.old", "x.new", "x.tmp", "a//b", "a\\b",
         "a b", ".hidden", "a/b/c/d/e", "config", "sd:/x"})
     if (IsManagedInstallPath(bad)) {
       std::fprintf(stderr, "  accepted %s\n", bad);
@@ -79,21 +79,22 @@ void TestPaths() {
 }
 
 void TestManagedNroLaunchPath() {
-  const fs::path root = "sdmc:/switch/oot3dre";
-  for (const char *good : {"sdmc:/switch/oot3dre/oot3d_native_game.nro",
-                           "/switch/oot3dre/oot3d_native_game.nro",
-                           "\"SDMC:/Switch/OOT3DRE/OOT3D_NATIVE_GAME.NRO\"",
-                           "sdmc:/switch//oot3dre/./oot3d_native_game.nro"})
+  const fs::path root = "sdmc:/switch/mm3d";
+  for (const char *good : {"sdmc:/switch/mm3d/mm3d_switch.nro",
+                           "/switch/mm3d/mm3d_switch.nro",
+                           "\"SDMC:/Switch/MM3D/MM3D_SWITCH.NRO\"",
+                           "sdmc:/switch//mm3d/./mm3d_switch.nro"})
     Require(IsManagedNroLaunchPath(root, good), "loader path names the NRO installed by OTA");
-  for (const char *bad : {"", "oot3d_native_game.nro", "/switch/oot3dre/oot3dre.nro",
-                          "sdmc:/switch/other/oot3d_native_game.nro",
-                          "other:/switch/oot3dre/oot3d_native_game.nro",
+  for (const char *bad : {"", "mm3d_switch.nro", "/switch/mm3d/oot3d_native_game.nro",
+                          "/switch/oot3dre/oot3d_native_game.nro",
+                          "sdmc:/switch/other/mm3d_switch.nro",
+                          "other:/switch/mm3d/mm3d_switch.nro",
                           "/switch/other/../oot3dre/oot3dre.nro"})
     Require(!IsManagedNroLaunchPath(root, bad), "OTA cannot replace the NRO launched at another path");
   Require(MayInstallOverLaunchedNro(root, "") && MayInstallOverLaunchedNro(root, "\"\""),
           "a loader without argv[0] keeps OTA installs available");
-  Require(MayInstallOverLaunchedNro(root, "/switch/oot3dre/oot3d_native_game.nro") &&
-              !MayInstallOverLaunchedNro(root, "/switch/oot3dre/oot3dre.nro"),
+  Require(MayInstallOverLaunchedNro(root, "/switch/mm3d/mm3d_switch.nro") &&
+              !MayInstallOverLaunchedNro(root, "/switch/oot3dre/oot3d_native_game.nro"),
           "only a known different launch path blocks OTA installs");
 }
 
@@ -101,7 +102,7 @@ std::string Sha(char digit) { return std::string(64, digit); }
 
 std::string Manifest(const std::string &version, unsigned build, const char *channel,
                      const std::string &files) {
-  return R"({"format":"oot3dre_switch_release_v1","version":")" + version +
+  return R"({"format":"mm3d_switch_release_v1","version":")" + version +
          R"(","build":)" + std::to_string(build) + R"(,"channel":")" + channel +
          R"(","files":[)" + files + "]}";
 }
@@ -111,7 +112,7 @@ std::string FileEntry(const char *path, unsigned size, char sha) {
          R"(,"sha256":")" + Sha(sha) + R"("})";
 }
 
-const std::string kFiles = FileEntry("oot3d_native_game.nro", 1000, 'a') + "," +
+const std::string kFiles = FileEntry("mm3d_switch.nro", 1000, 'a') + "," +
                            FileEntry("shadercache/deko3d.pack", 200, 'b') + "," +
                            FileEntry("resources.o2r", 30, 'c');
 
@@ -162,7 +163,7 @@ std::string Asset(const std::string &tag, const char *name, unsigned size, const
 }
 
 std::string FullAssets(const std::string &tag) {
-  return Asset(tag, "release.json", 400) + "," + Asset(tag, "oot3d_native_game.nro", 1000) + "," +
+  return Asset(tag, "release.json", 400) + "," + Asset(tag, "mm3d_switch.nro", 1000) + "," +
          Asset(tag, "deko3d.pack", 200) + "," + Asset(tag, "resources.o2r", 30);
 }
 
@@ -179,7 +180,7 @@ void TestSelection() {
       Release("v1.0.0-test.2", true, FullAssets("v1.0.0-test.2")) + "," +
       Release("v2.0.0", false, FullAssets("v2.0.0"), true) + "," +             // draft
       Release("1.5.0", false, FullAssets("1.5.0")) + "," +                     // no "v"
-      Release("v1.4.0", false, Asset("v1.4.0", "oot3d_native_game.nro", 9)) + "," + // no release.json
+      Release("v1.4.0", false, Asset("v1.4.0", "mm3d_switch.nro", 9)) + "," + // no release.json
       Release("v1.3.0", false, Asset("v1.3.0", "release.json", 100000)) + "," +     // too large
       Release("v1.2.0", false, Asset("v1.2.0", "release.json", 400, nullptr, "someone/else")) + "]";
   std::string error;
@@ -232,19 +233,19 @@ void TestQualify() {
           "every listed file must be an asset");
   Require(!QualifyRelease(release,
                           Manifest("1.0.0", 6, "stable",
-                                   FileEntry("oot3d_native_game.nro", 999, 'a') + "," +
+                                   FileEntry("mm3d_switch.nro", 999, 'a') + "," +
                                        FileEntry("resources.o2r", 30, 'c')),
                           &error),
           "asset sizes must match");
   const std::string digested =
       "[" + Release("v1.0.0", false,
                     Asset("v1.0.0", "release.json", 400) + "," +
-                        Asset("v1.0.0", "oot3d_native_game.nro", 1000,
+                        Asset("v1.0.0", "mm3d_switch.nro", 1000,
                               ("sha256:" + Sha('e')).c_str())) + "]";
   const auto withDigest = SelectCandidates(digested, kRepo, Channel::Stable, &error);
   Require(withDigest.size() == 1U && withDigest[0].Assets[1].Sha256 == Sha('e'), "GitHub digest is read");
   if (withDigest.size() == 1U) {
-    const std::string nroOnly = FileEntry("oot3d_native_game.nro", 1000, 'a');
+    const std::string nroOnly = FileEntry("mm3d_switch.nro", 1000, 'a');
     Require(!QualifyRelease(withDigest[0], Manifest("1.0.0", 6, "stable", nroOnly), &error),
             "a GitHub digest must match release.json");
   }
@@ -296,7 +297,7 @@ ReleaseManifest ManifestFor(const std::string &nro, unsigned build) {
   ReleaseManifest manifest;
   manifest.Version = "1.0.0";
   manifest.Build = build;
-  manifest.Files = {{"oot3d_native_game.nro", nro.size(), Sha('a')},
+  manifest.Files = {{"mm3d_switch.nro", nro.size(), Sha('a')},
                     {"shadercache/deko3d.pack", 4, Sha('b')},
                     {"resources.o2r", 3, Sha('c')}};
   return manifest;
@@ -332,18 +333,18 @@ void TestInstall() {
           "replace creates a missing target");
 
   // Installed test build, staged release.
-  Write(root / "oot3d_native_game.nro", oldNro);
+  Write(root / "mm3d_switch.nro", oldNro);
   Write(root / "shadercache/deko3d.pack", "PACK");
   Write(root / "resources.o2r", "OLD");
   Write(root / "savedata/save.bin", "SAVE");
   Write(root / "savedata-backups/20261108-120000/save.bin", "BACKUP");
   Write(root / "savedata-backups/.triaevum-geracoes", "20261108-120000\n");
   const auto manifest = ManifestFor(newNro, 6);
-  Write(root / "oot3d_native_game.nro.new", newNro);
+  Write(root / "mm3d_switch.nro.new", newNro);
   Write(root / "shadercache/deko3d.pack.new", "NEW!");
   Write(root / "resources.o2r.new", "NEW");
   Require(CommitStagedRelease(root, manifest, &error), "commit a staged release");
-  Require(Read(root / "oot3d_native_game.nro") == newNro && Read(root / "oot3d_native_game.nro.old") == oldNro,
+  Require(Read(root / "mm3d_switch.nro") == newNro && Read(root / "mm3d_switch.nro.old") == oldNro,
           "the NRO is swapped at once and the old one kept");
   Require(Read(root / "resources.o2r") == "OLD" && fs::exists(root / kPendingJournal),
           "other files wait for the next start");
@@ -371,18 +372,18 @@ void TestInstall() {
   Require(ApplyPendingUpdate(root, 6).empty(), "nothing left to do");
 
   // A commit with an incomplete download changes nothing.
-  Write(root / "oot3d_native_game.nro.new", FakeNro("1.0.1"));
+  Write(root / "mm3d_switch.nro.new", FakeNro("1.0.1"));
   Write(root / "shadercache/deko3d.pack.new", "NEW");  // 3 bytes, 4 expected
   Write(root / "resources.o2r.new", "NEW");
   auto next = ManifestFor(FakeNro("1.0.1"), 7);
   Require(!CommitStagedRelease(root, next, &error), "an incomplete download is refused");
-  Require(Read(root / "oot3d_native_game.nro") == newNro && !fs::exists(root / "oot3d_native_game.nro.new") &&
+  Require(Read(root / "mm3d_switch.nro") == newNro && !fs::exists(root / "mm3d_switch.nro.new") &&
               !fs::exists(root / "resources.o2r.new") && !fs::exists(root / kPendingJournal),
           "a refused commit leaves the installed version and no staged files");
 
   // An interrupted NRO download is removed at start-up.
-  Write(root / "oot3d_native_game.nro.new", "partial");
-  Require(!ApplyPendingUpdate(root, 6).empty() && !fs::exists(root / "oot3d_native_game.nro.new"),
+  Write(root / "mm3d_switch.nro.new", "partial");
+  Require(!ApplyPendingUpdate(root, 6).empty() && !fs::exists(root / "mm3d_switch.nro.new"),
           "an unfinished NRO download is removed");
   // An unreadable journal is removed.
   Write(root / kPendingJournal, "{");

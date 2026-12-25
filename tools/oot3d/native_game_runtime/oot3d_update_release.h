@@ -44,15 +44,15 @@ Channel DefaultChannelFor(std::string_view installedVersion);
 
 // --- release.json ---------------------------------------------------------
 
-inline constexpr std::string_view kManifestFormat = "oot3dre_switch_release_v1";
+inline constexpr std::string_view kManifestFormat = "mm3d_switch_release_v1";
 inline constexpr std::string_view kManifestAsset = "release.json";
 inline constexpr std::uint64_t kManifestMaxBytes = 64U << 10U;
 // The runtime itself; every release carries it.
-inline constexpr std::string_view kNroPath = "oot3d_native_game.nro";
+inline constexpr std::string_view kNroPath = "mm3d_switch.nro";
 inline constexpr std::string_view kDefaultRepository = "JohnUzoka/TriAevum-Switch";
 
 struct ReleaseFile {
-  std::string Path;   // relative to sdmc:/switch/oot3dre/, '/'-separated
+  std::string Path;   // relative to sdmc:/switch/mm3d/, '/'-separated
   std::uint64_t Size = 0;
   std::string Sha256; // 64 lowercase hex digits
   // The release asset holding it: the last component of Path.
@@ -66,7 +66,7 @@ struct ReleaseManifest {
   std::vector<ReleaseFile> Files;
 };
 
-// Whether a release may write `relative` (under sdmc:/switch/oot3dre/): a
+// Whether a release may write `relative` (under sdmc:/switch/mm3d/): a
 // plain relative path of [A-Za-z0-9._-] components, outside the player's
 // data (game/, savedata/ and every savedata* sibling such as
 // savedata-backups/ and savedata.format, savestates/, logs/, config/,

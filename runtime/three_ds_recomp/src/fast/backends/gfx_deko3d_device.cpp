@@ -37,7 +37,7 @@ std::deque<std::string> gLogQueue;
 std::thread gLogThread;
 bool gLogStop = false;
 bool gLogTruncated = false;  // writer thread (or FlushLog with it stopped)
-constexpr const char* kLogPath = "sdmc:/switch/oot3dre/logs/deko3d.txt";
+constexpr const char* kLogPath = "sdmc:/switch/mm3d/logs/deko3d.txt";
 
 void WriteLogLines(std::deque<std::string>& lines) {
     FILE* file = std::fopen(kLogPath, gLogTruncated ? "a" : "w");
@@ -304,15 +304,15 @@ bool Device::Create(uint32_t width, uint32_t height, std::string* error) {
     // Window images: render target + present, compressed (not on the
     // present thread: dkQueuePresentImage decompresses them, nwindow alone
     // does not).
-    if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_present_thread", "rb")) {
+    if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_present_thread", "rb")) {
         std::fclose(file);
         mPresentThreaded = true;
-        if (std::FILE* mailbox = std::fopen("sdmc:/switch/oot3dre/config/deko3d_present_mailbox", "rb")) {
+        if (std::FILE* mailbox = std::fopen("sdmc:/switch/mm3d/config/deko3d_present_mailbox", "rb")) {
             std::fclose(mailbox);
             mMailbox = true;
         }
     }
-    if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_swapchain_images", "rb")) {
+    if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_swapchain_images", "rb")) {
         unsigned count = 0;
         if (std::fscanf(file, "%u", &count) == 1 && count >= 2U && count <= kMaxSwapchainImages) {
             mSwapchainCount = count;
@@ -358,7 +358,7 @@ bool Device::Create(uint32_t width, uint32_t height, std::string* error) {
     // renderer; deko3d also never sets ZCULL_TEST_MASK for programs that
     // write gl_FragDepth, as Mesa does). config/deko3d_zcull turns it on
     // (SWITCH_PORT.md, "ZCULL on deko3d").
-    if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_zcull", "rb")) {
+    if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_zcull", "rb")) {
         std::fclose(file);
         mZcull = true;
     }
@@ -385,7 +385,7 @@ bool Device::Create(uint32_t width, uint32_t height, std::string* error) {
     // the depth images (compressed since the start, read back by the same
     // copies for save states). Window images keep their own rule above: the
     // display controller reads them. config/deko3d_compression "0": off.
-    if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_compression", "rb")) {
+    if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_compression", "rb")) {
         mColorCompression = std::fgetc(file) != '0';
         std::fclose(file);
     }
@@ -406,7 +406,7 @@ bool Device::Create(uint32_t width, uint32_t height, std::string* error) {
     }
     mTimestamps = MakeBlock(DK_MEMBLOCK_ALIGNMENT, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached,
                             "timestamps");
-    if (std::FILE* file = std::fopen("sdmc:/switch/oot3dre/config/deko3d_sync_check", "rb")) {
+    if (std::FILE* file = std::fopen("sdmc:/switch/mm3d/config/deko3d_sync_check", "rb")) {
         char word[64];
         while (std::fscanf(file, "%63s", word) == 1) {
             if (std::strcmp(word, "nowait") == 0) {

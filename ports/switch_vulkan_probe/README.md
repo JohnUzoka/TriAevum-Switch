@@ -84,7 +84,7 @@ impose presentation pacing; that fact is recorded rather than hidden.
 Press `+` to exit. Sparse receipts are written to:
 
 ```text
-sdmc:/switch/oot3dre/switch-vulkan-probe.txt
+sdmc:/switch/mm3d/switch-vulkan-probe.txt
 ```
 
 The receipt records device, extent, requested/actual image count, selected

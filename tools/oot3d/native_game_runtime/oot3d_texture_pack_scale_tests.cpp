@@ -197,22 +197,22 @@ void SettingsFiles() {
   Require(TexturePackSettings::Load(config) == custom, "default round trip");
   std::filesystem::remove_all(root);
 
-  Require(TexturePackDisplayFolder(kTexturePackDefaultFolder) == "switch/oot3dre/textures", "display folder");
-  const auto configuration = MakeTexturePackConfiguration(custom, "sdmc:/switch/oot3dre/config");
+  Require(TexturePackDisplayFolder(kTexturePackDefaultFolder) == "switch/mm3d/textures", "display folder");
+  const auto configuration = MakeTexturePackConfiguration(custom, "sdmc:/switch/mm3d/config");
   Require(configuration.LoadCustomTextures && configuration.MaxReplacementScale == 2U &&
               configuration.GenerateMipmaps && configuration.LoadDirectory == kTexturePackDefaultFolder,
           "runtime configuration");
   // The HUD list sits in config/, outside the pack folder (a pack swap keeps it).
-  Require(configuration.HudImageList == std::filesystem::path("sdmc:/switch/oot3dre/config") / "texture_pack_hud",
+  Require(configuration.HudImageList == std::filesystem::path("sdmc:/switch/mm3d/config") / "texture_pack_hud",
           "HUD list in config/");
   Require(MakeTexturePackConfiguration(custom, {}).HudImageList.empty(), "no config directory: no HUD list");
   // The scene lists sit beside it; config/texture_pack_preload = 0 leaves them out.
   Require(configuration.SceneImageList ==
-              std::filesystem::path("sdmc:/switch/oot3dre/config") / "texture_pack_scenes",
+              std::filesystem::path("sdmc:/switch/mm3d/config") / "texture_pack_scenes",
           "scene lists in config/");
   auto noPreload = custom;
   noPreload.ScenePreload = false;
-  Require(MakeTexturePackConfiguration(noPreload, "sdmc:/switch/oot3dre/config").SceneImageList.empty(),
+  Require(MakeTexturePackConfiguration(noPreload, "sdmc:/switch/mm3d/config").SceneImageList.empty(),
           "preload off: no scene lists");
   custom.Enabled = false;
   Require(!MakeTexturePackConfiguration(custom, {}).LoadCustomTextures, "off configures no loading");
@@ -413,7 +413,7 @@ void PackImageScales() {
   }
 
   // The index's files: each once, HUD art and names without a native size apart.
-  const std::filesystem::path pack = "sdmc:/switch/oot3dre/textures";
+  const std::filesystem::path pack = "sdmc:/switch/mm3d/textures";
   const auto plan = PlanPackScaleScan(
       pack, {pack / "LINK/tex1_8x8_11_0_mip0.png", pack / "UI/tex1_8x8_12_0_mip0.png",
              pack / "ENVIRONMENT/grass.png", pack / "ENVIRONMENT/tex1_16x8_13_0_mip0.png",

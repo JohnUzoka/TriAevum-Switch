@@ -196,8 +196,8 @@ void ReportEvent(const char*, const char*) noexcept {}
 
 namespace {
 
-constexpr const char* kDisablePath = "sdmc:/switch/oot3dre/config/no_hang_watchdog";
-constexpr const char* kHangPath = "/switch/oot3dre/logs/hang.txt";  // without sdmc
+constexpr const char* kDisablePath = "sdmc:/switch/mm3d/config/no_hang_watchdog";
+constexpr const char* kHangPath = "/switch/mm3d/logs/hang.txt";  // without sdmc
 constexpr uint32_t kMaximumReports = 8U;
 constexpr size_t kMaximumThreads = 48U;
 
@@ -501,7 +501,7 @@ void WriteRecovered(const StallTracker::Result& verdict) {
 
 // ---- short stalls (logs/stalls.txt) ----------------------------------------------
 
-constexpr const char* kStallsPath = "/switch/oot3dre/logs/stalls.txt";  // without sdmc
+constexpr const char* kStallsPath = "/switch/mm3d/logs/stalls.txt";  // without sdmc
 constexpr uint32_t kMaximumStallReports = 32U;
 constexpr ShortStallPolicy kShortStallPolicy{};
 

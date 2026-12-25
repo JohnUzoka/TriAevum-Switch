@@ -27,7 +27,7 @@ namespace Oot3dNativeGame::GuestWindow {
 namespace {
 
 #if defined(__SWITCH__)
-constexpr const char* kConfigPath = "sdmc:/switch/oot3dre/config/fastmem_window";
+constexpr const char* kConfigPath = "sdmc:/switch/mm3d/config/fastmem_window";
 // libnx's mutex (zero-initialised, so usable before any constructor): the
 // allocator wrappers take it, as the guard allocator's quarantine ring does.
 class Lock {

@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 namespace ts = TopScreenImport;
 namespace ri = RomImport;
 
-constexpr const char* kRoot = "sdmc:/switch/oot3dre";
+constexpr const char* kRoot = "sdmc:/switch/mm3d";
 // Room left on the SD card beyond the download and the outputs.
 constexpr std::uint64_t kSpareBytes = 16U << 20U;
 constexpr std::size_t kWriteBuffer = 1U << 20U;
@@ -262,7 +262,7 @@ Outcome DownloadAndBuild(SwitchConsoleScreen& screen, std::string* failure) {
     return BuildFrom(screen, partial, archive, header, failure);
 }
 
-// An official archive the player put in sdmc:/switch/oot3dre/, and the
+// An official archive the player put in sdmc:/switch/mm3d/, and the
 // release its name stands for (IdentifyArchiveFile checks it); the newest
 // release when there are several.
 std::optional<std::pair<fs::path, const ts::Archive*>> LocalArchive() {
@@ -363,7 +363,7 @@ bool RunSwitchTopScreenImport() {
         }
         Log("failed: " + failure);
         screen.Show(failure + "\n\nYou can also download " + ts::DownloadArchive().FileName + " from\n" +
-                    ts::kModPage + " on a PC and copy it to\nsdmc:/switch/oot3dre/; the next start builds from it.\n\n"
+                    ts::kModPage + " on a PC and copy it to\nsdmc:/switch/mm3d/; the next start builds from it.\n\n"
                     "  A  Try again\n"
                     "  B  Start the game without them (ask again next time)\n"
                     "  X  Never ask again\n");

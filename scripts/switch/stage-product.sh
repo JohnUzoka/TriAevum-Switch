@@ -13,7 +13,7 @@ fi
 nro=$1
 game_dir=$2
 sd_root=${3:-"${repo_root}/build-switch-product/sdmc"}
-install_root=${sd_root}/switch/oot3dre
+install_root=${sd_root}/switch/mm3d
 shader=${repo_root}/runtime/three_ds_recomp/src/fast/shaders/opengl/default.shader.glsl
 topscreen_config=${repo_root}/config/topscreen_ui.switch.json
 controls_config=${repo_root}/config/oot3d_controls.switch.json
@@ -65,7 +65,7 @@ fi
 
 mkdir -p "${install_root}/config" "${install_root}/game" \
     "${install_root}/savedata"
-install -m 0644 "${nro}" "${install_root}/oot3d_native_game.nro"
+install -m 0644 "${nro}" "${install_root}/mm3d_switch.nro"
 install -m 0644 "${game_dir}/code.bin" "${install_root}/game/code.bin"
 install -m 0644 "${game_dir}/exheader.bin" "${install_root}/game/exheader.bin"
 install -m 0644 "${game_dir}/romfs.bin" "${install_root}/game/romfs.bin"

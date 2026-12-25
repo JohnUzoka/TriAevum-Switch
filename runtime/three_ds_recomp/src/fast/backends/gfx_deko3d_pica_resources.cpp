@@ -24,9 +24,9 @@ namespace Fast::Deko3d {
 namespace {
 constexpr uint32_t kDescriptorBytes = 32U;
 constexpr uint32_t kStagingAlignment = 256U;
-constexpr const char* kBudgetPath = "sdmc:/switch/oot3dre/config/gl_texture_budget_mb";
+constexpr const char* kBudgetPath = "sdmc:/switch/mm3d/config/gl_texture_budget_mb";
 // config/texture_pack and texture_pack_scale (azahar_texture_pack_settings.h).
-constexpr const char* kConfigDirectory = "sdmc:/switch/oot3dre/config";
+constexpr const char* kConfigDirectory = "sdmc:/switch/mm3d/config";
 // Pack images are big (4x a native one at the 2x cap); more than this per frame waits for the next frames.
 constexpr uint64_t kReplacementBytesPerFrame = 16ULL << 20;
 // The replacement lives under the native key with this mixed into the content hash.

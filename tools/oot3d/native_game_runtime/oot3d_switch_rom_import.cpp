@@ -21,16 +21,16 @@ namespace {
 namespace fs = std::filesystem;
 namespace ri = RomImport;
 
-constexpr const char* kRoot = "sdmc:/switch/oot3dre";
-constexpr const char* kGame = "sdmc:/switch/oot3dre/game";
+constexpr const char* kRoot = "sdmc:/switch/mm3d";
+constexpr const char* kGame = "sdmc:/switch/mm3d/game";
 
 class ImportCancelled : public std::exception {};
 
 std::string Where() {
     return "Copy your own decrypted cartridge dump (.3ds or .cci) to\n"
-           "  sdmc:/switch/oot3dre/\n"
+           "  sdmc:/switch/mm3d/\n"
            "or code.bin, exheader.bin and romfs.bin (from a decrypted dump) to\n"
-           "  sdmc:/switch/oot3dre/import/\n"
+           "  sdmc:/switch/mm3d/import/\n"
            "and start the game again.\n\n"
            "Supported dumps:\n" + ri::SupportedRevisionsText() +
            "\nEncrypted dumps and .cia files are not supported.\n";
@@ -149,7 +149,7 @@ bool RunSwitchRomImport() {
 
     // Keeping the dump is the default; deleting it is the player's choice.
     const bool cartridge = plan->Input.Kind == ri::SourceKind::Cartridge;
-    screen.Show(header + "Done. The game data is in sdmc:/switch/oot3dre/game/.\n\n" +
+    screen.Show(header + "Done. The game data is in sdmc:/switch/mm3d/game/.\n\n" +
                 (cartridge ? "Keep " + plan->Input.Path.filename().string() + "?\n"
                            : std::string("Keep the files in import/?\n")) +
                 "  A: keep it and start the game\n"

@@ -1,7 +1,7 @@
 #pragma once
 
 // deko3d rendering backend (Switch): the default since 11/11. The first line of
-// sdmc:/switch/oot3dre/config/renderer saying "gl" or "opengl" selects the
+// sdmc:/switch/mm3d/config/renderer saying "gl" or "opengl" selects the
 // OpenGL/Mesa backend instead; no file, or any other content, means deko3d.
 // docs/DEKO3D_PROGRESS.md has the design and the package status.
 

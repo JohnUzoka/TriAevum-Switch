@@ -153,7 +153,7 @@ inline void SetMasterQuestUnlockOptionForTesting(std::optional<bool> enabled) no
     MasterQuestUnlockDetail::TestOverride() = enabled ? (*enabled ? 1 : 0) : -1;
 }
 
-// Read once: on Switch, the presence of sdmc:/switch/oot3dre/config/
+// Read once: on Switch, the presence of sdmc:/switch/mm3d/config/
 // unlock_master_quest enables it (content "0" disables); elsewhere the
 // TRIAEVUM_UNLOCK_MASTER_QUEST variable (same format).
 [[nodiscard]] inline bool MasterQuestUnlockOptionEnabled() {
@@ -161,7 +161,7 @@ inline void SetMasterQuestUnlockOptionForTesting(std::optional<bool> enabled) no
         return forced != 0;
     static const bool enabled = [] {
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/unlock_master_quest");
+        std::ifstream file("sdmc:/switch/mm3d/config/unlock_master_quest");
         if (!file)
             return false;
         std::string text;

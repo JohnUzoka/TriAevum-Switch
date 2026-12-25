@@ -23,9 +23,9 @@ else
 fi
 scp -q "$here/eden_smoke.ps1" "$host:eden_smoke.ps1"
 ssh_ "Get-Process eden -EA 0 | Stop-Process -Force -EA 0;
-  \$sd=\"\$env:APPDATA\\eden\\sdmc\\switch\\oot3dre\";
-  if (-not (Test-Path \$env:USERPROFILE\\eden_deko3d_orig.nro)) { Copy-Item \"\$sd\\oot3d_native_game.nro\" \$env:USERPROFILE\\eden_deko3d_orig.nro -Force }
-  Copy-Item \"$remote\" \"\$sd\\oot3d_native_game.nro\" -Force;
+  \$sd=\"\$env:APPDATA\\eden\\sdmc\\switch\\mm3d\";
+  if (-not (Test-Path \$env:USERPROFILE\\eden_deko3d_orig.nro)) { Copy-Item \"\$sd\\mm3d_switch.nro\" \$env:USERPROFILE\\eden_deko3d_orig.nro -Force }
+  Copy-Item \"$remote\" \"\$sd\\mm3d_switch.nro\" -Force;
   Set-Content -NoNewline -Path \"\$sd\\config\\renderer\" -Value 'deko3d';
   Remove-Item \$env:USERPROFILE\\eden-smoke\\done.txt -EA 0;
   schtasks /Create /F /TN EdenDeko3d /SC ONCE /ST 23:59 /IT /TR \"powershell -ExecutionPolicy Bypass -File \$env:USERPROFILE\\eden_smoke.ps1 -Seconds $seconds -Screenshot\" | Out-Null;
@@ -34,9 +34,9 @@ for _ in $(seq $(( (seconds + 90) / 10 ))); do
     sleep 10
     ssh_ 'Test-Path $env:USERPROFILE\eden-smoke\done.txt' | grep -q True && break
 done
-ssh_ "\$sd=\"\$env:APPDATA\\eden\\sdmc\\switch\\oot3dre\";
+ssh_ "\$sd=\"\$env:APPDATA\\eden\\sdmc\\switch\\mm3d\";
   Remove-Item \"\$sd\\config\\renderer\" -EA 0;
-  Copy-Item \$env:USERPROFILE\\eden_deko3d_orig.nro \"\$sd\\oot3d_native_game.nro\" -Force;
+  Copy-Item \$env:USERPROFILE\\eden_deko3d_orig.nro \"\$sd\\mm3d_switch.nro\" -Force;
   Remove-Item \$env:USERPROFILE\\eden_deko3d_orig.nro;
   schtasks /Delete /F /TN EdenDeko3d | Out-Null"
 for f in result.txt progress.txt boot-status.txt logs/deko3d.txt logs/perf.txt screen.png; do

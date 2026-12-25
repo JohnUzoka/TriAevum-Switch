@@ -22,7 +22,7 @@ namespace Fast::Oot3d {
 // off, the hook must use the native aspect, otherwise the scene comes out squeezed
 // inside the 5:3.
 //
-// Read once: on the Switch from sdmc:/switch/oot3dre/config/widescreen ("1" on,
+// Read once: on the Switch from sdmc:/switch/mm3d/config/widescreen ("1" on,
 // "0" off; without the file the console default applies, on); elsewhere from the
 // TRIAEVUM_GL_WIDESCREEN variable (without it, off).
 [[nodiscard]] inline bool ParseGlWidescreenSetting(const std::string& text,
@@ -42,7 +42,7 @@ namespace Fast::Oot3d {
     static const bool enabled = [] {
 #if defined(__SWITCH__)
         constexpr bool kConsoleDefault = true;
-        std::ifstream file("sdmc:/switch/oot3dre/config/widescreen");
+        std::ifstream file("sdmc:/switch/mm3d/config/widescreen");
         std::string text;
         if (!file || !std::getline(file, text))
             return kConsoleDefault;

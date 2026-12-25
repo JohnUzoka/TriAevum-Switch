@@ -45,7 +45,7 @@ enum class Quality : u8 { Original = 0, Cubic = 1, Sinc = 2 };
 std::optional<Quality> ParseQuality(std::string_view text);
 const char* QualityName(Quality quality);
 
-/// The configured quality: sdmc:/switch/oot3dre/config/audio_interpolation on the Switch, the
+/// The configured quality: sdmc:/switch/mm3d/config/audio_interpolation on the Switch, the
 /// TRIAEVUM_AUDIO_INTERPOLATION environment variable elsewhere. Read once; absent = Original.
 Quality ActiveQuality();
 /// Replaces the configured quality (tests and benchmarks). std::nullopt restores the configuration.

@@ -407,7 +407,7 @@ GUARDS = [
     Guard("fastmem window: on by default on Switch (the file only turns it off or asks for verify), "
           "and no process handle (emulator) keeps it off",
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
-          r'"sdmc:/switch/oot3dre/config/fastmem_window".*?if \(file == nullptr\) \{\s+mode = Mode::On;.*?'
+          r'"sdmc:/switch/mm3d/config/fastmem_window".*?if \(file == nullptr\) \{\s+mode = Mode::On;.*?'
           r'gProcess = envGetOwnProcessHandle\(\);\s+if \(gProcess == INVALID_HANDLE\) \{'),
     Guard("fastmem window: a refused slab mapping stops every new placement in that window (today's allocation from then on)",
           "tools/oot3d/native_game_runtime/oot3d_switch_guest_window.cpp",
@@ -710,7 +710,7 @@ GUARDS = [
           test="oot3d_native_a32_second_core_tests (TestSchedulerExclusion)"),
     Guard("second core: only config/second_core starts it",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'"sdmc:/switch/oot3dre/config/second_core".*?if \(secondCore\) StartSecondCore\(\);'),
+          r'"sdmc:/switch/mm3d/config/second_core".*?if \(secondCore\) StartSecondCore\(\);'),
     Guard("second core: Run() drops the kernel lock only for the dispatch",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_process.cpp",
           r'if \(concurrent\) Kernel\(\)\.EnterGuest\(\);.*?const SecondCore::KernelRelease release\(Kernel\(\)\);\s+'
@@ -942,7 +942,7 @@ GUARDS = [
     # --- 07/11: ZCULL on deko3d only with config/deko3d_zcull (decal tiles lost in Aurora's renderer) ---
     Guard("ZCULL: off unless config/deko3d_zcull exists (decal tiles lost with it on)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_device.cpp",
-          r'"sdmc:/switch/oot3dre/config/deko3d_zcull", "rb"\)\) \{\s+std::fclose\(file\);\s+mZcull = true;\s+\}.*?'
+          r'"sdmc:/switch/mm3d/config/deko3d_zcull", "rb"\)\) \{\s+std::fclose\(file\);\s+mZcull = true;\s+\}.*?'
           r'if \(!mZcull\) \{\s+queueMaker\.flags \|= DkQueueFlags_DisableZcull;',
           test="oot3d_deko3d_backend_tests (TestDepthBreakdown: the depth line that measures it)"),
     # --- 07/11: depth reset as fast clears (config/deko3d_clear_draw), off by default, only where provable ---
@@ -1233,7 +1233,7 @@ GUARDS = [
           forbid=r'kDispatchPageOffsets|"        begin, end, pc,"'),
     Guard("the indirect call profile must stay opt-in (config/indirect_profile): the dispatcher records only while it is installed",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'exists\("sdmc:/switch/oot3dre/config/indirect_profile", profileError\)\) \{\s+indirectProfile\.emplace\(\);',
+          r'exists\("sdmc:/switch/mm3d/config/indirect_profile", profileError\)\) \{\s+indirectProfile\.emplace\(\);',
           test="oot3d_native_perf_diagnostics_tests"),
     # --- GenRound: indirect call census for guarded direct calls (N2) ---
     # The dispatcher records on the game thread and the second-core thread
@@ -1323,7 +1323,7 @@ GUARDS = [
           test="oot3d_hitch_recorder_tests"),
     Guard("the actor profile's hooks must stay opt-in (config/actor_profile): each hook costs a guest flush and a policy call",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'exists\("sdmc:/switch/oot3dre/config/actor_profile", profileError\)\) \{.*?'
+          r'exists\("sdmc:/switch/mm3d/config/actor_profile", profileError\)\) \{.*?'
           r'blockEntryHookOptions\.ActorProfile = true;',
           test="oot3d_native_perf_diagnostics_tests"),
     Guard("the actor profile's hooks must stay opt-in: the hook list adds them only under its option",
@@ -1606,7 +1606,7 @@ GUARDS = [
     # --- 06/11: a save that starts in the Forest Temple drew no grass at its entrance (logs15) ---
     Guard("grass (deko3d): rule textures' signatures are kept across sessions, so a twin in an area entered first finds its rule",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
-          r'SetSignatureStore\(\s+"sdmc:/switch/oot3dre/shadercache/grass_texture_signatures\.bin"\);',
+          r'SetSignatureStore\(\s+"sdmc:/switch/mm3d/shadercache/grass_texture_signatures\.bin"\);',
           test="oot3d_graphics_foundation_tests (Oot3dGrassTextureTwins.RuleSignatureKeptByAnEarlierSessionServesItsTwin)"),
     Guard("grass (deko3d): a kept signature never skips the session's decode (the placement samples its pixels)",
           "runtime/three_ds_recomp/src/fast/oot3d/pica_grass_source.cpp",
@@ -1767,7 +1767,7 @@ GUARDS = [
           "oot3d_deko3d_backend_tests (TestRendererConfigSelection)"),
     Guard("[decision] deko3d by default: no config/renderer selects deko3d, and only gl/opengl choose GL",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_selection.cpp",
-          r'std::ifstream file\("sdmc:/switch/oot3dre/config/renderer"\);\s+if \(!file\) \{\s+return true;\s+\}',
+          r'std::ifstream file\("sdmc:/switch/mm3d/config/renderer"\);\s+if \(!file\) \{\s+return true;\s+\}',
           "oot3d_deko3d_backend_tests (TestRendererConfigSelection)"),
     Guard("[decision] deko3d: no SDL window (Switch SDL puts an EGL surface on the swapchain's native window)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_sdl2.cpp",
@@ -1843,7 +1843,7 @@ GUARDS = [
           test="oot3d_native_status_file_tests (TestPostNeverWaits)"),
     Guard("boot-status: config/async_status_writes is on when the file is absent",
           "tools/oot3d/native_game_runtime/oot3d_native_status_file.h",
-          r'"sdmc:/switch/oot3dre/config/async_status_writes"\);\s+if \(!input\) return true;',
+          r'"sdmc:/switch/mm3d/config/async_status_writes"\);\s+if \(!input\) return true;',
           test="oot3d_native_status_file_tests (TestSwitch)"),
     Guard("boot-status: every write goes through the one writer, so a queued heartbeat never overwrites "
           "a boot stage or completed/failed",
@@ -1851,7 +1851,7 @@ GUARDS = [
           r'void WriteSwitchBootStage\(const char\* stage\) \{\s+'
           r'\(void\)Oot3dNativeGame::SwitchBootStatusFile\(\)\.WriteNow\(FormatSwitchBootStage\(stage\)\);',
           test="oot3d_native_status_file_tests (TestWriteNowWins)",
-          forbid=r'std::ofstream stream\("sdmc:/switch/oot3dre/boot-status\.txt"'),
+          forbid=r'std::ofstream stream\("sdmc:/switch/mm3d/boot-status\.txt"'),
     Guard("boot-status: completed/failed go through the same writer as the heartbeat",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
           r'void WriteSwitchBootStatus\(.*?Oot3dNativeGame::SwitchBootStatusFile\(\)\.WriteNow\(text\);',
@@ -2163,8 +2163,8 @@ GUARDS = [
     Guard("tour16 (pgo5k): pacing defaults go back to pgo5i's (wait counted, margin 0, no glFlush before the pacer)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_frame.cpp",
           r'bool gCountRenderWait = true;.*?bool gFlushBeforePacing = false;'
-          r'.*?!std::ifstream\("sdmc:/switch/oot3dre/config/interp_cpu_exclude_wait"\)'
-          r'.*?std::ifstream\("sdmc:/switch/oot3dre/config/gl_pacing_flush"\)\.good\(\)',
+          r'.*?!std::ifstream\("sdmc:/switch/mm3d/config/interp_cpu_exclude_wait"\)'
+          r'.*?std::ifstream\("sdmc:/switch/mm3d/config/gl_pacing_flush"\)\.good\(\)',
           "oot3d_native_interpolation_pacing_tests (default margin 0)"),
     Guard("tour16 (pgo5k): acquire timestamp in pgo5i's order unless config/gl_acquire_stamp_before_flush",
           "runtime/three_ds_recomp/src/fast/backends/gfx_opengl.cpp",
@@ -2281,7 +2281,7 @@ GUARDS = [
           "oot3d_update_release_tests (TestInstall)"),
     Guard("OTA install: files swapped at the next start before anything opens them",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
-          r'Oot3dNativeGame::FinishPendingUpdate\("sdmc:/switch/oot3dre"\);.*?homebrewArguments\{'),
+          r'Oot3dNativeGame::FinishPendingUpdate\("sdmc:/switch/mm3d"\);.*?homebrewArguments\{'),
     Guard("release zip has no TopScreen mod payload: a missing atlas_overrides.o3tu must not stop the game",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
           r'if \(!std::filesystem::is_regular_file\(homebrewArguments\[14\]\)\) \{\s+'
@@ -2358,7 +2358,7 @@ GUARDS = [
           "--topscreen-hd-textures require the overrides)",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
           r'homebrewArgv\.erase\(homebrewArgv\.begin\(\) \+ 13, homebrewArgv\.begin\(\) \+ 15\);\s+'
-          r'\} else \{\s+if \(std::filesystem::is_regular_file\(\s+"sdmc:/switch/oot3dre/config/topscreen_ui_atlas_hd\.png"\)\)'
+          r'\} else \{\s+if \(std::filesystem::is_regular_file\(\s+"sdmc:/switch/mm3d/config/topscreen_ui_atlas_hd\.png"\)\)'
           r'.*?"--topscreen-hd-textures".*?\}\s+\}'),
     Guard("HUD custom textures (packs, the mod's HD images), asked for ahead or resolved, are named after the "
           "game's own texture, not this port's TopScreen CTXB override (the hearts and B label kept the old art)",
@@ -2761,7 +2761,7 @@ GUARDS = [
     # --- 05/11: erasing a save file on the file select screen closed the game ---
     # The guest deletes "data:/save0N.bin" (worker 0x41E7B8) and sends any failed
     # result to its fatal-error handler. The host's DeleteFile made the save root
-    # "sdmc:/switch/oot3dre/savedata" canonical: std::filesystem treats it as
+    # "sdmc:/switch/mm3d/savedata" canonical: std::filesystem treats it as
     # relative and put the cwd in front, so the delete always failed on Horizon.
     Guard("erasing a save file on the file select screen closed the game (DeleteFile canonicalized the sdmc:/ save root)",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
@@ -3503,7 +3503,7 @@ GUARDS = [
           forbid=r'Canonical(VertexProgram|FragmentProgram|RasterState|Pipeline|DynamicState|FullRegisterState)Id'),
     Guard("renderdraw: the identity is left out only on deko3d without the semantic trace or extended diagnostics",
           "tools/oot3d/native_game_runtime/oot3d_native_a32_window_setup.cpp",
-          r'"sdmc:/switch/oot3dre/config/plan_one_lock".*?'
+          r'"sdmc:/switch/mm3d/config/plan_one_lock".*?'
           r'const bool identityUnread =\s*std::string_view\(apiPointer->GetName\(\)\) == "deko3d" &&\s*'
           r'!picaSemanticTrace\.Enabled\(\) && !launch\.ExtendedDiagnostics;'),
     Guard("renderdraw: perf.txt reports the plan build options, worker draws, cost per draw and slot waits",
@@ -3589,9 +3589,9 @@ GUARDS = [
           "tools/oot3d/native_game_runtime/oot3d_native_a32_ctr_host_fs.cpp",
           r'mSaveJournal = std::make_shared<CtrSaveJournal>\(mConfig\.SaveDataDirectory\);.*?mSaveJournal->RecoverOnce\(\);',
           "oot3d_native_a32_ctr_fs_tests (TestRecoveryBeforeFirstAccess)"),
-    Guard("[compatibility] the OoT3D save on the Switch stays at sdmc:/switch/oot3dre/savedata",
+    Guard("[compatibility] the OoT3D save on the Switch stays at sdmc:/switch/mm3d/savedata",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
-          r'const_cast<char\*>\("--save-data"\),\s+const_cast<char\*>\("sdmc:/switch/oot3dre/savedata"\)'),
+          r'const_cast<char\*>\("--save-data"\),\s+const_cast<char\*>\("sdmc:/switch/mm3d/savedata"\)'),
     Guard("the song menu overlapped the notes played into the game's ocarina staff (0.2.4 player report): "
           "it yields only while the game draws its ocarina box (not in free play) and the staff holds a note",
           "tools/oot3d/ui_topscreen/oot3d_top_screen_ocarina.cpp",
@@ -3940,7 +3940,7 @@ GUARDS = [
     Guard("the config/ defaults are written before anything reads config/ (thread layout, imports, launch "
           "arguments, Setup), so a first install starts with the same settings the old zip gave it",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
-          r'SeedConfigDefaults\("sdmc:/switch/oot3dre/config"\).*?PlaceSwitchMainThread\(\);.*?RunSwitchRomImport\(\)'),
+          r'SeedConfigDefaults\("sdmc:/switch/mm3d/config"\).*?PlaceSwitchMainThread\(\);.*?RunSwitchRomImport\(\)'),
     Guard("0.2.6-test.3 (user): 'the shadow still sits just on Link's toes': the raised-floor rule took his boot "
           "tops for the floor; his opaque draws mark his pixels in the stencil (only when the frame's depth reset "
           "cleared the bit), and the reset clears it",

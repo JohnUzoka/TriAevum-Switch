@@ -6,7 +6,7 @@
 // the host (oot3d_texture_pack_scale_tests).
 //
 // - config/texture_pack: present = HD textures on; its first line, when not
-//   empty, is the pack folder (default sdmc:/switch/oot3dre/textures).
+//   empty, is the pack folder (default sdmc:/switch/mm3d/textures).
 // - config/texture_pack_scale: the size cap, as a multiple of the native
 //   texture (0 = no cap, 1-8); absent = 2. Pack images above it are reduced
 //   on the pack worker.
@@ -47,7 +47,7 @@ namespace Oot3d::Renderer {
 
 inline constexpr const char* kTexturePackConfigName = "texture_pack";
 inline constexpr const char* kTexturePackScaleConfigName = "texture_pack_scale";
-inline constexpr const char* kTexturePackDefaultFolder = "sdmc:/switch/oot3dre/textures";
+inline constexpr const char* kTexturePackDefaultFolder = "sdmc:/switch/mm3d/textures";
 // 720p handheld renders at 2.25-3x the 3DS screen: about 2x texels are enough.
 inline constexpr uint32_t kTexturePackDefaultMaxScale = 2U;
 inline constexpr uint32_t kTexturePackMaxScaleLimit = 8U;
@@ -153,7 +153,7 @@ struct TexturePackSettings {
     }
 };
 
-// The folder as players see it on the SD card ("switch/oot3dre/textures").
+// The folder as players see it on the SD card ("switch/mm3d/textures").
 [[nodiscard]] inline std::string TexturePackDisplayFolder(std::string_view folder) {
     for (const std::string_view prefix : {"sdmc:/", "sdmc:", "/"}) {
         if (folder.substr(0, prefix.size()) == prefix) {

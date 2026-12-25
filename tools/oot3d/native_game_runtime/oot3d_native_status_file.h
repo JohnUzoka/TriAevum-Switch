@@ -188,7 +188,7 @@ class StatusFileWriter final {
     std::atomic<uint64_t> mSyncNanoseconds{0};
 };
 
-inline constexpr const char* kSwitchBootStatusPath = "sdmc:/switch/oot3dre/boot-status.txt";
+inline constexpr const char* kSwitchBootStatusPath = "sdmc:/switch/mm3d/boot-status.txt";
 
 // The process's boot-status.txt (Switch): the boot stages, the heartbeat and
 // the final state all go through this one writer.
@@ -203,7 +203,7 @@ inline StatusFileWriter& SwitchBootStatusFile() {
 // TRIAEVUM_ASYNC_STATUS_WRITES=1 (off otherwise; nothing posts there).
 inline bool ReadNativeAsyncStatusWrites() {
 #if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/async_status_writes");
+    std::ifstream input("sdmc:/switch/mm3d/config/async_status_writes");
     if (!input) return true;
     std::string text;
     std::getline(input, text);

@@ -24,7 +24,7 @@ using Oot3dNativeGame::FormatSwitchLaunchLine;
 using Oot3dNativeGame::SwitchLaunchEnvironment;
 
 void Arguments() {
-  const std::string nro = "sdmc:/switch/oot3dre/oot3d_native_game.nro";
+  const std::string nro = "sdmc:/switch/mm3d/mm3d_switch.nro";
   Expect(DropRedundantLaunchArguments({nro}).size() == 1U, "the NRO path alone stays");
   Expect(DropRedundantLaunchArguments({nro, nro}).size() == 1U, "the path repeated is dropped");
   Expect(DropRedundantLaunchArguments({nro, '"' + nro + '"'}).size() == 1U, "the path repeated in quotes is dropped");
@@ -44,7 +44,7 @@ void Format() {
   environment.HeapBytes = 3000ULL << 20U;
   environment.UsedMemory = 130ULL << 20U;
   environment.TotalMemory = 3285ULL << 20U;
-  environment.Arguments = {"sdmc:/switch/oot3dre/oot3d_native_game.nro"};
+  environment.Arguments = {"sdmc:/switch/mm3d/mm3d_switch.nro"};
   const auto text = FormatSwitchLaunchEnvironment(environment);
   Expect(text ==
              "loader=nx-hbloader v2.4.5\n"
@@ -53,11 +53,11 @@ void Format() {
              "heap_mib=3000\n"
              "memory_mib=130/3285\n"
              "argc=1\n"
-             "argv0=sdmc:/switch/oot3dre/oot3d_native_game.nro\n",
+             "argv0=sdmc:/switch/mm3d/mm3d_switch.nro\n",
          "boot-status lines");
   Expect(FormatSwitchLaunchLine(environment) ==
              "launch: loader=nx-hbloader v2.4.5 applet_type=0 program_id=0x010E3D7237302000 heap_mib=3000 "
-             "memory_mib=130/3285 argc=1 argv0=sdmc:/switch/oot3dre/oot3d_native_game.nro",
+             "memory_mib=130/3285 argc=1 argv0=sdmc:/switch/mm3d/mm3d_switch.nro",
          "game log line");
   Expect(FormatSwitchLaunchEnvironment({}).rfind("loader=-\napplet_type=-1\n", 0) == 0,
          "no loader information is written as -");

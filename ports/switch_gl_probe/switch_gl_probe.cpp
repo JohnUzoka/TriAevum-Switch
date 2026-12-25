@@ -11,7 +11,7 @@
 namespace {
 
 constexpr const char* kReceipt =
-    "sdmc:/switch/oot3dre/switch-gl-probe.txt";
+    "sdmc:/switch/mm3d/switch-gl-probe.txt";
 
 void WriteReceipt(std::string_view status, std::string_view detail = {}) {
     std::ofstream stream(kReceipt, std::ios::trunc);

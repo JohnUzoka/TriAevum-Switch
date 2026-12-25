@@ -109,7 +109,7 @@ set_property(CACHE OOT3D_WHOLE_AOT_PROFILE_MODE PROPERTY STRINGS
     none generate use sample-use)
 set(OOT3D_WHOLE_AOT_PROFILE_FILE "" CACHE FILEPATH
     "LLVM indexed or sample profile consumed by whole-AOT profile-use; with GCC, the directory holding the .gcda files")
-set(OOT3D_WHOLE_AOT_GCC_PROFILE_RUNTIME_DIR "sdmc:/switch/oot3dre/pgo" CACHE STRING
+set(OOT3D_WHOLE_AOT_GCC_PROFILE_RUNTIME_DIR "sdmc:/switch/mm3d/pgo" CACHE STRING
     "GCC profile-generate: directory the instrumented program writes its .gcda files to")
 # Compiles out the per-call statistics of the generated code (OOT3D_AOT_STAT:
 # direct/indirect/resolved-indirect call counters, reported only in the host

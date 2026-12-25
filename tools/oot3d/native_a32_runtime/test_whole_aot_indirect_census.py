@@ -58,7 +58,7 @@ SESSION_2 = census_text([(0x100014, 0x200000, 40), (0x300004, 0x200100, 5)])
 
 
 def pgo_folder(root: Path) -> Path:
-    """A copied sdmc:/switch/oot3dre/pgo: two censuses, a cut one, streams."""
+    """A copied sdmc:/switch/mm3d/pgo: two censuses, a cut one, streams."""
     folder = root / "pgo"
     folder.mkdir()
     (folder / "oot3d_pgo_10.indirect.txt").write_text(SESSION_2, encoding="ascii")

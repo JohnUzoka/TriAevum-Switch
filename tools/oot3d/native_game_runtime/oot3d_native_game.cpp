@@ -97,9 +97,9 @@ Oot3dNativeGame::SwitchLaunchEnvironment ReadSwitchLaunchEnvironment(int argc, c
 void ShowSwitchFatalError(const char* what) {
     ErrorApplicationConfig config;
     const std::string details = std::string(what) +
-                                "\n\nThe log is in switch/oot3dre/logs/oot3d_native_game.log.";
+                                "\n\nThe log is in switch/mm3d/logs/oot3d_native_game.log.";
     if (R_SUCCEEDED(errorApplicationCreate(
-            &config, "Ocarina of Time 3D stopped because of an error.", details.c_str())))
+            &config, "Majora's Mask 3D stopped because of an error.", details.c_str())))
         (void)errorApplicationShow(&config);
 }
 #endif
@@ -235,12 +235,12 @@ int main(int argc, char** argv) {
         // reads config/ (oot3d_config_defaults.h): an update never replaces a
         // setting the player chose.
         if (auto line = Oot3dNativeGame::FormatConfigDefaultsLine(
-                Oot3dNativeGame::SeedConfigDefaults("sdmc:/switch/oot3dre/config"));
+                Oot3dNativeGame::SeedConfigDefaults("sdmc:/switch/mm3d/config"));
             !line.empty())
             Oot3dNativeGame::WriteGameLog(std::move(line));
         PlaceSwitchMainThread();
         // Instrumented (PGO generate) build only: stream the counts to
-        // sdmc:/switch/oot3dre/pgo (oot3d_whole_aot_gcov.h).
+        // sdmc:/switch/mm3d/pgo (oot3d_whole_aot_gcov.h).
         Oot3dNativeGame::Oot3dWholeAotPgoStart();
         // First launch: prepare game/ from the player's decrypted dump
         // before anything reads the manifest or the RomFS.
@@ -256,21 +256,21 @@ int main(int argc, char** argv) {
         // replace the game's own through an overlay over game/romfs.bin.
         // No mods folder or config/no_romfs_mods: no scan, no argument.
         const Oot3dNativeGame::RomFsModsStartupResult romFsMods = Oot3dNativeGame::PrepareRomFsMods({
-            "sdmc:/switch/oot3dre/config",
-            "sdmc:/switch/oot3dre/mods",
+            "sdmc:/switch/mm3d/config",
+            "sdmc:/switch/mm3d/mods",
             [](std::string* error) -> std::optional<Oot3dNativeGame::RomFsServiceView> {
                 const auto manifest = Oot3dNativeGame::LoadNativeA32ProcessImageManifest(
-                    "sdmc:/switch/oot3dre/game/oot3d_native_process_manifest.json", error);
+                    "sdmc:/switch/mm3d/game/oot3d_native_process_manifest.json", error);
                 if (!manifest)
                     return std::nullopt;
                 return Oot3dNativeGame::RomFsServiceView{
                     manifest->RomFsImagePath, manifest->RomFsImageOffset, manifest->RomFsImageSize};
             },
-            "sdmc:/switch/oot3dre/game/romfs_mods.o3ro",
-            "sdmc:/switch/oot3dre/game/romfs_mods.json",
+            "sdmc:/switch/mm3d/game/romfs_mods.o3ro",
+            "sdmc:/switch/mm3d/game/romfs_mods.json",
             [] {
                 Oot3dNativeGame::StartupScreen("Ocarina of Time 3D - mods").Show(
-                    "Applying the mods in switch/oot3dre/mods/ to the game's files...\n"
+                    "Applying the mods in switch/mm3d/mods/ to the game's files...\n"
                     "This happens again only when a mod file changes.\n");
             }});
         for (const std::string& line : romFsMods.LogLines)
@@ -281,11 +281,11 @@ int main(int argc, char** argv) {
         Oot3dNativeGame::CloseStartupScreen();
         // A Mesa built with its Horizon disk cache (see docs) stores compiled
         // GLSL and nvc0 code here; the stock devkitPro Mesa ignores these.
-        setenv("MESA_SHADER_CACHE_DIR", "sdmc:/switch/oot3dre/mesacache", 0);
+        setenv("MESA_SHADER_CACHE_DIR", "sdmc:/switch/mm3d/mesacache", 0);
         setenv("MESA_GLSL_CACHE_MAX_SIZE", "128M", 0);
         // An update installed by the previous run swaps its remaining files
         // now, before anything opens them (oot3d_update_release.h).
-        Oot3dNativeGame::FinishPendingUpdate("sdmc:/switch/oot3dre");
+        Oot3dNativeGame::FinishPendingUpdate("sdmc:/switch/mm3d");
         // SDL's positional face-button convention is useful for portable PC
         // layouts, but the Switch build should follow the labels printed on
         // Joy-Con and Pro Controllers: A is A, B is B, and so on.
@@ -293,27 +293,27 @@ int main(int argc, char** argv) {
         launch.ControlConfig = Oot3dNativeGame::NativeControlPreset(
             Oot3dNativeGame::NativeControlProfile::Controller);
         std::array<char*, 21> homebrewArguments{
-            argc > 0 ? argv[0] : const_cast<char*>("oot3d_native_game.nro"),
+            argc > 0 ? argv[0] : const_cast<char*>("mm3d_switch.nro"),
             const_cast<char*>("--a32-process-manifest"),
             const_cast<char*>(
-                "sdmc:/switch/oot3dre/game/oot3d_native_process_manifest.json"),
+                "sdmc:/switch/mm3d/game/oot3d_native_process_manifest.json"),
             const_cast<char*>("--resource-root"),
-            const_cast<char*>("sdmc:/switch/oot3dre/resources.o2r"),
+            const_cast<char*>("sdmc:/switch/mm3d/resources.o2r"),
             const_cast<char*>("--renderer"),
             const_cast<char*>("opengl"),
             const_cast<char*>("--save-data"),
-            const_cast<char*>("sdmc:/switch/oot3dre/savedata"),
+            const_cast<char*>("sdmc:/switch/mm3d/savedata"),
             const_cast<char*>("--ui-profile"),
             const_cast<char*>("topscreen"),
             const_cast<char*>("--topscreen-config"),
             const_cast<char*>(
-                "sdmc:/switch/oot3dre/config/topscreen_ui.json"),
+                "sdmc:/switch/mm3d/config/topscreen_ui.json"),
             const_cast<char*>("--topscreen-texture-overrides"),
             const_cast<char*>(
-                "sdmc:/switch/oot3dre/config/atlas_overrides.o3tu"),
+                "sdmc:/switch/mm3d/config/atlas_overrides.o3tu"),
             const_cast<char*>("--controls-config"),
             const_cast<char*>(
-                "sdmc:/switch/oot3dre/config/oot3d_controls.json"),
+                "sdmc:/switch/mm3d/config/oot3d_controls.json"),
             const_cast<char*>("--gameplay-timing"),
             const_cast<char*>("native30_interpolated"),
             const_cast<char*>("--presentation-rate"),
@@ -326,7 +326,7 @@ int main(int argc, char** argv) {
         // (at 30 it presents Original30, nothing interpolated): the timing
         // contract must allow interpolation so L3+R3 > Video > FPS can
         // switch to 60 while the game runs (oot3d_native_launch_frame_rate.h).
-        if (std::ifstream("sdmc:/switch/oot3dre/config/fps60")) {
+        if (std::ifstream("sdmc:/switch/mm3d/config/fps60")) {
             homebrewArguments[20] = const_cast<char*>("60");
         }
         // config/atlas_overrides.o3tu is built on the console from the
@@ -338,18 +338,18 @@ int main(int argc, char** argv) {
             homebrewArgv.erase(homebrewArgv.begin() + 13, homebrewArgv.begin() + 15);
         } else {
             if (std::filesystem::is_regular_file(
-                    "sdmc:/switch/oot3dre/config/topscreen_ui_atlas_hd.png")) {
+                    "sdmc:/switch/mm3d/config/topscreen_ui_atlas_hd.png")) {
                 // The HD HUD art beside the pack (built by the same import); a
                 // file the game cannot use falls back to the native atlas.
                 homebrewArgv.push_back(const_cast<char*>("--topscreen-ui-atlas-hd"));
                 homebrewArgv.push_back(
-                    const_cast<char*>("sdmc:/switch/oot3dre/config/topscreen_ui_atlas_hd.png"));
+                    const_cast<char*>("sdmc:/switch/mm3d/config/topscreen_ui_atlas_hd.png"));
             }
             // The mod's HD images of the game's own HUD textures (hearts, B
             // label, cursor), from the same import.
-            if (std::filesystem::is_directory("sdmc:/switch/oot3dre/config/topscreen_hd")) {
+            if (std::filesystem::is_directory("sdmc:/switch/mm3d/config/topscreen_hd")) {
                 homebrewArgv.push_back(const_cast<char*>("--topscreen-hd-textures"));
-                homebrewArgv.push_back(const_cast<char*>("sdmc:/switch/oot3dre/config/topscreen_hd"));
+                homebrewArgv.push_back(const_cast<char*>("sdmc:/switch/mm3d/config/topscreen_hd"));
             }
         }
         // The overlay the RomFS mods step composed (absent: as before mods).

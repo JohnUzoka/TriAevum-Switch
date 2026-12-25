@@ -2,7 +2,7 @@
 
 // Per-step profile of the OpenGL backend's render thread (Switch: Mesa/nouveau).
 //
-// Enabled only by the file sdmc:/switch/oot3dre/config/gpu_timing (desktop:
+// Enabled only by the file sdmc:/switch/mm3d/config/gpu_timing (desktop:
 // TRIAEVUM_GL_GPU_TIMING). The optional content is N, the GPU sampling
 // (1 frame every N, default 30). Without the file, each marker point is an
 // atomic load and a branch; the GL call counters don't even exist

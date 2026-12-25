@@ -9,7 +9,7 @@ namespace Oot3dNativeGame {
 // (config/update_repo, default JohnUzoka/TriAevum-Switch), checking GitHub
 // Releases, the release notes, download and install with progress and
 // cancel, and "Close game" so the installed version runs at the next launch.
-// `root` is sdmc:/switch/oot3dre.
+// `root` is sdmc:/switch/mm3d.
 std::shared_ptr<Fast::Oot3d::GraphicsSettingsPanelTab>
 CreateUpdatePanel(std::filesystem::path root, std::string_view nroLaunchPath);
 // At start-up, before anything opens the managed files: finishes an update

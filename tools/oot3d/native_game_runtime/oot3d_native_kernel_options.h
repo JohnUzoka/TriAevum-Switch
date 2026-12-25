@@ -6,7 +6,7 @@
 // the same (tests: oot3d_native_a32_ctr_host_tests,
 // oot3d_native_a32_second_core_tests).
 //
-// Switch: sdmc:/switch/oot3dre/config/kernel_<part>; absent = on, "0" = the
+// Switch: sdmc:/switch/mm3d/config/kernel_<part>; absent = on, "0" = the
 // previous code path. Desktop: TRIAEVUM_KERNEL_FAST=1 turns both on,
 // TRIAEVUM_KERNEL_<PART>=0/1 one part (both off by default off the Switch).
 //
@@ -63,7 +63,7 @@ inline NativeKernelOptions ReadNativeKernelOptions() {
     NativeKernelOptions options;
 #if defined(__SWITCH__)
     const auto part = [](const char* name) {
-        std::ifstream input(std::string("sdmc:/switch/oot3dre/config/kernel_") + name);
+        std::ifstream input(std::string("sdmc:/switch/mm3d/config/kernel_") + name);
         if (!input) return true;
         std::string text;
         std::getline(input, text);

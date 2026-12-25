@@ -12,9 +12,9 @@
 
 namespace Fast::Deko3d {
 namespace {
-constexpr const char* kPackDirectory = "sdmc:/switch/oot3dre/shadercache/";
-constexpr const char* kPackConfig = "sdmc:/switch/oot3dre/config/deko3d_pack";
-constexpr const char* kMissingDirectory = "sdmc:/switch/oot3dre/logs/deko3d_shaders";
+constexpr const char* kPackDirectory = "sdmc:/switch/mm3d/shadercache/";
+constexpr const char* kPackConfig = "sdmc:/switch/mm3d/config/deko3d_pack";
+constexpr const char* kMissingDirectory = "sdmc:/switch/mm3d/logs/deko3d_shaders";
 
 // The whole file in one read (nothing if it cannot be read). From the fork
 // author's ShaderStore::Init: TriAevum-Switch commit a7424d3b by Gustavo

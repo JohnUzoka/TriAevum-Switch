@@ -73,7 +73,7 @@ struct TopScreenFrontendCanvas {
 // cards. Only the menu's opaque canvas clear stays removed, so the upper sky
 // remains beside the 4:3 menu on a widened target, as it is beside the 320-wide
 // menu on the 400-wide upper screen.
-// Read once: on the Switch sdmc:/switch/oot3dre/config/topscreen_menu_backdrop
+// Read once: on the Switch sdmc:/switch/mm3d/config/topscreen_menu_backdrop
 // ("0" restores the previous sky-behind-the-cards composition; missing = on);
 // elsewhere TRIAEVUM_TOPSCREEN_MENU_BACKDROP with the same format.
 [[nodiscard]] inline bool ParseTopScreenMenuBackdropSetting(std::string_view text) noexcept {
@@ -98,7 +98,7 @@ inline void SetTopScreenMenuBackdropForTesting(std::optional<bool> enabled) noex
         return forced != 0;
     static const bool enabled = [] {
 #if defined(__SWITCH__)
-        std::ifstream file("sdmc:/switch/oot3dre/config/topscreen_menu_backdrop");
+        std::ifstream file("sdmc:/switch/mm3d/config/topscreen_menu_backdrop");
         std::string text;
         if (!file || !std::getline(file, text))
             return true;

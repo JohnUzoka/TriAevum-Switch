@@ -67,7 +67,7 @@ void GfxRenderingAPIDeko3d::Init() {
     const bool surfaceLighting = mShaders.Stats().PackEntries != 0U;
     graphics.SetCapability(Oot3d::GraphicsCapability::NativeSurfaceLighting, surfaceLighting,
                            surfaceLighting ? "" : "deko3d: shadercache/deko3d.pack is missing");
-    if (const auto mode = Deko3d::LoadLightingMode("sdmc:/switch/oot3dre/config"); mode != Deko3d::LightingMode::Off) {
+    if (const auto mode = Deko3d::LoadLightingMode("sdmc:/switch/mm3d/config"); mode != Deko3d::LightingMode::Off) {
         graphics.Apply(Deko3d::WithLightingMode(graphics.Snapshot(), mode), false);
     }
     ApplyLightingSettings();

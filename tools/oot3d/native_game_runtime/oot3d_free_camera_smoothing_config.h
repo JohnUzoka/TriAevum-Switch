@@ -3,7 +3,7 @@
 // L3+R3 > Controls > Camera > Free camera > "Smoothing" (config/free_camera_smoothing:
 // "off"; no file = on). A file of its own rather than a topscreen_ui.json field:
 // builds up to 0.2.0 refuse to start on a topscreen_ui.json with a field they
-// don't know, which would break rolling back to oot3d_native_game.nro.old.
+// don't know, which would break rolling back to mm3d_switch.nro.old.
 // Applied at once: the Controls panel publishes it and the free camera reads it
 // on its next update (oot3d_native_a32_candidate_dispatch.cpp). Header-only;
 // tested in oot3d_top_screen_mod_profile_tests.

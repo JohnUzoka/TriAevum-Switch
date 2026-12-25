@@ -344,13 +344,13 @@ void NativeA32WindowSession::EnsureInterpolationPacing() {
     // The window acquire's idle gap is not GPU work (gpu_frame_timer.h);
     // config/interp_count_acquire_wait counts it as before.
     const bool countAcquireWait =
-        std::ifstream("sdmc:/switch/oot3dre/config/interp_count_acquire_wait")
+        std::ifstream("sdmc:/switch/mm3d/config/interp_count_acquire_wait")
             .good();
     gCountRenderWait =
-        !std::ifstream("sdmc:/switch/oot3dre/config/interp_cpu_exclude_wait")
+        !std::ifstream("sdmc:/switch/mm3d/config/interp_cpu_exclude_wait")
              .good();
     gFlushBeforePacing =
-        std::ifstream("sdmc:/switch/oot3dre/config/gl_pacing_flush").good();
+        std::ifstream("sdmc:/switch/mm3d/config/gl_pacing_flush").good();
     GpuFrameTimer().SetExcludeAcquireWait(!countAcquireWait);
     // The hook also times the render thread's wait (perf rt_wait_ms_*).
     Fast::SetWindowAcquireHook(&MarkGpuFrameAcquire);
@@ -2314,8 +2314,8 @@ bool NativeA32WindowSession::RunFrame() {
         // config/heap_stats or config/gpu_timing, every 20th window.
         static uint32_t heapWindows = 0U;
         static const bool heapStats =
-            std::ifstream("sdmc:/switch/oot3dre/config/heap_stats").good() ||
-            std::ifstream("sdmc:/switch/oot3dre/config/gpu_timing").good();
+            std::ifstream("sdmc:/switch/mm3d/config/heap_stats").good() ||
+            std::ifstream("sdmc:/switch/mm3d/config/gpu_timing").good();
         if (&__malloc_current_mallinfo != nullptr) {
           const volatile size_t& arena = __malloc_current_mallinfo.arena;
           perf << " heap_arena_mb=" << (static_cast<double>(arena) / kMb);
@@ -2330,7 +2330,7 @@ bool NativeA32WindowSession::RunFrame() {
         // config/gpu_timing. Absent: never (mallinfo holds the malloc lock and
         // is what trips over a damaged heap).
         static const uint32_t heapCheckWindows = [] {
-          std::ifstream input("sdmc:/switch/oot3dre/config/heap_check_windows");
+          std::ifstream input("sdmc:/switch/mm3d/config/heap_check_windows");
           long long value = 0;
           return input && (input >> value) && value >= 1 && value <= 1000
                      ? static_cast<uint32_t>(value)
@@ -2871,7 +2871,7 @@ bool NativeA32WindowSession::RunFrame() {
       } else {
         // The SD write (open, write, close) as before, on this thread.
         Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::PerfFileClose);
-        std::ofstream file("sdmc:/switch/oot3dre/logs/perf.txt", std::ios::app);
+        std::ofstream file("sdmc:/switch/mm3d/logs/perf.txt", std::ios::app);
         file << perf.str();
       }
       perfLineGameMs = SecondsSince(perfLineStart) * 1000.0;
@@ -3186,7 +3186,7 @@ bool NativeA32WindowSession::UpdateGuestServicesForRefresh(
   // Remember save location: after a file load, the same native transition
   // request to the entrance the file was saved at. Nothing is read from the
   // guest until the option is first turned on (RememberSaveLocationService).
-  // The files are this game's own (--save-data: sdmc:/switch/oot3dre/savedata
+  // The files are this game's own (--save-data: sdmc:/switch/mm3d/savedata
   // on the Switch); player 2's game, in savedata-p2, has no runtime.
   if (!rememberSaveLocation.has_value() &&
       Oot3dNativeGame::RememberSaveLocationEnabled().load(std::memory_order_relaxed)) {
@@ -5074,7 +5074,7 @@ void NativeA32WindowSession::UpdateInputBench(Oot3dNativeGame::NativeA32InputFra
   const bool gameplay = warpStatus.Observation.Gameplay;
 #if defined(__SWITCH__)
   const bool stop = Fast::Oot3d::DebugMenuOpen();
-  const std::filesystem::path root = "sdmc:/switch/oot3dre";
+  const std::filesystem::path root = "sdmc:/switch/mm3d";
 #else
   const bool stop = false;
   const std::filesystem::path root = ".";

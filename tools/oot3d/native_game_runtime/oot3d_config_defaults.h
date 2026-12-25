@@ -2,7 +2,7 @@
 
 // Default settings on the Switch (SWITCH_PORT.md, "Settings kept across
 // updates"): the files a first install starts with in
-// sdmc:/switch/oot3dre/config/ (deko3d renderer, 60 FPS, dynamic resolution,
+// sdmc:/switch/mm3d/config/ (deko3d renderer, 60 FPS, dynamic resolution,
 // controls, TopScreen layout...). The release zips up to 0.2.6-test.2 carried them in
 // config/, so copying a new zip over an install put every one of them back
 // over the player's choices. The zip has no config/ now: the defaults are

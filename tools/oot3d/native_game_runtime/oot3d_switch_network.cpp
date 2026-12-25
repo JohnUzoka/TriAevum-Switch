@@ -59,7 +59,7 @@ GetResult HttpGet(const std::string &url, const std::vector<std::string> &header
   }
   curl_slist *headerList = nullptr;
   for (const std::string &header : headers) headerList = curl_slist_append(headerList, header.c_str());
-  const std::string userAgent = std::string("oot3dre-switch/") + BuildVersion();
+  const std::string userAgent = std::string("mm3d-switch/") + BuildVersion();
   std::array<char, CURL_ERROR_SIZE> message{};
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList);

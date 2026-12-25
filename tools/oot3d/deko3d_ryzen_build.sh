@@ -25,7 +25,7 @@ inner() {
   done
   wait $pid; rc=$?
   if [ $rc -ne 0 ]; then echo "error rc=$rc" > $ST; tail -60 $A/build.log >> $ST; return 1; fi
-  nro=oot3d_native_game.nro
+  nro=mm3d_switch.nro
   cp -f "$nro" $A/out/ && md5sum $A/out/$(basename $nro) > $A/out/$(basename $nro).md5
   echo "ok $(cat $A/out/$(basename $nro).md5)" > $ST
 }

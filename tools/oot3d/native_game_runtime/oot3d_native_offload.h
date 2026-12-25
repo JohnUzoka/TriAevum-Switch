@@ -4,7 +4,7 @@
 // A/B on the console. Every part leaves the image, the audio and the order
 // the guest observes unchanged (tests: oot3d_native_offload_tests).
 //
-// Switch: sdmc:/switch/oot3dre/config/offload_<part>; absent = on, "0" = the
+// Switch: sdmc:/switch/mm3d/config/offload_<part>; absent = on, "0" = the
 // previous code path. Desktop: TRIAEVUM_OFFLOAD=1 turns every part on,
 // TRIAEVUM_OFFLOAD_<PART>=0/1 one part (all off by default off the Switch).
 //
@@ -69,7 +69,7 @@ inline NativeOffloadOptions ReadNativeOffloadOptions() {
     NativeOffloadOptions options;
 #if defined(__SWITCH__)
     const auto part = [](const char* name) {
-        std::ifstream input(std::string("sdmc:/switch/oot3dre/config/offload_") + name);
+        std::ifstream input(std::string("sdmc:/switch/mm3d/config/offload_") + name);
         if (!input) return true;
         std::string text;
         std::getline(input, text);
@@ -101,7 +101,7 @@ inline NativeOffloadOptions ReadNativeOffloadOptions() {
 // otherwise).
 inline bool ReadNativeCaptureDelta() {
 #if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/capture_delta");
+    std::ifstream input("sdmc:/switch/mm3d/config/capture_delta");
     if (!input) return true;
     std::string text;
     std::getline(input, text);
@@ -118,7 +118,7 @@ inline bool ReadNativeCaptureDelta() {
 // per-word walk. Desktop: TRIAEVUM_LIST_WALK_FAST=1 (off otherwise).
 inline bool ReadNativeListWalkFast() {
 #if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/list_walk_fast");
+    std::ifstream input("sdmc:/switch/mm3d/config/list_walk_fast");
     if (!input) return true;
     std::string text;
     std::getline(input, text);
@@ -136,7 +136,7 @@ inline bool ReadNativeListWalkFast() {
 // TRIAEVUM_VERTEX_SNAPSHOT_FAST=1 (off otherwise).
 inline bool ReadNativeVertexSnapshotFast() {
 #if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/vertex_snapshot_fast");
+    std::ifstream input("sdmc:/switch/mm3d/config/vertex_snapshot_fast");
     if (!input) return true;
     std::string text;
     std::getline(input, text);
@@ -154,7 +154,7 @@ inline bool ReadNativeVertexSnapshotFast() {
 // TRIAEVUM_TEXTURE_SNAPSHOT_FAST=1 (off otherwise).
 inline bool ReadNativeTextureSnapshotFast() {
 #if defined(__SWITCH__)
-    std::ifstream input("sdmc:/switch/oot3dre/config/texture_snapshot_fast");
+    std::ifstream input("sdmc:/switch/mm3d/config/texture_snapshot_fast");
     if (!input) return true;
     std::string text;
     std::getline(input, text);

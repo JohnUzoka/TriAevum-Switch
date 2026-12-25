@@ -122,7 +122,7 @@ class EndToEndTest(unittest.TestCase):
     (filename record, then the object's data), merged by devkitA64's gcov-tool."""
 
     def test_two_sessions_add_up_under_the_object_name(self) -> None:
-        name = ("sdmc:/switch/oot3dre/pgo/CMakeFiles#oot3d_native_whole_aot.dir#home#x#"
+        name = ("sdmc:/switch/mm3d/pgo/CMakeFiles#oot3d_native_whole_aot.dir#home#x#"
                 "oot3d_whole_aot_shard_000.cpp.gcda")
         other = name.replace("shard_000", "shard_001")
         with tempfile.TemporaryDirectory() as temp:

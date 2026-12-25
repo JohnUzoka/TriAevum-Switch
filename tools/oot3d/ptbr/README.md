@@ -18,11 +18,11 @@ original romfs comes from `TRIAEVUM_ROMFS` (see `paths.py`).
 2. `python -I assemble.py` → `romfs-ptbr.bin` (the new eu.qm fits in the original's space; the romfs is patched in place)
    and redraws the menus (`menu_batch.py`, `menus_ptbr.py`, `swap.py`, `labels.py`, `ctxb.py`) and the area
    titles of each `scene/*.zar` (`titles.py`, LA8 textures `name/*_eusp`/`_ussp`).
-3. Copy `romfs-ptbr.bin` to `/switch/oot3dre/game/romfs.bin` (with the game closed).
+3. Copy `romfs-ptbr.bin` to `/switch/mm3d/game/romfs.bin` (with the game closed).
 4. Rebuild the TopScreen pack with the PT-BR romfs included (the Spanish `menu_top_parts00` changes and, without this, the HUD loses
    the X/Y/I/II frames/labels and the D-pad cross — loose items on the top screen):
    `build_topscreen_texture_override_pack.py --archive singlescreen_30.zip --original-romfs-image <original romfs>
-   --extra-romfs-image romfs-ptbr.bin --output atlas_overrides.o3tu` → `/switch/oot3dre/config/atlas_overrides.o3tu`.
+   --extra-romfs-image romfs-ptbr.bin --output atlas_overrides.o3tu` → `/switch/mm3d/config/atlas_overrides.o3tu`.
    The `menu_top_parts00` with the sprites has a different hash in the Azahar pack (`EA217158888A9410` today): its upscaled texture
    is the PT-BR one with the 2.1.1 rectangles copied from the composite version.
 
