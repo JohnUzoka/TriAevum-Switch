@@ -876,6 +876,134 @@ def _emit_exclusive(item: Instruction) -> list[str]:
     return _conditional(raw, body)
 
 
+
+_PARALLEL_PREFIX = {1: "S", 2: "Q", 3: "SH", 5: "U", 6: "UQ", 7: "UH"}
+_PARALLEL_OP = {0: "ADD16", 1: "ASX", 2: "SAX", 3: "SUB16", 4: "ADD8", 7: "SUB8"}
+
+
+def _emit_parallel_add_sub(item: Instruction) -> list[str]:
+    """ARMv6 parallel add/subtract: {S,Q,SH,U,UQ,UH}{ADD16,ASX,SAX,SUB16,ADD8,SUB8}."""
+    raw = item.raw
+    pc = item.pc
+    prefix = _PARALLEL_PREFIX.get((raw >> 20) & 7)
+    op = _PARALLEL_OP.get((raw >> 5) & 7)
+    if prefix is None or op is None:
+        raise LoweringError(f"parallel add/subtract 0x{raw:08X} at 0x{pc:08X} is unsupported")
+    rn = (raw >> 16) & 0xF
+    rd = (raw >> 12) & 0xF
+    rm = raw & 0xF
+    if 15 in {rn, rd, rm}:
+        raise LoweringError(f"parallel add/subtract uses PC at 0x{pc:08X}")
+    signed = prefix in {"S", "Q", "SH"}
+    width = 8 if op in {"ADD8", "SUB8"} else 16
+    mask = (1 << width) - 1
+    # (result lane, Rn lane, Rm lane, subtract)
+    if op == "ADD16":
+        lanes = [(0, 0, 0, False), (1, 1, 1, False)]
+    elif op == "SUB16":
+        lanes = [(0, 0, 0, True), (1, 1, 1, True)]
+    elif op == "ASX":
+        lanes = [(0, 0, 1, True), (1, 1, 0, False)]
+    elif op == "SAX":
+        lanes = [(0, 0, 1, False), (1, 1, 0, True)]
+    elif op == "ADD8":
+        lanes = [(i, i, i, False) for i in range(4)]
+    else:
+        lanes = [(i, i, i, True) for i in range(4)]
+    cast = ("int16_t" if width == 16 else "int8_t") if signed else ("uint16_t" if width == 16 else "uint8_t")
+    body = [
+        f"const uint32_t left = {_reg(rn)};",
+        f"const uint32_t right = {_reg(rm)};",
+        "uint32_t value = 0U;",
+    ]
+    sets_ge = prefix in {"S", "U"}
+    if sets_ge:
+        body.append("uint32_t ge = 0U;")
+    for out, a, b, sub in lanes:
+        body.append("{")
+        body.append(f"    const int32_t a = static_cast<{cast}>(left >> {a * width}U);")
+        body.append(f"    const int32_t b = static_cast<{cast}>(right >> {b * width}U);")
+        body.append(f"    int32_t r = a {'-' if sub else '+'} b;")
+        ge_bits = (0x3 << (out * 2)) if width == 16 else (1 << out)
+        if prefix == "S":
+            body.append(f"    if (r >= 0) ge |= 0x{ge_bits:X}U;")
+        elif prefix == "U":
+            if sub:
+                body.append(f"    if (r >= 0) ge |= 0x{ge_bits:X}U;")
+            else:
+                body.append(f"    if (r >= 0x{1 << width:X}) ge |= 0x{ge_bits:X}U;")
+        elif prefix == "Q":
+            lo, hi = -(1 << (width - 1)), (1 << (width - 1)) - 1
+            body.append(f"    r = r < {lo} ? {lo} : r > {hi} ? {hi} : r;")
+        elif prefix == "UQ":
+            body.append(f"    r = r < 0 ? 0 : r > {mask} ? {mask} : r;")
+        else:  # SH / UH: halving keeps result<width:1>
+            body.append("    r >>= 1;")
+        body.append(f"    value |= (static_cast<uint32_t>(r) & 0x{mask:X}U) << {out * width}U;")
+        body.append("}")
+    body.append(f"{_reg(rd)} = value;")
+    if sets_ge:
+        body.append("state.SetPreservedCpsrBits(0x000F0000U, ge << 16U);")
+    return _conditional(raw, body)
+
+
+def _emit_halfword_saturate(item: Instruction) -> list[str]:
+    """SSAT16 / USAT16."""
+    raw = item.raw
+    pc = item.pc
+    signed = (raw & 0x0FF00FF0) == 0x06A00F30
+    rd = (raw >> 12) & 0xF
+    rn = raw & 0xF
+    if 15 in {rd, rn}:
+        raise LoweringError(f"halfword saturation uses PC at 0x{pc:08X}")
+    sat = (raw >> 16) & 0xF
+    if signed:
+        bits = sat + 1
+        lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    else:
+        lo, hi = 0, (1 << sat) - 1
+    body = [f"const uint32_t source = {_reg(rn)};", "uint32_t value = 0U;", "bool saturated = false;"]
+    for lane in range(2):
+        body += [
+            "{",
+            f"    const int32_t a = static_cast<int16_t>(source >> {lane * 16}U);",
+            f"    const int32_t r = a < {lo} ? {lo} : a > {hi} ? {hi} : a;",
+            "    saturated = saturated || r != a;",
+            f"    value |= (static_cast<uint32_t>(r) & 0xFFFFU) << {lane * 16}U;",
+            "}",
+        ]
+    body += [f"{_reg(rd)} = value;", "state.SetSaturationFlag(saturated);"]
+    return _conditional(raw, body)
+
+
+def _emit_dual_multiply(item: Instruction) -> list[str]:
+    """SMLAD / SMLSD / SMUAD / SMUSD (optionally exchanged)."""
+    raw = item.raw
+    pc = item.pc
+    rd = (raw >> 16) & 0xF
+    ra = (raw >> 12) & 0xF
+    rm = (raw >> 8) & 0xF
+    rn = raw & 0xF
+    if 15 in {rd, rm, rn}:
+        raise LoweringError(f"dual multiply uses PC at 0x{pc:08X}")
+    exchange = bool(raw & (1 << 5))
+    subtract = bool(raw & (1 << 6))
+    body = [
+        f"const uint32_t left = {_reg(rn)};",
+        f"const uint32_t right = {'Oot3dAotRor(' + _reg(rm) + ', 16U)' if exchange else _reg(rm)};",
+        "const int64_t product1 = static_cast<int64_t>(static_cast<int16_t>(left)) * static_cast<int16_t>(right);",
+        "const int64_t product2 = static_cast<int64_t>(static_cast<int16_t>(left >> 16U)) * static_cast<int16_t>(right >> 16U);",
+        f"int64_t result = product1 {'-' if subtract else '+'} product2;",
+    ]
+    if ra != 15:
+        body.append(f"result += static_cast<int32_t>({_reg(ra)});")
+    body += [
+        f"{_reg(rd)} = static_cast<uint32_t>(result);",
+        "state.SetSaturationFlag(result != static_cast<int32_t>(result));",
+    ]
+    return _conditional(raw, body)
+
+
 def _emit_extension(item: Instruction) -> list[str]:
     raw = item.raw
     pc = item.pc
@@ -990,6 +1118,25 @@ def _emit_extension(item: Instruction) -> list[str]:
                 f"{_reg(rd)} = value;",
             ],
         )
+    if (raw & 0x0FF00FF0) in {0x06A00F30, 0x06E00F30}:  # SSAT16 / USAT16
+        return _emit_halfword_saturate(item)
+    if (raw & 0x0F800F10) == 0x06000F10:  # parallel add/subtract
+        return _emit_parallel_add_sub(item)
+    if (raw & 0x0FF00FF0) == 0x06800FB0:  # SEL: bytes of Rn where GE is set
+        rn = (raw >> 16) & 0xF
+        if 15 in {rn, rd, rm}:
+            raise LoweringError(f"SEL uses PC at 0x{pc:08X}")
+        return _conditional(
+            raw,
+            [
+                "const uint32_t ge = (state.MaterializeCpsr() >> 16U) & 0xFU;",
+                "uint32_t mask = 0U;",
+                "for (unsigned lane = 0U; lane < 4U; ++lane) {",
+                "    if ((ge & (1U << lane)) != 0U) mask |= 0xFFU << (lane * 8U);",
+                "}",
+                f"{_reg(rd)} = ({_reg(rn)} & mask) | ({_reg(rm)} & ~mask);",
+            ],
+        )
     extension = raw & 0x0FF000F0
     signed = extension in {0x06800070, 0x06A00070, 0x06B00070}
     unsigned = extension in {0x06C00070, 0x06E00070, 0x06F00070}
@@ -1000,9 +1147,17 @@ def _emit_extension(item: Instruction) -> list[str]:
         raise LoweringError(f"extension writes PC at 0x{pc:08X}")
     rotate = ((raw >> 10) & 0x3) * 8
     byte16 = extension in {0x06800070, 0x06C00070}
-    if byte16 and rn != 15:
-        raise LoweringError(
-            f"extension-and-add pair at 0x{pc:08X} is unsupported"
+    if byte16 and rn != 15:  # SXTAB16 / UXTAB16
+        lane_type = "int8_t" if signed else "uint8_t"
+        return _conditional(
+            raw,
+            [
+                f"const uint32_t source = Oot3dAotRor({_reg(rm, pc)}, {rotate}U);",
+                f"const uint32_t base = {_reg(rn, pc)};",
+                f"const uint32_t low = (base + static_cast<uint32_t>(static_cast<{lane_type}>(source))) & 0xFFFFU;",
+                f"const uint32_t high = ((base >> 16U) + static_cast<uint32_t>(static_cast<{lane_type}>(source >> 16U))) & 0xFFFFU;",
+                f"{_reg(rd)} = low | (high << 16U);",
+            ],
         )
     byte = byte16 or extension in {0x06A00070, 0x06E00070}
     value_type = "int8_t" if byte else "int16_t"
@@ -1361,9 +1516,9 @@ def _vfp_binary64_supported(raw: int) -> bool:
     }:
         return (raw & ((1 << 22) | (1 << 7) | (1 << 5))) == 0
     unary = raw & 0x0FBF0FD0
-    if unary in {0x0EB10B40, 0x0EB10BC0, 0x0EB40B40, 0x0EB40BC0}:
+    if unary in {0x0EB00BC0, 0x0EB10B40, 0x0EB10BC0, 0x0EB40B40, 0x0EB40BC0}:
         return (raw & ((1 << 22) | (1 << 5))) == 0
-    if unary in {0x0EB80BC0, 0x0EB70AC0}:
+    if unary in {0x0EB80BC0, 0x0EB80B40, 0x0EB70AC0, 0x0EB50B40, 0x0EB50BC0}:
         return (raw & (1 << 22)) == 0
     if unary in {0x0EBD0BC0, 0x0EBC0BC0, 0x0EB70BC0}:
         return (raw & (1 << 5)) == 0
@@ -1477,6 +1632,12 @@ def _emit_vfp(item: Instruction) -> list[str]:
     raw = item.raw
     pc = item.pc
     body: list[str] = []
+    if (raw & 0x0E000000) == 0x0C000000 and ((raw >> 8) & 0xE) != 0xA:
+        # LDC/STC for coprocessors other than VFP (libgcc's unwinder saves
+        # iWMMXt registers): no such hardware; reaching it is an error.
+        return [
+            f"return {{Oot3dWholeAotFlowKind::Unsupported, 0x{pc:08X}U, 0x{raw:08X}U}};"
+        ]
     push = (raw & 0x0FBF0E00) == 0x0D2D0A00
     pop = (raw & 0x0FBF0E00) == 0x0CBD0A00
     if push or pop:
@@ -1486,10 +1647,12 @@ def _emit_vfp(item: Instruction) -> list[str]:
         first = ((raw >> 12) & 0xF) * 2
         if not double_registers:
             first += 1 if high_bit else 0
+        # FSTMDBX/FLDMIAX: an odd word count, the last word unused.
+        transferred = words & ~1 if double_registers else words
         if (
-            words == 0
-            or (double_registers and (high_bit or words & 1))
-            or first + words > 32
+            transferred == 0
+            or (double_registers and high_bit)
+            or first + transferred > 32
         ):
             raise LoweringError(f"invalid VFP push/pop at 0x{pc:08X}")
         byte_count = words * 4
@@ -1502,7 +1665,7 @@ def _emit_vfp(item: Instruction) -> list[str]:
             )
             per_word = [
                 line
-                for offset in range(words)
+                for offset in range(transferred)
                 for line in (
                     "if (!context.Memory.WriteFast<uint32_t>(",
                     f"        firstAddress + {offset * 4}U, {_lane(first + offset)})) {{",
@@ -1511,12 +1674,12 @@ def _emit_vfp(item: Instruction) -> list[str]:
                     "}",
                 )
             ]
-            body.extend(_vfp_word_span(False, first, words, per_word))
+            body.extend(_vfp_word_span(False, first, transferred, per_word))
         else:
             body.append("const uint32_t firstAddress = frame.Guest.r[13];")
             per_word = [
                 line
-                for offset in range(words)
+                for offset in range(transferred)
                 for line in (
                     f"uint32_t value{offset} = 0;",
                     "if (!context.Memory.ReadFast<uint32_t>(",
@@ -1527,7 +1690,7 @@ def _emit_vfp(item: Instruction) -> list[str]:
                     f"{_lane(first + offset)} = value{offset};",
                 )
             ]
-            body.extend(_vfp_word_span(True, first, words, per_word))
+            body.extend(_vfp_word_span(True, first, transferred, per_word))
             body.append(f"frame.Guest.r[13] += {byte_count}U;")
         return _conditional(raw, body)
     if (raw & 0x0FF00FD0) in {0x0C400B10, 0x0C500B10}:
@@ -1633,17 +1796,22 @@ def _emit_vfp(item: Instruction) -> list[str]:
         double_registers = bool(raw & (1 << 8))
         words = raw & 0xFF
         first = ((raw >> 12) & 0xF) * 2
+        # FLDMX/FSTMX: an odd word count, the last word unused.
+        transferred = words
         if double_registers:
-            if high_bit or words & 1:
-                raise LoweringError(
-                    f"unsupported VFP double-register list at 0x{pc:08X}"
-                )
+            if high_bit:
+                # D16-D31 (VFPv3, absent on the ARM11: libgcc's unwinder
+                # saves them only where they exist).
+                return [
+                    f"return {{Oot3dWholeAotFlowKind::Unsupported, 0x{pc:08X}U, 0x{raw:08X}U}};"
+                ]
+            transferred = words & ~1
         else:
             first += 1 if high_bit else 0
         if (
             rn == 15
-            or words == 0
-            or first + words > 32
+            or transferred == 0
+            or first + transferred > 32
             or not ((not pre_index and add_offset) or
                     (pre_index and not add_offset))
         ):
@@ -1659,7 +1827,7 @@ def _emit_vfp(item: Instruction) -> list[str]:
         if load:
             per_word = [
                 line
-                for offset in range(words)
+                for offset in range(transferred)
                 for line in (
                     f"uint32_t value{offset} = 0;",
                     "if (!context.Memory.ReadFast<uint32_t>(",
@@ -1670,12 +1838,12 @@ def _emit_vfp(item: Instruction) -> list[str]:
                 )
             ] + [
                 f"{_lane(first + offset)} = value{offset};"
-                for offset in range(words)
+                for offset in range(transferred)
             ]
         else:
             per_word = [
                 line
-                for offset in range(words)
+                for offset in range(transferred)
                 for line in (
                     "if (!context.Memory.WriteFast<uint32_t>(",
                     f"        firstAddress + {offset * 4}U, {_lane(first + offset)})) {{",
@@ -1684,7 +1852,7 @@ def _emit_vfp(item: Instruction) -> list[str]:
                     "}",
                 )
             ]
-        body.extend(_vfp_word_span(load, first, words, per_word))
+        body.extend(_vfp_word_span(load, first, transferred, per_word))
         if writeback:
             body.append(f"{_reg(rn)} = {updated};")
         return _conditional(raw, body)
@@ -1815,6 +1983,17 @@ def _emit_vfp(item: Instruction) -> list[str]:
                 "frame.Guest.fpscr |= comparison.exception_flags;",
             ]
         )
+    elif unary in {0x0EB50A40, 0x0EB50AC0}:  # VCMP{E} with #0.0
+        body.extend(
+            [
+                "const auto comparison = a32::VfpBinary32Compare(",
+                f"    {_lane(destination)}, 0U,",
+                f"    {'true' if unary == 0x0EB50AC0 else 'false'});",
+                "frame.Guest.fpscr = (frame.Guest.fpscr & ~0xF0000000U) |",
+                "              (comparison.value & 0xF0000000U);",
+                "frame.Guest.fpscr |= comparison.exception_flags;",
+            ]
+        )
     elif unary in {0x0EB80AC0, 0x0EB80A40}:
         operation = (
             "Oot3dVfpFromSigned" if unary == 0x0EB80AC0
@@ -1924,6 +2103,8 @@ def _emit_non_control(
         return _emit_block_transfer(item)
     if (raw & 0x0F000010) == 0x06000010:
         return _emit_extension(item)
+    if (raw & 0x0FF00090) == 0x07000010:  # SMLAD/SMLSD/SMUAD/SMUSD
+        return _emit_dual_multiply(item)
     if (raw & 0x0C000000) == 0x04000000:
         return _emit_single_memory(item)
     if (raw & 0x0C000000) == 0x0C000000:
@@ -3199,23 +3380,37 @@ def _render_shard_source(
     return "\n".join(lines)
 
 
-def _render_registry_source(functions: tuple[Function, ...]) -> str:
+def _render_registry_source(
+    functions: tuple[Function, ...],
+    dispatch_aliases: dict[int, int] | None = None,
+) -> str:
+    """dispatch_aliases maps an extra guest PC (e.g. a Thumb entry with bit 0
+    set) to the selected function entry that implements it."""
     function_symbols = {
         function.entry: _symbol(function.name, function.entry)
         for function in functions
     }
     entry_owners = _entry_owners(functions)
-    dispatch_entries = sorted(entry_owners)
+    aliases = dict(sorted((dispatch_aliases or {}).items()))
+    for alias, target in aliases.items():
+        if alias in entry_owners:
+            raise ValueError(f"dispatch alias 0x{alias:08X} collides with an entry")
+        if target not in function_symbols:
+            raise ValueError(f"dispatch alias target 0x{target:08X} is not selected")
+    dispatch_entries = sorted([*entry_owners, *aliases])
     # Flat dispatch: one slot per instruction word from the first to the last
-    # entry. Every entry is an A32 instruction address, so a word index is
-    # exact.
-    misaligned = [entry for entry in dispatch_entries if entry & 3]
+    # word-aligned entry. Function entries are A32 instruction addresses; only
+    # dispatch aliases (Thumb entries, bit 0 set) may be unaligned, and those
+    # are found by binary search.
+    misaligned = [entry for entry in sorted(entry_owners) if entry & 3]
     if misaligned:
         raise LoweringError(
             f"dispatch entry 0x{misaligned[0]:08X} is not word aligned"
         )
-    dispatch_code_base = dispatch_entries[0]
-    dispatch_slot_count = ((dispatch_entries[-1] - dispatch_code_base) >> 2) + 1
+    unaligned = any(entry & 3 for entry in dispatch_entries)
+    dispatch_code_base = min(entry_owners)
+    dispatch_last = max(entry for entry in dispatch_entries if not entry & 3)
+    dispatch_slot_count = ((dispatch_last - dispatch_code_base) >> 2) + 1
     entries = ", ".join(
         f"0x{entry:08X}U" for entry in dispatch_entries
     )
@@ -3225,6 +3420,7 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
         '#include "oot3d_native_a32_memory.h"',
         '#include "oot3d_native_indirect_profile.h"',
         "",
+        *(["#include <algorithm>"] if unaligned else []),
         "#include <array>",
         "#include <bit>",
         "",
@@ -3235,6 +3431,17 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
         "",
     ]
     lines.extend(_render_function_declarations(functions))
+    for alias, target in aliases.items():
+        lines.extend(
+            [
+                "",
+                f"Oot3dWholeAotFlow ExecuteAlias_{alias:08X}(",
+                "    Oot3dWholeAotFrame& frame, Oot3dWholeAotContext& context,",
+                "    Oot3dAotArchitecturalState& state, uint32_t) {",
+                f"    return Execute_{function_symbols[target]}(frame, context, state, 0x{target:08X}U);",
+                "}",
+            ]
+        )
     lines.extend(
         [
             "",
@@ -3246,10 +3453,13 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
             "    Function Execute;",
             "};",
             "",
-            f"constexpr std::array<DispatchEntry, {len(entry_owners)}> kDispatchEntries{{{{",
+            f"constexpr std::array<DispatchEntry, {len(dispatch_entries)}> kDispatchEntries{{{{",
         ]
     )
     for entry in dispatch_entries:
+        if entry in aliases:
+            lines.append(f"    {{0x{entry:08X}U, ExecuteAlias_{entry:08X}}},")
+            continue
         owner = entry_owners[entry]
         symbol = function_symbols[owner]
         lines.append(
@@ -3269,6 +3479,7 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
             "static uint32_t gDispatchSlots[kDispatchSlotCount];",
             "[[maybe_unused]] const bool gDispatchSlotsReady = [] {",
             "    for (uint32_t index = 0; index < kDispatchEntries.size(); ++index) {",
+            *(["        if ((kDispatchEntries[index].Pc & 3U) != 0U) continue;"] if unaligned else []),
             "        gDispatchSlots[(kDispatchEntries[index].Pc - kDispatchCodeBase) >> 2U] =",
             "            index + 1U;",
             "    }",
@@ -3278,8 +3489,18 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
             "// Inline into the indirect call and the dispatcher loop: out of line",
             "// it costs a call plus spills around it in ExecuteOot3dWholeAotIndirect.",
             "OOT3D_AOT_HOT const DispatchEntry* FindDispatchEntry(uint32_t pc) noexcept {",
-            "    // A pc below the base wraps above the bound, and a pc that is not",
-            "    // word aligned rotates its low bits to the top: both miss.",
+            *([
+                "    // Unaligned pcs are Thumb aliases: search the sorted entries.",
+                "    if ((pc & 3U) != 0U) [[unlikely]] {",
+                "        const auto found = std::lower_bound(",
+                "            kDispatchEntries.begin(), kDispatchEntries.end(), pc,",
+                "            [](const DispatchEntry& item, uint32_t value) { return item.Pc < value; });",
+                "        return found != kDispatchEntries.end() && found->Pc == pc ? &*found : nullptr;",
+                "    }",
+            ] if unaligned else [
+                "    // Word-unaligned pcs rotate their low bits to the top and miss.",
+            ]),
+            "    // A pc below the base wraps above the bound and misses.",
             "    const uint32_t slot = std::rotr(pc - kDispatchCodeBase, 2);",
             "    if (slot >= kDispatchSlotCount) {",
             "        return nullptr;",
@@ -3305,7 +3526,7 @@ def _render_registry_source(functions: tuple[Function, ...]) -> str:
             "} // namespace GeneratedWholeAot",
             "",
             "namespace {",
-            f"constexpr std::array<uint32_t, {len(entry_owners)}> kEntryPoints{{{entries}}};",
+            f"constexpr std::array<uint32_t, {len(dispatch_entries)}> kEntryPoints{{{entries}}};",
             "} // namespace",
             "",
             "std::span<const uint32_t> Oot3dWholeAotEntryPoints() noexcept {",
@@ -3979,7 +4200,9 @@ def generate(
             output, functions, external_entries, shard_count, shard_strategy,
             region_entries, memory_entries, local_state, fold_literals,
             memory_contract, program_sha256, selection_sha256, code_sha256,
-            generator_sha256, {**giant_contract, **option_contract})
+            generator_sha256, {**giant_contract, **option_contract},
+            {int(item["alias"]): int(item["target"])
+             for item in selection.get("dispatch_aliases", [])})
     finally:
         _LITERAL_IMAGE = None
         _NATIVE_VFP_AARCH64 = False
@@ -4008,6 +4231,7 @@ def _generate_files(
     code_sha256: str,
     generator_sha256: str,
     giant_contract: dict[str, object] | None = None,
+    dispatch_aliases: dict[int, int] | None = None,
 ) -> dict[str, object]:
     if region_entries - {function.entry for function in functions}:
         raise ValueError("callback-free regions must be selected function entries")
@@ -4081,7 +4305,10 @@ def _generate_files(
                     ),
                 }
             )
-        generated_files[SOURCE_NAME] = _render_registry_source(functions).encode(
+        generated_files[SOURCE_NAME] = _render_registry_source(
+            functions,
+            dispatch_aliases,
+        ).encode(
             "utf-8"
         )
     if memory_entries:
