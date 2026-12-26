@@ -2,6 +2,7 @@
 
 #include "fast/oot3d/debug_menu.h"
 #include "fast/oot3d/graphics_settings_window.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_build_version.h"
 #include "oot3d_switch_updater.h"
 #include "oot3d_topscreen_import.h"
@@ -18,6 +19,9 @@
 #include <string>
 
 namespace Oot3dNativeGame {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 using namespace Update;
 
@@ -41,9 +45,7 @@ std::string LoadRepository(const std::filesystem::path &config) {
 }
 
 std::string Megabytes(std::uint64_t bytes) {
-  char text[32];
-  std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / 1e6);
-  return text;
+  return TrFormat("%.1f MB", static_cast<double>(bytes) / 1e6);
 }
 
 class UpdatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
@@ -64,28 +66,29 @@ public:
     if (mLaunchCheck)
       mUpdater.Check(mChannel, [](const SwitchUpdater::Status &status) {
         if (status.Offer && status.Kind == OfferKind::Update)
-          Fast::Oot3d::PostHostNotice("Version " + status.Offer->Manifest.Version +
-                                          " is available: L3+R3 > Updates",
-                                      false, std::chrono::seconds(10));
+          Fast::Oot3d::PostHostNotice(
+              TrFormat("Version %s is available: L3+R3 > Updates",
+                       status.Offer->Manifest.Version.c_str()),
+              false, std::chrono::seconds(10));
       });
   }
 
-  const char *Label() const noexcept override { return "Updates"; }
+  const char *Label() const noexcept override { return Tr("Updates"); }
 
   void Draw() override {
-    ImGui::Text("Installed: %s", BuildVersion());
+    ImGui::Text(Tr("Installed: %s"), BuildVersion());
     DrawChannel();
     DrawLaunchCheck();
-    ImGui::TextDisabled("Releases from github.com/%s", mUpdater.Repository().c_str());
+    ImGui::TextDisabled(Tr("Releases from github.com/%s"), mUpdater.Repository().c_str());
     ImGui::Separator();
     const auto status = mUpdater.Snapshot();
     switch (status.State) {
     case SwitchUpdater::Phase::Idle:
-      if (ImGui::Button("Check for updates")) mUpdater.Check(mChannel);
+      if (ImGui::Button(Tr("Check for updates"))) mUpdater.Check(mChannel);
       break;
     case SwitchUpdater::Phase::Checking:
-      ImGui::TextUnformatted(status.Cancelling ? "Cancelling..." : "Checking GitHub...");
-      if (!status.Cancelling && ImGui::Button("Cancel")) mUpdater.Cancel();
+      ImGui::TextUnformatted(status.Cancelling ? Tr("Cancelling...") : Tr("Checking GitHub..."));
+      if (!status.Cancelling && ImGui::Button(Tr("Cancel"))) mUpdater.Cancel();
       break;
     case SwitchUpdater::Phase::Checked:
       DrawChecked(status);
@@ -100,7 +103,7 @@ public:
       ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 0.45F, 0.4F, 1.0F));
       ImGui::TextWrapped("%s", status.Message.c_str());
       ImGui::PopStyleColor();
-      if (ImGui::Button("Check again")) mUpdater.Check(mChannel);
+      if (ImGui::Button(Tr("Check again"))) mUpdater.Check(mChannel);
       break;
     }
     DrawHudTextures();
@@ -108,10 +111,10 @@ public:
 
 private:
   void DrawChannel() {
-    const char *const channels[] = {"Stable (releases only)", "Test (also pre-releases)"};
+    const char *const channels[] = {Tr("Stable (releases only)"), Tr("Test (also pre-releases)")};
     int channel = mChannel == Channel::Test ? 1 : 0;
     ImGui::BeginDisabled(mUpdater.Busy());
-    if (ImGui::Combo("Channel", &channel, channels, 2)) {
+    if (ImGui::Combo(Tr("Channel"), &channel, channels, 2)) {
       mChannel = channel == 1 ? Channel::Test : Channel::Stable;
       mUpdater.Reset(); // an offer from the other channel no longer applies
       std::error_code ignored;
@@ -121,12 +124,12 @@ private:
       mChannelError = !file;
     }
     ImGui::EndDisabled();
-    if (mChannelError) ImGui::TextWrapped("Could not write config/%s.", kChannelFile);
+    if (mChannelError) ImGui::TextWrapped(Tr("Could not write config/%s."), kChannelFile);
   }
 
   // config/no_update_check: read at launch, so a change applies at the next one.
   void DrawLaunchCheck() {
-    if (ImGui::Checkbox("Check at launch", &mLaunchCheck)) {
+    if (ImGui::Checkbox(Tr("Check at launch"), &mLaunchCheck)) {
       std::error_code error;
       if (mLaunchCheck) {
         std::filesystem::remove(mConfig / kNoLaunchCheckFile, error);
@@ -138,45 +141,45 @@ private:
       mLaunchCheckError = static_cast<bool>(error);
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("(a notice when a newer version is out)");
-    if (mLaunchCheckError) ImGui::TextWrapped("Could not write config/%s.", kNoLaunchCheckFile);
+    ImGui::TextDisabled(Tr("(a notice when a newer version is out)"));
+    if (mLaunchCheckError) ImGui::TextWrapped(Tr("Could not write config/%s."), kNoLaunchCheckFile);
   }
 
   void DrawChecked(const SwitchUpdater::Status &status) {
     if (!status.Offer) {
       ImGui::TextWrapped("%s", status.Message.c_str());
-      if (ImGui::Button("Check again")) mUpdater.Check(mChannel);
+      if (ImGui::Button(Tr("Check again"))) mUpdater.Check(mChannel);
       return;
     }
     const auto &offer = *status.Offer;
-    ImGui::Text("Latest on %s: %s, %s", ChannelName(mChannel), offer.Manifest.Version.c_str(),
+    ImGui::Text(Tr("Latest on %s: %s, %s"), ChannelName(mChannel), offer.Manifest.Version.c_str(),
                 Megabytes(offer.TotalBytes()).c_str());
-    const char *action = "Download and install";
+    const char *action = Tr("Download and install");
     switch (status.Kind) {
     case OfferKind::Update:
-      ImGui::TextUnformatted("A newer version is available.");
+      ImGui::TextUnformatted(Tr("A newer version is available."));
       break;
     case OfferKind::Reinstall:
-      ImGui::TextUnformatted("You have this version. Reinstall it to repair damaged or missing files.");
-      action = "Reinstall (repair)";
+      ImGui::TextUnformatted(Tr("You have this version. Reinstall it to repair damaged or missing files."));
+      action = Tr("Reinstall (repair)");
       break;
     case OfferKind::Older:
-      ImGui::TextUnformatted("This version is older than the installed one (e.g. a newer test version).");
-      action = "Install this older version";
+      ImGui::TextUnformatted(Tr("This version is older than the installed one (e.g. a newer test version)."));
+      action = Tr("Install this older version");
       break;
     }
-    if (status.Message.rfind("Download cancelled", 0) == 0) ImGui::TextDisabled("%s", status.Message.c_str());
+    if (status.Message.rfind(Tr("Download cancelled"), 0) == 0) ImGui::TextDisabled("%s", status.Message.c_str());
     if (mUpdater.CanInstall()) {
       if (ImGui::Button(action)) mUpdater.Install();
       ImGui::SameLine();
     } else {
-      ImGui::TextWrapped("%s", kLaunchedOtherNroMessage.data());
+      ImGui::TextWrapped("%s", Tr(kLaunchedOtherNroMessage.data()));
     }
-    if (ImGui::Button("Check again")) mUpdater.Check(mChannel);
-    ImGui::SeparatorText("Release notes");
+    if (ImGui::Button(Tr("Check again"))) mUpdater.Check(mChannel);
+    ImGui::SeparatorText(Tr("Release notes"));
     const float height = ImGui::GetTextLineHeightWithSpacing() * 10.0F;
     if (ImGui::BeginChild("##ReleaseNotes", ImVec2(0.0F, height), true)) {
-      ImGui::TextWrapped("%s", offer.Release.Notes.empty() ? "(none)" : offer.Release.Notes.c_str());
+      ImGui::TextWrapped("%s", offer.Release.Notes.empty() ? Tr("(none)") : offer.Release.Notes.c_str());
     }
     ImGui::EndChild();
   }
@@ -189,10 +192,10 @@ private:
     const std::string overlay = Megabytes(status.BytesDone) + " / " + Megabytes(status.BytesTotal);
     ImGui::TextUnformatted(status.CurrentFile.c_str());
     ImGui::ProgressBar(fraction, ImVec2(-1.0F, 0.0F), overlay.c_str());
-    ImGui::TextDisabled("You can keep playing; the game is not changed until the download is verified.");
+    ImGui::TextDisabled(Tr("You can keep playing; the game is not changed until the download is verified."));
     if (status.Cancelling) {
-      ImGui::TextUnformatted("Cancelling...");
-    } else if (ImGui::Button("Cancel")) {
+      ImGui::TextUnformatted(Tr("Cancelling..."));
+    } else if (ImGui::Button(Tr("Cancel"))) {
       mUpdater.Cancel();
     }
   }
@@ -200,22 +203,22 @@ private:
   // Exit game ends the application (oot3d_native_game.cpp): the homebrew loader
   // cannot start the new NRO from here, so the player starts it again.
   void DrawInstalled(const SwitchUpdater::Status &status) {
-    constexpr const char *kConfirm = "Close the game?";
+    const char *const kConfirm = Tr("Close the game?");
     ImGui::TextWrapped("%s", status.Message.c_str());
-    ImGui::TextWrapped("Close the game and start it again to play the new version.");
-    if (ImGui::Button("Close game")) ImGui::OpenPopup(kConfirm);
+    ImGui::TextWrapped(Tr("Close the game and start it again to play the new version."));
+    if (ImGui::Button(Tr("Close game"))) ImGui::OpenPopup(kConfirm);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
     if (ImGui::BeginPopupModal(kConfirm, nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoMove)) {
       ImGui::SetWindowFontScale(std::max(1.0F, ImGui::GetMainViewport()->WorkSize.y / 540.0F));
-      ImGui::TextUnformatted("Progress since your last save will be lost.");
-      if (ImGui::Button("Close game")) {
+      ImGui::TextUnformatted(Tr("Progress since your last save will be lost."));
+      if (ImGui::Button(Tr("Close game"))) {
         Fast::Oot3d::RequestExitGame();
         ImGui::CloseCurrentPopup();
       }
       ImGui::SameLine();
-      if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+      if (ImGui::Button(Tr("Cancel"))) ImGui::CloseCurrentPopup();
       ImGui::SetItemDefaultFocus();
       ImGui::EndPopup();
     }
@@ -225,37 +228,37 @@ private:
   // start-up from the mod downloaded from GameBanana. A player who skipped
   // the offer turns it back on here; it shows at the next start.
   void DrawHudTextures() {
-    ImGui::SeparatorText("HUD textures");
-    ImGui::TextWrapped("Art from the mod \"%s\" by %s (%s, %s).", TopScreenImport::kModName,
+    ImGui::SeparatorText(Tr("HUD textures"));
+    ImGui::TextWrapped(Tr("Art from the mod \"%s\" by %s (%s, %s)."), TopScreenImport::kModName,
                        TopScreenImport::kModAuthor, TopScreenImport::kModPage, TopScreenImport::kModLicense);
     // Roll dash (oot3d_roll_dash.h) with the HUD built before the import
     // extracted Link's dash animations: the start-up offer adds them.
     const bool dashAnimationsMissing =
         RollDashEnabled().load(std::memory_order_relaxed) && !mDashAnimationsInstalled;
     if (mHudInstalled && mHudArtInstalled && !dashAnimationsMissing) {
-      ImGui::TextUnformatted("Installed, with the HD HUD art.");
+      ImGui::TextUnformatted(Tr("Installed, with the HD HUD art."));
       return;
     }
     if (mHudInstalled && mHudArtInstalled)
-      ImGui::TextWrapped("Installed, with the HD HUD art, but without Link's dash animations for Roll dash "
-                         "(L3+R3 > Game > Gameplay). The console downloads the mod again from GameBanana (%s) "
-                         "at start-up to add them.",
+      ImGui::TextWrapped(Tr("Installed, with the HD HUD art, but without Link's dash animations for Roll dash "
+                            "(L3+R3 > Game > Gameplay). The console downloads the mod again from GameBanana (%s) "
+                            "at start-up to add them."),
                          Megabytes(TopScreenImport::DownloadArchive().Bytes).c_str());
     else if (mHudInstalled)
-      ImGui::TextWrapped("Installed without all of the HD HUD art (built by an earlier version). The console downloads "
-                         "the mod again from GameBanana (%s) at start-up to add it.",
+      ImGui::TextWrapped(Tr("Installed without all of the HD HUD art (built by an earlier version). The console downloads "
+                            "the mod again from GameBanana (%s) at start-up to add it."),
                          Megabytes(TopScreenImport::DownloadArchive().Bytes).c_str());
     else
-      ImGui::TextWrapped("Not installed. The console downloads the mod from GameBanana (%s) at start-up and builds "
-                         "the textures from your game data.",
+      ImGui::TextWrapped(Tr("Not installed. The console downloads the mod from GameBanana (%s) at start-up and builds "
+                            "the textures from your game data."),
                          Megabytes(TopScreenImport::DownloadArchive().Bytes).c_str());
     if (mHudOfferRequested) {
-      ImGui::TextWrapped("The next start offers the download. Close the game and start it again.");
+      ImGui::TextWrapped(Tr("The next start offers the download. Close the game and start it again."));
       return;
     }
     if (mHudOffer == TopScreenImport::OfferSetting::Never)
-      ImGui::TextDisabled("You chose not to be asked at start-up.");
-    if (ImGui::Button("Offer the download at the next start")) {
+      ImGui::TextDisabled(Tr("You chose not to be asked at start-up."));
+    if (ImGui::Button(Tr("Offer the download at the next start"))) {
       std::error_code ignored;
       std::filesystem::create_directories(mConfig, ignored);
       std::ofstream file(mConfig / TopScreenImport::kOfferSettingName, std::ios::trunc);
@@ -264,7 +267,7 @@ private:
       if (mHudOfferRequested) mHudOffer = TopScreenImport::OfferSetting::Ask;
       mHudOfferError = !file;
     }
-    if (mHudOfferError) ImGui::TextWrapped("Could not write config/%s.", TopScreenImport::kOfferSettingName);
+    if (mHudOfferError) ImGui::TextWrapped(Tr("Could not write config/%s."), TopScreenImport::kOfferSettingName);
   }
 
   std::filesystem::path mRoot;

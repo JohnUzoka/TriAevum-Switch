@@ -1,5 +1,6 @@
 #include "oot3d_update_release.h"
 #include "oot3d_switch_launch_environment.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <nlohmann/json.hpp>
 
@@ -364,7 +365,7 @@ std::vector<ReleaseCandidate> SelectCandidates(std::string_view listingJson,
   std::vector<ReleaseCandidate> candidates;
   const Json listing = Json::parse(listingJson.begin(), listingJson.end(), nullptr, false);
   if (listing.is_discarded() || !listing.is_array()) {
-    SetError(error, "GitHub's release list is unreadable");
+    SetError(error, Fast::Oot3d::UiI18n::Tr("GitHub's release list is unreadable"));
     return candidates;
   }
   const std::string downloads =

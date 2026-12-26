@@ -45,6 +45,7 @@
 #include "oot3d_native_a32_window_session.h"
 
 #include "fast/oot3d/debug_menu.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_game_log.h"
 #include "oot3d_switch_performance.h"
 #include "oot3d_top_screen_menu_cadence.h"
@@ -552,6 +553,8 @@ bool NativeA32WindowSession::AdvanceSplitScreenClose() {
 void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
   if (!splitDropIn) return;
   namespace Join = Oot3dNativeGame::SplitScreenJoin;
+  using Fast::Oot3d::UiI18n::Tr;
+  using Fast::Oot3d::UiI18n::TrFormat;
   const double now = SplitScreenSeconds();
   const bool placed = splitRegionsPlaced.load(std::memory_order_relaxed);
   const auto phase = splitJoin.Current();
@@ -574,7 +577,17 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
   const auto colour = [](int r, int g, int b, float a) {
     return IM_COL32(r, g, b, static_cast<int>(std::lround(std::clamp(a, 0.0F, 1.0F) * 255.0F)));
   };
+  const std::string_view labelText = Tr(Join::kLabel.data());
+  const std::string_view pressText = Tr(Join::kPress.data());
+  const std::string_view toJoinText = Tr(Join::kToJoin.data());
+  const std::string_view toastLabelText = Tr(Join::kToastLabel.data());
+  const std::string_view toastPressText = Tr(Join::kToastPress.data());
   const auto width = [&](std::string_view s, float size) {
+    if (s == Join::kLabel) s = labelText;
+    else if (s == Join::kPress) s = pressText;
+    else if (s == Join::kToJoin) s = toJoinText;
+    else if (s == Join::kToastLabel) s = toastLabelText;
+    else if (s == Join::kToastPress) s = toastPressText;
     return font->CalcTextSizeA(size, FLT_MAX, 0.0F, s.data(), s.data() + s.size()).x;
   };
   const auto text = [&](float size, float x, float y, std::string_view s, int r, int g, int b, float a) {
@@ -607,8 +620,8 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     const float rounding = t.Box.Height * 0.5F;
     draw->AddRectFilled(from, to, colour(8, 18, 22, toast * 0.8F), rounding);
     draw->AddRect(from, to, colour(150, 200, 185, toast * 0.45F), rounding, 0, 1.5F);
-    text(t.TextSize, t.LabelX, t.TextY, Join::kToastLabel, 170, 215, 195, toast);
-    text(t.TextSize, t.PressX, t.TextY, Join::kToastPress, 255, 255, 255, toast);
+    text(t.TextSize, t.LabelX, t.TextY, toastLabelText, 170, 215, 195, toast);
+    text(t.TextSize, t.PressX, t.TextY, toastPressText, 255, 255, 255, toast);
     if (splitSeats != nullptr && splitSeats->ReadSideways(splitOffer.Shown())) {
       // A sideways Joy-Con joins with its button at the right
       // (kSplitScreenJoinFace): its four buttons as a diamond on the light
@@ -631,7 +644,7 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     } else {
       button(t.GlyphX, t.GlyphY, t.GlyphRadius, "A", toast);
     }
-    text(t.TextSize, t.JoinX, t.TextY, Join::kToJoin, 255, 255, 255, toast);
+    text(t.TextSize, t.JoinX, t.TextY, toJoinText, 255, 255, 255, toast);
   }
   const float centreX = half.X + half.Width * 0.5F;
   if (alpha > 0.003F) {
@@ -651,11 +664,16 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     const bool joining = phase == Join::Phase::Booting || phase == Join::Phase::Revealing;
     const std::string hint = joining && splitSeats != nullptr ? splitSeats->Name(splitPlayerTwoPad) : std::string();
     const auto layout = Join::LayoutPanel(half, hint, width);
-    text(layout.LabelSize, layout.LabelX, layout.LabelY, Join::kLabel, 170, 215, 195, alpha * 0.9F);
+    text(layout.LabelSize, layout.LabelX, layout.LabelY, labelText, 170, 215, 195, alpha * 0.9F);
     // "Joining..." centred on its whole width so the dots do not move it;
-    // "See you!" while leaving.
-    const std::string_view line = joining ? Join::JoiningText(now) : std::string_view("See you!");
-    const float x = centreX - width(joining ? std::string_view("Joining...") : line, layout.PromptSize) * 0.5F;
+    // "See you!" while leaving. The English model and its dots stay in
+    // JoiningText (tested); only the drawn text is translated.
+    const std::string_view joiningFull = Tr("Joining...");
+    const auto dots = static_cast<std::size_t>(std::fmod(std::max(now, 0.0) * 2.5, 3.0)) + 1U;
+    const std::string_view joiningLine =
+        joiningFull.size() >= 3U ? joiningFull.substr(0, joiningFull.size() - 3U + dots) : joiningFull;
+    const std::string_view line = joining ? joiningLine : std::string_view(Tr("See you!"));
+    const float x = centreX - width(joining ? joiningFull : line, layout.PromptSize) * 0.5F;
     text(layout.PromptSize, x, layout.PromptY, line, 255, 255, 255, alpha);
     if (!hint.empty()) text(layout.HintSize, layout.HintX, layout.HintY, hint, 170, 190, 185, alpha * 0.75F);
   }
@@ -666,10 +684,9 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     draw->AddRectFilled(ImVec2(half.X, half.Y), ImVec2(half.X + half.Width, half.Y + half.Height),
                         colour(4, 10, 14, a * 0.6F));
     const float size = half.Height * 0.04F, small = size * 0.62F;
-    char countdown[96];
-    std::snprintf(countdown, sizeof(countdown), "Reconnect it, or player 2 leaves in %d s",
-                  static_cast<int>(std::ceil(std::max(0.0, Join::kDisconnectLeaveSeconds - gone))));
-    const std::string_view title = "Controller disconnected";
+    const std::string countdown = TrFormat("Reconnect it, or player 2 leaves in %d s",
+                                           static_cast<int>(std::ceil(std::max(0.0, Join::kDisconnectLeaveSeconds - gone))));
+    const std::string_view title = Tr("Controller disconnected");
     const float boxWidth = std::max(width(title, size), width(countdown, small)) + size * 2.0F;
     const float boxHeight = size * 3.4F;
     const float boxX = centreX - boxWidth * 0.5F, boxY = half.Y + (half.Height - boxHeight) * 0.5F;
@@ -687,8 +704,8 @@ void NativeA32WindowSession::DrawSplitScreenJoinPanel() {
     const bool leaving = leave > 0.0F;
     const float a = leaving ? 1.0F : leaveHint;
     // "(−) Leaving [bar]" while held, else "Hold (−) to leave".
-    const std::string_view before = leaving ? std::string_view() : std::string_view("Hold");
-    const std::string_view after = leaving ? std::string_view("Leaving") : std::string_view("to leave");
+    const std::string_view before = leaving ? std::string_view() : std::string_view(Tr("Hold"));
+    const std::string_view after = leaving ? std::string_view(Tr("Leaving")) : std::string_view(Tr("to leave"));
     const float beforeWidth = before.empty() ? 0.0F : width(before, size) + gap;
     const float afterWidth = width(after, size), barW = size * 4.0F;
     const float boxWidth =

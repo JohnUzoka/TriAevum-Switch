@@ -1,6 +1,7 @@
 #include "fast/oot3d/texture_catalog_viewer.h"
 
 #include "fast/oot3d/grass_texture_source_cache.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <imgui.h>
 
@@ -11,6 +12,10 @@
 #include <vector>
 
 namespace Fast::Oot3d {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 
 std::string TagsForHash(
@@ -52,7 +57,7 @@ void DrawPreview(uint64_t hash) {
 void DrawTexturePixelPreview(std::span<const uint8_t> rgba8, uint32_t width, uint32_t height, float maximumWidth,
                              float maximumHeight) {
     if (!width || !height || uint64_t(width) * height * 4U > rgba8.size()) {
-        ImGui::TextDisabled("Texture preview is waiting for decoded RGBA pixels.");
+        ImGui::TextDisabled(Tr("Texture preview is waiting for decoded RGBA pixels."));
         return;
     }
     const float scale = std::min(maximumWidth / width, maximumHeight / height);
@@ -94,26 +99,25 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
     result.Selected = ResolveTextureCatalogSelection(
         state, textures, assignedHashes);
 
-    ImGui::Text("Observed textures: %zu | assigned: %zu",
+    ImGui::Text(Tr("Observed textures: %zu | assigned: %zu"),
                 textures.size(), assignedHashes.size());
     ImGui::TextDisabled(
-        "Select a texture, then configure it in the current feature.");
+        Tr("Select a texture, then configure it in the current feature."));
     const char* const sortModes[] = {
-        "Most observed", "Largest first", "Hash",
-        "Assigned first"};
+        Tr("Most observed"), Tr("Largest first"), Tr("Hash"),
+        Tr("Assigned first")};
     int sortMode = static_cast<int>(state.SortMode);
     if (ImGui::Combo(
-            "Order texture catalog by", &sortMode,
+            Tr("Order texture catalog by"), &sortMode,
             sortModes,
             static_cast<int>(std::size(sortModes)))) {
         state.SortMode =
             static_cast<TextureCatalogSortMode>(sortMode);
     }
 
-    char selectedLabel[224] = "No observed texture";
+    std::string selectedLabel = Tr("No observed texture");
     if (result.Selected.has_value()) {
-        std::snprintf(
-            selectedLabel, sizeof(selectedLabel),
+        selectedLabel = TrFormat(
             "%016llX | %ux%u | fmt %u",
             static_cast<unsigned long long>(
                 result.Selected->ContentHash),
@@ -127,7 +131,7 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(0.0F, 0.0F), ImVec2(FLT_MAX, popupHeight));
     if (ImGui::BeginCombo(
-            "Texture catalog selection", selectedLabel)) {
+            Tr("Texture catalog selection"), selectedLabel.c_str())) {
         if (ImGui::IsWindowAppearing()) {
             state.PopupEntries = textures;
         }
@@ -144,9 +148,7 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
                 const auto& texture = state.PopupEntries[index];
                 const std::string tagsForTexture =
                     TagsForHash(tags, texture);
-                char label[224]{};
-                std::snprintf(
-                    label, sizeof(label),
+                const std::string label = TrFormat(
                     "[%-20s] %016llX | %ux%u | fmt %u | seen %llu",
                     tagsForTexture.c_str(),
                     static_cast<unsigned long long>(
@@ -162,7 +164,7 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
                 ImGui::PushID(static_cast<int>(texture.NativeFormat));
                 const bool selected =
                     IsTextureCatalogEntrySelected(state, texture);
-                const std::string itemLabel = std::string(label) + "###catalog_entry";
+                const std::string itemLabel = label + "###catalog_entry";
                 if (ImGui::Selectable(itemLabel.c_str(), selected)) {
                     SelectTextureCatalogEntry(state, texture);
                     result.Selected = texture;
@@ -183,14 +185,14 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
         state.PopupEntries.clear();
     }
     if (!textures.empty()) {
-        if (ImGui::Button("Previous texture")) {
+        if (ImGui::Button(Tr("Previous texture"))) {
             result.Selected = MoveTextureCatalogSelection(
                 state, textures, -1);
             result.SelectionChanged =
                 result.Selected.has_value();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Next texture")) {
+        if (ImGui::Button(Tr("Next texture"))) {
             result.Selected = MoveTextureCatalogSelection(
                 state, textures, 1);
             result.SelectionChanged =
@@ -200,11 +202,11 @@ TextureCatalogViewerResult DrawTextureCatalogViewer(
 
     if (!result.Selected.has_value()) {
         ImGui::TextDisabled(
-            "No texture has been observed in the current scene.");
+            Tr("No texture has been observed in the current scene."));
         return result;
     }
     ImGui::Text(
-        "Selected %016llX | %ux%u | %s",
+        Tr("Selected %016llX | %ux%u | %s"),
         static_cast<unsigned long long>(
             result.Selected->ContentHash),
         result.Selected->Width, result.Selected->Height,

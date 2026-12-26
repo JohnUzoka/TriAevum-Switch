@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fast/oot3d/ui_i18n.h"
+
 #include <imgui.h>
 #include <cctype>
 #include <cstring>
@@ -30,17 +32,18 @@ inline bool Combo(const char* label, int* value, const char* const items[], int 
 }
 
 inline std::string DisplayName(const char* name) {
-    if (std::strcmp(name, "none") == 0) return "Unassigned";
-    if (std::strcmp(name, "keyboard_mouse") == 0) return "Keyboard + mouse";
-    if (std::strcmp(name, "digital_look") == 0) return "Look direction keys";
-    if (std::strcmp(name, "controller_motion") == 0) return "Controller gyro + accelerometer";
+    using Fast::Oot3d::UiI18n::Tr;
+    if (std::strcmp(name, "none") == 0) return Tr("Unassigned");
+    if (std::strcmp(name, "keyboard_mouse") == 0) return Tr("Keyboard + mouse");
+    if (std::strcmp(name, "digital_look") == 0) return Tr("Look direction keys");
+    if (std::strcmp(name, "controller_motion") == 0) return Tr("Controller gyro + accelerometer");
     std::string result(name);
     bool upper = true;
     for (char& c : result) {
         if (c == '_') { c = ' '; upper = true; }
         else if (upper) { c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); upper = false; }
     }
-    return result;
+    return Tr(result.c_str());
 }
 
 inline bool Contains(const std::string& value, const char* filter) {

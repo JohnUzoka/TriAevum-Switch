@@ -5,9 +5,12 @@
 #include "ship/Context.h"
 #include "ship/utils/StringHelper.h"
 #include "ship/utils/Utils.h"
+#include "fast/oot3d/ui_i18n.h"
 #include <sstream>
 
 namespace Ship {
+
+using Fast::Oot3d::UiI18n::Tr;
 
 int32_t ConsoleWindow::HelpCommand(std::shared_ptr<Console> console, const std::vector<std::string>& args,
                                    std::string* output) {
@@ -388,7 +391,7 @@ void ConsoleWindow::DrawElement() {
     }
 
     // Renders top bar filters
-    if (ImGui::Button("Clear")) {
+    if (ImGui::Button(Tr("Clear"))) {
         ClearLogs(mCurrentChannel);
     }
 

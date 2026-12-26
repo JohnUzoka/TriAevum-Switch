@@ -1,6 +1,7 @@
 #include "fast/oot3d/graphics_settings_runtime.h"
 
 #include "fast/oot3d/graphics_settings_persistence.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,9 @@
 #include <spdlog/spdlog.h>
 
 namespace Fast::Oot3d {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 
 std::mutex& PersistencePortMutex() {
@@ -734,19 +738,25 @@ GraphicsPresetChange GraphicsSettingsRuntime::SaveUserPreset(std::string_view na
     mUserPresets.Save(name, mService.Current());
     ++mUserPresetGeneration;
     const auto stored = GraphicsPresetLibrary::NormalizeName(name);
-    return PersistUserPresetsLocked(std::move(previous),
-                                    (replaced ? "Replaced preset \"" : "Saved preset \"") + stored + "\"");
+    return PersistUserPresetsLocked(
+        std::move(previous),
+        replaced ? TrFormat("Replaced preset \"%s\"", stored.c_str())
+                 : TrFormat("Saved preset \"%s\"", stored.c_str()));
 }
 GraphicsPresetChange GraphicsSettingsRuntime::LoadUserPreset(std::string_view name) {
     std::scoped_lock lock(mMutex);
     const auto* preset = mUserPresets.Find(name);
-    if (preset == nullptr) return {false, "No user preset is named \"" + std::string(name) + "\""};
+    if (preset == nullptr)
+        return {false, TrFormat("No user preset is named \"%s\"", std::string(name).c_str())};
     auto candidate = GraphicsSettingsService::KeepHostOwnedSettings(preset->Settings, mService.Current());
     candidate.Preset = GraphicsPreset::Custom;
     const auto loadedName = preset->Name;
     const auto validation = ApplyLocked(std::move(candidate), mCapabilities, true);
-    GraphicsPresetChange change{validation.Accepted(),
-                                (validation.Accepted() ? "Loaded preset \"" : "Rejected preset \"") + loadedName + "\""};
+    GraphicsPresetChange change{
+        validation.Accepted(),
+        validation.Accepted()
+            ? TrFormat("Loaded preset \"%s\"", loadedName.c_str())
+            : TrFormat("Rejected preset \"%s\"", loadedName.c_str())};
     for (const auto& issue : validation.Issues) change.Message += "\n" + issue.Field + ": " + issue.Message;
     return change;
 }
@@ -754,17 +764,19 @@ GraphicsPresetChange GraphicsSettingsRuntime::DeleteUserPreset(std::string_view 
     std::scoped_lock lock(mMutex);
     if (!mUserPresets.ReadOnlyReason().empty()) return {false, mUserPresets.ReadOnlyReason()};
     const auto* preset = mUserPresets.Find(name);
-    if (preset == nullptr) return {false, "No user preset is named \"" + std::string(name) + "\""};
+    if (preset == nullptr)
+        return {false, TrFormat("No user preset is named \"%s\"", std::string(name).c_str())};
     const auto deletedName = preset->Name;
     auto previous = mUserPresets;
     mUserPresets.Remove(name);
     ++mUserPresetGeneration;
-    return PersistUserPresetsLocked(std::move(previous), "Deleted preset \"" + deletedName + "\"");
+    return PersistUserPresetsLocked(std::move(previous),
+                                    TrFormat("Deleted preset \"%s\"", deletedName.c_str()));
 }
 GraphicsPresetChange GraphicsSettingsRuntime::PersistUserPresetsLocked(
     GraphicsPresetLibrary previous, std::string done) {
     if (mPersistenceSuppressed || mPersistence == nullptr)
-        return {true, done + " for this session only (settings are not being saved)."};
+        return {true, done + Tr(" for this session only (settings are not being saved).")};
     std::string failure;
     try {
         if (mPersistence->StoreGraphicsPresets(mUserPresets.Serialize())) return {true, done + "."};
@@ -775,6 +787,7 @@ GraphicsPresetChange GraphicsSettingsRuntime::PersistUserPresetsLocked(
     SPDLOG_ERROR("Unable to persist OOT3D graphics presets: {}", failure);
     mUserPresets = std::move(previous);
     ++mUserPresetGeneration;
-    return {false, "Not saved: " + failure + ". The presets are unchanged."};
+    return {false, std::string(Tr("Not saved: ")) + Tr(failure.c_str()) +
+                       Tr(". The presets are unchanged.")};
 }
 } // namespace Fast::Oot3d

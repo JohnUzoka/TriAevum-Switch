@@ -13,6 +13,8 @@
 // double defence still halves it. Healing is never changed. The rule is plain
 // code, tested on the host (oot3d_damage_multiplier_tests).
 
+#include "fast/oot3d/ui_i18n.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -56,8 +58,9 @@ inline constexpr std::array<std::uint8_t, 11> kDamageMultiplierChoices{
 
 // The panel's and the game log's name: "normal", "2x" to "10x", "one hit".
 inline std::string DamageMultiplierName(std::uint8_t multiplier) {
-  if (multiplier == kDamageMultiplierOneHit) return "one hit";
-  if (multiplier <= kDamageMultiplierNormal || multiplier > kDamageMultiplierMaximum) return "normal";
+  if (multiplier == kDamageMultiplierOneHit) return Fast::Oot3d::UiI18n::Tr("one hit");
+  if (multiplier <= kDamageMultiplierNormal || multiplier > kDamageMultiplierMaximum)
+    return Fast::Oot3d::UiI18n::Tr("normal");
   return std::to_string(multiplier) + "x";
 }
 

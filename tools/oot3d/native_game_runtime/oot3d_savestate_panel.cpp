@@ -1,5 +1,6 @@
 #include "oot3d_key_hint.h"
 #include "oot3d_savestate_panel.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <imgui.h>
 
@@ -14,6 +15,9 @@
 namespace Oot3dNativeGame {
 namespace {
 
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrLabel;
+
 std::string PathText(const std::filesystem::path& path) {
   const auto text = path.u8string();
   return {text.begin(), text.end()};
@@ -27,9 +31,9 @@ std::filesystem::path PathFromText(const char* text) {
 std::string SizeText(std::uintmax_t bytes) {
   char text[32];
   if (bytes >= (1ULL << 30U)) {
-    std::snprintf(text, sizeof(text), "%.2f GB", static_cast<double>(bytes) / (1ULL << 30U));
+    std::snprintf(text, sizeof(text), Tr("%.2f GB"), static_cast<double>(bytes) / (1ULL << 30U));
   } else {
-    std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1ULL << 20U));
+    std::snprintf(text, sizeof(text), Tr("%.1f MB"), static_cast<double>(bytes) / (1ULL << 20U));
   }
   return text;
 }
@@ -48,7 +52,7 @@ std::string TimeText(std::filesystem::file_time_type time) {
   localtime_r(&seconds, &local);
 #endif
   char text[32];
-  std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local);
+  std::strftime(text, sizeof(text), Tr("%Y-%m-%d %H:%M:%S"), &local);
   return text;
 }
 
@@ -69,44 +73,44 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
   explicit SavestatePanel(std::shared_ptr<SavestateLibrary> library)
       : mLibrary(std::move(library)) {}
 
-  const char* Label() const noexcept override { return "Save states"; }
+  const char* Label() const noexcept override { return Tr("Save states"); }
   const char* Group() const noexcept override { return Fast::Oot3d::kGameSettingsGroup; }
 
   void Draw() override {
     const bool fixedSlot = !mLibrary->FixedSlot().empty();
-    ImGui::SeparatorText("Save");
-    if (ImGui::Button(TRIAEVUM_KEY_HINT("Save state", "Save state (F5)"))) {
+    ImGui::SeparatorText(Tr("Save"));
+    if (ImGui::Button(TRIAEVUM_KEY_HINT(Tr("Save state"), Tr("Save state (F5)")))) {
       mLibrary->Request({SavestateRequestKind::Save, false, {}});
     }
     ImGui::SameLine();
-    if (ImGui::Button(TRIAEVUM_KEY_HINT("Save state + settings", "Save state + settings (Shift+F5)"))) {
+    if (ImGui::Button(TRIAEVUM_KEY_HINT(Tr("Save state + settings"), Tr("Save state + settings (Shift+F5)")))) {
       mLibrary->Request({SavestateRequestKind::Save, true, {}});
     }
-    ImGui::TextWrapped(
+    ImGui::TextWrapped(Tr(
         "A save state holds the game moment and loads with any resolution and graphics "
         "settings, but needs the same game build, startup interface/game data/RomFS mods and simulation "
         "rate (30 or 60 Hz). "
-        "\"+ settings\" also stores graphics, TopScreen, controls and language.");
+        "\"+ settings\" also stores graphics, TopScreen, controls and language."));
     DrawFolder(fixedSlot);
 
-    ImGui::SeparatorText("Load");
+    ImGui::SeparatorText(Tr("Load"));
     const auto last = mLibrary->LastState();
-    ImGui::TextWrapped("Last state: %s",
-                       last.has_value() ? PathText(last->filename()).c_str() : "none yet");
+    ImGui::TextWrapped(Tr("Last state: %s"),
+                       last.has_value() ? PathText(last->filename()).c_str() : Tr("none yet"));
     ImGui::BeginDisabled(!last.has_value());
-    if (ImGui::Button(TRIAEVUM_KEY_HINT("Load last state", "Load last state (F8)"))) {
+    if (ImGui::Button(TRIAEVUM_KEY_HINT(Tr("Load last state"), Tr("Load last state (F8)")))) {
       mLibrary->Request({SavestateRequestKind::Load, false, {}});
     }
     ImGui::SameLine();
-    if (ImGui::Button(TRIAEVUM_KEY_HINT("Load last state + settings", "Load last state + settings (Shift+F8)"))) {
+    if (ImGui::Button(TRIAEVUM_KEY_HINT(Tr("Load last state + settings"), Tr("Load last state + settings (Shift+F8)")))) {
       mLibrary->Request({SavestateRequestKind::Load, true, {}});
     }
     ImGui::EndDisabled();
-    ImGui::TextWrapped(
+    ImGui::TextWrapped(Tr(
         "\"+ settings\" applies the settings stored in the state, except the display "
-        "mode (window, monitor, output size, refresh rate), which stays as it is.");
+        "mode (window, monitor, output size, refresh rate), which stays as it is."));
     ImGui::BeginDisabled(fixedSlot);
-    if (ImGui::Button("Choose a state file...")) {
+    if (ImGui::Button(Tr("Choose a state file..."))) {
       OpenBrowser(BrowseMode::File, last.has_value() ? last->parent_path()
                                                      : mLibrary->Directory());
     }
@@ -128,24 +132,26 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
 
   void DrawFolder(bool fixedSlot) {
     if (fixedSlot) {
-      ImGui::TextWrapped("Fixed file (--quick-state): %s",
+      ImGui::TextWrapped(Tr("Fixed file (--quick-state): %s"),
                          PathText(mLibrary->FixedSlot()).c_str());
       return;
     }
-    ImGui::TextWrapped("Folder: %s%s", PathText(mLibrary->Directory()).c_str(),
-                       mLibrary->UsingDefaultDirectory() ? " (default)" : "");
-    if (ImGui::Button("Browse...##SavestateFolder")) {
+    const std::string defaultSuffix =
+        mLibrary->UsingDefaultDirectory() ? std::string(" ") + Tr("(default)") : std::string();
+    ImGui::TextWrapped(Tr("Folder: %s%s"), PathText(mLibrary->Directory()).c_str(),
+                       defaultSuffix.c_str());
+    if (ImGui::Button(TrLabel("Browse...##SavestateFolder"))) {
       OpenBrowser(BrowseMode::Folder, mLibrary->Directory());
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(mLibrary->UsingDefaultDirectory());
-    if (ImGui::Button("Use default folder")) {
+    if (ImGui::Button(Tr("Use default folder"))) {
       mLibrary->SetDirectory({}, &mFolderError);
       mListedAt = {};
     }
     ImGui::EndDisabled();
     if (!mFolderError.empty()) {
-      DrawMessage("Folder", mFolderError, true);
+      DrawMessage(Tr("Folder"), mFolderError, true);
     }
   }
 
@@ -163,28 +169,29 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
 
   void DrawListing(bool fixedSlot, const std::optional<std::filesystem::path>& last) {
     if (fixedSlot) return;
-    ImGui::SeparatorText("States in this folder");
+    ImGui::SeparatorText(Tr("States in this folder"));
     RefreshListing(false);
     std::uintmax_t total = 0;
     for (const auto& entry : mEntries) total += entry.Bytes;
-    ImGui::Text("%zu states, %s", mEntries.size(), SizeText(total).c_str());
+    ImGui::Text(Tr("%zu states, %s"), mEntries.size(), SizeText(total).c_str());
     ImGui::SameLine();
-    if (ImGui::Button("Refresh")) RefreshListing(true);
+    if (ImGui::Button(Tr("Refresh"))) RefreshListing(true);
     if (!mListError.empty()) {
-      DrawMessage("Listing", mListError, true);
+      DrawMessage(Tr("Listing"), mListError, true);
     }
     if (mEntries.empty()) return;
-    ImGui::TextWrapped(TRIAEVUM_KEY_HINT("Select a state to make it the one \"Load last state\" loads.",
-                                         "Select a state to make it the one F8 loads."));
+    ImGui::TextWrapped(TRIAEVUM_KEY_HINT(
+        Tr("Select a state to make it the one \"Load last state\" loads."),
+        Tr("Select a state to make it the one F8 loads.")));
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                       ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp;
     const float height = ImGui::GetTextLineHeightWithSpacing() *
                          static_cast<float>(std::min<size_t>(mEntries.size(), 8U) + 1U);
     if (ImGui::BeginTable("##SavestateList", 3, flags, ImVec2(0.0F, height))) {
       ImGui::TableSetupScrollFreeze(0, 1);
-      ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch, 3.0F);
-      ImGui::TableSetupColumn("Saved", ImGuiTableColumnFlags_WidthStretch, 2.0F);
-      ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+      ImGui::TableSetupColumn(Tr("File"), ImGuiTableColumnFlags_WidthStretch, 3.0F);
+      ImGui::TableSetupColumn(Tr("Saved"), ImGuiTableColumnFlags_WidthStretch, 2.0F);
+      ImGui::TableSetupColumn(Tr("Size"), ImGuiTableColumnFlags_WidthStretch, 1.0F);
       ImGui::TableHeadersRow();
       for (const auto& entry : mEntries) {
         ImGui::TableNextRow();
@@ -208,7 +215,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     const auto outcome = mLibrary->LastOutcome();
     const auto preferencesError = mLibrary->PreferencesError();
     if (!outcome.has_value() && preferencesError.empty()) return;
-    ImGui::SeparatorText("Status");
+    ImGui::SeparatorText(Tr("Status"));
     if (outcome.has_value()) {
       if (mDetailsOpen && mDetailsIsOutcome && mDetailsOutcomeWhen != outcome->When) {
         mDetailsMessage = outcome->Message;
@@ -216,17 +223,17 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
         mDetailsOutcomeWhen = outcome->When;
         mDetailsResetScroll = true;
       }
-      DrawMessage("Outcome", outcome->Message, !outcome->Success, outcome->When);
+      DrawMessage(Tr("Outcome"), outcome->Message, !outcome->Success, outcome->When);
     }
     if (!preferencesError.empty()) {
-      DrawMessage("Preferences", preferencesError, true);
+      DrawMessage(Tr("Preferences"), preferencesError, true);
     }
   }
 
   void DrawMessage(const char* id, const std::string& message, bool failure,
                    std::chrono::steady_clock::time_point outcomeWhen = {}) {
     ImGui::PushID(id);
-    if (ImGui::Button("Details")) {
+    if (ImGui::Button(Tr("Details"))) {
       mDetailsMessage = message;
       mDetailsFailure = failure;
       mDetailsIsOutcome = outcomeWhen != std::chrono::steady_clock::time_point{};
@@ -249,7 +256,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
   }
 
   void DrawDetails() {
-    constexpr const char* title = "Save-state details";
+    const char* title = Tr("Save-state details");
     if (!mDetailsOpen && !ImGui::IsPopupOpen(title)) return;
     if (mDetailsOpen && !ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
     const auto* viewport = ImGui::GetMainViewport();
@@ -266,7 +273,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
       ImGui::EndPopup();
       return;
     }
-    ImGui::TextWrapped("Complete message. Use the scroll area or the page buttons to read every line.");
+    ImGui::TextWrapped(Tr("Complete message. Use the scroll area or the page buttons to read every line."));
     const float footer = ImGui::GetFrameHeightWithSpacing() * 2.0F;
     float scroll = 0.0F, maximum = 0.0F;
     ImGui::BeginChild("##SavestateDetailsText", ImVec2(0.0F, -footer), ImGuiChildFlags_Borders);
@@ -288,13 +295,13 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     maximum = ImGui::GetScrollMaxY();
     ImGui::EndChild();
     ImGui::BeginDisabled(scroll <= 0.0F);
-    if (ImGui::Button("Previous page")) mDetailsPage = -1;
+    if (ImGui::Button(Tr("Previous page"))) mDetailsPage = -1;
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(scroll >= maximum);
-    if (ImGui::Button("Next page")) mDetailsPage = 1;
+    if (ImGui::Button(Tr("Next page"))) mDetailsPage = 1;
     ImGui::EndDisabled();
-    if (ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+    if (ImGui::Button(Tr("Close")) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
         ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
       mDetailsOpen = false;
       ImGui::CloseCurrentPopup();
@@ -336,8 +343,8 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
 
   void DrawBrowser() {
     if (mBrowseMode == BrowseMode::None) return;
-    const char* title = mBrowseMode == BrowseMode::Folder ? "Choose the save-state folder"
-                                                          : "Choose a save state";
+    const char* title = mBrowseMode == BrowseMode::Folder ? Tr("Choose the save-state folder")
+                                                          : Tr("Choose a save state");
     if (mCloseBrowser && !ImGui::IsPopupOpen(title)) {
       mBrowseMode = BrowseMode::None;
       mCloseBrowser = false;
@@ -367,11 +374,11 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
                                           mBrowsePathInput.size(),
                                           ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
-    if (ImGui::Button("Go") || entered) Navigate(PathFromText(mBrowsePathInput.data()));
+    if (ImGui::Button(Tr("Go")) || entered) Navigate(PathFromText(mBrowsePathInput.data()));
     ImGui::SameLine();
-    if (ImGui::Button("Up")) Navigate(mBrowseDirectory.parent_path());
+    if (ImGui::Button(Tr("Up"))) Navigate(mBrowseDirectory.parent_path());
     if (!mBrowseError.empty()) {
-      DrawMessage("Browser", mBrowseError, true);
+      DrawMessage(Tr("Browser"), mBrowseError, true);
     }
     const float footer = ImGui::GetFrameHeightWithSpacing() * 1.5F;
     std::optional<std::filesystem::path> navigateTo;
@@ -379,7 +386,8 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
       for (const auto& entry : mBrowseEntries) {
         std::error_code error;
         const bool folder = entry.is_directory(error);
-        const auto label = (folder ? "[folder] " : "") + PathText(entry.path().filename());
+        const std::string prefix = folder ? std::string(Tr("[folder]")) + " " : std::string();
+        const auto label = prefix + PathText(entry.path().filename());
         if (ImGui::Selectable(label.c_str())) {
           if (folder) {
             navigateTo = entry.path();
@@ -393,7 +401,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     }
     ImGui::EndChild();
     if (navigateTo.has_value()) Navigate(*navigateTo);
-    if (mBrowseMode == BrowseMode::Folder && ImGui::Button("Use this folder")) {
+    if (mBrowseMode == BrowseMode::Folder && ImGui::Button(Tr("Use this folder"))) {
       if (mLibrary->SetDirectory(mBrowseDirectory, &mFolderError)) {
         mListedAt = {};
         mBrowseMode = BrowseMode::None;
@@ -404,7 +412,7 @@ class SavestatePanel final : public Fast::Oot3d::GraphicsSettingsPanelTab {
     }
     if (mBrowseMode != BrowseMode::None) {
       if (mBrowseMode == BrowseMode::Folder) ImGui::SameLine();
-      if (ImGui::Button("Cancel") || (!mDetailsOpen &&
+      if (ImGui::Button(Tr("Cancel")) || (!mDetailsOpen &&
           (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
            ImGui::IsKeyPressed(ImGuiKey_Escape, false)))) {
         mBrowseMode = BrowseMode::None;

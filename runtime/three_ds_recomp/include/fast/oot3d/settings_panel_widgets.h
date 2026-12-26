@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fast/oot3d/graphics_settings.h"
+#include "fast/oot3d/ui_i18n.h"
 #include <imgui.h>
 #include <algorithm>
 #include <string>
@@ -53,7 +54,7 @@ bool ValidatedCombo(const char* label, GraphicsSettings& settings,
 }
 
 inline std::string DescribeApply(const GraphicsSettingsValidation& result) {
-    std::string message = result.Accepted() ? "Applied" : "Rejected";
+    std::string message = Fast::Oot3d::UiI18n::Tr(result.Accepted() ? "Applied" : "Rejected");
     for (const auto& issue : result.Issues)
         message += "\n" + issue.Field + ": " + issue.Message;
     return message;

@@ -102,16 +102,26 @@ oot3d_target_defaults(oot3d_deko3d_lighting_tests NO_WARNING_OVERRIDE FOLDER Tes
 # On-screen FPS counter (config/fps_counter; header-only).
 add_executable(oot3d_fps_counter_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_fps_counter_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_fps_counter_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_fps_counter_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_fps_counter_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # L3+R3 > Video > Performance mode: files, apm configurations, restore rules
 # and the CPU clock keeper (oot3d_switch_performance.h; header-only).
 add_executable(oot3d_switch_performance_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_switch_performance_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_switch_performance_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_switch_performance_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_switch_performance_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Game log lines kept until the logger exists (oot3d_game_log.h; header-only).
@@ -139,8 +149,13 @@ oot3d_target_defaults(oot3d_n64_idle_animations_tests NO_WARNING_OVERRIDE FOLDER
 # Damage taken at Health_ChangeBy (config/damage_multiplier; header-only).
 add_executable(oot3d_damage_multiplier_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_damage_multiplier_tests.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
 )
 target_compile_features(oot3d_damage_multiplier_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_damage_multiplier_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
 oot3d_target_defaults(oot3d_damage_multiplier_tests NO_WARNING_OVERRIDE FOLDER Tests)
 
 # Quick put away at the item-use wait (config/quick_put_away; header-only).
@@ -484,6 +499,23 @@ add_executable(oot3d_config_defaults_tests EXCLUDE_FROM_ALL
 target_compile_features(oot3d_config_defaults_tests PRIVATE cxx_std_20)
 oot3d_target_defaults(oot3d_config_defaults_tests FOLDER Tests)
 
+# Port UI translation core (ui_i18n) and config/ui_language parsing, fallback
+# and atomic save. English is the default fast path.
+add_executable(oot3d_ui_i18n_tests EXCLUDE_FROM_ALL
+    tools/oot3d/native_game_runtime/oot3d_ui_i18n_tests.cpp
+    tools/oot3d/native_game_runtime/oot3d_ui_language.cpp
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
+    runtime/three_ds_recomp/src/ship/config/ConfigPersistence.cpp
+)
+target_compile_features(oot3d_ui_i18n_tests PRIVATE cxx_std_20)
+target_include_directories(oot3d_ui_i18n_tests PRIVATE
+    runtime/three_ds_recomp/include
+    tools/oot3d/native_game_runtime
+)
+target_compile_definitions(oot3d_ui_i18n_tests PRIVATE OOT3D_UI_I18N_TEST_CONFIG_WRITER=1)
+target_link_libraries(oot3d_ui_i18n_tests PRIVATE nlohmann_json::nlohmann_json)
+oot3d_target_defaults(oot3d_ui_i18n_tests NO_WARNING_OVERRIDE FOLDER Tests)
+
 # Texture pack size cap, mipmaps and the HD textures setting (pure parts).
 add_executable(oot3d_texture_pack_scale_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_texture_pack_scale_tests.cpp
@@ -784,6 +816,7 @@ set_property(TARGET oot3d_native_a32_actor_visibility_tests PROPERTY FOLDER Test
 # tools/oot3d/native_a32_runtime/whole_aot_hook_gates.json (the gate list of
 # --sparse-block-entries; tests/switch/run.sh runs --check), and its tests.
 set(OOT3D_BLOCK_ENTRY_HOOK_SOURCES
+    runtime/three_ds_recomp/src/fast/oot3d/ui_i18n.cpp
     tools/oot3d/native_game_runtime/oot3d_native_block_entry_hooks.cpp
     tools/oot3d/native_game_runtime/oot3d_copied_enemy_hits.cpp
     tools/oot3d/native_game_runtime/oot3d_lan_session.cpp
@@ -864,6 +897,7 @@ target_link_libraries(oot3d_native_game PRIVATE
     oot3d_native_control_config
     oot3d_ui_topscreen)
 target_sources(oot3d_native_game PRIVATE tools/oot3d/native_game_runtime/oot3d_game_language.cpp)
+target_sources(oot3d_native_game PRIVATE tools/oot3d/native_game_runtime/oot3d_ui_language.cpp)
 if (WIN32)
     # LAN multiplayer sockets and adapters (oot3d_lan_socket.cpp).
     target_link_libraries(oot3d_native_game PRIVATE ws2_32 iphlpapi)

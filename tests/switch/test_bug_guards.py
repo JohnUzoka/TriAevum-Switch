@@ -225,8 +225,8 @@ GUARDS = [
     Guard("Controls > Shortcuts named the item lanes Item ZR / Item ZL while the items are on R / L: the "
           "labels follow the item bindings, as the HUD's do",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_control_widgets.h",
-          r'itemIZr \? "Item ZR" : "Item R", itemIIZl \? "Item ZL" : "Item L"',
-          forbid=r'"Item ZR", "Item ZL"'),
+          r'itemIZr \? Tr\("Item ZR"\) : Tr\("Item R"\), itemIIZl \? Tr\("Item ZL"\) : Tr\("Item L"\)',
+          forbid=r'"Item ZR"\)?, (?:Tr\()?"Item ZL"'),
     # --- 11/09: far Kokiri Forest objects still popped in at Draw distance Maximum (logs25) ---
     Guard("far objects held back at Draw distance Maximum: 32 extensions per walk for every choice (logs25: "
           "up to 14 capped a step in Kokiri Forest); the limit follows the choice",
@@ -387,8 +387,8 @@ GUARDS = [
     Guard("Video > Upscaling: disabled with a note on deko3d (no FSR step there)",
           "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
           r'const bool upscalerApplies = VideoSettings::UpscalerApplies\(Fast::Deko3dRendererSelected\(\)\);\s+'
-          r'ImGui::BeginDisabled\(!upscalerApplies\);\s+if \(ImGui::Combo\("Upscaling".*?ImGui::EndDisabled\(\);\s+'
-          r'if \(!upscalerApplies\) ImGui::TextDisabled\("%s", VideoSettings::kUpscalerDeko3dNote\);',
+          r'ImGui::BeginDisabled\(!upscalerApplies\);\s+if \(ImGui::Combo\(Tr\("Upscaling"\).*?ImGui::EndDisabled\(\);\s+'
+          r'if \(!upscalerApplies\)\s+ImGui::TextDisabled\("%s", Tr\(VideoSettings::kUpscalerDeko3dNote\)\);',
           test="oot3d_video_settings_tests (UpscalerApplies)"),
     # --- 11/06: fastmem phase 1, config/fastmem_window (oot3d_switch_guest_window.h) ---
     # Absent must stay today's allocation bit for bit; phase 1 must not touch a shard-visible
@@ -1602,7 +1602,7 @@ GUARDS = [
           forbid=r'GrassSwitchDistance::Far'),
     Guard("the Grass distance menu lists Near and Whole area only",
           "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
-          r'distances\[\] = \{"Near \(default\)", "Whole area"\};.*?ImGui::Combo\("Grass distance", &distance, distances, 2\)'),
+          r'distances\[\] = \{Tr\("Near \(default\)"\), Tr\("Whole area"\)\};.*?ImGui::Combo\(Tr\("Grass distance"\), &distance, distances, 2\)'),
     # --- 06/11: a save that starts in the Forest Temple drew no grass at its entrance (logs15) ---
     Guard("grass (deko3d): rule textures' signatures are kept across sessions, so a twin in an area entered first finds its rule",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
@@ -1697,8 +1697,8 @@ GUARDS = [
     Guard("[decision] grass: \"Measure only\" shows only in dev builds (build 0, the 0.1.0-dev identity); a stable combo is Off/On",
           "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",
           r'const bool isDevBuild = Oot3dNativeGame::BuildNumber\(\) == 0;.*?'
-          r'const char \*const allModes\[\] = \{"Off \(default\)", "Measure only \(log, not drawn\)", "On \(drawn\)"\};\s+'
-          r'const char \*const stableModes\[\] = \{"Off \(default\)", "On \(drawn\)"\};',
+          r'const char \*const allModes\[\] = \{Tr\("Off \(default\)"\), Tr\("Measure only \(log, not drawn\)"\), Tr\("On \(drawn\)"\)\};\s+'
+          r'const char \*const stableModes\[\] = \{Tr\("Off \(default\)"\), Tr\("On \(drawn\)"\)\};',
           test="manual (L3+R3 > Video > Grass: dev build 0.1.0-dev shows three choices, a stable release two)"),
     Guard("[decision] grass on/off applies live: Off swaps the mode and collider flag at once, On with no state builds it with the preset and FPS the start remembered",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
@@ -2142,7 +2142,7 @@ GUARDS = [
           "Eden: F5/F8 do nothing; L3+R3 menu still opens"),
     Guard("Switch debug menu showed PC shortcuts (F5/F8, F6, F2, keyboard/mouse)",
           "tools/oot3d/native_game_runtime/oot3d_savestate_panel.cpp",
-          r'TRIAEVUM_KEY_HINT\("Save state", "Save state \(F5\)"\)',
+          r'TRIAEVUM_KEY_HINT\(Tr\("Save state"\), Tr\("Save state \(F5\)"\)\)',
           "grep for F[0-9] in the tabs: only inside TRIAEVUM_KEY_HINT or the #else of __SWITCH__"),
     Guard("Vertex ring without UNSYNCHRONIZED: nouveau (Mesa 20.1) creates staging on every map (nfsu2-sw PERF_NOTES)",
           "runtime/three_ds_recomp/src/fast/backends/gfx_opengl_pica.cpp",
@@ -2292,7 +2292,7 @@ GUARDS = [
     Guard("'Exit game?' warning: B cancels it (ImGui closes no modal on B; the two-player warning stayed up)",
           "runtime/three_ds_recomp/src/fast/Fast3dGui.cpp",
           r'static void DrawExitGame\(float fontScale\) \{.*?'
-          r'if \(ImGui::Button\("Cancel"\) \|\| ImGui::IsKeyPressed\(ImGuiKey_GamepadFaceRight, false\)\)\s+'
+          r'if \(ImGui::Button\(Tr\("Cancel"\)\) \|\| ImGui::IsKeyPressed\(ImGuiKey_GamepadFaceRight, false\)\)\s+'
           r'ImGui::CloseCurrentPopup\(\);'),
     # --- 04/11: crash on Exit game (hbl + 0x3810, 2001-0106) and right after the ROM import ---
     Guard("Exit game must leave through AM: returning to hbl crashed it (InvalidCurrentMemory), svcExitProcess still showed a crash",
@@ -2308,11 +2308,11 @@ GUARDS = [
           r'devoptab_list\[STD_OUT\] = console;'),
     Guard("game data import hands over to the HUD texture offer on the same console (no screen of its own)",
           "tools/oot3d/native_game_runtime/oot3d_switch_rom_import.cpp",
-          r'SwitchConsoleScreen& screen = StartupScreen\("Ocarina of Time 3D - game data import"\);',
+          r'SwitchConsoleScreen& screen = StartupScreen\(Tr\("Ocarina of Time 3D - game data import"\)\);',
           forbid=r'SwitchConsoleScreen screen\('),
     Guard("HUD texture offer reuses the start-up console the import opened",
           "tools/oot3d/native_game_runtime/oot3d_switch_topscreen_import.cpp",
-          r'SwitchConsoleScreen& screen = StartupScreen\("Ocarina of Time 3D - HUD textures"\);',
+          r'SwitchConsoleScreen& screen = StartupScreen\(Tr\("Ocarina of Time 3D - HUD textures"\)\);',
           forbid=r'SwitchConsoleScreen screen\('),
     Guard("the start-up console is closed after the HUD and RomFS mods steps, before SDL/deko3d take the window",
           "tools/oot3d/native_game_runtime/oot3d_native_game.cpp",
@@ -2778,7 +2778,7 @@ GUARDS = [
           forbid=r'TopScreenHudLayout|ParseTopScreenHudLayout'),
     Guard("hud18: the settings panel has no layout radio buttons",
           "tools/oot3d/native_game_runtime/oot3d_top_screen_settings_panel.cpp",
-          r'Checkbox\("Render Items hint"',
+          r'Checkbox\(Tr\("Render Items hint"\)',
           forbid=r'Restoration HUD|HudLayout'),
     # --- hud18: the HUD said ZR/ZL over the items the physical R/L use (ZR/ZL do the
     # game's shield/Z-target). custom_ui01 has no R/L label: the second letter of its
@@ -4324,7 +4324,7 @@ GUARDS = [
           forbid=r'none_of\(colors\.begin\(\), colors\.end\(\), TunicColorCustom\)'),
     Guard("the tunic panel names player 2's default and keeps the game's colour selectable for player 2",
           "tools/oot3d/native_game_runtime/oot3d_tunic_colors_panel.cpp",
-          r'"Player 2 default \(".*?"Game\'s \(".*?'
+          r'TrFormat\("Player 2 default \(%s\)".*?TrFormat\("Game\'s \(%s\)".*?'
           r'if \(option == kChoiceGame && !TunicColorCustom\(unset\)\) continue;',
           "oot3d_tunic_colors_tests (PlayerTwoDefaults)"),
     # --- 12/02 (0.2.9 follow-up): Remember save location's loaded file ---

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_switch_clocks.h"
 
 namespace Oot3dNativeGame {
@@ -65,12 +66,12 @@ private:
 //   "59.9 FPS  max 18.2 ms  speed 100%"
 inline void FormatPerfOverlayFrameLine(char *out, size_t size, double fps, double worstMs,
                                        double speed) {
-  if (speed < 0.0) {
-    std::snprintf(out, size, "%.1f FPS  max %.1f ms  speed --", fps, worstMs);
-  } else {
-    std::snprintf(out, size, "%.1f FPS  max %.1f ms  speed %.0f%%", fps, worstMs,
-                  speed * 100.0);
-  }
+  const std::string line =
+      speed < 0.0
+          ? Fast::Oot3d::UiI18n::TrFormat("%.1f FPS  max %.1f ms  speed --", fps, worstMs)
+          : Fast::Oot3d::UiI18n::TrFormat("%.1f FPS  max %.1f ms  speed %.0f%%", fps, worstMs,
+                                          speed * 100.0);
+  std::snprintf(out, size, "%s", line.c_str());
 }
 
 // MHz, without the unit to keep the line short:
@@ -88,25 +89,28 @@ inline void FormatPerfOverlayClockLine(char *out, size_t size,
   if (reading.GpuMhz > 0) std::snprintf(gpu, sizeof(gpu), "%d", reading.GpuMhz);
   if (reading.MemMhz > 0) std::snprintf(mem, sizeof(mem), "%d", reading.MemMhz);
   const bool known = reading.CpuMhz > 0 || reading.GpuMhz > 0 || reading.MemMhz > 0;
+  std::string line;
   switch (reading.Source) {
   case SwitchClockSource::SysClkReal:
   case SwitchClockSource::SysClkTarget:
-    std::snprintf(out, size, "CPU %s  GPU %s  MEM %s  sys-clk", cpu, gpu, mem);
-    return;
+    line = Fast::Oot3d::UiI18n::TrFormat("CPU %s  GPU %s  MEM %s  sys-clk", cpu, gpu, mem);
+    break;
   case SwitchClockSource::Stock:
     if (known) {
-      std::snprintf(out, size, "CPU %s  GPU %s  MEM %s  stock", cpu, gpu, mem);
+      line = Fast::Oot3d::UiI18n::TrFormat("CPU %s  GPU %s  MEM %s  stock", cpu, gpu, mem);
     } else {
-      std::snprintf(out, size, "CPU --  GPU --  MEM --  stock 0x%08X",
-                    static_cast<unsigned>(reading.PerformanceConfiguration));
+      line = Fast::Oot3d::UiI18n::TrFormat("CPU --  GPU --  MEM --  stock 0x%08X",
+                                           static_cast<unsigned>(reading.PerformanceConfiguration));
     }
-    return;
+    break;
   case SwitchClockSource::Clkrst:
-    std::snprintf(out, size, "CPU %s  GPU %s  MEM %s  clkrst", cpu, gpu, mem);
-    return;
-  case SwitchClockSource::None: break;
+    line = Fast::Oot3d::UiI18n::TrFormat("CPU %s  GPU %s  MEM %s  clkrst", cpu, gpu, mem);
+    break;
+  case SwitchClockSource::None:
+    line = Fast::Oot3d::UiI18n::TrFormat("CPU --  GPU --  MEM --");
+    break;
   }
-  std::snprintf(out, size, "CPU --  GPU --  MEM --");
+  std::snprintf(out, size, "%s", line.c_str());
 }
 
 // On-screen performance overlay (L3+R3 > Video, config/fps_counter): the

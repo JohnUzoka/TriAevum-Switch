@@ -1,5 +1,6 @@
 #include "oot3d_switch_updater.h"
 
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_build_version.h"
 #include "oot3d_switch_network.h"
 
@@ -15,6 +16,9 @@
 #include <vector>
 
 namespace Oot3dNativeGame {
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
+
 namespace {
 using namespace Update;
 using SwitchNetwork::GetResult;
@@ -36,9 +40,10 @@ GetResult HttpGet(const std::string &url, const char *accept, Transfer &transfer
       url, {std::string("Accept: ") + accept, "X-GitHub-Api-Version: 2022-11-28"}, transfer, &status, error);
   if (result == GetResult::Failed && status >= 400) {
     *error = status == 403 || status == 429
-                 ? "GitHub refused the request (HTTP " + std::to_string(status) +
-                       "): it allows 60 checks an hour per internet address; try again later"
-                 : "GitHub answered HTTP " + std::to_string(status);
+                 ? TrFormat("GitHub refused the request (HTTP %ld): it allows 60 checks an hour per internet "
+                            "address; try again later",
+                            status)
+                 : TrFormat("GitHub answered HTTP %ld", status);
   }
   return result;
 }
@@ -67,9 +72,7 @@ std::string Hex(const unsigned char *bytes, size_t size) {
 }
 
 std::string Megabytes(std::uint64_t bytes) {
-  char text[32];
-  std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / 1e6);
-  return text;
+  return TrFormat("%.1f MB", static_cast<double>(bytes) / 1e6);
 }
 } // namespace
 
@@ -105,7 +108,7 @@ bool SwitchUpdater::Start(Phase phase, void (SwitchUpdater::*job)()) {
     mWorker = std::thread([this, job] { (this->*job)(); });
   } catch (const std::exception &exception) {
     mRunning.store(false);
-    Finish(Phase::Failed, std::string("cannot start the update thread: ") + exception.what());
+    Finish(Phase::Failed, TrFormat("cannot start the update thread: %s", exception.what()));
     return false;
   }
   return true;
@@ -177,7 +180,7 @@ void SwitchUpdater::RunCheck() {
 void SwitchUpdater::RunCheckSteps() {
   NetworkSession network;
   if (!network.Ready()) {
-    Finish(Phase::Failed, "No network: connect the console to the internet and try again.");
+    Finish(Phase::Failed, Tr("No network: connect the console to the internet and try again."));
     return;
   }
   std::string listing;
@@ -188,15 +191,14 @@ void SwitchUpdater::RunCheckSteps() {
     Finish(Phase::Idle, "");
     return;
   case GetResult::Failed:
-    Finish(Phase::Failed, "Could not read the releases of " + mRepository + ": " + error);
+    Finish(Phase::Failed, TrFormat("Could not read the releases of %s: %s", mRepository.c_str(), error.c_str()));
     return;
   case GetResult::Ok:
     break;
   }
   const auto candidates = SelectCandidates(listing, mRepository, mChannel, &error);
   if (candidates.empty()) {
-    Finish(Phase::Checked, error.empty() ? std::string("No release on the ") + ChannelName(mChannel) +
-                                               " channel yet."
+    Finish(Phase::Checked, error.empty() ? TrFormat("No release on the %s channel yet.", ChannelName(mChannel))
                                          : error);
     return;
   }
@@ -229,16 +231,16 @@ void SwitchUpdater::RunCheckSteps() {
       mStatus.BytesTotal = mStatus.Offer->TotalBytes();
     }
     Log(rejected);
-    Finish(Phase::Checked, "Found " + candidate.Tag);
+    Finish(Phase::Checked, TrFormat("Found %s", candidate.Tag.c_str()));
     return;
   }
-  Finish(Phase::Checked, "No complete release on the " + std::string(ChannelName(mChannel)) +
-                             " channel:\n" + rejected);
+  Finish(Phase::Checked, TrFormat("No complete release on the %s channel:\n%s", ChannelName(mChannel),
+                                  rejected.c_str()));
 }
 
 void SwitchUpdater::RunInstall() {
   if (!mLaunchedManagedNro) {
-    Finish(Phase::Failed, std::string(kLaunchedOtherNroMessage));
+    Finish(Phase::Failed, Tr(kLaunchedOtherNroMessage.data()));
     return;
   }
   QualifiedRelease release;
@@ -254,13 +256,15 @@ void SwitchUpdater::RunInstall() {
   std::error_code spaceError;
   const auto space = std::filesystem::space(mRoot, spaceError);
   if (!spaceError && space.available < release.TotalBytes() + kSpareBytes) {
-    fail(Phase::Failed, "Not enough space on the SD card: " + Megabytes(release.TotalBytes() + kSpareBytes) +
-                            " needed, " + Megabytes(space.available) + " free.");
+    const std::string needed = Megabytes(release.TotalBytes() + kSpareBytes);
+    const std::string available = Megabytes(space.available);
+    fail(Phase::Failed, TrFormat("Not enough space on the SD card: %s needed, %s free.", needed.c_str(),
+                                 available.c_str()));
     return;
   }
   NetworkSession network;
   if (!network.Ready()) {
-    fail(Phase::Failed, "No network: connect the console to the internet and try again.");
+    fail(Phase::Failed, Tr("No network: connect the console to the internet and try again."));
     return;
   }
   Log("installing " + release.Release.Tag + " (build " + std::to_string(manifest.Build) + ")");
@@ -278,7 +282,7 @@ void SwitchUpdater::RunInstall() {
     std::filesystem::create_directories(staged.parent_path(), ignored);
     std::unique_ptr<std::FILE, int (*)(std::FILE *)> out(std::fopen(staged.c_str(), "wb"), &std::fclose);
     if (!out) {
-      fail(Phase::Failed, "Cannot write " + staged.string());
+      fail(Phase::Failed, TrFormat("Cannot write %s", staged.string().c_str()));
       return;
     }
     std::setvbuf(out.get(), buffer.data(), _IOFBF, buffer.size());
@@ -301,20 +305,21 @@ void SwitchUpdater::RunInstall() {
     mbedtls_sha256_free(&sha);
     const bool closed = std::fclose(out.release()) == 0;
     if (result == GetResult::Cancelled) {
-      fail(Phase::Checked, "Download cancelled.");
+      fail(Phase::Checked, Tr("Download cancelled."));
       return;
     }
     if (result == GetResult::Failed) {
-      fail(Phase::Failed, "Download of " + file.Path + " failed: " + error);
+      fail(Phase::Failed, TrFormat("Download of %s failed: %s", file.Path.c_str(), error.c_str()));
       return;
     }
     if (!closed || transfer.Received != file.Size) {
-      fail(Phase::Failed, "Download of " + file.Path + " is incomplete (" + std::to_string(transfer.Received) +
-                              " of " + std::to_string(file.Size) + " bytes).");
+      fail(Phase::Failed, TrFormat("Download of %s is incomplete (%llu of %llu bytes).", file.Path.c_str(),
+                                   static_cast<unsigned long long>(transfer.Received),
+                                   static_cast<unsigned long long>(file.Size)));
       return;
     }
     if (Hex(digest.data(), digest.size()) != file.Sha256) {
-      fail(Phase::Failed, "Download of " + file.Path + " is damaged (SHA-256 mismatch).");
+      fail(Phase::Failed, TrFormat("Download of %s is damaged (SHA-256 mismatch).", file.Path.c_str()));
       return;
     }
     doneBefore += file.Size;
@@ -323,20 +328,21 @@ void SwitchUpdater::RunInstall() {
   std::string error;
   const auto nroVersion = ReadNroDisplayVersion(StagedPath(mRoot / kNroPath), &error);
   if (!nroVersion || *nroVersion != manifest.Version) {
-    fail(Phase::Failed, "The downloaded NRO is not version " + manifest.Version + ": " +
-                            (nroVersion ? "it says " + *nroVersion : error));
+    const std::string found = nroVersion ? TrFormat("it says %s", nroVersion->c_str()) : error;
+    fail(Phase::Failed, TrFormat("The downloaded NRO is not version %s: %s", manifest.Version.c_str(),
+                                 found.c_str()));
     return;
   }
   if (mCancel.load()) {
-    fail(Phase::Checked, "Download cancelled.");
+    fail(Phase::Checked, Tr("Download cancelled."));
     return;
   }
   if (!CommitStagedRelease(mRoot, manifest, &error)) {
     // CommitStagedRelease already removed the staged files.
-    Finish(Phase::Failed, "Could not install: " + error + ". The installed version is unchanged.");
+    Finish(Phase::Failed, TrFormat("Could not install: %s. The installed version is unchanged.", error.c_str()));
     return;
   }
-  Finish(Phase::Installed, "Installed " + release.Release.Tag + ". It starts with the next launch.");
+  Finish(Phase::Installed, TrFormat("Installed %s. It starts with the next launch.", release.Release.Tag.c_str()));
 }
 
 } // namespace Oot3dNativeGame

@@ -1,4 +1,5 @@
 #include "oot3d_savestate_library.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "ship/config/ConfigPersistence.h"
 
 #include <algorithm>
@@ -11,6 +12,9 @@
 
 namespace Oot3dNativeGame {
 namespace {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
 
 constexpr const char* kSettingsSuffix = "+settings";
 
@@ -66,7 +70,7 @@ void SavestateLibrary::LoadPreferencesLocked() {
   if (!input) return;  // First run: defaults.
   const auto document = nlohmann::json::parse(input, nullptr, false);
   if (!document.is_object()) {
-    mPreferencesError = "the save-state preferences are unreadable; using defaults";
+    mPreferencesError = Tr("the save-state preferences are unreadable; using defaults");
     return;
   }
   mChosenDirectory = PathFromUtf8(document.value("Directory", std::string{}));
@@ -82,8 +86,10 @@ void SavestateLibrary::SavePreferencesLocked() {
   std::error_code error;
   std::filesystem::create_directories(mPreferencesPath.parent_path(), error);
   const auto saved = Ship::WriteConfigFileAtomically(mPreferencesPath, document.dump(4) + "\n");
-  mPreferencesError = saved.Success ? std::string{}
-                               : "could not write " + PathToUtf8(mPreferencesPath) + ": " + saved.Error;
+  mPreferencesError = saved.Success
+                          ? std::string{}
+                          : TrFormat("could not write %s: %s", PathToUtf8(mPreferencesPath).c_str(),
+                                     saved.Error.c_str());
 }
 
 std::filesystem::path SavestateLibrary::DirectoryLocked() const {
@@ -105,13 +111,13 @@ bool SavestateLibrary::SetDirectory(const std::filesystem::path& directory,
                                     std::string* error) {
   std::scoped_lock lock(mMutex);
   if (!mFixedSlot.empty()) {
-    if (error) *error = "the save-state file is fixed by --quick-state";
+    if (error) *error = Tr("the save-state file is fixed by --quick-state");
     return false;
   }
   std::error_code status;
   if (!directory.empty() && std::filesystem::exists(directory, status) &&
       !std::filesystem::is_directory(directory, status)) {
-    if (error) *error = PathToUtf8(directory) + " is not a folder";
+    if (error) *error = TrFormat("%s is not a folder", PathToUtf8(directory).c_str());
     return false;
   }
   mChosenDirectory = directory == mDefaultDirectory ? std::filesystem::path{}

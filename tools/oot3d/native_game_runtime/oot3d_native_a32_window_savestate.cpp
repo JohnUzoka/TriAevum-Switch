@@ -2,6 +2,7 @@
 #include "oot3d_native_a32_window_session.h"
 #include "oot3d_game_log.h"
 #include "oot3d_key_hint.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_ui/guest_ui_layout.h"
 #include "oot3d_ui/ui_gameplay_hud_inline_semantics.h"
 #include "fast/renderer3ds/pica_framebuffer_encode.h"
@@ -11,6 +12,9 @@
 
 namespace Oot3dA32Window {
 namespace {
+
+using Fast::Oot3d::UiI18n::Tr;
+using Fast::Oot3d::UiI18n::TrFormat;
 
 std::string SavestateSlotLabel(Oot3dNativeGame::NativeA32Memory &memory) {
   using namespace oot3d::ui::guest_layout::save_context;
@@ -650,7 +654,7 @@ void NativeA32WindowSession::ApplyLoadedSavestateSettings(
   lastSavestateMessage.clear();
   if (!applySettings) return;
   if (!runtime.HostSettingsAvailable) {
-    lastSavestateMessage = "this state has no saved settings; current settings kept";
+    lastSavestateMessage = Tr("this state has no saved settings; current settings kept");
     std::cout << "oot3d_native_game: savestate settings: none stored\n";
     return;
   }
@@ -683,12 +687,12 @@ void NativeA32WindowSession::ServiceSavestateRequests() {
     // The notice never owns input. Keep it short; the complete, original
     // outcome below stays available in the controller-navigable details view.
     const bool saving = request->Kind == Oot3dNativeGame::SavestateRequestKind::Save;
-    const char *preview = success ? (saving ? "Save state completed.\n" : "State loaded.\n")
-                                  : (saving ? "Save state failed.\n" : "Load failed.\n");
+    const char *preview = success ? (saving ? Tr("Save state completed.") : Tr("State loaded."))
+                                  : (saving ? Tr("Save state failed.") : Tr("Load failed."));
     Fast::Oot3d::PostHostNotice(
-        std::string(preview) + TRIAEVUM_KEY_HINT(
-            "Details: L3+R3 > Game > Save states > Details",
-            "Details: F1 > Game > Save states > Details"), !success);
+        std::string(preview) + '\n' + TRIAEVUM_KEY_HINT(
+            Tr("Details: L3+R3 > Game > Save states > Details"),
+            Tr("Details: F1 > Game > Save states > Details")), !success);
     savestateLibrary->Report(success, std::move(message));
   };
   const auto fileName = [](const std::filesystem::path &path) {
@@ -700,8 +704,8 @@ void NativeA32WindowSession::ServiceSavestateRequests() {
     std::error_code directoryError;
     std::filesystem::create_directories(path.parent_path(), directoryError);
     if (directoryError) {
-      report(false, "Save state failed: cannot create the folder (" +
-                        directoryError.message() + ")");
+      report(false, TrFormat("Save state failed: cannot create the folder (%s)",
+                             directoryError.message().c_str()));
       return;
     }
     switch (SaveState(path, request->WithSettings)) {
@@ -710,12 +714,13 @@ void NativeA32WindowSession::ServiceSavestateRequests() {
       savestateLibrary->Request(*request);  // Retried at the next boundary.
       return;
     case SaveStateOutcome::Failed:
-      report(false, "Save state failed: " + lastSavestateMessage);
+      report(false, TrFormat("Save state failed: %s", lastSavestateMessage.c_str()));
       return;
     case SaveStateOutcome::Saved: {
       savestateLibrary->SetLastState(path);
-      std::string message = (request->WithSettings ? "State and settings saved: " : "State saved: ") +
-                            fileName(path);
+      std::string message = TrFormat(request->WithSettings ? "State and settings saved: %s"
+                                                           : "State saved: %s",
+                                     fileName(path).c_str());
       if (!lastSavestateMessage.empty()) message += "\n" + lastSavestateMessage;
       report(true, std::move(message));
       return;
@@ -726,22 +731,22 @@ void NativeA32WindowSession::ServiceSavestateRequests() {
   const auto path = request->Path.empty() ? savestateLibrary->LastState()
                                           : std::optional(request->Path);
   if (!path.has_value()) {
-    report(false, "No save state to load yet");
+    report(false, Tr("No save state to load yet"));
     return;
   }
   std::error_code existsError;
   if (!std::filesystem::is_regular_file(*path, existsError)) {
-    report(false, "Save state not found: " + fileName(*path));
+    report(false, TrFormat("Save state not found: %s", fileName(*path).c_str()));
     return;
   }
   if (!LoadState(*path, request->WithSettings)) {
-    report(false, "Load failed: " + lastSavestateMessage);
+    report(false, TrFormat("Load failed: %s", lastSavestateMessage.c_str()));
     return;
   }
   savestateLibrary->SetLastState(*path);
-  std::string message = (request->WithSettings ? "State and settings loaded: "
-                                               : "State loaded: ") +
-                        fileName(*path);
+  std::string message = TrFormat(request->WithSettings ? "State and settings loaded: %s"
+                                                       : "State loaded: %s",
+                                 fileName(*path).c_str());
   if (!lastSavestateMessage.empty()) message += "\n" + lastSavestateMessage;
   report(true, std::move(message));
 }

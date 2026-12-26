@@ -1,4 +1,5 @@
 #include "three_ds_recomp/legacy/window/gui/InputEditorWindow.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "ship/Context.h"
 #include "ship/window/Window.h"
 #include "ship/window/gui/Gui.h"
@@ -11,6 +12,8 @@
 #define SCALE_IMGUI_SIZE(value) ((value / 13.0f) * ImGui::GetFontSize())
 
 namespace ThreeDsRecomp::Legacy {
+
+using Fast::Oot3d::UiI18n::Tr;
 
 InputEditorWindow::~InputEditorWindow() {
     SPDLOG_TRACE("destruct input editor window");
@@ -208,7 +211,7 @@ void InputEditorWindow::DrawButtonLineAddMappingButton(uint8_t port, CONTROLLERB
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button,\nmove any axis,\nor press any key\nto add mapping");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -273,7 +276,7 @@ void InputEditorWindow::DrawButtonLineEditMappingButton(uint8_t port, CONTROLLER
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button,\nmove any axis,\nor press any key\nto edit mapping");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -396,7 +399,7 @@ void InputEditorWindow::DrawButtonLineEditMappingButton(uint8_t port, CONTROLLER
                 }
             }
 
-            if (ImGui::Button("Close")) {
+            if (ImGui::Button(Tr("Close"))) {
                 mInputEditorPopupOpen = false;
                 ImGui::CloseCurrentPopup();
             }
@@ -453,7 +456,7 @@ void InputEditorWindow::DrawStickDirectionLineAddMappingButton(uint8_t port, uin
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button,\nmove any axis,\nor press any key\nto add mapping");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -541,7 +544,7 @@ void InputEditorWindow::DrawStickDirectionLineEditMappingButton(uint8_t port, ui
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button,\nmove any axis,\nor press any key\nto edit mapping");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -817,7 +820,7 @@ void InputEditorWindow::DrawAddRumbleMappingButton(uint8_t port) {
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button\nor move any axis\nto add rumble device");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1001,7 +1004,7 @@ void InputEditorWindow::DrawAddLEDMappingButton(uint8_t port) {
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button\nor move any axis\nto add LED device");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1081,7 +1084,7 @@ void InputEditorWindow::DrawAddGyroMappingButton(uint8_t port) {
     if (ImGui::BeginPopup(popupId.c_str())) {
         mInputEditorPopupOpen = true;
         ImGui::Text("Press any button\nor move any axis\nto add gyro device");
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             mInputEditorPopupOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1239,7 +1242,7 @@ void InputEditorWindow::DrawClearAllButton(uint8_t portIndex) {
     }
     if (ImGui::BeginPopupModal("Clear All##clearAllPopup", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("This will clear all mappings for port %d.\n\nContinue?", portIndex + 1);
-        if (ImGui::Button("Cancel")) {
+        if (ImGui::Button(Tr("Cancel"))) {
             ImGui::CloseCurrentPopup();
         }
         if (ImGui::Button("Clear All")) {
@@ -1266,7 +1269,7 @@ void InputEditorWindow::DrawPortTab(uint8_t portIndex) {
         if (ImGui::CollapsingHeader("Buttons", NULL, ImGuiTreeNodeFlags_DefaultOpen)) {
             DrawButtonLine("A", portIndex, BTN_A, CHIP_COLOR_N64_BLUE);
             DrawButtonLine("B", portIndex, BTN_B, CHIP_COLOR_N64_GREEN);
-            DrawButtonLine("Start", portIndex, BTN_START, CHIP_COLOR_N64_RED);
+            DrawButtonLine(Tr("Start"), portIndex, BTN_START, CHIP_COLOR_N64_RED);
             DrawButtonLine("L", portIndex, BTN_L);
             DrawButtonLine("R", portIndex, BTN_R);
             DrawButtonLine("Z", portIndex, BTN_Z);
@@ -1333,7 +1336,7 @@ void InputEditorWindow::DrawSetDefaultsButton(uint8_t portIndex) {
         ImGui::PopStyleColor();
         if (ImGui::BeginPopupModal("Set Defaults for Keyboard", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("This will clear all existing mappings for\nKeyboard on port %d.\n\nContinue?", portIndex + 1);
-            if (ImGui::Button("Cancel")) {
+            if (ImGui::Button(Tr("Cancel"))) {
                 shouldClose = true;
                 ImGui::CloseCurrentPopup();
             }
@@ -1358,7 +1361,7 @@ void InputEditorWindow::DrawSetDefaultsButton(uint8_t portIndex) {
         ImGui::PopStyleColor();
         if (ImGui::BeginPopupModal("Set Defaults for Mouse", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("This will clear all existing mappings for\nMouse on port %d.\n\nContinue?", portIndex + 1);
-            if (ImGui::Button("Cancel")) {
+            if (ImGui::Button(Tr("Cancel"))) {
                 shouldClose = true;
                 ImGui::CloseCurrentPopup();
             }
@@ -1388,7 +1391,7 @@ void InputEditorWindow::DrawSetDefaultsButton(uint8_t portIndex) {
         if (ImGui::BeginPopupModal("Set Defaults for Gamepad (SDL)", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::Text("This will clear all existing mappings for\nGamepad (SDL) on port %d.\n\nContinue?",
                         portIndex + 1);
-            if (ImGui::Button("Cancel")) {
+            if (ImGui::Button(Tr("Cancel"))) {
                 shouldClose = true;
                 ImGui::CloseCurrentPopup();
             }
@@ -1405,7 +1408,7 @@ void InputEditorWindow::DrawSetDefaultsButton(uint8_t portIndex) {
             ImGui::EndPopup();
         }
 
-        if (ImGui::Button("Cancel") || shouldClose) {
+        if (ImGui::Button(Tr("Cancel")) || shouldClose) {
             ImGui::CloseCurrentPopup();
         }
 

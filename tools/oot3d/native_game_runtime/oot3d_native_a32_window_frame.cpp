@@ -22,6 +22,7 @@
 #endif
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #include "fast/oot3d/pica_texture_predecode.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_message_button_glyphs.h"
 #include "oot3d_saria_pause_prompts.h"
 #include "oot3d/renderer/azahar_texture_pack_settings.h"
@@ -5695,8 +5696,12 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     shape(x + (b.Held ? heldWidth : 0.0F), y, b);
     return glyphWidth(b);
   };
+  const auto localized = [](std::string_view text) {
+    if (text.empty() || text.data() == nullptr) return text;
+    return std::string_view(Fast::Oot3d::UiI18n::Tr(text.data()));
+  };
   const auto promptWidth = [&](const Prompts::Prompt &p) {
-    float w = textWidth(p.Text, size) + gap * 1.5F;
+    float w = textWidth(localized(p.Text), size) + gap * 1.5F;
     for (unsigned i = 0; i < p.Buttons.size(); ++i) {
       if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
       w += glyphWidth(p.Buttons[i]) + (i > 0U ? textWidth("/", size) + gap * 2.0F : 0.0F);
@@ -5704,9 +5709,10 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     return w;
   };
   const auto prompt = [&](float x, float y, const Prompts::Prompt &p) {
+    const std::string_view label = localized(p.Text);
     if (p.TextFirst) {
-      text(x, y, p.Text);
-      x += textWidth(p.Text, size) + gap * 1.5F;
+      text(x, y, label);
+      x += textWidth(label, size) + gap * 1.5F;
     }
     for (unsigned i = 0; i < p.Buttons.size(); ++i) {
       if (p.Buttons[i].Shape == Prompts::Glyph::None && p.Buttons[i].Label.empty()) continue;
@@ -5716,7 +5722,7 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
       }
       x += glyph(x, y, p.Buttons[i]);
     }
-    if (!p.TextFirst) text(x + gap * 1.5F, y, p.Text);
+    if (!p.TextFirst) text(x + gap * 1.5F, y, label);
   };
   const float right = left + width - height * Prompts::kSideMargin;
   const float bottom = top + height * (1.0F - Prompts::kBottomMargin) - size;
@@ -5748,7 +5754,8 @@ void NativeA32WindowSession::DrawSariaPrompts(const Oot3dNativeGame::SariaPauseP
     else
       draw->AddTriangleFilled(ImVec2(tx + tri, cy - tri * 0.5F), ImVec2(tx, cy), ImVec2(tx + tri, cy + tri * 0.5F),
                               orange);
-    text(gx + groupWidth * 0.5F - textWidth(layout.ArrowText, size) * 0.5F, y + size * 1.3F, layout.ArrowText);
+    const std::string_view arrow = localized(layout.ArrowText);
+    text(gx + groupWidth * 0.5F - textWidth(arrow, size) * 0.5F, y + size * 1.3F, arrow);
   }
 }
 

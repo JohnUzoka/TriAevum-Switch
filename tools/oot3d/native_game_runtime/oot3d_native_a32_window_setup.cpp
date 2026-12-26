@@ -1,6 +1,8 @@
 // Native A32 window session: setup (process image, host services, renderer, UI, initial state).
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
+#include "fast/oot3d/ui_i18n.h"
 #include "oot3d_native_a32_window_session.h"
+#include "oot3d_ui_language.h"
 #include "oot3d_gameplay_settings_panel.h"
 #include "oot3d_saria_file_select_assets.h"
 #include "oot3d_tunic_colors_panel.h"
@@ -133,6 +135,22 @@ void NativeA32WindowSession::Setup() {
       launch.Host.Renderer != "vulkan") {
     throw std::runtime_error(
         "the native process requires the OpenGL or NRI/Vulkan backend");
+  }
+
+  // The port's own UI language (config/ui_language), separate from the game's
+  // native language (config/game_language.json, Game language). Applied once
+  // here before any panel or debug menu is built; a change takes effect on
+  // the next full game start.
+  {
+#if defined(__SWITCH__)
+    const std::filesystem::path uiConfigDirectory = "sdmc:/switch/oot3dre/config";
+#else
+    const std::filesystem::path uiConfigDirectory =
+        std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "config";
+#endif
+    uiLanguageSettings = std::make_shared<Oot3dNativeGame::UiLanguageSettings>(
+        uiConfigDirectory / Oot3dNativeGame::kUiLanguageConfigName);
+    Fast::Oot3d::UiI18n::SetLanguage(uiLanguageSettings->BootLanguage());
   }
 
   topScreenConfigRuntime =
@@ -1165,7 +1183,8 @@ void NativeA32WindowSession::Setup() {
   }
   applicationSettingsTabs.push_back(
       Oot3dNativeGame::CreateSavestatePanel(savestateLibrary));
-  applicationSettingsTabs.push_back(Oot3dNativeGame::CreateGameLanguagePanel(languageSettings));
+  applicationSettingsTabs.push_back(
+      Oot3dNativeGame::CreateGameLanguagePanel(languageSettings, uiLanguageSettings));
 #if defined(__SWITCH__)
   const std::filesystem::path gameConfig = "sdmc:/switch/oot3dre/config";
 #else

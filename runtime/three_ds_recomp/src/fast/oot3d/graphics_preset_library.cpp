@@ -1,6 +1,7 @@
 #include "fast/oot3d/graphics_preset_library.h"
 
 #include "fast/oot3d/graphics_settings_persistence.h"
+#include "fast/oot3d/ui_i18n.h"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,8 @@
 #include <nlohmann/json.hpp>
 
 namespace Fast::Oot3d {
+using Fast::Oot3d::UiI18n::Tr;
+
 namespace {
 
 bool SameName(std::string_view left, std::string_view right) {
@@ -86,12 +89,12 @@ GraphicsPresetNameError GraphicsPresetLibrary::ValidateName(std::string_view nam
 const char* GraphicsPresetLibrary::DescribeNameError(GraphicsPresetNameError error) noexcept {
     switch (error) {
         case GraphicsPresetNameError::None: return "";
-        case GraphicsPresetNameError::Empty: return "Enter a preset name.";
-        case GraphicsPresetNameError::TooLong: return "The name is longer than 40 characters.";
-        case GraphicsPresetNameError::InvalidCharacter: return "The name contains a control character or \"##\".";
-        case GraphicsPresetNameError::BuiltIn: return "Built-in presets cannot be changed: choose another name.";
+        case GraphicsPresetNameError::Empty: return Tr("Enter a preset name.");
+        case GraphicsPresetNameError::TooLong: return Tr("The name is longer than 40 characters.");
+        case GraphicsPresetNameError::InvalidCharacter: return Tr("The name contains a control character or \"##\".");
+        case GraphicsPresetNameError::BuiltIn: return Tr("Built-in presets cannot be changed: choose another name.");
     }
-    return "Invalid preset name.";
+    return Tr("Invalid preset name.");
 }
 
 const UserGraphicsPreset* GraphicsPresetLibrary::Find(std::string_view name) const {
@@ -159,7 +162,7 @@ GraphicsPresetLibrary GraphicsPresetLibrary::Deserialize(const nlohmann::json& b
         return library;
     }
     if (version->get<uint64_t>() > kGraphicsPresetLibrarySchemaVersion) {
-        library.mReadOnlyReason = "The graphics presets were saved by a newer version of TriAevum.";
+        library.mReadOnlyReason = Tr("The graphics presets were saved by a newer version of TriAevum.");
         report("GraphicsPresets: " + library.mReadOnlyReason);
         return library;
     }
