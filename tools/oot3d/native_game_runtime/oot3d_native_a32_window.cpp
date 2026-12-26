@@ -22,10 +22,19 @@ namespace {
 std::string FormatSwitchBootStage(const char* stage) {
   std::ostringstream stream;
   stream << "status=launching\n"
-         << "stage=" << stage << '\n'
-         << "whole_aot_functions=12419\n"
+         << "stage=" << stage << '\n';
+#if defined(OOT3D_MM3D_BUILD)
+  stream << "game=mm3d_usa_v1.1\n"
+         << "whole_aot_entries="
+         << Oot3dNativeGame::Oot3dCompiledFunctionEntryPoints(
+                true, false).size() << '\n'
+         << "fixed_address_hook_count=" << gSwitchBlockHookCount << '\n';
+#else
+  stream << "whole_aot_functions=12419\n"
          << "host_boundaries=3\n"
-         << "residual_a32=0\n"
+         << "residual_a32=0\n";
+#endif
+  stream
          << "block_hook_count=" << gSwitchBlockHookCount << '\n'
          << "block_hooks_sorted=" << (gSwitchBlockHooksSorted ? 1 : 0)
          << '\n'
@@ -58,10 +67,12 @@ std::string FormatSwitchBootStage(const char* stage) {
 } // namespace
 
 void WriteSwitchBootStage(const char* stage) {
+  (void)Oot3dNativeGame::RecordSwitchBootStage(stage);
   (void)Oot3dNativeGame::SwitchBootStatusFile().WriteNow(FormatSwitchBootStage(stage));
 }
 
 void PostSwitchBootStage(const char* stage) {
+  (void)Oot3dNativeGame::RecordSwitchBootStage(stage);
   Oot3dNativeGame::SwitchBootStatusFile().Post(FormatSwitchBootStage(stage));
 }
 #endif
@@ -217,6 +228,10 @@ void NativeA32WindowSession::StopSecondCore() noexcept {
 // oot3d_native_a32_window_split_view.cpp). Headless and scripted input
 // (test words) boot at once with split=on.
 void NativeA32WindowSession::StartSplitScreenProbe() {
+#if defined(OOT3D_MM3D_BUILD)
+  // The secondary OoT instance installs its own guest-PC hooks.
+  return;
+#endif
 #if defined(__SWITCH__)
   const std::filesystem::path gameConfig = "sdmc:/switch/mm3d/config";
 #else

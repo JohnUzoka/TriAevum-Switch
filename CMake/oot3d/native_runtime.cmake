@@ -2,6 +2,8 @@
 # whole-function, mass and true AOT variants, typed gameplay, the A32 process, and their tests.
 # Included from the root CMakeLists.txt, in its scope.
 
+option(OOT3D_MM3D_BUILD "Build the MM3D USA v1.1 Switch port" OFF)
+
 add_library(oot3d_native_application_host STATIC EXCLUDE_FROM_ALL
     tools/oot3d/native_demo_host/oot3d_demo_host_context.cpp
     tools/oot3d/native_demo_host/oot3d_demo_host_io.cpp
@@ -16,6 +18,12 @@ target_link_libraries(oot3d_native_application_host PUBLIC three_ds_recomp_runti
 target_compile_options(oot3d_native_application_host PRIVATE
     "${WARNING_OVERRIDE}")
 oot3d_target_defaults(oot3d_native_application_host NO_WARNING_OVERRIDE FOLDER Tools)
+if (OOT3D_MM3D_BUILD)
+    target_compile_definitions(oot3d_native_application_host PRIVATE
+        OOT3D_MM3D_BUILD=1)
+    target_include_directories(oot3d_native_application_host PRIVATE
+        tools/oot3d/native_game_runtime)
+endif()
 
 add_library(oot3d_native_audio STATIC EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_native_cseq.cpp
@@ -318,6 +326,10 @@ add_library(oot3d_native_a32_process STATIC EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_native_true_aot_blocks.cpp
     tools/oot3d/native_game_runtime/oot3d_native_whole_aot_runtime.cpp
 )
+if (OOT3D_MM3D_BUILD)
+    target_compile_definitions(oot3d_native_a32_process PRIVATE
+        OOT3D_MM3D_BUILD=1)
+endif()
 target_include_directories(oot3d_native_a32_process PUBLIC
     tools/oot3d/native_game_runtime
 )
@@ -791,8 +803,10 @@ if (EXISTS "${_oot3d_whole_aot_generated_header}" AND
         if (OOT3D_REBUILD_WHOLE_AOT)
             target_compile_definitions(oot3d_native_whole_aot PRIVATE
                 OOT3D_NATIVE_GENERATED_WHOLE_AOT=1)
-            target_compile_definitions(oot3d_native_a32_process PRIVATE
-                OOT3D_GUEST_OVERRIDES=1)
+            if (NOT OOT3D_MM3D_BUILD)
+                target_compile_definitions(oot3d_native_a32_process PRIVATE
+                    OOT3D_GUEST_OVERRIDES=1)
+            endif()
         endif()
     endif()
 endif()

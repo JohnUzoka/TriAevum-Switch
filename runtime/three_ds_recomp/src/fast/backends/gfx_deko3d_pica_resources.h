@@ -22,6 +22,7 @@
 #include "fast/oot3d/pica_texture_predecode.h"
 
 #include <array>
+#include <optional>
 #include <chrono>
 #include <cstdint>
 #include <span>
@@ -136,6 +137,9 @@ inline constexpr uint64_t kPackChangeReportFrames = 1800U;
 
 // What one draw binds: texture handles for bindings 1..3 and 13, the vertex
 // streams and the uniform blocks (vertex binding 0, fragment binding 4).
+// A live GPU effect replaces the guest texture snapshot for this draw only.
+using EffectBindings = std::array<std::optional<DkResHandle>, 3>;
+
 struct PicaDrawResources {
     std::array<DkResHandle, 3> Textures{};
     DkResHandle LightingLut = 0;
@@ -176,7 +180,7 @@ class PicaResources {
     // changed projection). False with an error on a draw the GL backend
     // rejects too.
     bool Prepare(const GfxNativePicaDrawView& draw, std::span<const uint8_t> vertexUniforms, PicaDrawResources& out,
-                 std::string* error);
+                 const EffectBindings& effects, std::string* error);
     // The per-pixel lighting block of the draw Prepare just made ready
     // (config/lighting perpixel), deduplicated like the PICA uniforms.
     bool PrepareSurfaceLighting(std::span<const uint8_t> bytes, PicaDrawResources& out);

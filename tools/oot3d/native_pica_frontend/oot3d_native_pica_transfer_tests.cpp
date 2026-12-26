@@ -61,7 +61,45 @@ void VerifyImageRegions(const Oot3dNativeGame::Oot3dPicaTextureCopyPlan& plan) {
 
 } // namespace
 
+static void TestRepeatedClears() {
+    using namespace Oot3dNativeGame;
+    constexpr uint32_t base = 0x10000000U;
+    constexpr uint32_t size = 512 * 400 * 4;
+    NativeA32Memory memory;
+    std::string error;
+    Require(memory.MapRegion({"framebuffer", base, size + 4096, true, false, {}}, &error), error);
+    size_t writes = 0;
+    memory.SetWriteObserver([&](uint32_t, size_t) { ++writes; });
+    Require(memory.ObserveWrites(base, size + 4096), "observe clears");
+    const auto check = [&](uint32_t count, uint32_t value, uint16_t control, uint32_t stride) {
+        const auto before = writes;
+        const auto start = base + 1; // include unaligned and partial elements
+        Require(ExecuteOot3dPicaMemoryFill({start, start + count, value, control}, memory, &error), error);
+        Require(writes == before + 1, "each clear must invalidate observers once");
+        std::vector<uint8_t> actual(count);
+        Require(memory.ReadBytes(start, actual), "read clear");
+        for (size_t i = 0; i < count; ++i)
+            Require(actual[i] == uint8_t(value >> ((i % stride) * 8)), "clear pattern changed");
+    };
+    check(size, 0, 0x201, 4);
+    check(size, 0xffffff, 0x201, 4);
+    check(size, 0, 0x201, 4);
+    check(size, 0xffffff, 0x201, 4);
+    check(1, 0x98765432, 0x201, 4);
+    check(129, 0x98765432, 0x201, 4);
+    check(131, 0x98765432, 0x101, 3);
+    check(137, 0x98765432, 1, 2);
+    check(23, 0x98764444, 1, 2);
+    const std::array<std::pair<uint32_t, uint32_t>, 1> watch{{{base, base + size}}};
+    memory.SetRangeWatch(watch);
+    check(17, 0, 0x201, 4);
+    Require(memory.WatchCounters().ByteWrites == 1, "watched clear lost byte-write bookkeeping");
+    Require(!ExecuteOot3dPicaMemoryFill({base, base + 2 * size, 0, 0x201}, memory, &error),
+            "clear outside mapped memory");
+}
+
 int main() {
+    TestRepeatedClears();
     std::vector<uint8_t> rgba(16 * 16 * 4);
     for (uint32_t y = 0; y < 16; ++y) for (uint32_t x = 0; x < 16; ++x) {
         const size_t i = (y * 16 + x) * 4;

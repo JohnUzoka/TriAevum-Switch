@@ -5,6 +5,8 @@
 // _frame.cpp (frame loop and renderer side) and _savestate.cpp.
 
 #include "three_ds_sdl_controller.h"
+#include "mm3d_name_entry.h"
+#include "mm3d_controls.h"
 #include "oot3d_prebackend_budget.h"
 #include "oot3d_cpu_phase_probe.h"
 #include "oot3d_saria_pause_prompts.h"
@@ -612,6 +614,9 @@ private:
   Oot3dNativeGame::GuestBlockProfiler guestProfiler;
   bool guestProfilerInstalled = true;
   std::vector<uint32_t> blockEntryHooks{};
+#if defined(OOT3D_MM3D_BUILD)
+  Oot3dNativeGame::Mm3dControls mm3dControls;
+#endif
   std::span<const uint32_t> picaCompositionHooks{};
   std::span<const uint32_t> typedGameplayObservableExitHooks{};
   bool enableCompiledFunctions{};
@@ -1217,6 +1222,11 @@ private:
   // the rebuild's milliseconds at the frame begin and the longest frame
   // begin to begin over the kSplitLayoutFrames after it (the hitch), handed
   // to the game thread's log by Serial.
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  uint8_t mm3dVisibleSlots = 0;
+  Oot3dNativeGame::Mm3dNameEntry mm3dNameEntry;
+  Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion mm3dLowerRegion{};
+#endif
   bool splitRegionsSet = false;
   std::array<Oot3dNativeGame::SplitScreenProbeOptions::Fill, 2> splitRegionFills{};
   struct SplitLayoutTiming {

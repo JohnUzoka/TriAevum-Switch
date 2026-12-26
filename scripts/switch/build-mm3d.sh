@@ -66,6 +66,7 @@ run_logged configure cmake \
     -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="${toolchain}" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DOOT3D_MM3D_BUILD=ON \
     -DOOT3D_ENABLE_VULKAN_RENDERER=OFF \
     -DOOT3D_WHOLE_AOT_PRODUCT_MODE=OFF \
     -DOOT3D_REQUIRE_WHOLE_AOT=ON \
@@ -81,6 +82,25 @@ run_logged build cmake --build "${build_dir}" \
     --target oot3d_native_game_nro \
     -j 12
 
+shader=${repo_root}/runtime/three_ds_recomp/src/fast/shaders/opengl/default.shader.glsl
+environment_dir=${repo_root}/runtime/triaevum_resources/environments
+if [[ ! -s ${shader} || ! -d ${environment_dir} ]]; then
+    printf 'required runtime resource inputs are missing: %s or %s\n' \
+        "${shader}" "${environment_dir}" >&2
+    exit 2
+fi
+resource_work=${build_dir}/mm3d-resource-staging
+mkdir -p -- "${resource_work}/shaders/opengl" "${resource_work}/environments"
+cp -- "${shader}" "${resource_work}/shaders/opengl/default.shader.glsl"
+environment_files=("${environment_dir}"/*.environment.json)
+if [[ ! -e ${environment_files[0]} ]]; then
+    printf 'no runtime environment profiles were found in %s\n' "${environment_dir}" >&2
+    exit 2
+fi
+cp -- "${environment_files[@]}" "${resource_work}/environments/"
+run_logged resources cmake -E chdir "${resource_work}" \
+    cmake -E tar cf "${build_dir}/resources.o2r" --format=zip shaders environments
+
 nro=${build_dir}/mm3d_switch.nro
 if [[ ! -s ${nro} ]]; then
     printf 'Build returned success but the NRO is missing or empty: %s\n' "${nro}" >&2
@@ -88,4 +108,11 @@ if [[ ! -s ${nro} ]]; then
 fi
 printf '\nNRO: '
 stat -c '%n (%s bytes)' "${nro}"
+if [[ ! -s ${build_dir}/resources.o2r ]]; then
+    printf 'Resource archive is missing or empty: %s\n' \
+        "${build_dir}/resources.o2r" >&2
+    exit 1
+fi
+stat -c '%n (%s bytes)' "${build_dir}/resources.o2r"
+run_logged shaders python3 "${script_dir}/build-mm3d-shaders.py"
 printf 'Logs: %s\n' "${log_dir}"

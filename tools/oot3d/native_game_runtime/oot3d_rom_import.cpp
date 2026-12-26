@@ -305,6 +305,7 @@ Layout FindTitleLayout(std::FILE* file, std::uint64_t fileSize) {
 
 // ---------------------------------------------------------------- revisions
 
+#if !defined(OOT3D_MM3D_BUILD)
 constexpr FileIdentity kCanonicalCode{
     4567040, "16a6b0aa4c4784680220a6f780f7f8a73cfb205557aa9f9f0e705179e0613220"};
 constexpr FileIdentity kEurRomFs{
@@ -315,10 +316,27 @@ constexpr FileIdentity kEurBaselineExheader{
     2048, "9f065aec342b7df2421998deacedde44d475d36264f861cffd3381a1adf8900a"};
 constexpr FileIdentity kEurCatalogueExheader{
     2048, "a584b067427f81edcca739497ec7b4ce1217eb9612090e6ae5b846e5674d12c1"};
+#endif
 
+#if defined(OOT3D_MM3D_BUILD)
+constexpr std::uint64_t kMm3dUsaV11ProgramId = 0x0004000000125500ULL;
+constexpr FileIdentity kMm3dUsaV11Code{
+    5967872, "6eec27b1827eab2c87744ac38066d569ffe6fe75790b1eb3300bd91f5099038d"};
+constexpr FileIdentity kMm3dUsaV11Exheader{
+    2048, "6e90d807a7df5ec16ffd7d46e8039dd0907dfa1deb23c52114312d5088217adf"};
+constexpr FileIdentity kMm3dUsaV11RomFs{
+    650424320, "7b64a50a303eb4b9ec0939630d5e77b8e89a92ea129ea06f73b67d20a1ec024a"};
+constexpr Revision kRevisions[] = {
+    {"mm3d-usa-v1.1-6eec27b1", "USA v1.1", kMm3dUsaV11ProgramId,
+     kMm3dUsaV11Code, kMm3dUsaV11Exheader, kMm3dUsaV11RomFs,
+     kMm3dUsaV11Code, kMm3dUsaV11Exheader, kMm3dUsaV11RomFs,
+     Adaptation::None},
+};
+#else
 constexpr Revision kRevisions[] = {
     {"oot3d-usa-input-canonical-eur-ef210566",
      "USA Rev 1 (En,Fr,Es) - converted to the EUR layout",
+     0,
      {4567040, "ef210566e1d9d16879a746dfb063fcbad232f0171d860de906531ecc526cc020"},
      kUsaExheader,
      {473526272, "dd6def65af151d40fcbba7202c36bbdd8ed5b5b431373dc6a8c89bfd708af690"},
@@ -326,13 +344,14 @@ constexpr Revision kRevisions[] = {
      kUsaExheader,
      {473522176, "dae620379c805e96a6187c212dc2b177cf5fdb0c184d526a06ebaeeaa481aa56"},
      Adaptation::UsaToEur},
-    {"oot3d-eur-catalogue-a584b067", "EUR (original and Rev 1)", kCanonicalCode,
-     kEurCatalogueExheader, kEurRomFs, kCanonicalCode, kEurCatalogueExheader, kEurRomFs,
+    {"oot3d-eur-catalogue-a584b067", "EUR (original and Rev 1)", 0,
+     kCanonicalCode, kEurCatalogueExheader, kEurRomFs, kCanonicalCode, kEurCatalogueExheader, kEurRomFs,
      Adaptation::None},
-    {"oot3d-eur-project-baseline-16a6b0aa", "EUR (TriAevum project baseline dump)", kCanonicalCode,
-     kEurBaselineExheader, kEurRomFs, kCanonicalCode, kEurBaselineExheader, kEurRomFs,
+    {"oot3d-eur-project-baseline-16a6b0aa", "EUR (TriAevum project baseline dump)", 0,
+     kCanonicalCode, kEurBaselineExheader, kEurRomFs, kCanonicalCode, kEurBaselineExheader, kEurRomFs,
      Adaptation::None},
 };
+#endif
 
 // ---------------------------------------------------------------- JSON
 
@@ -510,6 +529,7 @@ std::string Receipt(const std::string& stamp, const Revision& revision) {
     return Dump(Json::Object({
         {"format", "oot3d_switch_rom_import_v1"},
         {"recipe", revision.Id},
+        {"program_id", revision.ProgramId},
         {"source", stamp},
         {"execution_inputs",
          Json::Object({{"code", IdentityJson(revision.Code.Bytes, revision.Code.Sha256)},
@@ -645,7 +665,11 @@ std::span<const Revision> SupportedRevisions() {
 std::string SupportedRevisionsText() {
     std::string text;
     for (const Revision& revision : kRevisions) {
+#if defined(OOT3D_MM3D_BUILD)
+        text += "- The Legend of Zelda: Majora's Mask 3D, ";
+#else
         text += "- The Legend of Zelda: Ocarina of Time 3D, ";
+#endif
         text += revision.Name;
         text += '\n';
     }
@@ -1169,7 +1193,8 @@ Plan Identify(const Source& source) {
     const Digest code = Sha256Of(plan.Code);
     const Digest exheader = Sha256Of(plan.Exheader);
     for (const Revision& revision : kRevisions) {
-        if (Matches(revision.SourceCode, plan.Code.size(), code) &&
+        if ((revision.ProgramId == 0 || revision.ProgramId == plan.ProgramId) &&
+            Matches(revision.SourceCode, plan.Code.size(), code) &&
             Matches(revision.SourceExheader, plan.Exheader.size(), exheader)) {
             if (plan.RomFsSize != revision.SourceRomFs.Bytes)
                 throw ImportError(std::string("the RomFS size of this ") + revision.Name +
@@ -1205,6 +1230,56 @@ bool ImportIsCurrent(const Source& source, const fs::path& gameDirectory) {
                fs::file_size(gameDirectory / "code.bin", error) == revision.Code.Bytes && !error &&
                fs::file_size(gameDirectory / "exheader.bin", error) == revision.Exheader.Bytes && !error &&
                fs::file_size(gameDirectory / "romfs.bin", error) == revision.RomFs.Bytes && !error;
+    }
+    return false;
+}
+
+bool PreparedGameMatchesSupportedRevision(const fs::path& gameDirectory) {
+    const fs::path codePath = gameDirectory / "code.bin";
+    const fs::path exheaderPath = gameDirectory / "exheader.bin";
+    const fs::path romfsPath = gameDirectory / "romfs.bin";
+    const fs::path manifestPath = gameDirectory / kManifestName;
+    std::error_code error;
+    for (const fs::path& path : {codePath, exheaderPath, romfsPath, manifestPath})
+        if (!fs::is_regular_file(path, error) || error) return false;
+
+    for (const Revision& revision : kRevisions) {
+        try {
+            if (FileSize(codePath) != revision.Code.Bytes ||
+                FileSize(exheaderPath) != revision.Exheader.Bytes ||
+                FileSize(romfsPath) != revision.RomFs.Bytes)
+                continue;
+            File codeFile = OpenFile(codePath, "rb");
+            auto code = ReadAt(codeFile.get(), 0, revision.Code.Bytes, "game/code.bin");
+            File exheaderFile = OpenFile(exheaderPath, "rb");
+            auto exheader = ReadAt(exheaderFile.get(), 0, kExheaderSize,
+                                   "game/exheader.bin");
+            if (revision.ProgramId != 0 &&
+                U64(exheader.data() + 0x200) != revision.ProgramId)
+                continue;
+            if (!Matches(revision.Code, code.size(), Sha256Of(code)) ||
+                !Matches(revision.Exheader, exheader.size(), Sha256Of(exheader)))
+                continue;
+
+            std::vector<std::uint8_t> buffer(kChunk);
+            std::uint64_t done = 0;
+            const Digest romfs = HashFile(romfsPath, buffer, done,
+                                          revision.RomFs.Bytes, {});
+            if (!Matches(revision.RomFs, done, romfs)) continue;
+
+            File manifestFile = OpenFile(manifestPath, "rb");
+            const std::uint64_t manifestBytes = FileSize(manifestPath);
+            if (manifestBytes > 4U * 1024U * 1024U) return false;
+            const auto manifest = ReadAt(manifestFile.get(), 0,
+                                         static_cast<std::size_t>(manifestBytes),
+                                         "the process manifest");
+            const std::string expected = BuildProcessManifest(
+                exheader, code, revision.RomFs.Bytes,
+                revision.Adapt == Adaptation::UsaToEur ? 0 : kIvfcSuperblock);
+            if (std::string(manifest.begin(), manifest.end()) == expected)
+                return true;
+        } catch (const std::exception&) {
+        }
     }
     return false;
 }

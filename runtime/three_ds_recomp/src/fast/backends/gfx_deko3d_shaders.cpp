@@ -2,6 +2,7 @@
 #if defined(__SWITCH__)
 #include "gfx_deko3d_shaders.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -83,6 +84,39 @@ bool ShaderStore::Init(Device& device) {
         name.c_str(), static_cast<unsigned>(mPack.Flags()),
         (mPack.Flags() & kShaderPackFlagTevPassthroughSkip) != 0U ? "skip" : "keep", skipped);
     return true;
+}
+
+void ShaderStore::PreparePack() {
+    if (!mPack.Count()) return;
+    std::error_code error;
+    if (std::filesystem::exists("sdmc:/switch/mm3d/config/deko3d_lazy_shaders", error)) {
+        Log("shaders: preparation disabled by config/deko3d_lazy_shaders");
+        return;
+    }
+    // Scanout and UI have first claim. Leave room for late embedded shaders.
+    // If the complete pack cannot fit, load only what the game actually uses.
+    constexpr uint32_t reserve = 2U << 20;
+    const auto bytes = mPack.AlignedCodeBytes(DK_SHADER_CODE_ALIGNMENT);
+    if (AlignUp(mCodeUsed, DK_SHADER_CODE_ALIGNMENT) + bytes + reserve >
+        kCodeBytes - DK_SHADER_CODE_UNUSABLE_SIZE) {
+        Log("shaders: pack exceeds preparation budget, loading on demand");
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const auto count = mPack.Count();
+    size_t prepared = 0;
+    mLoaded.reserve(mLoaded.size() + count);
+    for (const auto& entry : mPack.Entries()) {
+        // Load checks scratch, code bounds and shader validity and sets the
+        // same invalidation flag as the on-demand path. No synthetic draws.
+        if (mLoaded.contains(entry.Key) || Load(entry.Key, mPack.Find(entry.Key))) ++prepared;
+    }
+    // Successful programs live in the device code block. Release the SD
+    // copy only when every lookup can be served from the loaded map.
+    if (prepared == count) mPack = {};
+    const double ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    Log("shaders: prepared %zu/%zu stages, code=%u KiB, time=%.1f ms", prepared, count, mCodeUsed >> 10, ms);
 }
 
 void ShaderStore::Shutdown() noexcept {

@@ -128,6 +128,71 @@ std::vector<GameLanguage> DetectGameLanguages(const std::filesystem::path &path,
     p += (32ULL + n + 3) & ~size_t(3);
   }
   std::vector<GameLanguage> result;
+#if defined(OOT3D_MM3D_BUILD)
+  // MM3D USA uses different RomFS names from OoT3D: locale-specific layout
+  // GARs, GMSG tables, and Daytelop menu art. Require one of each so a
+  // supported language is based on resources actually present in this dump.
+  struct Mm3dLanguage {
+    const char *LayoutDirectory;
+    const char *MessageTable;
+    const char *MenuDirectory;
+    const char *Code;
+    const char *Label;
+    uint8_t SystemId;
+  };
+  constexpr std::array<Mm3dLanguage, 3> mm3dLanguages{{
+      {"US_English", "use.gmsg", "us-en", "en", "English", 1},
+      {"US_French", "usf.gmsg", "us-fr", "fr", "Francais", 2},
+      {"US_Spanish", "uss.gmsg", "us-es", "es", "Espanol", 5},
+  }};
+  const auto directoryPath = [&directory](uint32_t offset) {
+    std::vector<std::string> parts;
+    std::set<uint32_t> seen;
+    for (;;) {
+      const auto it = directory.find(offset);
+      if (it == directory.end() || !seen.insert(offset).second)
+        break;
+      if (!it->second.second.empty())
+        parts.push_back(it->second.second);
+      if (it->second.first == offset)
+        break;
+      offset = it->second.first;
+    }
+    std::string result;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+      if (!result.empty())
+        result += '/';
+      result += *it;
+    }
+    return result;
+  };
+  std::set<std::string> filesPresent;
+  for (size_t p = 0; p < files.size();) {
+    const auto nameBytes = U32(files, p + 28);
+    const auto name = Name(files, p + 32, nameBytes);
+    const auto parent = U32(files, p);
+    const auto length = U64(files, p + 16);
+    if (length != 0U && directory.contains(parent)) {
+      auto path = directoryPath(parent);
+      if (!path.empty())
+        path += '/';
+      path += name;
+      filesPresent.insert(std::move(path));
+    }
+    p += (32ULL + nameBytes + 3) & ~size_t(3);
+  }
+  for (const auto &lang : mm3dLanguages) {
+    const std::string layout = std::string("layout/") + lang.LayoutDirectory +
+                               "/Joker.Main.FileSelect.gar";
+    const std::string message = std::string("message/us/") + lang.MessageTable;
+    const std::string menu = std::string("menu/daytelop/") + lang.MenuDirectory +
+                             "/daytelop_first.ctxb";
+    if (filesPresent.contains(layout) && filesPresent.contains(message) &&
+        filesPresent.contains(menu)) {
+      result.push_back({lang.Code, lang.Label, lang.SystemId});
+    }
+  }
+#else
   std::set<std::string> seen;
   for (size_t slot = 0; slot < 9; ++slot)
     if (hud[slot] && menu[slot] && messages[slot]) {
@@ -135,9 +200,15 @@ std::vector<GameLanguage> DetectGameLanguages(const std::filesystem::path &path,
       if (seen.insert(lang.Code).second)
         result.push_back({lang.Code, lang.Label, lang.SystemId});
     }
+#endif
   if (result.empty())
+#if defined(OOT3D_MM3D_BUILD)
+    throw std::runtime_error(
+        "No complete MM3D USA menu/message language found in RomFS");
+#else
     throw std::runtime_error(
         "No complete OOT3D menu/message language found in RomFS");
+#endif
   return result;
 }
 

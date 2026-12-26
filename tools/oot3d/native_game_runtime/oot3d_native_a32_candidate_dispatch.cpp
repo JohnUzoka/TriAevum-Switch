@@ -4,6 +4,7 @@
 #include "oot3d_native_a32_window_shared.h"
 #include "oot3d_free_camera_smoothing_config.h"
 #include "oot3d_game_log.h"
+#include "mm3d_controls.h"
 
 namespace Oot3dA32Window {
 
@@ -1140,6 +1141,30 @@ bool ExecuteNativeCandidate(uint32_t pc, oot3d::recomp::a32::GuestState &state,
                             oot3d::recomp::a32::ExecutionResult *result,
                             uint32_t blockBudget, uint32_t *blocksConsumed,
                             void *user) {
+#if defined(OOT3D_MM3D_BUILD)
+  using Controls = Oot3dNativeGame::Mm3dControls;
+  auto *controls = static_cast<Controls *>(user);
+  const auto inputHook = +[](uint32_t at, oot3d::recomp::a32::GuestState &regs,
+                             oot3d::recomp::a32::MemoryBus &bus, void *opaque) {
+    auto &input = *static_cast<Controls *>(opaque);
+    auto &mem = static_cast<Oot3dNativeGame::NativeA32Memory &>(bus);
+    const auto checks = input.FileChecks;
+    const auto updates = input.StickUpdates;
+    // The file-select caller holds its screen in r4, the camera holds play in r6.
+    input.OnBlock(at, regs.r[0], at == Controls::FilePadCheck ? regs.r[4] : regs.r[6], mem);
+    if (input.FileChecks != checks)
+      Oot3dNativeGame::WriteGameLog("MM3D file select continued without extra pad");
+    if (!updates && input.StickUpdates)
+      Oot3dNativeGame::WriteGameLog("MM3D first gameplay C-stick sample");
+  };
+  auto *nativeMemory =
+      dynamic_cast<Oot3dNativeGame::NativeA32Memory *>(&memory);
+  return nativeMemory != nullptr &&
+         Oot3dNativeGame::ExecuteOot3dCompiledFunction(
+             pc, state, *nativeMemory, result, blockBudget, blocksConsumed,
+             controls && controls->Enabled ? inputHook : nullptr, controls,
+             Controls::Sites.data(), Controls::Sites.size(), false, false, true);
+#else
   auto &dispatch = *static_cast<NativeCandidateDispatchState *>(user);
   bool sample = false;
   if (dispatch.ProfileRuntime) {
@@ -1240,6 +1265,7 @@ bool ExecuteNativeCandidate(uint32_t pc, oot3d::recomp::a32::GuestState &state,
   }
 #endif
   return handled;
+#endif
 }
 
 } // namespace Oot3dA32Window

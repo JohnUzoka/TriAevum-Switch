@@ -269,6 +269,8 @@ class Oot3dNativePicaSubmissionQueue final : public Oot3dPicaPacketSink {
     // completion, never meet the first instance's. Before the first submission.
     void SetFirstCompletionId(uint64_t first) noexcept { mNextCompletionId = first; }
     void SetRuntimeProfilingEnabled(bool enabled);
+    // Set once at startup for MM3D on deko3d.
+    void EnableMm3dLowerTransfers() noexcept { mMm3dLowerTransfers = true; }
     // config/offload_capture: texture hashes in one pass over the bytes,
     // geometry content hashes only when a savestate needs them, index
     // ranges remembered with the cached index bytes. Same snapshots, same
@@ -665,6 +667,8 @@ class Oot3dNativePicaSubmissionQueue final : public Oot3dPicaPacketSink {
     GuestWriteRegistrar mGuestWriteRegistrar;
     bool mDeferGpuBackedDisplayTransfers = false;
     bool mRuntimeProfilingEnabled = false;
+    bool mMm3dLowerTransfers = false;
+    uint32_t mMm3dLowerSource = 0;
     bool mLeanCapture = false;
     bool mCaptureDelta = false;
     bool mVertexSnapshotFast = false;

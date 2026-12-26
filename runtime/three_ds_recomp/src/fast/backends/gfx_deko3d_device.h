@@ -155,6 +155,11 @@ class Device {
     // drew it (Oot3d::PlayerShadowMethod); End without Start writes nothing.
     void MarkShadowStart();
     void MarkShadowEnd(uint32_t method);
+    // Sample one of each per frame. The normal frame fence retires the counters.
+    enum class Pass : unsigned { SceneCopy, Composite, Lighting, Fallback, Count };
+    static constexpr unsigned PassCount = static_cast<unsigned>(Pass::Count);
+    bool BeginPassTimer(Pass pass);
+    void EndPassTimer(Pass pass);
 
     // Hands the commands recorded so far to the GPU.
     void Submit();
@@ -206,6 +211,7 @@ class Device {
         bool ZcullTimed = false; // config/deko3d_zcull: its ZCULL stats were reported
         bool Counted = false;    // fragment shader / samples passed at frame top and scene end
         bool OpaqueTimed = false; // the timestamp at the first translucent world draw
+        std::array<bool, PassCount> PassTimed{};
         bool ShadowTimed = false; // the two around the frame's first shadow draw point
         uint32_t ShadowMethod = 0; // the method that drew it
         FrameTag Tag; // Deko3dTagFrame of the frame

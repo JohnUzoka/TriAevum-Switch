@@ -1,4 +1,6 @@
 #include "oot3d_native_a32_ctr_host.h"
+#include "mm3d_name_entry.h"
+#include "mm3d_controls.h"
 #include "oot3d_native_a32_dsp_hle.h"
 #include "oot3d_native_pica_frontend.h"
 
@@ -968,6 +970,27 @@ void RunAllTests() {
                 response == 0x08010040,
             "FS:Initialize response is wrong");
 
+    // Replay the two SDK calls made by MM3D before opening its first archive.
+    const auto sendFs = [&](uint32_t session, uint32_t request, uint32_t expected) {
+        state.r[0] = session;
+        return memory.Write32(0x1FF82080, request) &&
+               host.HandleSvc(0x32, state, memory, context).Action == NativeA32HostAction::Resume &&
+               state.r[0] == 0 && memory.Read32(0x1FF82080, &response) && response == expected &&
+               memory.Read32(0x1FF82084, &response) && response == 0;
+    };
+    Require(memory.Write32(0x1FF82084, 0x070101C8) &&
+                memory.Write32(0x1FF82088, 0x20) &&
+                memory.Write32(0x1FF8208C, 0) &&
+                sendFs(fsSession, 0x08610042, 0x08610040),
+            "FS:InitializeWithSdkVersion failed");
+    for (uint32_t priority : {0U, 2U}) {
+        Require(memory.Write32(0x1FF82084, priority) &&
+                    sendFs(fsSession, 0x08620040, 0x08620040) &&
+                    sendFs(fsSession, 0x08630000, 0x08630080) &&
+                    memory.Read32(0x1FF82088, &response) && response == priority,
+                "FS session priority did not round trip");
+    }
+
     Require(memory.Fill(0x1FF82120, 1, 0) &&
                 memory.Write32(0x1FF82080, 0x080C00C2) &&
                 memory.Write32(0x1FF82084, 4) &&
@@ -1225,6 +1248,17 @@ void RunAllTests() {
                 memory.Read32(0x1FF8208C, &romFsFile) && romFsFile != 0,
             "FS:OpenFileDirectly response is wrong");
 
+    uint32_t linkedFile = 0;
+    Require(sendFs(romFsFile, 0x080C0000, 0x080C0042) &&
+                memory.Read32(0x1FF82088, &response) && response == 0x10 &&
+                memory.Read32(0x1FF8208C, &linkedFile) && linkedFile != romFsFile &&
+                memory.Write32(0x1FF82084, 1) &&
+                sendFs(linkedFile, 0x080A0040, 0x080A0040) &&
+                sendFs(linkedFile, 0x080B0000, 0x080B0080) &&
+                memory.Read32(0x1FF82088, &response) && response == 1 &&
+                sendFs(linkedFile, 0x08080000, 0x08080040),
+            "linked RomFS file priority or close failed");
+    // The original handle must still be readable after closing its link.
     constexpr uint32_t readAddress = 0x1FF82200;
     constexpr uint32_t readOffset = 3;
     constexpr uint32_t readSize = 7;
@@ -1643,6 +1677,11 @@ void RunAllTests() {
                 NativeA32HostAction::Resume,
             "cannot create DSP pipe interrupt event");
     const uint32_t dspPipeEvent = state.r[1];
+    state.r[0] = dspPipeEvent;
+    state.r[2] = state.r[3] = 0;
+    Require(host.HandleSvc(0x24, state, memory, context).Action ==
+                    NativeA32HostAction::Resume && state.r[0] == 0x09401BFE,
+            "polling an unsignaled event must time out immediately");
     Require(memory.Write32(0x1FF82080, 0x00150082) &&
                 memory.Write32(0x1FF82084, 2) &&
                 memory.Write32(0x1FF82088, 2) &&
@@ -2454,7 +2493,260 @@ void RunAllTests() {
               << (gFastSvc ? "on" : "off") << ", save writer " << (gAsyncSaves ? "on" : "off") << ")\n";
 }
 
+void TestMm3dControls() {
+    using Pad = Mm3dControls;
+    using namespace ThreeDsRecomp::Input;
+    const auto plus = ButtonMask(Button::Start);
+    const auto minus = ButtonMask(Button::Select);
+    Pad pad;
+    auto sample = [&](Pad::Page page, uint32_t buttons, bool full = true) {
+        InputFrame input{};
+        input.Hid.Buttons = buttons;
+        input.CStick.X = kNativeStickMaximum;
+        input.CStick.Y = -kNativeStickMaximum;
+        pad.Sample(input, page, full);
+        return input.Hid;
+    };
+    Require(sample(Pad::Other, plus).Buttons == plus && pad.X == 0, "Start outside gameplay");
+    Require(sample(Pad::Main, plus).Buttons == plus, "Do not reopen on a held Start");
+    sample(Pad::Main, 0);
+    Require(sample(Pad::Main, plus, false).Buttons == plus, "Dual-screen Start");
+    sample(Pad::Main, 0);
+    for (int i = 0; i < 10; ++i) {
+        const auto hid = sample(Pad::Main, plus);
+        Require(!hid.Buttons && hid.TouchPressed == (i < 7) &&
+                (i >= 7 || (hid.TouchX == 220 && hid.TouchY == 222)), "Items tap duration");
+    }
+    Require(!sample(Pad::Items, plus).Buttons && pad.X == 0, "Holding Plus closed Items");
+    sample(Pad::Items, 0);
+    Require(sample(Pad::Masks, plus).Buttons == ButtonMask(Button::B), "Plus backs out");
+    Require(!sample(Pad::Main, 0).Buttons, "B leaked into play");
+    Require(sample(Pad::Main, minus).Buttons == plus, "Minus opens Notebook");
+
+    NativeA32Memory memory;
+    std::string error;
+    Require(memory.MapRegion({"input", 0x100000, 0x700000, true, false, {}}, &error), error);
+    Require(!pad.Verify(memory), "Blank image enabled MM3D input");
+    memory.Write32(Pad::PlayUpdate, 0xe92d4070);
+    memory.Write32(Pad::PlayUpdate + 4, 0xe1a04000);
+    memory.Write32(Pad::CameraRequest - 4, 0xebff9df9);
+    memory.Write32(Pad::CameraRequest, 0xe3500001);
+    memory.Write32(Pad::CameraRequest + 4, 0x158da018);
+    memory.Write32(Pad::CameraCommit - 4, 0xebff9d3c);
+    memory.Write32(Pad::CameraCommit, 0xe3500001);
+    memory.Write32(Pad::CameraCommit + 8, 0x0a000000);
+    memory.Write32(Pad::FilePadCheck - 4, 0xebf0ca81);
+    memory.Write32(Pad::FilePadCheck, 0xe3500001);
+    memory.Write32(Pad::FilePadCheck + 8, 0x0a000005);
+    memory.Write32(Pad::Screens + 4 * Pad::Main, 0x006f6954);
+    memory.Write32(Pad::Screens + 4 * Pad::Items, 0x006f42e0);
+    Require(pad.Verify(memory), "Known revision rejected");
+    uint32_t result = 0;
+    memory.Write32(Pad::Opening, Pad::FileSelect);
+    Require(pad.CurrentPage(memory) == Pad::Files, "File select transition");
+    memory.Write32(Pad::Opening, 0);
+    memory.Write32(Pad::Active, Pad::FileSelect);
+    Require(pad.CurrentPage(memory) == Pad::Files && sample(Pad::Files, plus).Buttons == plus,
+            "File select must show both screens and preserve Start");
+    sample(Pad::Main, 0);
+    pad.OnBlock(Pad::FilePadCheck, result, 0, memory);
+    Require(!result, "Other caller accepted");
+    pad.OnBlock(Pad::FilePadCheck, result, Pad::FileSelect, memory);
+    Require(result == 1 && pad.FileChecks == 1, "Save check did not continue");
+    memory.Write32(Pad::Active, 0x006f6954);
+    memory.Write32(Pad::Root, 0x720000);
+    result = 0x760000;
+    memory.Write32(0x72016c, result);
+    memory.Write32(result + 0x104, Pad::PlayUpdate);
+    memory.Write32(result + 0x13c, 0x402);
+    memory.Write32(Pad::Opening, 0x006f42e0);
+    pad.OnBlock(Pad::PlayUpdate, result, 0, memory);
+    Require(!pad.StickUpdates, "Stick input during a page transition");
+    memory.Write32(Pad::Opening, 0);
+    pad.OnBlock(Pad::PlayUpdate, result, 0, memory);
+    Require(pad.StickUpdates == 1 &&
+            std::bit_cast<float>(Pad::Read(memory, result + 0x80)) == 60.f &&
+            std::bit_cast<float>(Pad::Read(memory, result + 0x84)) == -60.f,
+            "C-stick range or orientation");
+    InputFrame neutral{};
+    pad.Sample(neutral, Pad::Main, true);
+    pad.OnBlock(Pad::PlayUpdate, result, 0, memory);
+    Require(!Pad::Read(memory, result + 0x80) && !Pad::Read(memory, result + 0x84) &&
+            pad.StickUpdates == 1, "C-stick did not center");
+    for (auto site : {Pad::CameraRequest, Pad::CameraCommit}) {
+        uint32_t status = 0;
+        pad.OnBlock(site, status, 0, memory);
+        Require(!status, "Wrong camera context accepted");
+        pad.OnBlock(site, status, result, memory);
+        Require(status == 1, "Free look denied");
+    }
+    Require(!pad.ItemsEnabled, "Unverified item layout enabled");
+    memory.Write32(0x15e748, 0xe59f00a4);
+    memory.Write32(0x15e7f4, 0x77532a);
+    memory.Write32(0x1b0f04, 0xe59f033c);
+    memory.Write32(0x1b1248, 0x7751d8);
+    memory.Write32(0x1b0f10, 0xe5d02026);
+    memory.Write32(0x1b0f24, 0xe5d2c740);
+    memory.Write32(0x1b1258, 0x788918);
+    memory.Write32(0x1b0f40, 0x15d22152);
+    Require(pad.Verify(memory) && pad.ItemsEnabled, "Item signatures rejected");
+    memory.Write16(0x775318, 999);
+    memory.Write8(0x7751fe, 3);
+    memory.WriteBytes(0x77532b, std::array<uint8_t, 4>{1, 6, 0x32, 9});
+    pad.UpdateItems(memory, Pad::Main);
+    const auto left = ButtonMask(Button::Zl), right = ButtonMask(Button::Zr);
+    const auto other = ButtonMask(Button::L) | ButtonMask(Button::R) |
+                       ButtonMask(Button::X) | ButtonMask(Button::Y);
+    Require(pad.Binds.Form == 3 && pad.Binds.Id[0] == 1 && pad.Binds.Id[1] == 6 &&
+            std::string_view(pad.Binds.Name(pad.Binds.Id[2])) == "Deku Mask", "Live item labels");
+    Require(pad.Binds.Rupees == 999, "Full wallet");
+    memory.Write16(0x775318, 0);
+    pad.UpdateItems(memory, Pad::Main);
+    Require(!pad.Binds.Rupees, "Stale wallet");
+    const auto music = ButtonMask(Button::DpadLeft);
+    for (int i = 0; i < 10; ++i) {
+        const auto h = sample(Pad::Main, music);
+        Require(!h.Buttons && h.TouchPressed == (i < 7) &&
+                (i >= 7 || (h.TouchX == 27 && h.TouchY == 208)), "Ocarina tap");
+    }
+    Require(sample(Pad::Ocarina, music).Buttons == music, "Ocarina directional input");
+    sample(Pad::Main, 0);
+    auto tap = sample(Pad::Main, left | other);
+    Require(tap.TouchPressed && tap.TouchX == 292 && tap.TouchY == 27 && tap.Buttons == other,
+            "I interfered with the other controls");
+    for (int i = 0; i < 3; ++i) Require(sample(Pad::Main, 0).TouchPressed, "Lost short tap");
+    Require(!sample(Pad::Main, 0).TouchPressed, "Stuck short tap");
+    for (int i = 0; i < 7; ++i) {
+        tap = sample(Pad::Main, right, false);
+        Require(tap.TouchPressed && tap.TouchY == 212, "Hold II in dual screen");
+    }
+    memory.Write8(0x77532e, 0x32);
+    memory.Write8(0x7751fe, 4);
+    pad.UpdateItems(memory, Pad::Main);
+    Require(pad.Binds.Id[3] == 0x32 && !sample(Pad::Main, right).TouchPressed &&
+            !sample(Pad::Main, right).TouchPressed, "Held button activated a replacement item");
+    sample(Pad::Main, 0);
+    InputFrame finger{};
+    finger.Hid.Buttons = right;
+    finger.Hid.TouchPressed = true;
+    finger.Hid.TouchX = 45;
+    pad.Sample(finger, Pad::Main, true);
+    Require(finger.Hid.TouchX == 45 && !sample(Pad::Main, right).TouchPressed, "Touch conflict");
+    sample(Pad::Main, 0);
+    tap = sample(Pad::Main, left | right);
+    Require(tap.TouchPressed && tap.TouchY == 27, "Simultaneous touches");
+    pad.UpdateItems(memory, Pad::Items);
+    Require(!sample(Pad::Items, right).TouchPressed && pad.Binds.Id[2] == 0xff, "Items menu leakage");
+    pad.UpdateItems(memory, Pad::Main);
+    Require(!sample(Pad::Main, right).TouchPressed, "Leaked press after closing Items");
+    sample(Pad::Main, 0);
+    memory.Write8(0x78891b, 0xff);
+    memory.Write8(0x77532e, 0xff);
+    pad.UpdateItems(memory, Pad::Main);
+    Require(!sample(Pad::Main, left).TouchPressed && !sample(Pad::Main, right).TouchPressed,
+            "Disabled or empty slot used");
+    memory.Write8(0x78891b, 0);
+    pad.UpdateItems(memory, Pad::Main);
+    Require(sample(Pad::Main, left | plus).TouchX == 220, "Inventory lost priority");
+    sample(Pad::Items, 0);
+    memory.Write32(Pad::Active, 0x006f42e0);
+    memory.Write32(0x006f42e0 + 0x18, 0x0304);
+    pad.UpdateItems(memory, Pad::Items);
+    for (int tick = 1; tick <= 35; ++tick) {
+        const auto drag = sample(Pad::Items, left);
+        Require(!drag.Buttons && drag.TouchPressed == (tick <= 29), "Inventory drag duration");
+        if (tick == 1) Require(drag.TouchX == 226 && drag.TouchY == 167, "Item cell");
+        if (tick == 29) Require(drag.TouchX == 292 && drag.TouchY == 27, "Equip I");
+    }
+    sample(Pad::Items, 0);
+    pad.Cursor = 0x0305;
+    Require(!sample(Pad::Items, right).TouchPressed, "Outside item grid");
+    sample(Pad::Masks, 0);
+    auto mask = sample(Pad::Masks, right, false);
+    Require(mask.TouchX == 232 && mask.TouchY == 167, "Mask cell");
+    for (int i = 1; i < 29; ++i) mask = sample(Pad::Masks, 0, false);
+    Require(mask.TouchX == 292 && mask.TouchY == 212, "Equip II");
+    sample(Pad::Masks, left);
+    Require(!sample(Pad::Gear, 0).TouchPressed && !sample(Pad::Masks, 0).TouchPressed,
+            "Drag leaked across pages");
+    const auto down = ButtonMask(Button::DpadDown);
+    Require(sample(Pad::Items, down).Buttons == down, "Inventory lost Down");
+    Require(!sample(Pad::Ocarina, down).TouchPressed, "Held Down leaked into Ocarina");
+    sample(Pad::Ocarina, 0);
+    for (int i = 0; i < 10; ++i) {
+        auto h = sample(Pad::Ocarina, down);
+        Require(!h.Buttons && h.TouchPressed == (i < 7) &&
+                (i >= 7 || (h.TouchX == 292 && h.TouchY == 222)), "Song book toggle");
+    }
+    sample(Pad::Items, 0);
+    for (auto page : {Pad::Items, Pad::Gear}) {
+        auto h = sample(page, minus);
+        Require(h.Buttons == ButtonMask(Button::B), "Tab shortcut must close current page first");
+        pad.UpdateItems(memory, Pad::Main);
+        for (int i = 0; i < 8; ++i) {
+            h = sample(Pad::Main, minus);
+            Require(!h.Buttons, "Held Minus reached the Notebook");
+        }
+        Require(h.TouchPressed && h.TouchX == (page == Pad::Items ? 27 : 220) &&
+                h.TouchY == (page == Pad::Items ? 120 : 222), "Wrong tab opened");
+        sample(Pad::Gear, 0);
+    }
+    memory.Write32(0x1b1258, 0);
+    Require(pad.Verify(memory) && !pad.ItemsEnabled, "Item mismatch disabled independent controls");
+    memory.Write32(Pad::FilePadCheck, 0);
+    Require(!pad.Verify(memory), "Signature mismatch enabled hooks");
+}
+
+void TestMm3dNameEntry() {
+    using Panel = Oot3dNativeGame::Mm3dNameEntry;
+    using Button = Oot3dNativeGame::NativeA32HidButton;
+    using Result = Panel::Result;
+    Panel entry;
+    const auto poll = [&](uint32_t held = 0) {
+        return entry.Poll(8, held, false, 0, 0);
+    };
+    const auto press = [&](Button button) {
+        const auto mask = NativeA32HidButtonMask(button);
+        Require(poll(mask) == Result::Editing && poll(mask) == Result::Editing,
+                "Name entry must wait for release");
+        return poll();
+    };
+    press(Button::A);
+    Require(entry.Text.empty(), "Held file selection typed a letter");
+    press(Button::Start);
+    press(Button::A);
+    press(Button::DpadRight);
+    press(Button::Y);
+    press(Button::A);
+    Require(entry.Text == "Ab", "Name input or case toggle failed");
+    press(Button::X);
+    press(Button::B);
+    const auto key = Panel::KeyRect(2);
+    for (int i = 0; i < 4; ++i) entry.Poll(8, 0, true, key.X + 1, key.Y + 1);
+    poll();
+    Require(entry.Text == "Abc", "A tap must type exactly one character");
+    for (int i = 0; i < 10; ++i) press(Button::A);
+    Require(entry.Text == "Abcccccc" && press(Button::Start) == Result::Confirmed,
+            "Name length or confirmation failed");
+    entry = {};
+    poll();
+    Require(press(Button::B) == Result::Cancelled, "Empty B must cancel");
+    entry = {};
+    poll();
+    press(Button::A);
+    const auto cancel = Panel::KeyRect(Panel::Cancel);
+    entry.Poll(8, 0, true, cancel.X + 1, cancel.Y + 1);
+    Require(poll() == Result::Cancelled, "Touch cancel failed");
+    for (int i = 0; i <= Panel::Done; ++i) {
+        const auto rect = Panel::KeyRect(i);
+        Require(Panel::Hit(rect.X, rect.Y) == i &&
+                Panel::Hit(rect.X + rect.W, rect.Y) == -1, "Wrong key bounds");
+    }
+}
+
 int main() {
+    TestMm3dControls();
+    TestMm3dNameEntry();
     for (const bool fastSvc : {false, true}) {
         for (const bool asyncSaves : {false, true}) {
             gFastSvc = fastSvc;

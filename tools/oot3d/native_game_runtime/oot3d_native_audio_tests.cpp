@@ -438,6 +438,41 @@ HostAudioSessionResult RunHostAudioSession(bool stretch, double minutes, double 
 // game that is really late, tempo matched in a sustained slowdown, and the
 // worker thread itself.
 void TestHostAudioStream() {
+    {
+        // Long GPU stalls on MM3D separated small DSP bursts by 700 ms.
+        // Keep the held real samples, then fade once instead of cycling them.
+        using Stream = Oot3dNativeGame::HostAudioStream;
+        Stream::Options options;
+        options.Thread = false;
+        options.OutputRate = options.InputRate;
+        options.FadeOnSevereSlowdown = true;
+        double now = 0;
+        options.Clock = [&] { return now; };
+        int queued = options.TargetFrames;
+        std::vector<int16_t> played;
+        Stream::Sink sink;
+        sink.Buffered = [&] { return queued; };
+        sink.Play = [&](const int16_t *p, size_t count) {
+            played.insert(played.end(), p, p + count);
+        };
+        Stream stream(options, sink);
+        const std::vector<int16_t> burst(2048, 9000);
+        stream.Submit(burst);
+        queued = 256;
+        now = 2.0;
+        stream.Pump();
+        Expect(played.size() > burst.size() + 128 &&
+               std::equal(burst.begin(), burst.end(), played.begin()),
+               "severe stall must preserve pending input");
+        Expect(std::all_of(played.begin() + burst.size() + 128, played.end(),
+                           [](int16_t sample) { return sample == 0; }),
+               "severe stall repeated the held audio");
+        played.clear();
+        queued = options.TargetFrames;
+        stream.Submit(burst);
+        Expect(!played.empty() && played.front() < 9000 && played.back() == 9000,
+               "audio should fade back up when the game resumes");
+    }
     const double msPerFrame = 1000.0 / 32728.0;
     {
         // 30 minutes at full speed with presentation jitter: the rate trim

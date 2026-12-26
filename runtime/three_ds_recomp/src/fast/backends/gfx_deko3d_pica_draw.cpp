@@ -358,7 +358,8 @@ void GfxRenderingAPIDeko3d::ApplyPicaFill(const GfxNativePicaMemoryFillView& fil
                                           PicaTarget& target, PicaFillCoverage coverage) {
     BindPicaTarget(target);
     DkCmdBuf cmd = mDevice.Cmd();
-    const DkScissor scissor = {0, 0, target.Extent.Width, target.Extent.Height};
+    // The next draw may increase the dynamic scale after this full guest fill.
+    const DkScissor scissor = {0, 0, target.Alloc.Width, target.Alloc.Height};
     dkCmdBufSetScissors(cmd, 0, &scissor, 1);
     if (coverage.Color) {
         const auto color = DecodePicaClearColor(fill, key.ColorFormat);
@@ -637,7 +638,22 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     }
     std::string why;
     const PicaResourceStats resourcesBefore = laps.On() ? mResources.Stats() : PicaResourceStats{};
-    if (!mResources.Prepare(draw, vertexUniforms, mDrawResources, &why)) {
+    Deko3d::EffectBindings effects{};
+    bool composite = false;
+    // A tiled transfer or a previous effect pass can own more recent
+    // pixels than the CPU texture snapshot, even when that snapshot decoded.
+    for (const auto& texture : draw.Textures) {
+        if (texture.Slot >= effects.size()) continue;
+        if (const auto* image = mTargets.FindEffect(key.Namespace, texture)) {
+            const auto sampler = mResources.SamplerSlot(MakePicaSamplerKey(texture, 1));
+            composite |= texture.Width == 256;
+            effects[texture.Slot] = dkMakeTextureHandle(image->ImageSlot, sampler);
+            if (++mEffectSamples <= 6U)
+                Deko3d::Log("pica: sampling GPU effect %08x %ux%u slot=%u",
+                            texture.PhysicalAddress, texture.Width, texture.Height, texture.Slot);
+        }
+    }
+    if (!mResources.Prepare(draw, vertexUniforms, mDrawResources, effects, &why)) {
         if (mCounters.PicaDrawsRejected++ < 10U) {
             Deko3d::Log("draw rejected: %s", why.c_str());
         }
@@ -655,8 +671,19 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
     laps.Lap(&GfxNativePicaDrawTimes::PrepareNs, "prepare");
     ++mCounters.PicaDrawsPrepared;
     mDevice.Checkpoint("prepare", mCalls.Draws, draw.VertexCount);
-    if (RecordPicaDraw(draw, program, key, *target, grassSource)) {
+    using Pass = Deko3d::Device::Pass;
+    const auto pass = composite ? Pass::Composite :
+                      program.Pick == Deko3d::PicaProgramPick::Uber ? Pass::Fallback :
+                      draw.FragmentFeatures.FragmentLightingEnabled ? Pass::Lighting : Pass::Count;
+    const bool timed = pass != Pass::Count && mDevice.BeginPassTimer(pass);
+    const bool issued = RecordPicaDraw(draw, program, key, *target, grassSource);
+    if (timed) mDevice.EndPassTimer(pass);
+    if (issued) {
         ++mCounters.PicaDrawsIssued;
+        if (mEffectPass && mEffectPass->first == key.Namespace && mEffectPass->second == mResourcesFrame &&
+            key.ColorFormat == 0 && (draw.ColorWriteMask & 15U) && PicaEffectTarget(key.Width, key.Height)) {
+            CapturePicaEffect(*target, key.Namespace, key.ColorAddress, key.Width, key.Height);
+        }
     }
     mDevice.Checkpoint("draw", mCalls.Draws, draw.VertexCount);
     laps.Lap(&GfxNativePicaDrawTimes::RecordNs, "record");
@@ -1148,6 +1175,13 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDisplayTransfer(const GfxNativePicaDisplay
         }
         return reject(plan.Error);
     }
+    if (PicaEffectTransfer(transfer) && key->ColorFormat == 0 &&
+        key->Width == transfer.InputWidth && key->Height == transfer.InputHeight &&
+        CapturePicaEffect(*source, key->Namespace, transfer.OutputPhysicalAddress, plan.OutputWidth, plan.OutputHeight)) {
+        mEffectPass = std::pair{key->Namespace, mResourcesFrame};
+        ++mCounters.PicaTransfers;
+        return true;
+    }
     PicaDisplay* display = mTargets.GetDisplay(transfer.RenderTargetNamespace, transfer.OutputPhysicalAddress,
                                                plan.OutputWidth, plan.OutputHeight, plan.AllocWidth,
                                                plan.AllocHeight);
@@ -1156,6 +1190,17 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDisplayTransfer(const GfxNativePicaDisplay
             BindWindowTarget();
         }
         return reject("deko3d display image memory");
+    }
+    display->EffectFrame.reset();
+    // MM3D reuses one render target for both LCDs. The upper screen has
+    // overwritten the lower pixels by presentation time. Use the snapshot
+    // made at the original transfer, even when the source version changed.
+    if (transfer.Present && transfer.CompletionId != 0 && transfer.OutputWidth == 240 &&
+        transfer.OutputHeight == 320 && display->SnapshotCompletion == transfer.CompletionId &&
+        display->LastCopy.Valid() && display->LastCopy.Target == source->Id) {
+        ++mCounters.PicaTransfersRepeated;
+        DrawPicaScanout(transfer, *display, plan, source->Alloc.Scale);
+        return true;
     }
     DrawPlayerShadow(*source); // config/simple_shadow, before the copy reads the target
     if (mGrassDraws) {
@@ -1206,9 +1251,19 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDisplayTransfer(const GfxNativePicaDisplay
         mDevice.Checkpoint("transfer", plan.SourceWidth, plan.SourceHeight);
         ++mCounters.PicaTransfers;
     }
+    display->SnapshotCompletion = transfer.CompletionId;
     display->ContentWidth = plan.ContentWidth;
     display->ContentHeight = plan.ContentHeight;
-    if (transfer.Present && source->DynamicEligible) {
+    // MM3D draws both LCDs into one padded 512x400 target. Identify it
+    // only at an actual upper LCD scanout. Leave its native aspect, pitch
+    // and sampling intact. ApplyDynamicScale changes it at the next draw.
+    const bool paddedLcd = key->Width == 512 && key->Height == 400;
+    const bool upperLcd = transfer.OutputWidth == 240 && transfer.OutputHeight == 400;
+    if (transfer.Present && paddedLcd && upperLcd && !source->DynamicEligible) {
+        source->DynamicEligible = true;
+        Deko3d::Log("MM3D: enabled dynamic scaling for shared 512x400 LCD target");
+    }
+    if (transfer.Present && source->DynamicEligible && (!paddedLcd || upperLcd)) {
         auto& dynamic = PicaGlDynamicScale::gState;
         dynamic.PresentedFrames.fetch_add(1U, std::memory_order_relaxed);
         dynamic.PresentedScaleMilli.fetch_add(static_cast<uint64_t>(std::lround(source->Extent.Scale * 1000.0F)),
@@ -1441,6 +1496,39 @@ bool GfxRenderingAPIDeko3d::SetPicaScanoutRegion(uint64_t renderTargetNamespace,
     return true;
 }
 
+bool GfxRenderingAPIDeko3d::CapturePicaEffect(const PicaTarget& source, uint64_t ns, uint32_t address,
+                                             uint32_t width, uint32_t height) {
+    const uint32_t rows = PicaEffectTextureHeight(height);
+    auto* image = mTargets.GetDisplay(ns, address, width, height, width, rows);
+    if (!image) return false;
+    const auto cmd = mDevice.Cmd();
+    constexpr auto pass = Deko3d::Device::Pass::SceneCopy;
+    const bool timed = width == 256 && height == 200 && mDevice.BeginPassTimer(pass);
+    // Match EncodePicaFramebuffer + the texture decoder: attachment row
+    // zero is the last native row. The fragment shader already inverts T.
+    // Resolve to native size so sampling is independent of dynamic scale.
+    dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
+    if (rows != height && !image->EffectFrame) {
+        const DkImageView* colors[] = {&image->View};
+        dkCmdBufBindRenderTargets(cmd, colors, 1, nullptr);
+        mBoundTarget = nullptr;
+        const DkScissor padding{0, height, width, rows - height};
+        dkCmdBufSetScissors(cmd, 0, &padding, 1);
+        dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, 0, 0, 0, 0);
+        dkCmdBufBarrier(cmd, DkBarrier_Full, 0);
+    }
+    const DkImageRect from{0, 0, 0, source.Extent.Width, source.Extent.Height, 1};
+    const DkImageRect to{0, 0, 0, width, height, 1};
+    dkCmdBufBlitImage(cmd, &source.ColorView, &from, &image->View, &to,
+                      DkBlitFlag_FilterLinear | DkBlitFlag_FlipY, 0);
+    dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+    if (timed) mDevice.EndPassTimer(pass);
+    image->EffectFrame = mResourcesFrame;
+    image->LastCopy = {};
+    image->SnapshotCompletion = 0;
+    return true;
+}
+
 void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferView& transfer,
                                             const PicaDisplay& display, const PicaTransferPlan& plan,
                                             float allocScale) {
@@ -1454,6 +1542,8 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
     // The window, or the namespace's part of it (split screen), clamped to it.
     DkScissor area = {0, 0, windowWidth, windowHeight};
     bool cover = false;
+    bool stretch = false;
+    uint8_t slots = 0;
     for (const auto& [ns, region] : mPicaScanoutRegions) {
         if (ns != transfer.RenderTargetNamespace) {
             continue;
@@ -1463,15 +1553,24 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
         area.width = std::max(1U, std::min(region.Width, windowWidth - area.x));
         area.height = std::max(1U, std::min(region.Height, windowHeight - area.y));
         cover = region.Mode == PicaScanoutRegion::Fill::Crop;
+        stretch = region.Mode == PicaScanoutRegion::Fill::Stretch;
+        slots = region.ItemSlots;
+        if (slots && (plan.OutputWidth != 240 || plan.OutputHeight != 320)) return;
         break;
     }
     PicaScanoutPlacement placement = PlanPicaScanout(plan.OutputWidth, plan.OutputHeight, display.AllocHeight,
-                                                     allocScale, area.width, area.height, cover);
+                                                     allocScale, area.width, area.height, cover, stretch);
     placement.Viewport.X += static_cast<int>(area.x);
     placement.Viewport.Y += static_cast<int>(area.y);
+    if (plan.OutputWidth == 240 && plan.OutputHeight == 400 &&
+        (mCalls.Presents == 1 || mDevice.Frame() % 300 == 0)) {
+        Deko3d::Log("pica: upper LCD viewport=%dx%d+%d,%d scissor=%ux%u+%u,%u window=%ux%u",
+                    placement.Viewport.Width, placement.Viewport.Height, placement.Viewport.X,
+                    placement.Viewport.Y, area.width, area.height, area.x, area.y, windowWidth, windowHeight);
+    }
     const bool overlay = transfer.PresentationMode == GfxNativePicaPresentationMode::AlphaOverlay;
     dkCmdBufSetScissors(cmd, 0, &area, 1);
-    if (!overlay && !(mPicaLean && placement.CoversWindow)) {
+    if (!slots && !overlay && !(mPicaLean && placement.CoversWindow)) {
         dkCmdBufClearColorFloat(cmd, 0, DkColorMask_RGBA, mClearColor[0], mClearColor[1], mClearColor[2],
                                 mClearColor[3]);
     }
@@ -1523,6 +1622,30 @@ void GfxRenderingAPIDeko3d::DrawPicaScanout(const GfxNativePicaDisplayTransferVi
     dkCmdBufBindTexture(cmd, DkStage_Fragment, 0, dkMakeTextureHandle(display.ImageSlot, mLinearClampSampler));
     dkCmdBufBindVtxAttribState(cmd, nullptr, 0);
     dkCmdBufBindVtxBufferState(cmd, nullptr, 0);
+    if (slots) {
+        // MM3D-PC kMm3dSlotButtons, reordered from X/Y/I/II. Reuse the
+        // rotated LCD shader and its padded texture coordinates. Each scissor
+        // lets only the corresponding item through to the upper-screen HUD.
+        struct Crop { float x, y, size; };
+        constexpr Crop source[] = {{262,124,42}, {276,77,40}, {268,8,44}, {268,189,44}};
+        const float scale = std::min(windowWidth / 1280.f, windowHeight / 720.f);
+        const unsigned size = std::max(1U, unsigned(40 * scale));
+        for (unsigned i = 0; i < 4; ++i) {
+            if (!(slots & (1U << i))) continue;
+            const unsigned x = unsigned(windowWidth - (157 - 87 * (i % 2)) * scale);
+            const unsigned y = unsigned((22 + 44 * (i / 2)) * scale);
+            const DkScissor clip{x, y, size, size};
+            dkCmdBufSetScissors(cmd, 0, &clip, 1);
+            const auto crop = source[i];
+            const float unit = size / crop.size;
+            ApplyDkViewport(cmd, x - crop.x * unit, y - crop.y * unit, 320 * unit, 240 * unit);
+            dkCmdBufDraw(cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
+            ++mCounters.PicaScanouts;
+        }
+        dkCmdBufSetScissors(cmd, 0, &area, 1);
+        ApplyDkViewport(cmd, 0, 0, windowWidth, windowHeight);
+        return;
+    }
     dkCmdBufDraw(cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
     ++mCounters.PicaScanouts;
 }
@@ -1585,12 +1708,18 @@ bool GfxRenderingAPIDeko3d::SubmitPicaMemoryFill(const GfxNativePicaMemoryFillVi
                pending.StartPhysicalAddress == fill.StartPhysicalAddress &&
                pending.EndPhysicalAddress == fill.EndPhysicalAddress;
     });
-    if (previous != mPendingFills.end()) {
-        *previous = fill;
-    } else {
-        mPendingFills.push_back(fill);
+    if (previous != mPendingFills.end()) mPendingFills.erase(previous);
+    const auto matched = VisitPicaFillTargets(mTargets, fill,
+        [&](const PicaTargetKey& key, PicaTarget& target, PicaFillCoverage coverage) {
+            ApplyPicaFill(fill, key, target, coverage);
+        });
+    if (matched == 0U) {
+        mPendingFills.push_back(fill); // the first fill may precede target creation
+    } else if (matched > 1U && !mLoggedSharedFill) {
+        mLoggedSharedFill = true;
+        Deko3d::Log("pica: shared fill %08x-%08x value=%08x applied to %u targets",
+                    fill.StartPhysicalAddress, fill.EndPhysicalAddress, fill.Value, matched);
     }
-    mTargets.ForEach([&](const PicaTargetKey& key, PicaTarget& target) { ApplyPendingPicaFills(key, target); });
     return true;
 }
 
@@ -1607,6 +1736,7 @@ bool GfxRenderingAPIDeko3d::ResetPicaState(std::string*) {
     // The copy still reading back keeps its bytes; its staging goes.
     ResolvePicaTextureCopy();
     mTargets.Reset();
+    mEffectPass.reset();
     mPendingFills.clear();
     mBoundTarget = nullptr;
     return true;

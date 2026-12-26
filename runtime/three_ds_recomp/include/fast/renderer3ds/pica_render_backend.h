@@ -390,13 +390,16 @@ class PicaRenderBackend {
     // draw (split screen's drop-in). False: the backend always fills the
     // window.
     struct PicaScanoutRegion {
-        enum class Fill : uint8_t { Fit, Tall, Crop };
+        // Stretch uses the full region without cropping or changing the guest projection.
+        enum class Fill : uint8_t { Fit, Tall, Crop, Stretch };
         uint32_t X = 0U;
         uint32_t Y = 0U;
         uint32_t Width = 0U;
         uint32_t Height = 0U;
         bool Widened = true;
         Fill Mode = Fill::Fit;
+        // Lower LCD slot crops in Y, X, I, II order. Zero presents the full LCD.
+        uint8_t ItemSlots = 0;
     };
     virtual bool SetPicaScanoutRegion(uint64_t renderTargetNamespace,
                                       std::optional<PicaScanoutRegion> region) {

@@ -475,3 +475,7 @@ _packages
 # LAN runtime state written beside the NRO on the console; never in the repo
 /lan_known_hosts
 /lan_last_host
+
+# Local MM3D hardware testing and editor backups
+/SWITCHTESTINGLOGS/
+*.orig

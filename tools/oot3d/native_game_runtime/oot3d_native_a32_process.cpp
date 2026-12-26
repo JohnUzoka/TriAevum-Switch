@@ -515,7 +515,7 @@ uint32_t NativeA32Process::DispatchBlockBudget(uint32_t requested) const {
                                        : requested;
 }
 
-bool NativeA32Process::SelectReadyThread() {
+bool NativeA32Process::SelectReadyThread(bool yieldToPeer) {
     if (!HasReadyThread()) {
         return false;
     }
@@ -525,8 +525,12 @@ bool NativeA32Process::SelectReadyThread() {
         selectedPriority = mPrimaryThreadPriority;
     }
     for (const auto& thread : mSecondaryThreads) {
+        // SleepThread(0) passes the turn to the next ready peer. The lowest
+        // ID already wins on wraparound. Higher priorities always win first.
+        const bool nextPeer = yieldToPeer && thread.Priority == selectedPriority &&
+                              selectedId <= mCurrentThreadId && thread.Id > mCurrentThreadId;
         if (thread.Status == NativeA32ThreadStatus::Ready &&
-            thread.HostCore == 0U && thread.Priority < selectedPriority) {
+            thread.HostCore == 0U && (thread.Priority < selectedPriority || nextPeer)) {
             selectedId = thread.Id;
             selectedPriority = thread.Priority;
         }
@@ -793,6 +797,7 @@ NativeA32ProcessRunResult NativeA32Process::Run(
 
         if (exit.kind == oot3d::recomp::a32::ExitKind::Svc) {
             if (concurrent) WaitOutReleasedIdleWorkForSvc(exit.detail, state);
+            const bool yieldToPeer = exit.detail == 0x0AU && state.r[0] == 0U && state.r[1] == 0U;
             NativeA32IpcKey ipcRequest;
             ipcRequest.Thread = mCurrentThreadId;
             NativeA32HostContext context{*this, mCurrentThreadId,
@@ -837,7 +842,7 @@ NativeA32ProcessRunResult NativeA32Process::Run(
                     result.Kind, AllThreadsTerminated());
                 return result;
             }
-            SelectReadyThread();
+            SelectReadyThread(yieldToPeer);
             continue;
         }
         if (exit.kind == oot3d::recomp::a32::ExitKind::BlockLimit) {

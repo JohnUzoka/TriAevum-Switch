@@ -4,6 +4,7 @@
 // title addresses, the dispatch and projection state, and the functions the window calls.
 
 #include "oot3d_native_a32_window.h"
+#include "mm3d_display.h"
 #include "oot3d_dev_free_camera.h"
 #include "three_ds_sdl_controller.h"
 #include "oot3d_prebackend_budget.h"
@@ -626,6 +627,10 @@ struct NativeCandidateDispatchState {
 };
 
 struct NativeControlPollingState {
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  Oot3dNativeGame::Mm3dDisplay::Layout Mm3dLayout;
+  std::array<const char*, 4> Mm3dItemButtons{"Y", "X", "L", "R"};
+#endif
   int32_t ControllerInstance = -1;
   std::array<bool, Oot3dNativeGame::kNativeControlActionCount>
       PhysicalActions{};

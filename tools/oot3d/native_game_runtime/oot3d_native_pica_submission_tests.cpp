@@ -78,6 +78,41 @@ int main() {
     packet.Registers[0x082] = (8U << 16U) | 8U;
     packet.Registers[0x085] = 0x04000140U;
     packet.Registers[0x08E] = 0U;
+    {
+        // Synthetic MM3D draw and LCD transfer. Test with a different base
+        // from the game so the match has to follow the real pitch and rows.
+        Oot3dNativeGame::Oot3dNativePicaSubmissionQueue lcd(
+            Oot3dNativeGame::Oot3dPicaPhysicalMemoryView(
+                memory, {{0x20000000U, 0x14000000U, 0x1000U},
+                         {0x20028000U, 0x14001000U, 0x100U}}), true);
+        auto lower = packet;
+        lower.Registers[0x11D] = 0x20000000U >> 3U;
+        lower.Registers[0x11E] = (1U << 24) | (399U << 12) | 512U;
+        lower.Registers[0x041] = 0x45E000U; // float24 half width 120
+        lower.Registers[0x043] = 0x464000U; // float24 half height 160
+        const Oot3dNativeGame::Oot3dPicaDisplayTransfer bottom{
+            0x14001000U, 0x14000300U, (400U << 16) | 512U, (320U << 16) | 240U, 0x1004U};
+        bool gpu = false;
+        Require(lcd.SubmitDrawPacket(lower, &error), error);
+        Require(lcd.SubmitDisplayTransfer(bottom, &gpu, &error) && !gpu,
+                "lower transfer policy must be opt-in");
+        lcd.EnableMm3dLowerTransfers();
+        Require(lcd.SubmitDrawPacket(lower, &error), error);
+        auto other = bottom;
+        other.InputAddress += 8U;
+        Require(lcd.SubmitDisplayTransfer(other, &gpu, &error) && !gpu,
+                "unrelated transfer matched lower LCD");
+        Require(lcd.SubmitDisplayTransfer(bottom, &gpu, &error) && gpu &&
+                    lcd.PendingDisplayTransfers().size() == 1U &&
+                    lcd.PendingDisplayTransfers().front().InputPhysicalAddress == 0x20000000U &&
+                    lcd.PendingDisplayTransfers().front().Transfer.InputAddress == bottom.InputAddress &&
+                    lcd.PendingDisplayTransfers().front().AfterDrawSubmissionId == 2U,
+                "MM3D lower transfer must snapshot the shared target before the top draws");
+        lower.Registers[0x041] = 0x46E000U; // top viewport
+        Require(lcd.SubmitDrawPacket(lower, &error), error);
+        Require(lcd.SubmitDisplayTransfer(bottom, &gpu, &error) && !gpu,
+                "stale lower LCD match after changing the viewport");
+    }
     Require(queue.SubmitDrawPacket(packet, &error), error);
     Require(queue.PendingDraws().size() == 1U,
             "draw submission was not queued");

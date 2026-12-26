@@ -113,6 +113,7 @@ nlohmann::json NativeA32CtrHostServices::CaptureState() const {
             {"file_offset", object.FileOffset},
             {"file_size", object.FileSize},
             {"file_open_mode", object.FileOpenMode},
+            {"fs_priority", object.FsPriority},
             {"file_closed", object.FileClosed},
             {"mapped_address", object.MappedAddress.has_value()
                                    ? nlohmann::json(*object.MappedAddress)
@@ -235,6 +236,14 @@ nlohmann::json NativeA32CtrHostServices::CaptureState() const {
         {"lcd_force_black", mLcdForceBlack},
         {"apt_application_id", mAptApplicationId},
         {"apt_wakeup_pending", mAptWakeupPending},
+        {"keyboard_capture_size", mKeyboardCaptureSize},
+        {"keyboard_reply", mKeyboardReply},
+        {"keyboard_request", mKeyboardRequest},
+        {"keyboard_output", mKeyboardOutputAddress},
+        {"released_capture_address", mReleasedCaptureAddress.value_or(0U)},
+        {"released_capture_size", mReleasedCaptureSize},
+        {"apt_screen_capture_post_permission",
+         mAptScreenCapturePostPermission},
         {"dsp_component", nlohmann::json::binary(mDspComponent)},
         {"dsp_program_mask", mDspProgramMask},
         {"dsp_data_mask", mDspDataMask},
@@ -294,6 +303,8 @@ nlohmann::json NativeA32CtrHostServices::CaptureState() const {
         {"hid_gyroscope_enable_count", mHidGyroscopeEnableCount},
         {"ndm_scheduler_suspended", mNdmSchedulerSuspended},
         {"ndm_scheduler_runs_in_background", mNdmSchedulerRunsInBackground},
+        {"ndm_suspended_daemons", mNdmSuspendedDaemons},
+        {"ndm_default_daemons", mNdmDefaultDaemons},
     };
 }
 
@@ -404,6 +415,7 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
             object->FileOffset = encoded.at("file_offset").get<uint64_t>();
             object->FileSize = encoded.at("file_size").get<uint64_t>();
             object->FileOpenMode = encoded.at("file_open_mode").get<uint32_t>();
+            object->FsPriority = encoded.value("fs_priority", 0U);
             object->FileClosed = encoded.value("file_closed", false);
             object->SaveJournalWriter = encoded.value("save_journal_writer", uint64_t{0});
             if (isRomFsFile && (object->FileOffset != mConfig.RomFsImageOffset ||
@@ -620,6 +632,22 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
         staged.mAptApplicationId =
             state.at("apt_application_id").get<uint32_t>();
         staged.mAptWakeupPending = state.at("apt_wakeup_pending").get<bool>();
+        staged.mKeyboardCaptureSize = state.value("keyboard_capture_size", 0U);
+        staged.mKeyboardReply = state.value("keyboard_reply", std::vector<uint8_t>{});
+        staged.mKeyboardRequest = state.value("keyboard_request", std::vector<uint8_t>{});
+        staged.mKeyboardOutputAddress = state.value("keyboard_output", 0U);
+        if (!staged.mKeyboardRequest.empty()) {
+            const auto limit = staged.PendingKeyboardLimit();
+            if (!limit || limit > 256 || !staged.mAptParameterEvent || !staged.mConfig.DeferKeyboard ||
+                !staged.mKeyboardReply.empty() ||
+                !process.Memory().IsWritable(staged.mKeyboardOutputAddress, (limit + 1U) * 2U))
+                throw std::runtime_error("invalid pending keyboard request");
+        }
+        if (const auto address = state.value("released_capture_address", 0U))
+            staged.mReleasedCaptureAddress = address;
+        staged.mReleasedCaptureSize = state.value("released_capture_size", 0U);
+        staged.mAptScreenCapturePostPermission =
+            state.value("apt_screen_capture_post_permission", 1U);
         const auto& dspComponent = state.at("dsp_component");
         if (!dspComponent.is_binary()) {
             throw std::runtime_error("DSP component state is invalid");
@@ -756,6 +784,10 @@ bool NativeA32CtrHostServices::RestoreState(const nlohmann::json& state,
             state.at("ndm_scheduler_suspended").get<bool>();
         staged.mNdmSchedulerRunsInBackground =
             state.at("ndm_scheduler_runs_in_background").get<bool>();
+        staged.mNdmSuspendedDaemons =
+            state.value("ndm_suspended_daemons", 0U);
+        staged.mNdmDefaultDaemons =
+            state.value("ndm_default_daemons", 0x9U);
 
         staged.mRuntimeProfile.FsUnservedRequests = mRuntimeProfile.FsUnservedRequests;
         // The save journal belongs to the run, not the savestate: pending writes,

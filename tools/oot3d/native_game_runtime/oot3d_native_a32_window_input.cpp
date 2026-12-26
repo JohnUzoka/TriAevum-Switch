@@ -1,5 +1,6 @@
 // Host input polling of the A32 window and the TopScreen pause transitions it drives.
 #include "oot3d_native_a32_window_shared.h"
+#include "mm3d_display.h"
 #include "fast/oot3d/gl_widescreen_menu_policy.h"
 #if defined(__SWITCH__)
 #include "fast/oot3d/debug_menu.h"
@@ -313,10 +314,14 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   // menu is open the game sees it as host UI (no buttons, sticks or touch).
   {
     SDL_GameController *pad = selectedController.Controller;
-    const bool debugCombo =
-        pad != nullptr &&
-        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0 &&
-        SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
+    const bool left = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    const bool right = pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+    const bool debugCombo = left && right;
+#if defined(OOT3D_MM3D_BUILD)
+    if (pollingState.Mm3dLayout.Poll(left, right, pad && !hostGuiVisible && !Fast::Oot3d::DebugMenuOpen()))
+      Oot3dNativeGame::WriteGameLog(pollingState.Mm3dLayout.ShowBoth() ?
+          "MM3D dual screens" : "MM3D top LCD full screen");
+#endif
     if (pollingState.DebugMenuCombo.Update(debugCombo) && pollingState.SdlMenuCombo) Fast::Oot3d::ToggleDebugMenu();
   }
   if (Fast::Oot3d::DebugMenuOpen()) {
@@ -344,6 +349,33 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
   const auto selectedDevice = std::find_if(selectedController.Devices.begin(), selectedController.Devices.end(),
       [](const auto& device) { return device.Selected; });
   config = ControlsForDevice(config, selectedDevice != selectedController.Devices.end() ? &*selectedDevice : nullptr);
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  // Match the physical labels in kSwitchPadButtonBits, including custom profiles.
+  const auto label = [&](NativeControlAction action) {
+    using Button = NativeGamepadButton;
+    switch (config.Bindings[static_cast<size_t>(action)].Gamepad) {
+      case Button::A: return "A";
+      case Button::B: return "B";
+      case Button::X: return "X";
+      case Button::Y: return "Y";
+      case Button::Back: return "-";
+      case Button::Start: return "+";
+      case Button::LeftStick: return "LS";
+      case Button::RightStick: return "RS";
+      case Button::LeftShoulder: return "ZL";
+      case Button::RightShoulder: return "ZR";
+      case Button::LeftTrigger: return "L";
+      case Button::RightTrigger: return "R";
+      case Button::DpadUp: return "Up";
+      case Button::DpadDown: return "Dn";
+      case Button::DpadLeft: return "Lt";
+      case Button::DpadRight: return "Rt";
+      default: return "-";
+    }
+  };
+  pollingState.Mm3dItemButtons = {label(NativeControlAction::Y), label(NativeControlAction::X),
+                                  label(NativeControlAction::Zl), label(NativeControlAction::Zr)};
+#endif
   controls.ObserveDevices(std::move(selectedController.Devices));
 
   const int16_t triggerThreshold = static_cast<int16_t>(
@@ -635,8 +667,20 @@ PollNativeA32Input(Fast::Fast3dWindow &window,
       pointer.x = static_cast<int32_t>(remapped.X);
       pointer.y = static_cast<int32_t>(remapped.Y);
     }
+    uint32_t touchWidth = window.GetWidth();
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+    if (pollingState.Mm3dLayout.ShowBoth()) {
+      const auto left = Oot3dNativeGame::Mm3dDisplay::TopWidth(touchWidth);
+      pointer.x -= static_cast<int32_t>(left);
+      touchWidth -= left;
+    } else if (pollingState.Mm3dLayout.Menu()) {
+      touchWidth = Oot3dNativeGame::Mm3dDisplay::InventoryWidth(touchWidth);
+    } else if (pollingState.Mm3dLayout.Enabled) {
+      pointerPressed = false;
+    }
+#endif
     const auto touch = Oot3dNativeGame::MapHostPointerToNativeA32Touch(
-        pointer.x, pointer.y, window.GetWidth(), window.GetHeight(),
+        pointer.x, pointer.y, touchWidth, window.GetHeight(),
         pointerPressed, nativeTouchView);
     frame.Hid.TouchX = touch.X;
     frame.Hid.TouchY = touch.Y;
@@ -707,6 +751,10 @@ bool ResolveNativeA32TouchInputEnabled(
     Oot3dNativeGame::NativeA32Memory &memory,
     const Oot3dNativeGame::Oot3dNativeUiLifecycleBridge &uiLifecycleBridge,
     const NativeCandidateDispatchState &dispatch) {
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  // The right LCD is a touch surface even without OoT lifecycle callbacks.
+  if (!dispatch.TopScreenUiProfile) return true;
+#endif
   bool nativePageActive = false;
   if (dispatch.TopScreenUiProfile) {
     Oot3dNativeGame::TopScreenPauseDrawInputs pauseInputs;

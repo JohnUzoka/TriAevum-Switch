@@ -184,7 +184,9 @@ NativeA32HostResult NativeA32CtrHostServices::FailFsRequest(
                    << " size=" << (handle ? handle->Object->FileSize : 0U)
                    << " result=0x" << std::hex << result
                    << " reason=" << reason << " request=" << std::quoted(event.Name);
-        std::fprintf(stderr, "%s\n", diagnostic.str().c_str());
+        const auto line = diagnostic.str();
+        std::fprintf(stderr, "%s\n", line.c_str());
+        WriteGameLog(line);
     }
     event.Name += ":Unserved:" + std::string(reason);
     event.Handled = true;
@@ -212,7 +214,8 @@ NativeA32HostResult NativeA32CtrHostServices::FailFsRequest(
                (!file && header == kFsOpenArchiveRequest)) {
         reply[0] = (header & 0xFFFF0000U) | 0xC0U;
         words = 4U;
-    } else if (!file && (header == kFsOpenFileRequest || header == kFsOpenFileDirectlyRequest)) {
+    } else if ((file && header == kFileOpenLinkRequest) ||
+               (!file && (header == kFsOpenFileRequest || header == kFsOpenFileDirectlyRequest))) {
         reply[0] = (header & 0xFFFF0000U) | 0x42U;
         reply[2] = kMoveHandleDescriptor;
         words = 4U;
@@ -272,8 +275,13 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
         (event.Detail == kFileWriteRequest || event.Detail == kFileSetSizeRequest))
         file.SaveJournalWriter = saveWriter->NewWriterId();
     // Validate the reply BEFORE any disk mutation or backend allocation.
-    const uint32_t replyBytes = event.Detail == kFileReadRequest || event.Detail == kFileWriteRequest
-                                    ? 20U : event.Detail == kFileGetSizeRequest ? 16U : 8U;
+    uint32_t replyBytes = 8U;
+    if (event.Detail == kFileReadRequest || event.Detail == kFileWriteRequest)
+        replyBytes = 20U;
+    else if (event.Detail == kFileGetSizeRequest || event.Detail == kFileOpenLinkRequest)
+        replyBytes = 16U;
+    else if (event.Detail == kFileGetPriorityRequest)
+        replyBytes = 12U;
     if (!memory.IsWritable(commandBuffer, replyBytes)) {
         return fail(kFsBackendFailure, "unwritable-command-buffer");
     }
@@ -284,6 +292,12 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
                        memory.Write32(commandBuffer + 4U, kResultSuccess);
         if (header == kFileGetSizeResponse) {
             written = written && memory.Write64(commandBuffer + 8U, value, nullptr);
+        } else if (header == kFileGetPriorityResponse) {
+            written = written && memory.Write32(commandBuffer + 8U, file.FsPriority);
+        } else if (header == kFileOpenLinkResponse) {
+            written = written && memory.Write32(commandBuffer + 8U, kMoveHandleDescriptor) &&
+                      memory.Write32(commandBuffer + 12U, static_cast<uint32_t>(value));
+            if (!written) CloseHandle(static_cast<uint32_t>(value));
         } else if (header == kFileReadResponse || header == kFileWriteResponse) {
             written = written && memory.Write32(commandBuffer + 8U, static_cast<uint32_t>(value)) &&
                       memory.Write32(commandBuffer + 12U, descriptor) &&
@@ -296,6 +310,22 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
     };
+    if (event.Detail == kFileSetPriorityRequest) {
+        uint32_t priority = 0;
+        if (!memory.Read32(commandBuffer + 4U, &priority))
+            return fail(kInvalidBufferDescriptor, "missing-file-priority");
+        file.FsPriority = priority;
+        return reply(kFileSetPriorityResponse, "SetPriority");
+    }
+    if (event.Detail == kFileGetPriorityRequest) {
+        return reply(kFileGetPriorityResponse, "GetPriority");
+    }
+    if (event.Detail == kFileOpenLinkRequest) {
+        // Share the backing file, but Close and journal ownership are per session.
+        auto link = std::make_shared<KernelObject>(file);
+        link->SaveJournalWriter = 0U;
+        return reply(kFileOpenLinkResponse, "OpenLinkFile", CreateHandle(link));
+    }
     if (!romfs && !posted) {
         if (file.FileBackend) {
             file.FileSize = file.FileBackend->Size();
@@ -340,10 +370,14 @@ NativeA32HostResult NativeA32CtrHostServices::HandleRomFsRequest(
         }
         // config/unlock_master_quest acts only on /system.dat of the save archive
         // (oot3d_native_master_quest_unlock.h).
+#if defined(OOT3D_MM3D_BUILD)
+        constexpr bool masterQuestUnlock = false;
+#else
         const bool masterQuestUnlock = !romfs &&
                                        *sessionType == "client_session:file:savedata" &&
                                        IsSystemDataPath(file.FilePath) &&
                                        MasterQuestUnlockOptionEnabled();
+#endif
         if (writing) {
             std::vector<uint8_t> bytes(length);
             if (length && !memory.ReadBytes(address, bytes)) {
@@ -505,23 +539,57 @@ NativeA32HostResult NativeA32CtrHostServices::HandleFsRequest(
     // Validate before opening, creating, deleting, or resizing host files.
     const uint32_t replyBytes = event.Detail == kFsOpenFileRequest ||
                                 event.Detail == kFsOpenFileDirectlyRequest ||
-                                event.Detail == kFsOpenArchiveRequest ? 16U : 8U;
+                                event.Detail == kFsOpenArchiveRequest ? 16U :
+                                event.Detail == kFsGetPriorityRequest ? 12U : 8U;
     if (!memory.IsWritable(commandBuffer, replyBytes)) {
         return FailFsRequest(state, memory, commandBuffer, sessionType, event,
                              kFsBackendFailure, "unwritable-command-buffer");
     }
-    if (event.Detail == kFsInitializeRequest) {
+    const bool withSdk = event.Detail == kFsInitializeWithSdkVersionRequest;
+    if (event.Detail == kFsInitializeRequest || withSdk) {
+        // The SDK version precedes the calling-PID descriptor in the newer ABI.
+        uint32_t sdk = 0;
         uint32_t descriptor = 0;
-        if (memory.Read32(commandBuffer + 4U, &descriptor) &&
-            descriptor == kCallingPidDescriptor &&
-            memory.Write32(commandBuffer, kFsInitializeResponse) &&
-            memory.Write32(commandBuffer + 4U, kResultSuccess)) {
-            state.r[0] = kResultSuccess;
-            event.Name += ":Initialize";
-            event.Handled = true;
-            mSvcEvents.push_back(std::move(event));
-            return {NativeA32HostAction::Resume};
+        if ((withSdk && !memory.Read32(commandBuffer + 4U, &sdk)) ||
+            !memory.Read32(commandBuffer + (withSdk ? 8U : 4U), &descriptor) ||
+            descriptor != kCallingPidDescriptor) {
+            return FailFsRequest(state, memory, commandBuffer, sessionType, event,
+                                 kInvalidBufferDescriptor, "malformed-fs-request");
         }
+        if (!memory.Write32(commandBuffer, withSdk ? kFsInitializeWithSdkVersionResponse
+                                                   : kFsInitializeResponse) ||
+            !memory.Write32(commandBuffer + 4U, kResultSuccess))
+            return FailFsRequest(state, memory, commandBuffer, sessionType, event,
+                                 kFsBackendFailure, "reply-write-failed");
+        state.r[0] = kResultSuccess;
+        event.Name += withSdk ? ":InitializeWithSdkVersion" : ":Initialize";
+        if (withSdk) event.Detail = sdk;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
+    if (event.Detail == kFsSetPriorityRequest || event.Detail == kFsGetPriorityRequest) {
+        const bool set = event.Detail == kFsSetPriorityRequest;
+        const auto* session = LookupHandle(state.r[0]);
+        if (!session)
+            return FailFsRequest(state, memory, commandBuffer, sessionType, event,
+                                 kInvalidSessionHandle, "invalid-fs-session");
+        uint32_t priority = session->Object->FsPriority;
+        if (set && !memory.Read32(commandBuffer + 4U, &priority))
+            return FailFsRequest(state, memory, commandBuffer, sessionType, event,
+                                 kInvalidBufferDescriptor, "missing-fs-priority");
+        if (!memory.Write32(commandBuffer, set ? kFsSetPriorityResponse : kFsGetPriorityResponse) ||
+            !memory.Write32(commandBuffer + 4U, kResultSuccess) ||
+            (!set && !memory.Write32(commandBuffer + 8U, priority)))
+            return FailFsRequest(state, memory, commandBuffer, sessionType, event,
+                                 kFsBackendFailure, "reply-write-failed");
+        if (set) session->Object->FsPriority = priority;
+        state.r[0] = kResultSuccess;
+        event.Name += set ? ":SetPriority" : ":GetPriority";
+        event.Detail = priority;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
     }
     if (event.Detail == kFsOpenFileDirectlyRequest) {
         std::array<uint32_t, 12> words{};

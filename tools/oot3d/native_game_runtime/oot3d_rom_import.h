@@ -74,13 +74,14 @@ struct FileIdentity {
                            const Digest& digest);
 
 enum class Adaptation {
-    None,     // inputs are already the canonical EUR execution inputs
+    None,     // no source-to-execution content adaptation; copy exact bytes
     UsaToEur, // COPY recipe for code, oot3d_usa_resources_to_eur_v2 for RomFS
 };
 
 struct Revision {
     const char* Id;   // TriAevum recipe id
     const char* Name; // shown to the player
+    std::uint64_t ProgramId = 0; // 0 only for legacy recipes without an explicit ID
     FileIdentity SourceCode, SourceExheader, SourceRomFs;
     FileIdentity Code, Exheader, RomFs; // execution inputs written to game/
     Adaptation Adapt;
@@ -153,6 +154,9 @@ inline constexpr const char* kReceiptName = "rom_import.json";
 // file names, sizes and modification times), so boot can skip the import.
 [[nodiscard]] bool ImportIsCurrent(const Source& source,
                                    const std::filesystem::path& gameDirectory);
+// Verifies a prepared game/ after its original dump has been removed.
+[[nodiscard]] bool PreparedGameMatchesSupportedRevision(
+    const std::filesystem::path& gameDirectory);
 
 // Deletes the player's dump after a successful import (player opt-in only).
 void RemoveSource(const Source& source);

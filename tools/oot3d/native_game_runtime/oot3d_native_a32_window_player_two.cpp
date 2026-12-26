@@ -438,6 +438,10 @@ bool SplitScreenUiComposition::TakeCommandListPassSpans(
 }
 
 void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig& instance) {
+#if defined(OOT3D_MM3D_BUILD)
+    static_cast<void>(instance);
+    return;
+#else
     // Its frustum: the half's 8:9 shape (only the frustum PC; its actor
     // culling stays the game's own).
     if (mConfig.TallPresentation.has_value()) mBlockEntryPcs.push_back(kMtx4x4BuildFrustum);
@@ -500,6 +504,7 @@ void SplitScreenPlayerTwo::Install(Oot3dNativeGame::NativeHeadlessInstanceConfig
     instance.Mounted = [this](Oot3dNativeGame::NativeA32Process& process, std::string* error) {
         return Mounted(process, error);
     };
+#endif
 }
 
 void SplitScreenPlayerTwo::Attach(Oot3dNativeGame::NativeHeadlessInstance& instance,

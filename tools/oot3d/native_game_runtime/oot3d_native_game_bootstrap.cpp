@@ -112,10 +112,17 @@ void PrintOot3dNativeGameUsage() {
 }
 
 bool ParseOot3dNativeGameArgs(int argc, char** argv, Oot3dNativeGameLaunch& launch) {
+#if defined(OOT3D_MM3D_BUILD)
+    launch.Host.ApplicationName = "The Legend of Zelda: Majora's Mask 3D (USA v1.1)";
+    launch.Host.ApplicationId = "mm3d_switch";
+    launch.Host.ConfigurationPath =
+        "sdmc:/switch/mm3d/config/mm3d_native_game.json";
+#else
     // The window title: the Ocarina of Time 3D project of TriAevum (UTF-8).
     launch.Host.ApplicationName = "TriAevum \xE2\x80\x94 Echoes of Time";
     launch.Host.ApplicationId = "oot3d_native_game";
     launch.Host.ConfigurationPath = "oot3d_native_game.json";
+#endif
     launch.Host.BackendId = 2;
     bool gameplayTimingExplicit = false;
     bool simulationRateExplicit = false;
@@ -500,6 +507,29 @@ bool ParseOot3dNativeGameArgs(int argc, char** argv, Oot3dNativeGameLaunch& laun
     }
 #endif
 
+#if defined(OOT3D_MM3D_BUILD)
+    // A custom forwarder cannot redirect MM3D's manifest, save, config, or
+    // resource reads into the OoT installation.
+    launch.UiProfile = Oot3dNativeGame::Oot3dUiProfile::Oot3d;
+    launch.TopScreenTextureOverridePackPath.clear();
+    launch.TopScreenUiAtlasHdPath.clear();
+    launch.TopScreenHdTexturesPath.clear();
+    launch.TopScreenConfigPath.clear();
+    launch.A32ProcessManifestPath =
+        "sdmc:/switch/mm3d/game/oot3d_native_process_manifest.json";
+    launch.SaveDataDirectory = "sdmc:/switch/mm3d/savedata";
+    launch.Host.ResourceRoot = "sdmc:/switch/mm3d/resources.o2r";
+    launch.Host.ConfigurationPath =
+        "sdmc:/switch/mm3d/config/mm3d_native_game.json";
+    launch.ControlConfigPath = "sdmc:/switch/mm3d/config/mm3d_controls.json";
+    launch.RendererCacheDirectory = "sdmc:/switch/mm3d/cache/renderer";
+    launch.DisableMassAot = true;
+    launch.DisableTrueAotBlocks = true;
+    launch.DisableManualCompiledFunctions = true;
+    launch.DisableTypedGameplay = true;
+    launch.DisableWholeAot = false;
+    launch.DisableCompiledFunctions = false;
+#endif
     if (!launch.TopScreenConfigPath.empty()) {
         if (launch.UiProfile != Oot3dNativeGame::Oot3dUiProfile::TopScreen) {
             throw std::runtime_error(

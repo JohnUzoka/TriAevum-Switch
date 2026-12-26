@@ -319,6 +319,18 @@ bool PicaTargets::ApplyDynamicScale(const PicaTargetKey& key, PicaTarget& target
     return true;
 }
 
+const PicaDisplay* PicaTargets::FindEffect(uint64_t ns, const Renderer3ds::PicaTextureView& texture) const {
+    if (!PicaEffectTexture(texture)) return nullptr;
+    const auto it = mDisplays.find({ns, texture.PhysicalAddress});
+    if (it == mDisplays.end()) return nullptr;
+    const auto& image = it->second;
+    // The small blur passes read this frame. The previous scene image can
+    // be sampled once more before the game refreshes it at the end of a frame.
+    if (!image.EffectFrame || mFrame - *image.EffectFrame > (texture.Width == 256 ? 1U : 0U) ||
+        image.AllocWidth != texture.Width || image.AllocHeight != texture.Height) return nullptr;
+    return &image;
+}
+
 PicaDisplay* PicaTargets::GetDisplay(uint64_t targetNamespace, uint32_t outputAddress, uint32_t width,
                                      uint32_t height, uint32_t allocWidth, uint32_t allocHeight) {
     auto [found, inserted] = mDisplays.try_emplace({targetNamespace, outputAddress});

@@ -1,4 +1,5 @@
 #include "oot3d_native_pica_submission.h"
+#include "mm3d_display.h"
 #include "oot3d_cpu_phase_probe.h"
 #include "oot3d_native_capture_clock.h"
 #include "oot3d_native_pica_transfer.h"
@@ -1471,6 +1472,13 @@ bool Oot3dNativePicaSubmissionQueue::SubmitDrawLocked(
                                  : RuntimeProfileClock::time_point{};
     const uint32_t colorTarget =
         submission.State.Framebuffer.ColorPhysicalAddress;
+    if (mMm3dLowerTransfers) {
+        const auto& fb = submission.State.Framebuffer;
+        const auto& vp = submission.State.Viewport;
+        mMm3dLowerSource = fb.Width == 512 && fb.Height == 400 && fb.ColorFormat == 0 &&
+                           !fb.Flipped && vp.CornerX == 0 && vp.CornerY == 0 &&
+                           vp.HalfWidth == 120 && vp.HalfHeight == 160 ? colorTarget : 0;
+    }
     mKnownColorRenderTargets.insert(colorTarget);
     mInvalidatedColorRenderTargets.erase(colorTarget);
     for (auto transfer = mRestoredDisplayTransfersAwaitingTarget.begin();
@@ -1501,7 +1509,11 @@ bool Oot3dNativePicaSubmissionQueue::SubmitDisplayTransfer(
     if (cpuCopySuppressed != nullptr) {
         *cpuCopySuppressed = false;
     }
-    const auto inputPhysical = mMemory.TranslateGuest(transfer.InputAddress, 1U);
+    auto inputPhysical = mMemory.TranslateGuest(transfer.InputAddress, 1U);
+    if (mMm3dLowerSource && inputPhysical && !mKnownColorRenderTargets.contains(*inputPhysical)) {
+        *inputPhysical = Mm3dDisplay::LowerSource(mMm3dLowerSource, *inputPhysical,
+            transfer.InputSize, transfer.OutputSize, transfer.Flags, transfer.TextureCopyBytes);
+    }
     Oot3dPicaTextureCopyPlan copyPlan;
     std::vector<RawCopySpan> rawCopyDestinations;
     if (transfer.TextureCopyBytes != 0U) {
@@ -2197,6 +2209,7 @@ bool Oot3dNativePicaSubmissionQueue::RestoreState(
         // invalidated: a CPU transfer remains safe immediately, and its GPU
         // replay is materialized only after a real draw recreates ownership.
         mKnownColorRenderTargets.clear();
+        mMm3dLowerSource = 0;
         mInvalidatedColorRenderTargets =
             std::move(invalidatedColorRenderTargets);
         mInvalidatedColorRenderTargets.insert(

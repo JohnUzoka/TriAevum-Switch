@@ -59,11 +59,15 @@ namespace {
 // over completed/failed.
 void WriteSwitchBootStatus(const char* status, const std::string& detail = {},
                            const std::string& extra = {}) {
+    const std::string stage = Oot3dNativeGame::CurrentSwitchBootStage();
     std::string text = std::string("status=") + status + '\n' +
-                       "whole_aot_functions=12419\n"
-                       "host_boundaries=3\n"
-                       "residual_a32=0\n"
-                       "romfs_mods=" + Oot3dNativeGame::RomFsModsStartupState().BootStatus + '\n';
+                       "stage=" + (stage.empty() ? "unavailable" : stage) + '\n';
+#if defined(OOT3D_MM3D_BUILD)
+    text += "game=mm3d_usa_v1.1\nfixed_address_hook_count=0\n";
+#else
+    text += "whole_aot_functions=12419\nhost_boundaries=3\nresidual_a32=0\n";
+#endif
+    text += "romfs_mods=" + Oot3dNativeGame::RomFsModsStartupState().BootStatus + '\n';
     if (!detail.empty()) {
         text += "detail=" + detail + '\n';
     }
@@ -224,9 +228,13 @@ int main(int argc, char** argv) {
 #if defined(__SWITCH__)
         // Before anything else, so a launch that ends before the game window
         // leaves the stage it reached and how it was started.
+        const bool stageLogReady = Oot3dNativeGame::BeginSwitchBootStageLog();
         const auto launchEnvironment = ReadSwitchLaunchEnvironment(argc, argv);
+        Oot3dNativeGame::RecordSwitchBootStage("launch_environment_read");
         WriteSwitchBootStatus("starting", {},
-                              Oot3dNativeGame::FormatSwitchLaunchEnvironment(launchEnvironment));
+                              Oot3dNativeGame::FormatSwitchLaunchEnvironment(launchEnvironment) +
+                                  std::string("startup_stage_log=") +
+                                  (stageLogReady ? "ready\n" : "unavailable\n"));
         Oot3dNativeGame::WriteGameLog(Oot3dNativeGame::FormatSwitchLaunchLine(launchEnvironment));
         if (!launchEnvironment.Arguments.empty())
             launch.SwitchNroLaunchPath = launchEnvironment.Arguments.front();
@@ -238,23 +246,41 @@ int main(int argc, char** argv) {
                 Oot3dNativeGame::SeedConfigDefaults("sdmc:/switch/mm3d/config"));
             !line.empty())
             Oot3dNativeGame::WriteGameLog(std::move(line));
+        Oot3dNativeGame::RecordSwitchBootStage("config_defaults_seeded");
         PlaceSwitchMainThread();
+        Oot3dNativeGame::RecordSwitchBootStage("main_thread_placed");
         // Instrumented (PGO generate) build only: stream the counts to
         // sdmc:/switch/mm3d/pgo (oot3d_whole_aot_gcov.h).
         Oot3dNativeGame::Oot3dWholeAotPgoStart();
+        Oot3dNativeGame::RecordSwitchBootStage("pgo_runtime_initialized");
         // First launch: prepare game/ from the player's decrypted dump
         // before anything reads the manifest or the RomFS.
-        if (!Oot3dNativeGame::RunSwitchRomImport())
+        Oot3dNativeGame::RecordSwitchBootStage("rom_import_started");
+        if (!Oot3dNativeGame::RunSwitchRomImport()) {
+            Oot3dNativeGame::RecordSwitchBootStage("rom_import_waiting_for_user");
+            WriteSwitchBootStatus("waiting_for_import");
             return 0;
+        }
+        Oot3dNativeGame::RecordSwitchBootStage("rom_import_ready");
         // The TopScreen HUD textures come from a mod the release cannot ship:
         // offer to download it and build config/atlas_overrides.o3tu from
         // game/romfs.bin before the launch arguments look for the pack, on
         // the same console as the import.
-        if (!Oot3dNativeGame::RunSwitchTopScreenImport())
+#if defined(OOT3D_MM3D_BUILD)
+        Oot3dNativeGame::RecordSwitchBootStage("topscreen_import_skipped_for_mm3d");
+#else
+        Oot3dNativeGame::RecordSwitchBootStage("topscreen_import_started");
+        if (!Oot3dNativeGame::RunSwitchTopScreenImport()) {
+            Oot3dNativeGame::RecordSwitchBootStage("topscreen_import_waiting_for_user");
+            WriteSwitchBootStatus("waiting_for_topscreen_import");
             return 0;
+        }
+        Oot3dNativeGame::RecordSwitchBootStage("topscreen_import_ready");
+#endif
         // RomFS mods (oot3d_romfs_mods.h): files in mods/<name>/romfs/
         // replace the game's own through an overlay over game/romfs.bin.
         // No mods folder or config/no_romfs_mods: no scan, no argument.
+        Oot3dNativeGame::RecordSwitchBootStage("romfs_mods_preparing");
         const Oot3dNativeGame::RomFsModsStartupResult romFsMods = Oot3dNativeGame::PrepareRomFsMods({
             "sdmc:/switch/mm3d/config",
             "sdmc:/switch/mm3d/mods",
@@ -269,16 +295,22 @@ int main(int argc, char** argv) {
             "sdmc:/switch/mm3d/game/romfs_mods.o3ro",
             "sdmc:/switch/mm3d/game/romfs_mods.json",
             [] {
-                Oot3dNativeGame::StartupScreen("Ocarina of Time 3D - mods").Show(
+#if defined(OOT3D_MM3D_BUILD)
+            Oot3dNativeGame::StartupScreen("Majora's Mask 3D - mods").Show(
+#else
+            Oot3dNativeGame::StartupScreen("Ocarina of Time 3D - mods").Show(
+#endif
                     "Applying the mods in switch/mm3d/mods/ to the game's files...\n"
                     "This happens again only when a mod file changes.\n");
             }});
         for (const std::string& line : romFsMods.LogLines)
             Oot3dNativeGame::WriteGameLog(line);
         Oot3dNativeGame::RomFsModsStartupState() = {romFsMods.BootStatus, romFsMods.PanelLine};
+        Oot3dNativeGame::RecordSwitchBootStage("romfs_mods_ready");
         std::string romFsOverlayArgument = romFsMods.Overlay ? romFsMods.Overlay->string() : std::string();
         // The start-up console gives the window back to SDL/deko3d.
         Oot3dNativeGame::CloseStartupScreen();
+        Oot3dNativeGame::RecordSwitchBootStage("startup_screen_closed");
         // A Mesa built with its Horizon disk cache (see docs) stores compiled
         // GLSL and nvc0 code here; the stock devkitPro Mesa ignores these.
         setenv("MESA_SHADER_CACHE_DIR", "sdmc:/switch/mm3d/mesacache", 0);
@@ -286,6 +318,7 @@ int main(int argc, char** argv) {
         // An update installed by the previous run swaps its remaining files
         // now, before anything opens them (oot3d_update_release.h).
         Oot3dNativeGame::FinishPendingUpdate("sdmc:/switch/mm3d");
+        Oot3dNativeGame::RecordSwitchBootStage("pending_update_finished");
         // SDL's positional face-button convention is useful for portable PC
         // layouts, but the Switch build should follow the labels printed on
         // Joy-Con and Pro Controllers: A is A, B is B, and so on.
@@ -304,7 +337,13 @@ int main(int argc, char** argv) {
             const_cast<char*>("--save-data"),
             const_cast<char*>("sdmc:/switch/mm3d/savedata"),
             const_cast<char*>("--ui-profile"),
-            const_cast<char*>("topscreen"),
+            const_cast<char*>(
+#if defined(OOT3D_MM3D_BUILD)
+                "oot3d"
+#else
+                "topscreen"
+#endif
+                ),
             const_cast<char*>("--topscreen-config"),
             const_cast<char*>(
                 "sdmc:/switch/mm3d/config/topscreen_ui.json"),
@@ -313,9 +352,20 @@ int main(int argc, char** argv) {
                 "sdmc:/switch/mm3d/config/atlas_overrides.o3tu"),
             const_cast<char*>("--controls-config"),
             const_cast<char*>(
-                "sdmc:/switch/mm3d/config/oot3d_controls.json"),
+#if defined(OOT3D_MM3D_BUILD)
+                "sdmc:/switch/mm3d/config/mm3d_controls.json"
+#else
+                "sdmc:/switch/mm3d/config/oot3d_controls.json"
+#endif
+                ),
             const_cast<char*>("--gameplay-timing"),
-            const_cast<char*>("native30_interpolated"),
+            const_cast<char*>(
+#if defined(OOT3D_MM3D_BUILD)
+                "native30_no_interpolation"
+#else
+                "native30_interpolated"
+#endif
+                ),
             const_cast<char*>("--presentation-rate"),
             const_cast<char*>("30"),
         };
@@ -326,14 +376,19 @@ int main(int argc, char** argv) {
         // (at 30 it presents Original30, nothing interpolated): the timing
         // contract must allow interpolation so L3+R3 > Video > FPS can
         // switch to 60 while the game runs (oot3d_native_launch_frame_rate.h).
+#if !defined(OOT3D_MM3D_BUILD)
         if (std::ifstream("sdmc:/switch/mm3d/config/fps60")) {
             homebrewArguments[20] = const_cast<char*>("60");
         }
+#endif
         // config/atlas_overrides.o3tu is built on the console from the
         // third-party TopScreen mod (RunSwitchTopScreenImport), which a release
         // cannot ship: without it the TopScreen UI runs without texture
         // overrides instead of refusing to start.
         std::vector<char*> homebrewArgv(homebrewArguments.begin(), homebrewArguments.end());
+#if defined(OOT3D_MM3D_BUILD)
+        homebrewArgv.erase(homebrewArgv.begin() + 11, homebrewArgv.begin() + 15);
+#else
         if (!std::filesystem::is_regular_file(homebrewArguments[14])) {
             homebrewArgv.erase(homebrewArgv.begin() + 13, homebrewArgv.begin() + 15);
         } else {
@@ -352,6 +407,7 @@ int main(int argc, char** argv) {
                 homebrewArgv.push_back(const_cast<char*>("sdmc:/switch/mm3d/config/topscreen_hd"));
             }
         }
+#endif
         // The overlay the RomFS mods step composed (absent: as before mods).
         if (!romFsOverlayArgument.empty()) {
             homebrewArgv.push_back(const_cast<char*>("--romfs-overlay"));
@@ -365,6 +421,7 @@ int main(int argc, char** argv) {
             argc = static_cast<int>(homebrewArgv.size());
             argv = homebrewArgv.data();
         }
+        Oot3dNativeGame::RecordSwitchBootStage("launch_arguments_prepared");
 #else
         preparedArguments = PrepareNativeGameArguments(argc, argv);
         if (!preparedArguments.Pointers.empty()) {
@@ -402,6 +459,35 @@ int main(int argc, char** argv) {
             return 2;
 #endif
         }
+#if defined(OOT3D_MM3D_BUILD)
+        launch.UiProfile = Oot3dNativeGame::Oot3dUiProfile::Oot3d;
+        launch.TopScreenTextureOverridePackPath.clear();
+        launch.TopScreenUiAtlasHdPath.clear();
+        launch.TopScreenHdTexturesPath.clear();
+        launch.TopScreenConfigPath.clear();
+        launch.ProfileA32Blocks = false;
+        launch.ExtendedDiagnostics = false;
+        launch.A32BlockTracePath.clear();
+        launch.GameplayTiming =
+            Oot3dNativeGame::GameplayTimingMode::Native30NoInterpolation;
+        launch.PresentationRateHz = 30U;
+        launch.DisableMassAot = true;
+        launch.DisableTrueAotBlocks = true;
+        launch.DisableManualCompiledFunctions = true;
+        launch.DisableTypedGameplay = true;
+        launch.DisableWholeAot = false;
+        launch.DisableCompiledFunctions = false;
+        launch.A32ProcessManifestPath =
+            "sdmc:/switch/mm3d/game/oot3d_native_process_manifest.json";
+        launch.SaveDataDirectory = "sdmc:/switch/mm3d/savedata";
+        launch.Host.ResourceRoot = "sdmc:/switch/mm3d/resources.o2r";
+        launch.Host.ConfigurationPath =
+            "sdmc:/switch/mm3d/config/mm3d_native_game.json";
+        launch.ControlConfigPath =
+            "sdmc:/switch/mm3d/config/mm3d_controls.json";
+        launch.RomFsOverlayPath = romFsOverlayArgument;
+#endif
+        Oot3dNativeGame::RecordSwitchBootStage("launch_arguments_parsed");
 
 #if defined(OOT3D_REQUIRE_WHOLE_AOT_PLUGIN_V2)
         if (!Oot3dNativeGame::Oot3dWholeAotPluginV2Available()) {
@@ -413,8 +499,11 @@ int main(int argc, char** argv) {
 #if defined(__SWITCH__)
         WriteSwitchBootStatus("launching");
 #endif
+        Oot3dNativeGame::RecordSwitchBootStage("renderer_environment_configuring");
         ConfigurePicaAotShaders(launch);
+        Oot3dNativeGame::RecordSwitchBootStage("renderer_environment_configured");
 #ifdef OOT3D_NATIVE_A32_WINDOW_AVAILABLE
+        Oot3dNativeGame::RecordSwitchBootStage("native_window_entered");
         RunOot3dNativeA32Window(launch);
         ClearLaunchMarkerForDemo();
 #if defined(__SWITCH__)
@@ -426,6 +515,7 @@ int main(int argc, char** argv) {
         // Destroy those locals on return before tearing the context down.
         DestroyContextForDemo();
 #if defined(__SWITCH__)
+        Oot3dNativeGame::RecordSwitchBootStage("application_completed");
         WriteSwitchBootStatus("completed");
         // Exit game (L3+R3) ends the application instead of returning to the
         // homebrew loader: on return hbl maps the next NRO into memory this

@@ -1,6 +1,7 @@
 // Pure parts of the deko3d backend (docs/DEKO3D_PROGRESS.md): what runs
 // without a GPU is tested here on the host.
 #include "fast/backends/gfx_deko3d.h"
+#include "mm3d_display.h"
 #include "fast/backends/gfx_deko3d_pica_copies.h"
 #include "fast/backends/gfx_deko3d_pica_pipeline.h"
 #include "fast/backends/gfx_deko3d_pica_snapshot.h"
@@ -85,6 +86,9 @@ void TestShaderPack() {
   std::string error;
   Require(index.Parse(MakePack(10, 20), &error), "valid pack");
   Require(index.Count() == 2, "two entries");
+  Require(index.Entries()[0].Key == 10 && index.Entries()[1].Key == 20 &&
+          index.AlignedCodeBytes(256) == 512 && index.AlignedCodeBytes(8) == 16,
+          "preparation counts each shader with alignment padding");
   ShaderStage stage = ShaderStage::Vertex;
   const auto blob = index.Find(20, &stage);
   Require(blob.size() == 8 && blob[4] == 0x42 && stage == ShaderStage::Fragment, "finds entry 20");
@@ -677,6 +681,94 @@ void TestTargetsAndRects() {
   Require(a == b && PicaTargetKeyHash{}(a) == PicaTargetKeyHash{}(b), "equal key");
   b.DepthFormat = 2;
   Require(!(a == b), "depth format distinguishes");
+}
+
+struct TestTargetSet {
+  std::array<Fast::Deko3d::PicaTargetKey, 7> Keys{};
+  std::array<unsigned, 7> Clears{};
+  template <typename F> void ForEach(F visit) {
+    for (size_t i = 0; i != Keys.size(); ++i) visit(Keys[i], Clears[i]);
+  }
+};
+
+void TestMm3dScreens() {
+  using namespace Fast::Deko3d;
+  using namespace Oot3dNativeGame::Mm3dDisplay;
+  Layout layout{true};
+  Require(!layout.Poll(false, true, true) && layout.Poll(false, false, true) && layout.Dual,
+          "R3 release shows lower LCD");
+  layout.Poll(false, true, true);
+  layout.Poll(true, true, true);
+  Require(!layout.Poll(false, false, true) && layout.Dual, "menu chord leaves layout intact");
+  layout.Poll(false, true, true);
+  Require(layout.Poll(false, false, true) && !layout.Dual, "R3 restores top LCD");
+  layout.FileMenu = true;
+  Require(layout.ShowBoth() && !layout.Menu(), "file select shows both LCDs automatically");
+  layout.Poll(false, true, true);
+  layout.FileMenu = false;
+  Require(!layout.Poll(false, false, true) && !layout.ShowBoth(), "file select restores fullscreen");
+  layout.Dual = true;
+  layout.FileMenu = true;
+  layout.Poll(false, true, true);
+  layout.Poll(false, false, true);
+  layout.FileMenu = false;
+  Require(layout.ShowBoth(), "file select preserves manual dual mode");
+  layout.Dual = false;
+  layout.InventoryPage = 4;
+  Require(layout.Menu(), "Items opens the inventory layout");
+  layout.Dual = true;
+  Require(!layout.Menu(), "R3 keeps the normal dual layout");
+  for (const unsigned width : {1280U, 1920U}) {
+    const auto height = width * 9 / 16;
+    const auto grid = PlanPicaScanout(240, 320, 480, 1.5F, InventoryWidth(width), height);
+    Require(grid.Viewport.Width == int(height) && grid.Viewport.Height == int(height * 3 / 4)
+            && grid.Viewport.Y == int(height / 8), "inventory touch grid fit");
+    const auto full = PlanPicaScanout(240, 400, 600, 1.5F, width, height, false, true);
+    Require(full.CoversWindow && full.Viewport.X == 0 && full.Viewport.Y == 0 &&
+            full.Viewport.Width == int(width) && full.Viewport.Height == int(height), "full LCD viewport");
+    const auto lower = PlanPicaScanout(240, 320, 480, 1.5F, width - TopWidth(width), height);
+    Require(lower.Viewport.Width == int(width - TopWidth(width)), "lower LCD fit");
+  }
+  // Replay the sizes sharing one D24S8 attachment, with the scene last.
+  TestTargetSet set;
+  const uint32_t base = 0x600000;
+  set.Keys = {{{2, 1, base, 16, 32, 0, 3}, {2, 2, base, 32, 64, 0, 3},
+               {2, 3, base, 32, 64, 0, 3}, {2, 4, base, 16, 32, 0, 3},
+               {2, 5, base, 64, 128, 0, 3}, {2, 6, base, 512, 400, 0, 3},
+               {3, 7, base, 512, 400, 0, 3}}};
+  Fast::Renderer3ds::PicaMemoryFillView fill{2, base, base + 512 * 400 * 4, 0xffffff, 0x201};
+  auto clear = [](const auto&, unsigned& count, PicaFillCoverage coverage) {
+    Require(coverage.Depth && !coverage.Color, "shared depth only");
+    ++count;
+  };
+  Require(VisitPicaFillTargets(set, fill, clear) == 6 &&
+          set.Clears == std::array<unsigned, 7>{1, 1, 1, 1, 1, 1, 0}, "all depth aliases in namespace");
+  fill.EndPhysicalAddress = base + 32 * 64 * 4;
+  Require(VisitPicaFillTargets(set, fill, clear) == 4 && set.Clears[5] == 1, "partial fill excludes scene");
+
+  Fast::Renderer3ds::PicaDisplayTransferView t{};
+  t.InputPhysicalAddress = 1;
+  t.OutputPhysicalAddress = 2;
+  t.InputWidth = 512;
+  t.InputHeight = 400;
+  t.OutputWidth = 256;
+  t.OutputHeight = 200;
+  t.Flags = 0x02000020;
+  Require(PicaEffectTransfer(t) && PicaEffectTextureHeight(t.OutputHeight) == 256, "padded scene copy");
+  t.Present = true;
+  Require(!PicaEffectTransfer(t), "LCD cannot be captured as an effect");
+  t.Present = false;
+  t.InputWidth = 64;
+  t.InputHeight = 128;
+  t.OutputWidth = 32;
+  t.OutputHeight = 64;
+  Require(PicaEffectTransfer(t) && PicaEffectTarget(32, 64) && PicaEffectTarget(16, 32),
+          "blur texture chain");
+  Fast::Renderer3ds::PicaTextureView texture{};
+  texture.Width = texture.Height = 256;
+  Require(PicaEffectTexture(texture), "RGBA8 scene");
+  texture.NativeFormat = 3;
+  Require(!PicaEffectTexture(texture), "unrelated texture uses ordinary decoder");
 }
 
 void TestFills() {
@@ -1534,6 +1626,7 @@ int main() {
   TestCullPlan();
   TestTargetsAndRects();
   TestFills();
+  TestMm3dScreens();
   TestTransferAndScanout();
   TestTopScreenLineSamples();
   TestSplitScreenFill();

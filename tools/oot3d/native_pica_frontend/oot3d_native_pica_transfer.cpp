@@ -263,11 +263,33 @@ bool ExecuteOot3dPicaMemoryFill(const Oot3dPicaMemoryFill& fill,
         static_cast<uint8_t>(fill.Value >> 8U),
         static_cast<uint8_t>(fill.Value >> 16U),
         static_cast<uint8_t>(fill.Value >> 24U)};
-    std::vector<uint8_t> bytes(size);
-    for (size_t offset = 0; offset < bytes.size(); ++offset) {
-        bytes[offset] = value[offset % elementSize];
+    // MM3D clears both 512x400 buffers for each LCD. The CPU mirror still
+    // needs every write even when the GPU handles the visible clear.
+    if (!memory.RangeWatchActive() &&
+        std::all_of(value.begin() + 1, value.begin() + elementSize,
+                    [&](uint8_t byte) { return byte == value[0]; })) {
+        return memory.Fill(fill.StartAddress, size, value[0]);
     }
-    return memory.WriteBytes(fill.StartAddress, bytes);
+    // Build a repeated little-endian pattern with bulk copies, including
+    // 24-bit elements and any final partial element. Keep the normal write
+    // bookkeeping (watch counters, observers and exclusive reservations).
+    const auto pattern = [](size_t count, const std::array<uint8_t, 4>& bytes, size_t stride) {
+        std::vector<uint8_t> result(count);
+        size_t filled = std::min(count, stride);
+        std::copy_n(bytes.begin(), filled, result.begin());
+        while (filled < count) {
+            const auto chunk = std::min(filled, count - filled);
+            std::copy_n(result.data(), chunk, result.data() + filled);
+            filled += chunk;
+        }
+        return result;
+    };
+    constexpr size_t depthBytes = 512U * 400U * 4U;
+    if (elementSize == 4 && fill.Value == 0x00ffffffU && size == depthBytes) {
+        static const auto depthClear = pattern(depthBytes, {255, 255, 255, 0}, 4);
+        return memory.WriteBytes(fill.StartAddress, depthClear);
+    }
+    return memory.WriteBytes(fill.StartAddress, pattern(size, value, elementSize));
 }
 
 bool ExecuteOot3dPicaDisplayTransfer(

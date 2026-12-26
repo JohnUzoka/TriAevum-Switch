@@ -206,6 +206,18 @@ class ShaderPackIndex {
         return {mBytes.data() + found->Offset, found->Size};
     }
 
+    [[nodiscard]] std::span<const ShaderPackEntry> Entries() const noexcept { return mEntries; }
+
+    // Each stage starts on a code-memory boundary. Include final padding so
+    // the caller can safely append the renderer's built-in programs.
+    [[nodiscard]] uint64_t AlignedCodeBytes(uint32_t alignment) const noexcept {
+        uint64_t bytes = 0;
+        for (const auto& entry : mEntries) {
+            bytes += ((uint64_t{entry.Size} + alignment - 1) / alignment) * alignment;
+        }
+        return bytes;
+    }
+
     [[nodiscard]] size_t Count() const noexcept {
         return mEntries.size();
     }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 
 #if !defined(OOT3D_CTR_HOST_SERVICE_PICA_ONLY)
 #include <spdlog/spdlog.h>
@@ -232,7 +233,7 @@ bool NativeA32CtrHostServices::WritePicaHardwareRegisters(
 }
 
 bool NativeA32CtrHostServices::SubmitPicaGspCommand(
-    const Oot3dGspCommandPacket& packet, std::span<const uint32_t> commandWords,
+    NativeA32Memory& memory, const Oot3dGspCommandPacket& packet, std::span<const uint32_t> commandWords,
     NativeA32CtrPicaSubmissionResult* result, std::string* error) {
     if (result == nullptr) {
         if (error != nullptr) {
@@ -243,6 +244,43 @@ bool NativeA32CtrHostServices::SubmitPicaGspCommand(
     *result = {};
 #if !defined(OOT3D_CTR_HOST_SERVICE_PICA_ONLY)
     if (mConfig.PicaFrontend != nullptr) {
+#if defined(OOT3D_MM3D_BUILD)
+        if ((packet.Control & 0xFFU) == static_cast<uint32_t>(Oot3dGspCommandId::SubmitCommandList)) {
+            // Follow both channels, including the jump back from a shared
+            // list. Only a real IRQ register write may finish the submission.
+            Oot3dPicaCommandChain chain;
+            auto current = packet;
+            std::vector<uint32_t> snapshot;
+            uint64_t totalBytes = commandWords.size_bytes();
+            for (unsigned jumps = 0; ; ++jumps) {
+                if (!mConfig.PicaFrontend->SubmitGspCommand(current, commandWords, error,
+                                                           nullptr, nullptr, nullptr, &chain))
+                    return false;
+                if (!chain.Jump) return true;
+
+                // The same linear memory mapping as the PICA physical view.
+                constexpr uint32_t linearPhysicalBase = 0x20000000U;
+                const uint32_t offset = chain.PhysicalAddress - linearPhysicalBase;
+                totalBytes += chain.SizeBytes;
+                if (jumps >= 4096U || totalBytes > 0x04000000U || chain.SizeBytes == 0U ||
+                    chain.PhysicalAddress < linearPhysicalBase ||
+                    uint64_t{offset} + chain.SizeBytes > mConfig.LinearHeapSize ||
+                    uint64_t{mConfig.LinearHeapBaseAddress} + offset + chain.SizeBytes > (1ULL << 32)) {
+                    if (error) *error = "invalid or excessive PICA command-buffer chain";
+                    return false;
+                }
+                current.Parameters[0] = mConfig.LinearHeapBaseAddress + offset;
+                current.Parameters[1] = chain.SizeBytes;
+                snapshot.resize(chain.SizeBytes / sizeof(uint32_t));
+                if (!memory.ReadBytes(current.Parameters[0],
+                                      {reinterpret_cast<uint8_t*>(snapshot.data()), chain.SizeBytes})) {
+                    if (error) *error = "unreadable PICA command buffer";
+                    return false;
+                }
+                commandWords = snapshot;
+            }
+        }
+#endif
         return mConfig.PicaFrontend->SubmitGspCommand(
             packet, commandWords, error, &result->DisplayTransferDeferredToGpu,
             &result->MemoryFillDeferredToGpu,
@@ -692,7 +730,6 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvc(
 NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
     uint32_t immediate, oot3d::recomp::a32::GuestState& state,
     NativeA32Memory& memory, NativeA32HostContext& context) {
-    static_cast<void>(memory);
     NativeA32CtrSvcEvent event;
     event.Immediate = immediate;
     event.Pc = state.r[15];
@@ -700,6 +737,61 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
     switch (immediate) {
     case 0x01:
         return HandleControlMemory(state, memory, std::move(event));
+    case 0x02: {
+        // svcQueryMemory(MemoryInfo*, PageInfo*, address). MM3D queries the
+        // last byte of its primary stack. Its bounds come from the ExHeader
+        // process manifest copied into this host's config.
+        event.Name = "QueryMemory";
+        const uint32_t infoAddress = state.r[0];
+        const uint32_t pageInfoAddress = state.r[1];
+        const uint32_t address = state.r[2];
+        event.Detail = address;
+
+        const uint32_t stackBase = mConfig.PrimaryStackBaseAddress;
+        const size_t stackSize = mConfig.PrimaryStackSize;
+        const uint64_t stackEnd =
+            static_cast<uint64_t>(stackBase) + stackSize;
+        if (stackSize <= std::numeric_limits<uint32_t>::max() &&
+            address >= stackBase && address < stackEnd &&
+            memory.IsMapped(stackBase, stackSize) &&
+            memory.IsWritable(stackBase, stackSize) &&
+            !memory.IsExecutable(stackBase, stackSize) &&
+            memory.IsWritable(infoAddress, 4U * sizeof(uint32_t)) &&
+            memory.IsWritable(pageInfoAddress, sizeof(uint32_t))) {
+            // This is the primary stack mapping made by CreatePrimaryThread:
+            // readable + writable, MEMSTATE_PRIVATE. The Changed page flag is
+            // backed by the runtime's tracked writes to the containing page.
+            constexpr uint32_t permission = 3U;
+            constexpr uint32_t memoryStatePrivate = 5U;
+            constexpr uint32_t pageFlagChanged = 1U << 1U;
+            constexpr uint32_t pageSize = 0x1000U;
+            const uint32_t pageBase = address & ~(pageSize - 1U);
+            const uint32_t pageFlags =
+                memory.RangeWriteGeneration(pageBase, pageSize).has_value()
+                    ? pageFlagChanged
+                    : 0U;
+            const uint32_t size = static_cast<uint32_t>(stackSize);
+            if (memory.Write32(infoAddress, stackBase) &&
+                memory.Write32(infoAddress + sizeof(uint32_t), size) &&
+                memory.Write32(infoAddress + 2U * sizeof(uint32_t),
+                               permission) &&
+                memory.Write32(infoAddress + 3U * sizeof(uint32_t),
+                               memoryStatePrivate) &&
+                memory.Write32(pageInfoAddress, pageFlags)) {
+                state.r[0] = kResultSuccess;
+                state.r[1] = stackBase;
+                state.r[2] = size;
+                state.r[3] = permission;
+                state.r[4] = memoryStatePrivate;
+                state.r[5] = pageFlags;
+                event.Handled = true;
+                mSvcEvents.push_back(std::move(event));
+                return {NativeA32HostAction::Resume};
+            }
+        }
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Wait};
+    }
     case 0x08: {
         event.Name = "CreateThread";
         const uint32_t priority = state.r[0];
@@ -862,38 +954,88 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
     }
+    case 0x1E: {
+        // CreateMemoryBlock over existing, page-aligned application memory.
+        // The SDK wrapper puts the peer permission in r0 and saves the output
+        // pointer on the stack. IR uses read-only, the keyboard uses read/write.
+        event.Name = "CreateMemoryBlock";
+        const uint32_t address = state.r[1];
+        const uint32_t size = state.r[2];
+        event.Detail = address;
+        if (address == 0U || size == 0U || ((address | size) & 0xFFFU) != 0U ||
+            !memory.IsWritable(address, size) || (state.r[3] != 1U && state.r[3] != 3U) ||
+            state.r[0] != 3U) {
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Wait};
+        }
+        auto block = std::make_shared<KernelObject>();
+        block->Type = "shared_memory:application";
+        block->MappedAddress = address;
+        block->FileSize = size;
+        state.r[1] = CreateHandle(block);
+        state.r[0] = kResultSuccess;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
     case 0x1F: {
         event.Name = "MapMemoryBlock";
         const HandleRecord* memoryBlock = LookupHandle(state.r[0]);
         const uint32_t address = state.r[1];
         const uint32_t permissions = state.r[2];
         const uint32_t otherPermissions = state.r[3];
+        const bool capture = memoryBlock && memoryBlock->Object->Type == "shared_memory:apt_capture";
         if (memoryBlock == nullptr ||
             !memoryBlock->Object->Type.starts_with("shared_memory:") ||
             memoryBlock->Object->FileSize == 0 ||
             memoryBlock->Object->FileSize > SIZE_MAX ||
             memoryBlock->Object->MappedAddress.has_value() ||
             (address & 0xFFFU) != 0 || (permissions & ~7U) != 0 ||
-            permissions == 0 || otherPermissions != 0x10000000U) {
+            permissions == 0 || (capture ? (permissions != 3U || otherPermissions != 3U)
+                                         : otherPermissions != 0x10000000U)) {
             mSvcEvents.push_back(std::move(event));
             return {NativeA32HostAction::Wait};
         }
         std::string mapError;
-        if (!memory.MapRegion(
+        // The memory model keeps regions for the life of the process. Reuse
+        // only the applet's own released capture area on repeated name entry.
+        const bool reuse = capture && mReleasedCaptureAddress == address &&
+                           mReleasedCaptureSize >= memoryBlock->Object->FileSize;
+        const bool mapped = reuse
+            ? memory.Fill(address, static_cast<uint32_t>(memoryBlock->Object->FileSize), 0U)
+            : memory.MapRegion(
                 {memoryBlock->Object->Type,
                  address,
                  static_cast<size_t>(memoryBlock->Object->FileSize),
                  (permissions & 2U) != 0,
                  (permissions & 4U) != 0,
                  {}},
-                &mapError)) {
+                &mapError);
+        if (!mapped) {
             event.Name += ":" + mapError;
             mSvcEvents.push_back(std::move(event));
             return {NativeA32HostAction::Wait};
         }
         memoryBlock->Object->MappedAddress = address;
+        if (reuse) mReleasedCaptureAddress.reset();
         state.r[0] = kResultSuccess;
         event.Detail = address;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
+    case 0x20: {
+        event.Name = "UnmapMemoryBlock";
+        const auto* block = LookupHandle(state.r[0]);
+        if (!block || block->Object->Type != "shared_memory:apt_capture" ||
+            block->Object->MappedAddress != state.r[1]) {
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Wait};
+        }
+        mReleasedCaptureAddress = state.r[1];
+        mReleasedCaptureSize = static_cast<uint32_t>(block->Object->FileSize);
+        block->Object->MappedAddress.reset();
+        state.r[0] = kResultSuccess;
         event.Handled = true;
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
@@ -1058,6 +1200,49 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         state.r[0] = kResultSuccess;
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
+    case 0x24: {
+        event.Name = "WaitSynchronization1";
+        const uint32_t handle = state.r[0];
+        const uint64_t timeout = static_cast<uint64_t>(state.r[2]) |
+                                 (static_cast<uint64_t>(state.r[3]) << 32U);
+        event.Detail = handle;
+        const auto* record = LookupHandle(handle);
+        if (record == nullptr || record->Object == nullptr) {
+            state.r[0] = kInvalidHandle;
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Resume};
+        }
+        if (IsKernelObjectReady(*record->Object, context.ThreadId,
+                                context.Process)) {
+            AcquireKernelObject(*record->Object, context.ThreadId);
+            state.r[0] = kResultSuccess;
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Resume};
+        }
+        if (timeout == 0U) {
+            // A poll of an unsignaled object must return without queuing a waiter.
+            state.r[0] = kWaitTimeout;
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Resume};
+        }
+        if (timeout != std::numeric_limits<uint64_t>::max()) {
+            event.Name = "WaitSynchronization1:finite-timeout-unhandled";
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Wait};
+        }
+        SynchronizationWaiter waiter;
+        waiter.Process = &context.Process;
+        waiter.ThreadId = context.ThreadId;
+        waiter.WaitAll = true;
+        waiter.Objects.push_back(record->Object);
+        mSynchronizationWaiters.push_back(std::move(waiter));
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Wait};
+    }
     case 0x25: {
         event.Name = "WaitSynchronizationN";
         const uint32_t handlesAddress = state.r[1];
@@ -1163,12 +1348,12 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         const auto portName = ReadGuestCString(memory, state.r[1], 11);
         event.Name = portName.has_value() ? "ConnectToPort:" + *portName
                                           : "ConnectToPort";
-        if (!portName.has_value() || *portName != "srv:") {
+        if (!portName || (*portName != "srv:" && *portName != "err:f")) {
             mSvcEvents.push_back(std::move(event));
             return {NativeA32HostAction::Wait};
         }
         state.r[0] = kResultSuccess;
-        state.r[1] = CreateHandle("client_session:srv:");
+        state.r[1] = CreateHandle("client_session:" + *portName);
         event.Handled = true;
         mSvcEvents.push_back(std::move(event));
         return {NativeA32HostAction::Resume};
@@ -1195,6 +1380,31 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
         if (!headerReadable) {
             return FailFsRequest(state, memory, state.thread_pointer + 0x80U,
                                  sessionType, event, kInvalidBufferDescriptor, "unreadable-header");
+        }
+        if (*sessionType == "client_session:err:f" && event.Detail == kErrThrowRequest) {
+            // ERR:Throw carries the original failure, before the reporting SVC.
+            uint32_t type = 0, result = 0, pc = 0;
+            if (!memory.IsMapped(commandBuffer, 0x84U) ||
+                !memory.Read32(commandBuffer + 4U, &type) ||
+                !memory.Read32(commandBuffer + 8U, &result) ||
+                !memory.Read32(commandBuffer + 12U, &pc)) {
+                return {NativeA32HostAction::Fault, std::nullopt, 0U, "unreadable ERR:Throw report"};
+            }
+            std::ostringstream error;
+            error << "ERR:Throw type=" << (type & 0xFFU) << " thread=" << context.ThreadId
+                  << " result=0x" << std::hex << result << " guest_pc=0x" << pc
+                  << " report_pc=0x" << event.Pc;
+            event.Name += ":Throw";
+            event.Detail = result;
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Fault, std::nullopt, 0U, error.str()};
+        }
+        if (*sessionType == "client_session:ptm:u") {
+            return HandlePtmRequest(state, memory, commandBuffer, std::move(event));
+        }
+        if (*sessionType == "client_session:ir:USER") {
+            return HandleIrRequest(state, memory, commandBuffer, std::move(event));
         }
         if (*sessionType == "client_session:ndm:u") {
             return HandleNdmRequest(state, memory, context, sessionType,
@@ -1225,7 +1435,8 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
             return HandleGspRequest(state, memory, context, sessionType,
                                     commandBuffer, std::move(event));
         }
-        if (*sessionType == "client_session:APT:U") {
+        if (*sessionType == "client_session:APT:A" ||
+            *sessionType == "client_session:APT:U") {
             return HandleAptRequest(state, memory, context, sessionType,
                                     commandBuffer, std::move(event));
         }
@@ -1278,10 +1489,12 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
                 event.Name += ":GetServiceHandle:" +
                               std::string(bytes.data(), nameLength);
                 const std::string serviceName(bytes.data(), nameLength);
-                if (serviceName == "APT:U" || serviceName == "fs:USER" ||
+                if (serviceName == "APT:A" || serviceName == "APT:U" ||
+                    serviceName == "fs:USER" ||
                     serviceName == "gsp::Gpu" || serviceName == "dsp::DSP" ||
                     serviceName == "cfg:u" || serviceName == "hid:USER" ||
-                    serviceName == "ndm:u" || serviceName == "y2r:u") {
+                    serviceName == "ndm:u" || serviceName == "y2r:u" ||
+                    serviceName == "ptm:u" || serviceName == "ir:USER") {
                     const uint32_t session =
                         CreateHandle("client_session:" + serviceName);
                     if (memory.Write32(commandBuffer,
@@ -1306,6 +1519,50 @@ NativeA32HostResult NativeA32CtrHostServices::HandleSvcImpl(
                                          std::move(event));
     case 0x3A:
         return HandleResourceLimitValues(true, state, memory, std::move(event));
+    case 0x35: {
+        event.Name = "GetProcessId";
+        event.Detail = state.r[1];
+        // A single emulated process, independent of the Switch program ID.
+        if (state.r[1] == kCurrentProcessHandle) {
+            state.r[1] = 1U;
+            state.r[0] = kResultSuccess;
+        } else {
+            state.r[0] = kInvalidHandle;
+        }
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
+    case 0x37: {
+        event.Name = "GetThreadId";
+        const uint32_t handle = state.r[1];
+        event.Detail = handle;
+
+        std::optional<uint32_t> threadId;
+        if (handle == kCurrentThreadHandle) {
+            threadId = context.ThreadId;
+        } else if (const auto* record = LookupHandle(handle);
+                   record != nullptr && record->Object != nullptr &&
+                   record->Object->Type == "thread") {
+            threadId = record->Object->ThreadId;
+        }
+
+        if (!threadId.has_value()) {
+            // 3DS BAD_HANDLE is a normal SVC result, not an unsupported call.
+            state.r[0] = kInvalidHandle;
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Resume};
+        }
+
+        state.r[0] = kResultSuccess;
+        // The guest wrapper stores the SVC's r1 result through its saved r0
+        // pointer after resuming at 0x0010FDE8.
+        state.r[1] = *threadId;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
     case 0x38:
         event.Handled = true;
         event.Name = "GetResourceLimit";

@@ -72,6 +72,8 @@ struct PicaDisplay {
     uint32_t ContentWidth = 0;
     uint32_t ContentHeight = 0;
     PicaDisplayCopy LastCopy;
+    uint64_t SnapshotCompletion = 0;
+    std::optional<uint64_t> EffectFrame;
 };
 
 struct PicaTargetStats {
@@ -146,6 +148,7 @@ class PicaTargets {
 
     PicaDisplay* GetDisplay(uint64_t targetNamespace, uint32_t outputAddress, uint32_t width, uint32_t height,
                             uint32_t allocWidth, uint32_t allocHeight);
+    const PicaDisplay* FindEffect(uint64_t ns, const Renderer3ds::PicaTextureView& texture) const;
 
     [[nodiscard]] float Scale() const noexcept { return mScale; }
     [[nodiscard]] float WidescreenFactor() const noexcept { return mWidescreenFactor; }

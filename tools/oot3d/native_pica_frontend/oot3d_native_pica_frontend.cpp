@@ -26,6 +26,9 @@ constexpr uint16_t kPicaIrqRequest = 0x010U;
 constexpr uint16_t kPicaIrqCompare = 0x020U;
 constexpr uint16_t kPicaIrqMask = 0x030U;
 constexpr uint16_t kPicaIrqAutoStop = 0x034U;
+constexpr uint16_t kCommandBufferSize = 0x238U;
+constexpr uint16_t kCommandBufferAddress = 0x23AU;
+constexpr uint16_t kCommandBufferTrigger = 0x23CU;
 constexpr uint16_t kPicaGeometryShaderBase = 0x280U;
 constexpr uint16_t kPicaVertexShaderBase = 0x2B0U;
 constexpr uint16_t kPicaPipelineUseGeometryShader = 0x229U;
@@ -64,7 +67,7 @@ enum Oot3dPicaRegisterKind : uint8_t {
     // ApplyShaderRegisterSideEffects does something (LUT and table data,
     // default attributes, shader uniforms, program and swizzle data).
     kRegisterSideEffect,
-    // A draw (0x22E/0x22F) or the P3D interrupt request (0x010).
+    // A draw, command-buffer jump, or P3D interrupt request.
     kRegisterTrigger,
     // Float uniform data: a side effect, and consecutive-mode bursts go
     // through WriteFloatUniformBurst.
@@ -91,6 +94,7 @@ constexpr std::array<uint8_t, kPicaRegisterCount> kRegisterKinds = [] {
     kinds[kPicaTriggerDraw] = kRegisterTrigger;
     kinds[kPicaTriggerDrawIndexed] = kRegisterTrigger;
     kinds[kPicaIrqRequest] = kRegisterTrigger;
+    range(kCommandBufferTrigger, kCommandBufferTrigger + 1U, kRegisterTrigger);
     return kinds;
 }();
 
@@ -813,7 +817,8 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
     const Oot3dGspCommandPacket& command,
     std::span<const uint32_t> commandListWords, std::string* error,
     bool* displayTransferDeferredToGpu, bool* memoryFillDeferredToGpu,
-    bool* displayTransferCpuCopySuppressed) {
+    bool* displayTransferCpuCopySuppressed, Oot3dPicaCommandChain* chain) {
+    if (chain) chain->Jump = false;
     if (displayTransferDeferredToGpu != nullptr) {
         *displayTransferDeferredToGpu = false;
     }
@@ -1010,10 +1015,19 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
 
     size_t cursor = 0;
     bool stopRequested = false;
-    bool drawSubmitted = false;
-    // After the store of a draw trigger or the P3D interrupt request.
+    bool drawSubmitted = chain && chain->Drew;
+    // Called after a trigger register has been written.
     const auto trigger = [&](uint16_t id, bool supported,
                              uint32_t offsetWords) -> bool {
+        if (chain && (id == kCommandBufferTrigger || id == kCommandBufferTrigger + 1U)) {
+            const unsigned channel = id - kCommandBufferTrigger;
+            chain->PhysicalAddress = (mPicaRegisters[kCommandBufferAddress + channel] & 0x0FFFFFFFU) << 3U;
+            chain->SizeBytes = (mPicaRegisters[kCommandBufferSize + channel] & 0xFFFFFU) << 3U;
+            chain->Drew = drawSubmitted;
+            chain->Jump = true;
+            stopRequested = true;
+            return true;
+        }
         if (id == kPicaTriggerDraw || id == kPicaTriggerDrawIndexed) {
             SettleLightingLutHash();
             const auto* metadata = resolveComposition(offsetWords);
@@ -1222,7 +1236,7 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
             }
             if (grouped) {
                 uint32_t index = 0U;
-                while (index < extraDataLength) {
+                while (index < extraDataLength && !stopRequested) {
                     const uint16_t id = static_cast<uint16_t>(registerId + index + 1U);
                     const uint32_t run = id < kPicaRegisterCount
                         ? std::min<uint32_t>(kPlainRegisterRuns[id], extraDataLength - index)
@@ -1254,7 +1268,7 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
                 cursor += extraDataLength;
                 continue;
             }
-            for (uint32_t index = 0; index < extraDataLength; ++index) {
+            for (uint32_t index = 0; index < extraDataLength && !stopRequested; ++index) {
                 const uint16_t extraRegister = static_cast<uint16_t>(
                     registerId + (grouped ? index + 1U : 0U));
                 if (!write(extraRegister, extra[index], mask,
@@ -1307,8 +1321,7 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
                     {commandListAddress, offsetWords, id, parameterMask,
                      supported, writeValue, finalValue});
             }
-            if (id != kPicaTriggerDraw && id != kPicaTriggerDrawIndexed &&
-                id != kPicaIrqRequest) {
+            if (!supported || kRegisterKinds[id] != kRegisterTrigger) {
                 return true;
             }
             return trigger(id, supported, offsetWords);
@@ -1320,7 +1333,7 @@ bool Oot3dNativePicaFrontend::SubmitGspCommand(
             SetError(error, "PICA command list extra data is truncated");
             return false;
         }
-        for (uint32_t index = 0; index < extraDataLength; ++index) {
+        for (uint32_t index = 0; index < extraDataLength && !stopRequested; ++index) {
             const uint32_t extraOffset = static_cast<uint32_t>(cursor);
             const uint16_t extraRegister = static_cast<uint16_t>(
                 registerId + (grouped ? index + 1U : 0U));

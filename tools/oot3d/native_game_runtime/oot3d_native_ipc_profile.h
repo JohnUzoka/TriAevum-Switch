@@ -21,7 +21,7 @@ inline constexpr NativeA32IpcService ClassifyNativeA32IpcService(std::string_vie
     if (session == "client_session:file:savedata") return S::SavedataFile;
     if (session == "client_session:fs:USER") return S::FsUser;
     if (session == "client_session:srv:") return S::Srv;
-    if (session == "client_session:APT:U") return S::Apt;
+    if (session == "client_session:APT:A" || session == "client_session:APT:U") return S::Apt;
     if (session == "client_session:cfg:u") return S::Cfg;
     if (session == "client_session:ndm:u") return S::Ndm;
     if (session == "client_session:y2r:u") return S::Y2r;

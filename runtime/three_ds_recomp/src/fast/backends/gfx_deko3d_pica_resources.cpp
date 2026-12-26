@@ -1292,7 +1292,7 @@ DkResHandle PicaResources::LightingLutHandle(const Renderer3ds::PicaLightingLutV
 }
 
 bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, std::span<const uint8_t> vertexUniforms,
-                            PicaDrawResources& out, std::string* error) {
+                            PicaDrawResources& out, const EffectBindings& effects, std::string* error) {
     const auto fail = [&](const char* why) {
         if (error != nullptr) {
             *error = why;
@@ -1326,6 +1326,11 @@ bool PicaResources::Prepare(const GfxNativePicaDrawView& draw, std::span<const u
                 out.Textures[texture.Slot] = dkMakeTextureHandle(kFallbackIntegerImage, kNearestSampler);
                 break;
             case PicaTextureUse::Color:
+                // Skip decoding, uploading or looking up an image we would immediately replace.
+                if (effects[texture.Slot]) {
+                    out.Textures[texture.Slot] = *effects[texture.Slot];
+                    break;
+                }
                 // A texture over a rendered copy is a render target's image: it keeps the game's filter.
                 if (!texture.CopyReferences.empty() && mCopies.Fill(texture, mCopyScratch, mCopyView)) {
                     ++mStats.CopiedTextures;

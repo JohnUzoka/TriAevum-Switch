@@ -22,6 +22,9 @@
 #include "ship/config/ConsoleVariable.h"
 #include "ship/controller/physicaldevice/ConnectedPhysicalDeviceManager.h"
 #include "ship/resource/ResourceLoader.h"
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+#include "oot3d_native_status_file.h"
+#endif
 
 namespace {
 
@@ -35,16 +38,24 @@ std::string ResolveHostResourcePath(const std::filesystem::path& path) {
 
 #if defined(__SWITCH__)
 void RecordSwitchHostInitStage(const char* stage) {
+#if defined(OOT3D_MM3D_BUILD)
+    (void)Oot3dNativeGame::RecordSwitchBootStage(stage);
+#endif
     std::ofstream stream("sdmc:/switch/mm3d/boot-status.txt",
                          std::ios::trunc);
     if (!stream) {
         return;
     }
     stream << "status=launching\n"
-           << "stage=" << stage << '\n'
+           << "stage=" << stage << '\n';
+#if defined(OOT3D_MM3D_BUILD)
+    stream << "game=mm3d_usa_v1.1\nfixed_address_hook_count=0\n";
+#else
+    stream
            << "whole_aot_functions=12419\n"
            << "host_boundaries=3\n"
            << "residual_a32=0\n";
+#endif
 }
 #else
 void RecordSwitchHostInitStage(const char*) {

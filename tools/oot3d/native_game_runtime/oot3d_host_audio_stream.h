@@ -122,6 +122,8 @@ class HostAudioStream {
         int32_t DeviceFrames = 512;   // frames per device buffer
         bool Thread = true;
         bool Stretch = true;
+        // During long rendering stalls, stop repeating the last period.
+        bool FadeOnSevereSlowdown = false;
         // Worker wake-up period while no input arrives.
         uint32_t PollMicroseconds = 4000;
         // Thread priority on the Switch (0 keeps the inherited one).

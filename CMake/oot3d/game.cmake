@@ -1087,6 +1087,10 @@ if(COMMAND three_ds_recomp_deploy_nri_runtime)
 endif()
 unset(_oot3d_vulkan_hosts)
 oot3d_target_defaults(oot3d_native_game NO_WARNING_OVERRIDE)
+if (OOT3D_MM3D_BUILD)
+    target_compile_definitions(oot3d_native_game PRIVATE
+        OOT3D_MM3D_BUILD=1)
+endif()
 # Release identity (set by the release build, -DOOT3D_RELEASE_VERSION/BUILD): the
 # version the NACP and the L3+R3 menu show and the build number the OTA
 # updater compares (higher = newer, across channels).

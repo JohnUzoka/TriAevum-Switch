@@ -24,6 +24,7 @@
 #include "fast/backends/gfx_deko3d.h"
 #include <algorithm>
 #include <fstream>
+#include <sstream>
 #include "oot3d_build_version.h"
 #include "oot3d_update_panel.h"
 #include "oot3d_switch_code_pages.h"
@@ -125,6 +126,9 @@ bool ReadHostAudioSwitch(const char *configName, const char *environmentName) {
 } // namespace
 
 void NativeA32WindowSession::Setup() {
+#if defined(__SWITCH__)
+  WriteSwitchBootStage("window_setup_entered");
+#endif
   // Before any settings load: configurations older than schema 15 take the
   // title's shipped grass source and mask rules.
   Fast::Oot3d::InstallTitleGrassRuleDefaults(Oot3dNativeGame::Oot3dTitleGrassRuleDefaults());
@@ -266,11 +270,27 @@ void NativeA32WindowSession::Setup() {
     sariaPause.SetThrobber(throbber, pose);
     sariaDeath.SetThrobber(std::move(throbber), pose);
   }
+#if defined(__SWITCH__)
+  WriteSwitchBootStage("game_language_detection_started");
+#endif
+  const auto availableGameLanguages = Oot3dNativeGame::DetectGameLanguages(
+      manifest->RomFsImagePath, manifest->RomFsImageOffset,
+      manifest->RomFsImageSize);
+#if defined(__SWITCH__)
+  WriteSwitchBootStage("game_languages_detected");
+#endif
   languageSettings = std::make_shared<Oot3dNativeGame::GameLanguageSettings>(
       std::filesystem::path(launch.Host.ConfigurationPath).parent_path() / "game_language.json",
-      Oot3dNativeGame::DetectGameLanguages(manifest->RomFsImagePath,
-          manifest->RomFsImageOffset, manifest->RomFsImageSize));
+      availableGameLanguages);
   hostConfig.SystemLanguage = languageSettings->SystemId();
+#if defined(OOT3D_MM3D_BUILD)
+  hostConfig.SystemRegion = 1U; // CFG_REGION_USA for the validated USA revision.
+#endif
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  // Run 12 stalled inside swkbdShow. Keep controller polling and rendering
+  // on the normal frame loop while the 3DS waits for its keyboard result.
+  hostConfig.DeferKeyboard = true;
+#endif
   if (sariaInterface) {
     // The pause maps' art (oot3d_saria_maps.h Warm): the boot language's
     // menu_map_parts00/01, read and composed on a worker thread.
@@ -298,6 +318,9 @@ void NativeA32WindowSession::Setup() {
   hostConfig.LinearHeapSize = manifest->LinearHeapSize;
   hostConfig.HeapBaseAddress = manifest->HeapBaseAddress;
   hostConfig.HeapSize = manifest->HeapSize;
+  hostConfig.PrimaryStackBaseAddress =
+      manifest->PrimaryThread.StackBaseAddress;
+  hostConfig.PrimaryStackSize = manifest->PrimaryThread.StackSize;
   hostConfig.RomFsImagePath = manifest->RomFsImagePath;
   hostConfig.RomFsImageOffset = manifest->RomFsImageOffset;
   hostConfig.RomFsImageSize = manifest->RomFsImageSize;
@@ -482,9 +505,14 @@ void NativeA32WindowSession::Setup() {
         "sdmc:/switch/mm3d/logs/guest_profile.txt";
     const std::filesystem::path guestFunctionMap =
         "sdmc:/switch/mm3d/config/guest_functions.txt";
+#if defined(OOT3D_MM3D_BUILD)
+    Oot3dNativeGame::SetOot3dGuestOverridesActive(false);
+    guestProfileConfig.clear();
+#else
     std::error_code overridesError;
     Oot3dNativeGame::SetOot3dGuestOverridesActive(!std::filesystem::exists(
         "sdmc:/switch/mm3d/config/guest_overrides_off", overridesError));
+#endif
 #else
     if (const char *path = std::getenv("TRIAEVUM_GUEST_PROFILE")) {
       guestProfileConfig = path;
@@ -507,6 +535,9 @@ void NativeA32WindowSession::Setup() {
         "sdmc:/switch/mm3d/logs/guest_spikes.txt";
     const std::filesystem::path guestSpikeSummary =
         "sdmc:/switch/mm3d/logs/guest_spikes_summary.txt";
+#if defined(OOT3D_MM3D_BUILD)
+    guestSpikeConfig.clear();
+#endif
 #else
     if (const char *path = std::getenv("TRIAEVUM_GUEST_SPIKE_MS"))
       guestSpikeConfig = path;
@@ -567,10 +598,12 @@ void NativeA32WindowSession::Setup() {
   }
   auto &blockTraceWriter = blockTraceWriterStorage.emplace(
       launch.A32BlockTracePath, widescreenProjection);
+#if !defined(OOT3D_MM3D_BUILD)
   picaCompositionHooks =
       Oot3dNativeGame::Oot3dNativePicaCompositionHookPcs();
   typedGameplayObservableExitHooks =
       Oot3dNativeGame::Oot3dTypedGameplayObservableExitPoints();
+#endif
   // The block-entry hook list comes only from Oot3dNativeBlockEntryHookPcs
   // (oot3d_native_block_entry_hooks.h): sparse whole-AOT code
   // (--sparse-block-entries) gates exactly the union it reports, through
@@ -579,7 +612,9 @@ void NativeA32WindowSession::Setup() {
   blockEntryHookOptions.PlayerTemporal =
       widescreenProjection.PlayerTemporalBridge != nullptr;
 #if !defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
+#if !defined(OOT3D_MM3D_BUILD)
   blockEntryHookOptions.TypedGameplayObservableExits = true;
+#endif
 #endif
   blockEntryHookOptions.TopScreen =
       launch.UiProfile == Oot3dNativeGame::Oot3dUiProfile::TopScreen;
@@ -602,6 +637,7 @@ void NativeA32WindowSession::Setup() {
 #if defined(__SWITCH__)
   // Actor cost profile (config/actor_profile; off by default): its hooks
   // exist only while it is on (oot3d_native_actor_profile.h).
+#if !defined(OOT3D_MM3D_BUILD)
   if (std::error_code profileError;
       std::filesystem::exists("sdmc:/switch/mm3d/config/actor_profile", profileError)) {
     actorProfile.emplace(Oot3dNativeGame::NativeProfileTicksPerMs());
@@ -621,8 +657,13 @@ void NativeA32WindowSession::Setup() {
                  indirectProfile->Shared() ? 1 : 0);
   }
 #endif
+#endif
+#if defined(OOT3D_MM3D_BUILD)
+  blockEntryHooks.clear();
+#else
   blockEntryHooks =
       Oot3dNativeGame::Oot3dNativeBlockEntryHookPcs(blockEntryHookOptions);
+#endif
 #if defined(__SWITCH__)
   gSwitchBlockHookCount = blockEntryHooks.size();
   gSwitchBlockHooksSorted =
@@ -687,9 +728,11 @@ void NativeA32WindowSession::Setup() {
     Oot3dNativeGame::ResetOot3dMassAotStats();
   }
   if (enableCompiledFunctions) {
+#if !defined(OOT3D_MM3D_BUILD)
     nativeCandidateEntries.insert(nativeCandidateEntries.end(),
                                   typedGameplayEntries.begin(),
                                   typedGameplayEntries.end());
+#endif
     nativeCandidateEntries.insert(nativeCandidateEntries.end(),
                                   compiledFunctionEntries.begin(),
                                   compiledFunctionEntries.end());
@@ -704,19 +747,23 @@ void NativeA32WindowSession::Setup() {
     Oot3dNativeGame::ResetOot3dTrueAotBlockStats();
   }
 #if !defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
+#if !defined(OOT3D_MM3D_BUILD)
   wholeAotObservableExitBlocks.push_back(
       Oot3dNativeGame::kOot3dMeshCommandPacketSubmitEntry);
   wholeAotObservableExitBlocks.insert(
       wholeAotObservableExitBlocks.end(), picaCompositionHooks.begin(),
       picaCompositionHooks.end());
 #endif
+#endif
 #if !defined(OOT3D_WHOLE_AOT_PRODUCT_MODE)
+#if !defined(OOT3D_MM3D_BUILD)
   if (enableCompiledFunctions && !launch.DisableTypedGameplay) {
     wholeAotObservableExitBlocks.insert(
         wholeAotObservableExitBlocks.end(),
         typedGameplayObservableExitHooks.begin(),
         typedGameplayObservableExitHooks.end());
   }
+#endif
 #endif
   // Sorted TopScreen entries the product hook owns (product builds only).
   std::vector<uint32_t> productTopScreenBlocks;
@@ -953,20 +1000,41 @@ void NativeA32WindowSession::Setup() {
   // Native candidates are experimental reconstruction aids.  The product
   // executes the audited whole-AOT graph and never substitutes source-native
   // or typed gameplay implementations for guest functions.
+#if defined(OOT3D_MM3D_BUILD)
+  if (enableWholeAot) {
+    process.SetNativeBlockCallback(&ExecuteNativeCandidate, &mm3dControls);
+  }
+#else
   if (!nativeCandidateEntries.empty()) {
     process.SetNativeBlockCallback(&ExecuteNativeCandidate,
                                    &nativeCandidateDispatch);
   }
+#endif
 #else
+#if !defined(OOT3D_MM3D_BUILD)
   if (nativeCandidateDispatch.TopScreenUiProfile) {
     process.SetNativeBlockCallback(&ExecuteProductTopScreenHook,
                                    &nativeCandidateDispatch);
   }
 #endif
+#endif
   if (!Oot3dNativeGame::MountNativeA32ProcessImage(
           process, *manifest, std::filesystem::path{}, &error)) {
     throw std::runtime_error(error);
   }
+#if defined(OOT3D_MM3D_BUILD)
+  // Keep the OoT policy list empty. Only generated MM3D blocks get these callbacks.
+  if (enableWholeAot && mm3dControls.Verify(process.Memory())) {
+#if defined(__SWITCH__)
+    gSwitchBlockHookCount = mm3dControls.Sites.size();
+#endif
+    Oot3dNativeGame::WriteGameLog("MM3D controls verified (file select, play update and camera)");
+    Oot3dNativeGame::WriteGameLog(mm3dControls.ItemsEnabled ? "MM3D item controls verified" :
+                                 "MM3D item controls disabled (signature mismatch)");
+  } else {
+    Oot3dNativeGame::WriteGameLog("MM3D controls disabled (AOT unavailable or signature mismatch)");
+  }
+#endif
 #if defined(__SWITCH__)
   WriteSwitchBootStage("process_image_mounted");
 #endif
@@ -1288,6 +1356,13 @@ void NativeA32WindowSession::Setup() {
     window.SetTargetFps(0);
   }
   apiPointer = &GetActiveRenderingApiForDemo(window);
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  if (std::string_view(apiPointer->GetName()) == "deko3d") {
+    nativeControlPollingState.Mm3dLayout.Enabled = true;
+    submissionQueue.EnableMm3dLowerTransfers();
+    Oot3dNativeGame::WriteGameLog("MM3D top LCD full screen, click R3 to toggle dual screens");
+  }
+#endif
   auto &api = *apiPointer;
   programPreparation =
       dynamic_cast<Fast::Renderer3ds::PicaProgramPreparationBackend *>(&api);
@@ -1543,11 +1618,15 @@ void NativeA32WindowSession::Setup() {
         &Oot3dNativeGame::GuestBlockProfiler::OnBlockEntry, &guestProfiler,
         std::vector<uint32_t>{});
   } else {
+#if defined(OOT3D_MM3D_BUILD)
+    process.SetBlockEntryCallback(nullptr, nullptr, {});
+#else
     process.SetBlockEntryCallback(
         &ApplyNativeWidescreenProjectionPolicy, &widescreenProjection,
         launch.ProfileA32Blocks || widescreenProjection.TraceA32Blocks
             ? std::vector<uint32_t>{}
             : blockEntryHooks);
+#endif
   }
 #if defined(__SWITCH__)
   WriteSwitchBootStage("guest_callbacks_initialized");
@@ -1587,6 +1666,9 @@ void NativeA32WindowSession::Setup() {
       options.DeviceFrames = audioPlayer->GetSampleLength();
       options.Thread = audioThread;
       options.Stretch = audioStretch;
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+      options.FadeOnSevereSlowdown = true;
+#endif
       std::shared_ptr<Ship::AudioPlayer> player = audioPlayer;
       Oot3dNativeGame::HostAudioStream::Sink sink;
       sink.Buffered = [player]() { return player->Buffered(); };
@@ -1747,11 +1829,32 @@ void NativeA32WindowSession::Setup() {
 #endif
     processResult =
         RunUntilGuestWait(process, launch.WholeAotBlockBudget);
-#if defined(__SWITCH__)
-    WriteSwitchBootStage("initial_guest_wait");
-#endif
     phaseTiming.GuestSeconds += SecondsSince(phaseStart);
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+    if (processResult.Kind == Oot3dNativeGame::NativeA32ProcessRunKind::Faulted) {
+      // The SDK can report a failed IPC call several requests later via err:f.
+      const auto &events = hostServices.SvcEvents();
+      auto first = events.end();
+      unsigned remaining = 16;
+      while (first != events.begin() && remaining != 0) {
+        if ((--first)->Immediate == 0x32U) --remaining;
+      }
+      std::ostringstream recent;
+      recent << "MM3D IPC before startup fault (oldest first)";
+      for (auto it = first; it != events.end(); ++it) {
+        if (it->Immediate != 0x32U) continue;
+        recent << "\n  thread=" << std::dec << it->ThreadId << " pc=0x"
+               << std::hex << it->Pc << ' ' << it->Name << " detail=0x"
+               << it->Detail << " handled=" << it->Handled;
+      }
+      Oot3dNativeGame::WriteGameLog(recent.str());
+    }
+#endif
     RequireRunnableGuest(processResult);
+#if defined(__SWITCH__)
+    if (processResult.Kind == Oot3dNativeGame::NativeA32ProcessRunKind::Waiting)
+      WriteSwitchBootStage("initial_guest_wait");
+#endif
   }
   timing = WindowDemoTimingState{};  // its default members read the clock here
   presentationPacingPolicy =

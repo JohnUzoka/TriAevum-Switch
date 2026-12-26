@@ -9,6 +9,42 @@ NativeA32HostResult NativeA32CtrHostServices::HandleGspRequest(
     NativeA32HostContext& context, const std::optional<std::string>& sessionType,
     uint32_t commandBuffer, NativeA32CtrSvcEvent event) {
     const auto* session = LookupHandle(state.r[0]);
+    // The Switch applet owns a separate display. It cannot overwrite the
+    // guest VRAM, so its contents already survive the keyboard round trip.
+    if (session && (event.Detail == 0x00190000U || event.Detail == 0x001A0000U ||
+                    (event.Detail == 0x00170000U && mGpuRightOwner == session->Object)) &&
+        memory.Write32(commandBuffer, event.Detail | 0x40U) &&
+        memory.Write32(commandBuffer + 4U, kResultSuccess)) {
+        if (event.Detail == 0x00170000U) {
+            mGpuRightOwner.reset();
+            event.Name += ":ReleaseRight";
+        } else {
+            event.Name += event.Detail == 0x00190000U ? ":SaveVramSysArea" : ":RestoreVramSysArea";
+        }
+        state.r[0] = kResultSuccess;
+        event.Handled = true;
+        mSvcEvents.push_back(std::move(event));
+        return {NativeA32HostAction::Resume};
+    }
+    if (event.Detail == 0x00180000U && memory.IsWritable(commandBuffer, 40U)) {
+        std::array<uint32_t, 10> reply{0x00180240U, kResultSuccess};
+        for (unsigned screen = 0; screen < 2; ++screen) {
+            if (auto fb = Framebuffer(screen)) {
+                const auto base = 2 + 4 * screen;
+                reply[base] = fb->AddressLeft;
+                reply[base + 1] = fb->AddressRight;
+                reply[base + 2] = fb->Format;
+                reply[base + 3] = fb->Stride;
+            }
+        }
+        if (memory.WriteBytes(commandBuffer, {reinterpret_cast<const uint8_t*>(reply.data()), sizeof(reply)})) {
+            state.r[0] = kResultSuccess;
+            event.Name += ":ImportDisplayCaptureInfo";
+            event.Handled = true;
+            mSvcEvents.push_back(std::move(event));
+            return {NativeA32HostAction::Resume};
+        }
+    }
     if (event.Detail == kGspFlushDataCacheRequest ||
         event.Detail == kGspInvalidateDataCacheRequest) {
         uint32_t address = 0;
@@ -271,7 +307,7 @@ NativeA32HostResult NativeA32CtrHostServices::HandleGspRequest(
                             ? RuntimeProfileClock::now()
                             : RuntimeProfileClock::time_point{};
                     submitted = SubmitPicaGspCommand(
-                        packet, commandList, &submissionResult,
+                        memory, packet, commandList, &submissionResult,
                         &picaError);
                     if (mConfig.ProfileRuntime) {
                         mRuntimeProfile.PicaFrontendSubmitNanoseconds +=

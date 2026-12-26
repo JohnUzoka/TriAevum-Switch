@@ -44,6 +44,10 @@ namespace Oot3dNativeGame {
 
 std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
     const Oot3dBlockEntryHookOptions &options) {
+#if defined(OOT3D_MM3D_BUILD)
+  static_cast<void>(options);
+  return {};
+#else
   using namespace Oot3dA32Window;
   std::vector<Oot3dBlockEntryHookSource> hooks;
   const auto add = [&hooks](std::string_view source, auto &&pcs) {
@@ -190,6 +194,7 @@ std::vector<Oot3dBlockEntryHookSource> Oot3dNativeBlockEntryHookSources(
   }
   else add("saria_rumble", SariaRumble::kHookPcs);
   return hooks;
+#endif
 }
 
 std::vector<uint32_t> Oot3dNativeBlockEntryHookPcs(
@@ -211,12 +216,16 @@ std::vector<uint32_t> Oot3dNativeAllBlockEntryHookPcs() {
 }
 
 std::vector<uint32_t> Oot3dGameplayOptionBlockPcs() {
+#if defined(OOT3D_MM3D_BUILD)
+  return {};
+#else
   std::vector<uint32_t> pcs{kDamageMultiplierHookPc, kQuickPutAwayHookPc, kQuickPutAwayStorePc,
                             kMasterQuestMirrorApplyPc, kSimpleShadowHookPc,
                             kN64IdleAnimationsHookPc, kN64IdleAnimationsResumePc};
   for (const auto &read : kMasterQuestMirrorReads) pcs.push_back(read.HookPc);
   std::sort(pcs.begin(), pcs.end());
   return pcs;
+#endif
 }
 
 } // namespace Oot3dNativeGame

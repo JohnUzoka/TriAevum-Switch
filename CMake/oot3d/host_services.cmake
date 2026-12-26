@@ -24,6 +24,9 @@ set(_oot3d_native_a32_ctr_host_sources
 )
 add_library(oot3d_native_a32_ctr_host STATIC EXCLUDE_FROM_ALL
     ${_oot3d_native_a32_ctr_host_sources})
+if (OOT3D_MM3D_BUILD)
+    target_compile_definitions(oot3d_native_a32_ctr_host PRIVATE OOT3D_MM3D_BUILD=1)
+endif()
 target_include_directories(oot3d_native_a32_ctr_host PUBLIC
     tools/oot3d/native_game_runtime
 )
@@ -248,6 +251,9 @@ target_link_libraries(oot3d_native_headless_instance PUBLIC
     oot3d_native_a32_process_image
     oot3d_native_pica_vulkan_plan)
 oot3d_target_defaults(oot3d_native_headless_instance FOLDER Tools)
+if (OOT3D_MM3D_BUILD)
+    target_compile_definitions(oot3d_native_headless_instance PRIVATE OOT3D_MM3D_BUILD=1)
+endif()
 
 add_executable(oot3d_splitscreen_probe_tests EXCLUDE_FROM_ALL
     tools/oot3d/native_game_runtime/oot3d_splitscreen_probe_tests.cpp

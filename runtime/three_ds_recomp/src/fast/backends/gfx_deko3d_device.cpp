@@ -195,7 +195,9 @@ constexpr uint32_t kPassedSceneOffset = 8U * kTimestampBytes;
 constexpr uint32_t kOpaqueOffset = 9U * kTimestampBytes;
 constexpr uint32_t kShadowStartOffset = 10U * kTimestampBytes;
 constexpr uint32_t kShadowEndOffset = 11U * kTimestampBytes;
-constexpr uint32_t kTimestampSlotBytes = 12U * kTimestampBytes;
+constexpr uint32_t kPassOffset = 12U * kTimestampBytes;
+constexpr uint32_t kTimestampSlotBytes = kPassOffset + 2U * Device::PassCount * kTimestampBytes;
+std::array<std::atomic<uint64_t>, Device::PassCount> gPassNs{}, gPassMaxNs{}, gPassFrames{};
 static_assert(kFramesInFlight * kTimestampSlotBytes <= DK_MEMBLOCK_ALIGNMENT, "timestamps fit one block");
 
 uint64_t NowNanoseconds() {
@@ -1069,6 +1071,22 @@ void Device::MarkShadowEnd(uint32_t method) {
     mSlots[mSlot].ShadowMethod = method;
 }
 
+bool Device::BeginPassTimer(Pass pass) {
+    const auto i = static_cast<unsigned>(pass);
+    if (!mFrameOpen || mWindowSlot >= 0 || !mTimestamps || i >= PassCount || mSlots[mSlot].PassTimed[i])
+        return false;
+    dkCmdBufReportCounter(mCmd, DkCounter_Timestamp, dkMemBlockGetGpuAddr(mTimestamps) +
+                          mSlot * kTimestampSlotBytes + kPassOffset + 2U * i * kTimestampBytes);
+    return true;
+}
+
+void Device::EndPassTimer(Pass pass) {
+    const auto i = static_cast<unsigned>(pass);
+    dkCmdBufReportCounter(mCmd, DkCounter_Timestamp, dkMemBlockGetGpuAddr(mTimestamps) +
+                          mSlot * kTimestampSlotBytes + kPassOffset + (2U * i + 1U) * kTimestampBytes);
+    mSlots[mSlot].PassTimed[i] = true;
+}
+
 // After the slot's fence: its frame's timestamps are written.
 void Device::CollectTimestamps(uint32_t slotIndex) {
     FrameSlot& slot = mSlots[slotIndex];
@@ -1113,6 +1131,17 @@ void Device::CollectTimestamps(uint32_t slotIndex) {
             gPerfOpaqueNs.fetch_add(GpuTicksToNs(opaque - top), std::memory_order_relaxed);
             gPerfOpaqueFrames.fetch_add(1, std::memory_order_relaxed);
         }
+    }
+    for (unsigned i = 0; i < PassCount; ++i) {
+        if (!slot.PassTimed[i]) continue;
+        slot.PassTimed[i] = false;
+        const auto offset = kPassOffset + 2U * i * kTimestampBytes;
+        const auto start = value(offset, 1U), end = value(offset + kTimestampBytes, 1U);
+        if (end < start) continue;
+        const auto ns = GpuTicksToNs(end - start);
+        gPassNs[i].fetch_add(ns, std::memory_order_relaxed);
+        StoreMax(gPassMaxNs[i], ns);
+        gPassFrames[i].fetch_add(1, std::memory_order_relaxed);
     }
     if (slot.ShadowTimed) {
         slot.ShadowTimed = false;
@@ -1270,6 +1299,17 @@ std::string Deko3dPerfReport(unsigned long long hostFrames) {
         out << " fs_px=" << static_cast<double>(fs) * perPixel << " passed_px=" << static_cast<double>(passed) * perPixel
             << " opaque_ms="
             << (opaqueFrames != 0U ? static_cast<double>(opaqueNs) / static_cast<double>(opaqueFrames) / 1.0e6 : 0.0);
+        constexpr std::array labels{"fx_copy", "fx_draw", "lit_draw", "fallback_draw"};
+        static_assert(labels.size() == gPassFrames.size());
+        for (size_t i = 0; i < labels.size(); ++i) {
+            const auto frames = gPassFrames[i].exchange(0, std::memory_order_relaxed);
+            const auto ns = gPassNs[i].exchange(0, std::memory_order_relaxed);
+            const auto peak = gPassMaxNs[i].exchange(0, std::memory_order_relaxed);
+            if (frames)
+                out << " " << labels[i] << "_ms=" << double(ns) / frames / 1.0e6
+                    << " " << labels[i] << "_max_ms=" << double(peak) / 1.0e6
+                    << " " << labels[i] << "_frames=" << frames;
+        }
         // Simple shadow: its first draw point's GPU time per frame, by the
         // method that drew it (only the methods seen in the window).
         for (size_t method = 0; method < gPerfShadowNs.size(); ++method) {

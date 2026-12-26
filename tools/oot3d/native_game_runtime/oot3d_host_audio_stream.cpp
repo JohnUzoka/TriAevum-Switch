@@ -505,6 +505,11 @@ void HostAudioStream::Pump() {
         }
     }
     mStretched.clear();
+    // Below half speed even the maximum 1.5x stretch leaves long gaps.
+    // Play the remaining real samples once. With no pending period to loop,
+    // Process uses its short tail fade and ramps back up when input returns.
+    if (mOptions.FadeOnSevereSlowdown && mSpeedEstimate < 0.5 && concealFrames != 0)
+        mStretcher.Drain(mStretched);
     mStretcher.Process(mWork, ratio, concealFrames, mStretched);
     if (!mStretched.empty()) {
         const std::vector<int16_t>* output = &mStretched;

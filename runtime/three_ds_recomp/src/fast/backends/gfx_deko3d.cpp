@@ -78,6 +78,7 @@ void GfxRenderingAPIDeko3d::Init() {
     mDeviceReady = true;
     InitPica();
     InitUi();
+    mShaders.PreparePack();
     if (mFramebuffers.empty()) {
         mFramebuffers.push_back({width, height, false, true});
     }
@@ -196,6 +197,23 @@ void GfxRenderingAPIDeko3d::FinishRender() {
     mWindowBound = false;
     mBoundTarget = nullptr;
     mFrameDraws.EndFrame();
+    // Match perf.txt's 150-frame windows. The full report can be many
+    // minutes apart during a slowdown. These totals survive an early exit.
+    if (mDevice.Frame() && mDevice.Frame() % 150U == 0U) {
+        const auto& picks = mCounters.Programs;
+        Deko3d::Log("draw totals frame=%llu specialized=%llu fallback=%llu no_vertex=%llu no_fragment=%llu "
+                    "issued=%llu skipped=%llu shadows_skipped=%llu texture_failures=%llu effect_samples=%llu",
+                    static_cast<unsigned long long>(mDevice.Frame()),
+                    static_cast<unsigned long long>(picks.Specialized),
+                    static_cast<unsigned long long>(picks.Uber),
+                    static_cast<unsigned long long>(picks.NoVertex),
+                    static_cast<unsigned long long>(picks.NoFragment),
+                    static_cast<unsigned long long>(mCounters.PicaDrawsIssued),
+                    static_cast<unsigned long long>(mCounters.PicaDrawsSkipped),
+                    static_cast<unsigned long long>(mCounters.PicaShadowProducersSkipped),
+                    static_cast<unsigned long long>(mResources.Stats().TextureFailures),
+                    static_cast<unsigned long long>(mEffectSamples));
+    }
     if (Deko3dPicaLogDue(mDevice.Frame())) {
         LogPicaProgramCounters("frame");
     }
@@ -400,8 +418,8 @@ void GfxRenderingAPIDeko3d::SetNativePicaGeometryCacheEnabled(bool enabled) noex
 }
 
 void GfxRenderingAPIDeko3d::PrepareNativePicaPrograms(std::span<const Renderer3ds::PicaVertexArtifact> vertices) {
-    // Nothing to build ahead: every stage is a precompiled DKSH loaded at its
-    // first draw (a copy into code memory, no compilation).
+    // Init has already prepared the packed stages that fit. The remaining
+    // lookups use the same precompiled DKSH path at first draw.
     Deko3d::Log("programs: hybrid preparation, %zu vertex artifacts, %llu stages in the pack", vertices.size(),
                 static_cast<unsigned long long>(mShaders.Stats().PackEntries));
 }

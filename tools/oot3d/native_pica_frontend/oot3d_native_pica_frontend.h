@@ -298,6 +298,15 @@ struct Oot3dGspCommandPacket {
     std::array<uint32_t, 7> Parameters{};
 };
 
+// One GSP submission can jump between PICA command buffers. The host
+// resolves physical addresses and owns the snapshots of each buffer.
+struct Oot3dPicaCommandChain {
+    bool Jump = false;
+    bool Drew = false;
+    uint32_t PhysicalAddress = 0;
+    uint32_t SizeBytes = 0;
+};
+
 struct Oot3dPicaDisplayTransfer {
     uint32_t InputAddress = 0;
     uint32_t OutputAddress = 0;
@@ -689,7 +698,8 @@ class Oot3dNativePicaFrontend {
                           std::string* error = nullptr,
                           bool* displayTransferDeferredToGpu = nullptr,
                           bool* memoryFillDeferredToGpu = nullptr,
-                          bool* displayTransferCpuCopySuppressed = nullptr);
+                          bool* displayTransferCpuCopySuppressed = nullptr,
+                          Oot3dPicaCommandChain* chain = nullptr);
     std::optional<uint32_t> ReadHardwareRegister(uint32_t offset) const;
     size_t HardwareWriteCount() const;
     std::span<const Oot3dPicaHardwareRegisterWrite> PendingWrites() const;

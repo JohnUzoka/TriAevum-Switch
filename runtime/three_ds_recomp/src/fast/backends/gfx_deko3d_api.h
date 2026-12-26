@@ -257,6 +257,8 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     // Package 5 (gfx_deko3d_pica_draw.cpp).
     void InitPica();
     void BindPicaTarget(Deko3d::PicaTarget& target);
+    bool CapturePicaEffect(const Deko3d::PicaTarget& source, uint64_t ns, uint32_t address,
+                           uint32_t width, uint32_t height);
     void ApplyPendingPicaFills(const Deko3d::PicaTargetKey& key, Deko3d::PicaTarget& target);
     void ApplyPicaFill(const GfxNativePicaMemoryFillView& fill, const Deko3d::PicaTargetKey& key,
                        Deko3d::PicaTarget& target, Deko3d::PicaFillCoverage coverage);
@@ -313,6 +315,9 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
     std::optional<Deko3d::PicaSplitHudView> mSplitHudView;
     Deko3d::PicaTargets mTargets;
     std::vector<GfxNativePicaMemoryFillView> mPendingFills;
+    bool mLoggedSharedFill = false;
+    std::optional<std::pair<uint64_t, uint64_t>> mEffectPass;
+    uint64_t mEffectSamples = 0;
     // What dkCmdBufBindRenderTargets holds: a PICA target, the window, or
     // nothing known (frame start, after a target was created).
     const void* mBoundTarget = nullptr;

@@ -341,6 +341,7 @@ struct PicaTopShape {
     const float aspect = static_cast<float>(region->Width) / static_cast<float>(region->Height) /
                          Oot3d::kNativeTopScreenAspect;
     switch (region->Mode) {
+    case Fill::Stretch:
     case Fill::Fit:
         if (region->Widened) {
             return std::nullopt;
@@ -727,6 +728,22 @@ struct PicaFillCoverage {
     return coverage;
 }
 
+// A guest fill writes an address range. Each cached target owns its own
+// attachments, even when several targets use the same guest depth buffer.
+template <typename Targets, typename Apply>
+uint32_t VisitPicaFillTargets(Targets& targets, const Renderer3ds::PicaMemoryFillView& fill, Apply apply) {
+    uint32_t count = 0;
+    targets.ForEach([&](const PicaTargetKey& key, auto& target) {
+        if (key.Namespace != fill.RenderTargetNamespace) return;
+        const auto coverage = PicaFillCovers(fill, key);
+        if (coverage.Color || coverage.Depth) {
+            apply(key, target, coverage);
+            ++count;
+        }
+    });
+    return count;
+}
+
 [[nodiscard]] inline float PicaUnorm(uint32_t value, uint32_t maximum) noexcept {
     return static_cast<float>(value) / static_cast<float>(maximum);
 }
@@ -855,6 +872,29 @@ struct PicaTransferPlan {
     return plan;
 }
 
+// MM3D's screen effects use a tiled 2x2 downsample and then alternate
+// between two pairs of small RGBA8 render targets. These dimensions and
+// flags come from the guest command stream. Addresses vary between loads.
+[[nodiscard]] constexpr bool PicaEffectTransfer(const Renderer3ds::PicaDisplayTransferView& t) noexcept {
+    return !t.Present && t.TextureCopyBytes == 0 && t.Flags == 0x02000020U &&
+           ((t.InputWidth == 512 && t.InputHeight == 400 && t.OutputWidth == 256 && t.OutputHeight == 200) ||
+            (t.InputWidth == 64 && t.InputHeight == 128 && t.OutputWidth == 32 && t.OutputHeight == 64));
+}
+
+[[nodiscard]] constexpr bool PicaEffectTarget(uint32_t width, uint32_t height) noexcept {
+    return (width == 32 && height == 64) || (width == 16 && height == 32);
+}
+
+[[nodiscard]] constexpr uint32_t PicaEffectTextureHeight(uint32_t height) noexcept {
+    // The next draw addresses the 200 packed rows as a 256-row texture.
+    return height == 200 ? 256 : height;
+}
+
+[[nodiscard]] inline bool PicaEffectTexture(const Renderer3ds::PicaTextureView& t) noexcept {
+    return t.NativeFormat == 0 && t.NativeType == 0 && t.MaxMipLevel == 0 && t.CopyReferences.empty() &&
+           ((t.Width == 256 && t.Height == 256) || PicaEffectTarget(t.Width, t.Height));
+}
+
 struct PicaScanoutPlacement {
     PicaRect Viewport;
     bool CoversWindow = false;
@@ -868,7 +908,10 @@ struct PicaScanoutPlacement {
 [[nodiscard]] inline PicaScanoutPlacement PlanPicaScanout(uint32_t outputWidth, uint32_t outputHeight,
                                                           uint32_t displayAllocHeight, float allocScale,
                                                           uint32_t windowWidth, uint32_t windowHeight,
-                                                          bool cover = false) noexcept {
+                                                          bool cover = false, bool stretch = false) noexcept {
+    if (stretch) {
+        return {{0, 0, static_cast<int>(windowWidth), static_cast<int>(windowHeight)}, true};
+    }
     PicaScanoutPlacement placement;
     const float presentedWidth = static_cast<float>(outputHeight) * static_cast<float>(displayAllocHeight) /
                                  (static_cast<float>(outputHeight) * allocScale);

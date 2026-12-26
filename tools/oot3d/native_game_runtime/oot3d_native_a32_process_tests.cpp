@@ -49,7 +49,10 @@ class TestHostServices final
         uint32_t immediate, oot3d::recomp::a32::GuestState& state,
         Oot3dNativeGame::NativeA32Memory& memory,
         Oot3dNativeGame::NativeA32HostContext& context) override {
-        static_cast<void>(context);
+        if (immediate == 0x0AU) {
+            return {Oot3dNativeGame::NativeA32HostAction::Resume};
+        }
+        LastThread = context.ThreadId;
         ++SvcCount;
         if (FirstSvc == 0) {
             FirstSvc = immediate;
@@ -125,6 +128,7 @@ class TestHostServices final
     uint32_t SvcCount = 0;
     uint32_t FallbackCount = 0;
     uint32_t FirstSvc = 0;
+    uint32_t LastThread = 0;
     bool StatePersisted = false;
     bool WaitOnSvc4 = false;
     bool CompleteSvc4Wait = false;
@@ -527,6 +531,30 @@ void TestNativeFunctionAtDispatchEntry() {
                services.FirstSvc == 3U &&
                process.PrimaryThreadState().r[0] == 0xC001C0DEU,
            "dispatch-entry native function did not bypass packed execution");
+}
+
+void TestSleepZeroYieldsToPeer() {
+    using namespace oot3d::recomp::a32;
+    constexpr auto svc = EncodeMetadata(Opcode::Svc, Condition::Al);
+    const PackedOp ops[] = {{0xEF00000AU, svc}, {0xEF000003U, svc}};
+    const Block blocks[] = {{kEntry, ops, 1}, {kEntry + 4U, ops + 1, 1}};
+    const BlockShard shard{kEntry, kEntry + 4U, blocks, 2};
+    const Registry registry{&shard, 1, nullptr, 0};
+    TestHostServices services;
+    Oot3dNativeGame::NativeA32Process process(registry, services);
+    std::string error;
+    const std::array<uint8_t, 8> code{};
+    Expect(process.MapRegion({"text", kEntry, code.size(), false, true, code}, &error) &&
+           process.CreatePrimaryThread({kEntry, kStack, 0x1000U, kTls, 0x1000U, 0,
+                                        0, 0x10U, 0x03C00010U, 48U}, &error),
+           "create yielding thread");
+    const auto worker = process.CreateThread(
+        {kEntry + 4U, 0, kStack + 0x800U, 0x10U, 0x03C00000U, 48U}, &error);
+    Expect(worker == 1U, "create equal priority worker");
+    process.Run(1000U, 2U);
+    Expect(services.LastThread == *worker && process.ThreadStatus(*worker) ==
+               Oot3dNativeGame::NativeA32ThreadStatus::Terminated,
+           "SleepThread(0) did not schedule its ready peer");
 }
 
 void TestPrioritySchedulerAndTls(bool testScheduler = true) {
@@ -2316,6 +2344,7 @@ int main(int argc, char** argv) {
         TestSourceOwnerCallAdapterReentrantDispatch();
         TestSourceOwnerCallAdapterPerCallBudget();
         TestPersistentProcess();
+        TestSleepZeroYieldsToPeer();
         TestPrioritySchedulerAndTls();
         TestGuestThreadProfile();
         TestThreadExitWhileOthersWait();

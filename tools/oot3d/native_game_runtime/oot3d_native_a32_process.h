@@ -465,7 +465,7 @@ class NativeA32Process {
         uint32_t hostTransitions, std::string error);
     oot3d::recomp::a32::GuestState& CurrentThreadState();
     NativeA32ThreadStatus& CurrentThreadStatus();
-    bool SelectReadyThread();
+    bool SelectReadyThread(bool yieldToPeer = false);
     bool HasReadyThread() const;
     bool AllThreadsTerminated() const;
     void BeginThreadProfile() noexcept;

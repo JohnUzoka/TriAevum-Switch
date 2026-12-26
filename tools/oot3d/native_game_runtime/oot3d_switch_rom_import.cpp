@@ -57,7 +57,7 @@ std::string Bar(std::uint64_t done, std::uint64_t total) {
 bool RunSwitchRomImport() {
     const fs::path game = kGame;
     std::error_code error;
-    const bool haveGame = fs::is_regular_file(game / ri::kManifestName, error);
+    const bool manifestExists = fs::is_regular_file(game / ri::kManifestName, error);
     std::vector<ri::Source> sources;
     try {
         sources = ri::FindSources(kRoot);
@@ -66,10 +66,17 @@ bool RunSwitchRomImport() {
     for (const ri::Source& source : sources)
         if (ri::ImportIsCurrent(source, game))
             return true;
-    if (sources.empty() && haveGame)
-        return true;
+    bool haveGame = false;
+    if (sources.empty()) {
+        haveGame = ri::PreparedGameMatchesSupportedRevision(game);
+        if (haveGame) return true;
+    }
 
+#if defined(OOT3D_MM3D_BUILD)
+    SwitchConsoleScreen& screen = StartupScreen("Majora's Mask 3D - game data import");
+#else
     SwitchConsoleScreen& screen = StartupScreen("Ocarina of Time 3D - game data import");
+#endif
     if (sources.empty()) {
         screen.Show("No game data was found.\n\n" + Where() + "\nPress + to exit.\n");
         (void)screen.Wait(HidNpadButton_Plus);
@@ -89,6 +96,8 @@ bool RunSwitchRomImport() {
         }
     }
     if (!plan) {
+        if (!haveGame && manifestExists)
+            haveGame = ri::PreparedGameMatchesSupportedRevision(game);
         Log("rejected: " + rejected);
         const std::string message = "This dump cannot be used:\n\n" + rejected + Where();
         if (haveGame) {

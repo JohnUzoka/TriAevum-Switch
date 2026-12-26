@@ -148,6 +148,8 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     host.LinearHeapSize = manifest.LinearHeapSize;
     host.HeapBaseAddress = manifest.HeapBaseAddress;
     host.HeapSize = manifest.HeapSize;
+    host.PrimaryStackBaseAddress = manifest.PrimaryThread.StackBaseAddress;
+    host.PrimaryStackSize = manifest.PrimaryThread.StackSize;
     host.RomFsImagePath = manifest.RomFsImagePath;
     host.RomFsImageOffset = manifest.RomFsImageOffset;
     host.RomFsImageSize = manifest.RomFsImageSize;
@@ -161,6 +163,9 @@ NativeA32CtrHostConfig BuildHeadlessHostConfig(const NativeA32ProcessImageManife
     }
     host.SaveDataDirectory = config.SaveDataDirectory;
     host.SystemLanguage = config.SystemLanguage;
+#if defined(OOT3D_MM3D_BUILD)
+    host.SystemRegion = 1U;
+#endif
     host.FastSvc = config.FastSvc;
     // Its saves on its own writer thread, as the game's.
     host.AsyncSaveWrites = true;

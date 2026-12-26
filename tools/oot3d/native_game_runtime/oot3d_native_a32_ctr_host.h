@@ -242,6 +242,8 @@ struct NativeA32CtrHostConfig {
     size_t LinearHeapSize = 0;
     uint32_t HeapBaseAddress = 0;
     size_t HeapSize = 0;
+    uint32_t PrimaryStackBaseAddress = 0;
+    size_t PrimaryStackSize = 0;
     std::filesystem::path RomFsImagePath;
     uint64_t RomFsImageOffset = 0;
     uint64_t RomFsImageSize = 0;
@@ -281,6 +283,10 @@ struct NativeA32CtrHostConfig {
     // the save file's Write/SetSize/Flush/Close reply at once and the SD work
     // runs on a writer thread, in order; every other save access waits for it.
     bool AsyncSaveWrites = false;
+    // The window can collect input between frames instead of blocking in APT.
+    bool DeferKeyboard = false;
+    // Empty text means the player cancelled the name keyboard.
+    std::u16string (*ReadKeyboardText)(uint16_t maxLength) = nullptr;
     // CTR RTC published in the shared page (0x1FF81000), in milliseconds
     // of local time since the CTR "1900" epoch, which nn::fnd::DateTime
     // places 36525 days before 2000-01-01 (ms since 2000 + 3155760000000).
@@ -364,6 +370,8 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     uint32_t GspPriority() const;
     uint32_t GspPriorityWithRights() const;
     bool LcdForceBlack() const;
+    uint16_t PendingKeyboardLimit() const;
+    bool FinishKeyboard(NativeA32Memory& memory, const std::u16string& text);
     bool HidAccelerometerEnabled() const;
     bool HidGyroscopeEnabled() const;
     bool NdmSchedulerSuspended() const;
@@ -402,6 +410,8 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
         uint64_t FileOffset = 0;
         uint64_t FileSize = 0;
         uint32_t FileOpenMode = 0;
+        // FSUSER and FSFILE store independent guest I/O priorities.
+        uint32_t FsPriority = 0;
         bool FileClosed = false;
         // Save file on the directory backend: this handle's identifier
         // as a journal writer (CtrSaveJournal; 0 = has not written yet).
@@ -478,7 +488,7 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
                                     std::span<const uint32_t> values,
                                     std::span<const uint32_t> masks,
                                     std::string* error);
-    bool SubmitPicaGspCommand(const Oot3dGspCommandPacket& packet,
+    bool SubmitPicaGspCommand(NativeA32Memory& memory, const Oot3dGspCommandPacket& packet,
                               std::span<const uint32_t> commandWords,
                               NativeA32CtrPicaSubmissionResult* result,
                               std::string* error);
@@ -491,6 +501,12 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     HandleControlMemory(oot3d::recomp::a32::GuestState& state,
                         NativeA32Memory& memory, NativeA32CtrSvcEvent event);
     // SendSyncRequest, one method per service (oot3d_native_a32_ctr_host_*.cpp).
+    NativeA32HostResult HandlePtmRequest(
+        oot3d::recomp::a32::GuestState& state, NativeA32Memory& memory,
+        uint32_t commandBuffer, NativeA32CtrSvcEvent event);
+    NativeA32HostResult HandleIrRequest(
+        oot3d::recomp::a32::GuestState& state, NativeA32Memory& memory,
+        uint32_t commandBuffer, NativeA32CtrSvcEvent event);
     NativeA32HostResult HandleNdmRequest(
         oot3d::recomp::a32::GuestState& state, NativeA32Memory& memory,
         NativeA32HostContext& context, const std::optional<std::string>& sessionType,
@@ -590,6 +606,13 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     bool mLcdForceBlack = true;
     uint32_t mAptApplicationId = 0;
     bool mAptWakeupPending = false;
+    uint32_t mKeyboardCaptureSize = 0;
+    std::vector<uint8_t> mKeyboardReply;
+    std::vector<uint8_t> mKeyboardRequest;
+    uint32_t mKeyboardOutputAddress = 0;
+    std::optional<uint32_t> mReleasedCaptureAddress;
+    uint32_t mReleasedCaptureSize = 0;
+    uint32_t mAptScreenCapturePostPermission = 1U;
     std::vector<uint8_t> mDspComponent;
     uint16_t mDspProgramMask = 0;
     uint16_t mDspDataMask = 0;
@@ -621,6 +644,8 @@ class NativeA32CtrHostServices final : public NativeA32HostServices {
     uint32_t mHidGyroscopeEnableCount = 0;
     bool mNdmSchedulerSuspended = false;
     bool mNdmSchedulerRunsInBackground = false;
+    uint32_t mNdmSuspendedDaemons = 0U;
+    uint32_t mNdmDefaultDaemons = 0x9U;
 };
 
 } // namespace Oot3dNativeGame

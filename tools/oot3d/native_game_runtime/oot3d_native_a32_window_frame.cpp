@@ -2,6 +2,7 @@
 // First: on the Switch it brings in glad, which must precede any GL header.
 #include "oot3d_native_gpu_frame_timer.h"
 #include "oot3d_native_a32_window_session.h"
+#include "mm3d_display.h"
 #include "oot3d_native_capture_clock.h"
 #include <cfloat>
 #include <fstream>
@@ -60,6 +61,141 @@ extern size_t __malloc_max_sbrked_mem __attribute__((weak));
 namespace Oot3dA32Window {
 
 namespace {
+
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+// Draw the highlighted direction explicitly so the prompts work with the
+// built-in font on both Joy-Con and Pro Controller profiles.
+void DrawMm3dPadHint(ImVec2 origin, float scale, bool down) {
+  auto *draw = ImGui::GetForegroundDrawList();
+  const auto pos = [&](float x, float y) {
+    return ImVec2(origin.x + x * scale, origin.y + y * scale);
+  };
+  constexpr auto key = IM_COL32(255, 214, 131, 255);
+  constexpr auto pad = IM_COL32(126, 148, 171, 255);
+  const auto *label = down ? "Song list" : "Ocarina";
+  auto *font = ImGui::GetFont();
+  const float width = font->CalcTextSizeA(20.f, FLT_MAX, 0, label).x;
+  draw->AddRectFilled(pos(0, 0), pos(58 + width, 38), IM_COL32(10, 20, 33, 200), 12 * scale);
+  draw->AddRectFilled(pos(9, 14), pos(37, 24), pad, 2 * scale);
+  draw->AddRectFilled(pos(18, 5), pos(28, 33), pad, 2 * scale);
+  if (down) draw->AddTriangleFilled(pos(16, 22), pos(30, 22), pos(23, 34), key);
+  else draw->AddTriangleFilled(pos(20, 12), pos(20, 26), pos(8, 19), key);
+  draw->AddText(font, 20 * scale, pos(46, 9), IM_COL32_WHITE, label);
+}
+
+void DrawMm3dItems(const Oot3dNativeGame::Mm3dItems &items, const std::array<const char*, 4> &buttons) {
+  if (items.Form == items.Empty) return;
+  const auto *view = ImGui::GetMainViewport();
+  const float scale = std::min(view->Size.x / 1280.f, view->Size.y / 720.f);
+  if (scale <= 0.f) return;
+  const auto pos = [&](float x, float y) {
+    return ImVec2(view->Pos.x + view->Size.x + (x - 198) * scale, view->Pos.y + (y + 18) * scale);
+  };
+  // Reuse the font atlas. No guest texture reads or interactive widgets.
+  auto *draw = ImGui::GetForegroundDrawList();
+  auto *font = ImGui::GetFont();
+  const auto wallet = [&](float x, float y) {
+    return ImVec2(view->Pos.x + (22+x)*scale, view->Pos.y + view->Size.y - (60-y)*scale);
+  };
+  draw->AddRectFilled(wallet(0,0), wallet(108,38), IM_COL32(10,20,33,180), 12*scale);
+  draw->AddQuadFilled(wallet(21,4), wallet(31,15), wallet(21,34), wallet(11,15), IM_COL32(49,222,132,255));
+  draw->AddTriangleFilled(wallet(21,4),wallet(21,16),wallet(11,15), IM_COL32(186,255,202,255));
+  draw->AddTriangleFilled(wallet(21,16),wallet(31,15),wallet(21,34), IM_COL32(16,144,96,255));
+  char digits[6];
+  std::snprintf(digits, sizeof digits, "%u", unsigned(items.Rupees));
+  draw->AddText(font, 24*scale, wallet(39,7), IM_COL32_WHITE, digits);
+  DrawMm3dPadHint(wallet(116, 0), scale, false);
+  if (std::all_of(items.Id.begin(), items.Id.end(), [](auto id){ return id == 0xff; })) return;
+
+  for (unsigned i = 0; i < items.Id.size(); ++i) {
+    const float x = 23 + 87 * (i % 2), y = 24 + 44 * (i / 2);
+    const bool active = items.Available(i);
+    const auto accent = !active ? IM_COL32(141, 153, 167, 210) :
+                        i < 2 ? IM_COL32(145, 230, 219, 255) : IM_COL32(255, 214, 131, 255);
+    if (i < 2) draw->AddCircleFilled(pos(x, y), 13 * scale, accent, 16);
+    else draw->AddRectFilled(pos(x - 15, y - 11), pos(x + 15, y + 11), accent, 6 * scale);
+    const float keySize = buttons[i][1] ? 14.f : 17.f;
+    const float keyWidth = font->CalcTextSizeA(keySize, FLT_MAX, 0, buttons[i]).x;
+    draw->AddText(font, keySize * scale, pos(x - keyWidth / 2, y - keySize / 2),
+                  IM_COL32(10, 20, 33, 255), buttons[i]);
+    if (items.Id[i] == items.Empty)
+      draw->AddLine(pos(x+33,y), pos(x+43,y), accent, 2*scale);
+  }
+}
+
+void DrawMm3dInventory(uint8_t page) {
+  using Controls = Oot3dNativeGame::Mm3dControls;
+  const char *title = page == Controls::Masks ? "Masks" : page == Controls::Map ? "Map" :
+                      page == Controls::Gear ? "Gear" : "Items";
+  const auto *view = ImGui::GetMainViewport();
+  auto *draw = ImGui::GetForegroundDrawList();
+  auto *font = ImGui::GetFont();
+  const float scale = view->Size.x / 1280.f;
+  const auto pos = [&](float x, float y) {
+    return ImVec2(view->Pos.x + x * scale, view->Pos.y + view->Size.y / 2 + (y - 360) * scale);
+  };
+  constexpr auto panel = IM_COL32(17, 27, 45, 255);
+  constexpr auto gold = IM_COL32(255, 214, 131, 255);
+  constexpr auto text = IM_COL32(233, 244, 250, 255);
+  // Only paint the letterbox margins. Both screens remain live during item selection.
+  draw->AddRectFilled(pos(0, 0), pos(1280, 88), panel);
+  draw->AddRectFilled(pos(0, 632), pos(1280, 720), panel);
+  draw->AddLine(pos(0, 87), pos(1280, 87), gold, 2 * scale);
+  if (page == Controls::Ocarina) {
+    draw->AddText(font, 34 * scale, pos(32, 26), gold, "Ocarina");
+    DrawMm3dPadHint(pos(32, 657), scale, true);
+    draw->AddText(font, 23 * scale, pos(1090, 664), gold, "B   Back");
+    return;
+  }
+  draw->AddText(font, 34 * scale, pos(32, 26), gold, "Inventory");
+  draw->AddText(font, 27 * scale, pos(244, 30), text, title);
+  if (page == Controls::Items || page == Controls::Masks)
+    draw->AddText(font, 23 * scale, pos(32, 664), text, "Highlight an item    L   Equip I     R   Equip II");
+  draw->AddRectFilled(pos(842, 650), pos(1030, 702), IM_COL32(34, 53, 76, 255), 10 * scale);
+  draw->AddText(font, 23 * scale, pos(863, 664), gold, page == Controls::Gear ? "-   Items" : "-   Gear");
+  draw->AddText(font, 23 * scale, pos(1090, 664), gold, "+   Back");
+}
+
+void DrawMm3dNameEntry(const Oot3dNativeGame::Mm3dNameEntry &entry, uint16_t limit) {
+  using Panel = Oot3dNativeGame::Mm3dNameEntry;
+  const auto *view = ImGui::GetMainViewport();
+  auto *draw = ImGui::GetForegroundDrawList();
+  auto *font = ImGui::GetFont();
+  const float scale = std::min(view->Size.x / 1280.f, view->Size.y / 720.f);
+  const auto point = [&](float x, float y) {
+    return ImVec2(view->Pos.x + view->Size.x / 2 + (x - 640) * scale,
+                  view->Pos.y + view->Size.y / 2 + (y - 360) * scale);
+  };
+  const auto label = [&](float x, float y, float size, ImU32 color, const char *text) {
+    const float pixels = size * scale;
+    auto pos = point(x, y);
+    pos.x -= font->CalcTextSizeA(pixels, FLT_MAX, 0, text).x / 2;
+    pos.y -= pixels / 2;
+    draw->AddText(font, pixels, pos, color, text);
+  };
+  constexpr auto ink = IM_COL32(18, 23, 44, 255);
+  constexpr auto gold = IM_COL32(255, 218, 123, 255);
+  constexpr auto white = IM_COL32(246, 247, 255, 255);
+  draw->AddRectFilled(view->Pos, ImVec2(view->Pos.x + view->Size.x, view->Pos.y + view->Size.y), ink);
+  label(640, 63, 35, gold, "Enter your name");
+  draw->AddRectFilled(point(144, 108), point(1136, 186), IM_COL32(34, 43, 72, 255), 12 * scale);
+  const auto name = entry.Text.substr(entry.Text.size() > 20 ? entry.Text.size() - 20 : 0);
+  label(640, 147, 46, white, (name + (entry.Text.size() < limit ? "_" : "")).c_str());
+  label(1056, 147, 27, gold, (std::to_string(entry.Text.size()) + " / " + std::to_string(limit)).c_str());
+  const char *actions[] = {"Y  Case", "X  Space", "B  Delete", "-  Cancel", "+  Done"};
+  for (int i = 0; i <= Panel::Done; ++i) {
+    const auto rect = Panel::KeyRect(i);
+    const bool focus = i == entry.Cursor;
+    const auto fill = focus ? gold : i == Panel::Done && !entry.Text.empty()
+        ? IM_COL32(23, 121, 109, 255) : IM_COL32(51, 62, 98, 255);
+    draw->AddRectFilled(point(rect.X, rect.Y), point(rect.X + rect.W, rect.Y + rect.H), fill, 9 * scale);
+    const char key[] = {i < Panel::Case ? entry.Keys()[i] : ' ', 0};
+    label(rect.X + rect.W / 2, rect.Y + rect.H / 2, i < Panel::Case ? 36 : 28,
+          focus ? ink : white, i < Panel::Case ? key : actions[i - Panel::Case]);
+  }
+  label(640, 651, 26, white, "Use the D-pad and A, or tap a key. Press + to finish.");
+}
+#endif
 
 // The performance overlay (L3+R3 > Video, config/fps_counter); game thread only.
 Oot3dNativeGame::PerfOverlay &PerfOverlayState() {
@@ -1032,6 +1168,9 @@ bool NativeA32WindowSession::RunFrame() {
   // meanwhile (the launch update check) waits for the game to show.
   Fast::Oot3d::SetHostNoticesCovered(preparationScreen.CoversFrame());
   gui->StartDraw();
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  const auto keyboardLimit = hostServicesStorage->PendingKeyboardLimit();
+#endif
   hostStartSteps.Mark("gui_start_draw");
   // config/second_core: the host frame start below (overlay, input polling,
   // savestate requests, settings schedule, renderer frame begin) touches no
@@ -1115,6 +1254,25 @@ bool NativeA32WindowSession::RunFrame() {
   }
   quickSaveKeyWasDown = quickSaveKeyDown;
   quickLoadKeyWasDown = quickLoadKeyDown;
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  auto &mmLayout = nativeControlPollingState.Mm3dLayout;
+  const auto mmPage = mm3dControls.CurrentPage(process.Memory());
+  const bool selectingFile = mmPage == Oot3dNativeGame::Mm3dControls::Files;
+  if (mmLayout.FileMenu != selectingFile) {
+    mmLayout.FileMenu = selectingFile;
+    Oot3dNativeGame::WriteGameLog(std::string("MM3D file select ") +
+        (selectingFile ? "opened" : "closed") + " host_frame=" + std::to_string(runFrameCount) +
+        " screens=" + (mmLayout.ShowBoth() ? "both" : "top"));
+  }
+  // The instrument and song book share a page. Keep the live lower LCD
+  // visible while playing, then restore the user's previous layout.
+  const auto inventoryPage = mm3dControls.Inventory(mmPage) || mmPage == Oot3dNativeGame::Mm3dControls::Ocarina
+                                 ? uint8_t(mmPage) : uint8_t{0};
+  if (mmLayout.InventoryPage != inventoryPage) {
+    mmLayout.InventoryPage = inventoryPage;
+    Oot3dNativeGame::WriteGameLog("MM3D inventory page=" + std::to_string(inventoryPage));
+  }
+#endif
   bool nativeFrontendTouchEnabled = ResolveNativeA32TouchInputEnabled(
       process.Memory(), uiLifecycleBridge,
       nativeCandidateDispatch);
@@ -1199,6 +1357,12 @@ bool NativeA32WindowSession::RunFrame() {
           "graphics settings schedule step at frame " +
           std::to_string(step->Frame) + " was rejected");
   }
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  if (keyboardLimit) {
+    // The keyboard owns Plus. Do not queue it for the next guest frame.
+    nativeCandidateDispatch.StartButtonLatch = {};
+  } else
+#endif
   if (!inputTimeline.Enabled()) {
     const uint32_t start = Oot3dNativeGame::NativeA32HidButtonMask(
         Oot3dNativeGame::NativeA32HidButton::Start);
@@ -1214,6 +1378,9 @@ bool NativeA32WindowSession::RunFrame() {
   const auto rendererFrameStart = std::chrono::steady_clock::now();
   CpuProbe::Scope cpuRendererStart(CpuProbe::Phase::RendererStart);
   const auto beginRendererFrame = [&, width, height,
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+                                   layout = nativeControlPollingState.Mm3dLayout,
+#endif
                                    presentationSerial =
                                        presentationFrameCount,
                                    halves = splitHalves,
@@ -1245,6 +1412,24 @@ bool NativeA32WindowSession::RunFrame() {
     api.SetViewport(0, 0, static_cast<int>(width), static_cast<int>(height));
     api.SetScissor(0, 0, static_cast<int>(width), static_cast<int>(height));
     // Split screen: the halves placed, or taken away (drop-in's layout).
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+    if (layout.Enabled) {
+      const auto left = layout.ShowBoth() ? Oot3dNativeGame::Mm3dDisplay::TopWidth(width) : width;
+      using Region = Fast::Renderer3ds::PicaRenderBackend::PicaScanoutRegion;
+      if (layout.Menu()) {
+        const auto grid = Oot3dNativeGame::Mm3dDisplay::InventoryWidth(width);
+        mm3dLowerRegion = Region{0, 0, grid, height, false, Region::Fill::Fit};
+        api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace,
+                                 Region{grid, 0, width - grid, height, false, Region::Fill::Fit});
+        return;
+      }
+      mm3dLowerRegion = Region{left, 0, width - left, height};
+      api.SetPicaScanoutRegion(kVisualInterpolationRenderTargetNamespace,
+                               Region{0, 0, left, height, false,
+                                      layout.ShowBoth() ? Region::Fill::Fit : Region::Fill::Stretch});
+      return;
+    }
+#endif
     if (splitDropIn || halves) ApplySplitScreenRegions(width, height, halves, fills);
   };
   // A frame begin may recreate targets (and so read back GPU copies into
@@ -1317,6 +1502,41 @@ bool NativeA32WindowSession::RunFrame() {
     lastCompletedFrameTime = lastPresentationTime;
     return true;
   }
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  if (keyboardLimit) {
+    // Like the paused settings menu, give the host a normal frame without
+    // advancing the guest clock. Never launch a library applet inside a SVC.
+    if (!presentationScheduler.Restore(presentationStateBeforeFrame, &error))
+      throw std::runtime_error("cannot pause for name entry: " + error);
+    using Panel = Oot3dNativeGame::Mm3dNameEntry;
+    if (!mm3dNameEntry.Opened) {
+      mm3dNameEntry.Opened = true;
+      Oot3dNativeGame::WriteGameLog("MM3D name entry opened");
+    }
+    HidTouchScreenState touch{};
+    const bool tapped = hidGetTouchScreenStates(&touch, 1) && touch.count > 0;
+    const auto action = mm3dNameEntry.Poll(keyboardLimit, physicalInputFrame.Hid.Buttons,
+        tapped, touch.touches[0].x, touch.touches[0].y);
+    DrawMm3dNameEntry(mm3dNameEntry, keyboardLimit);
+    gui->EndDraw();
+    renderStream.Submit([&] { window.EndFrame(); }, true);
+    if (action != Panel::Result::Editing) {
+      hostWorkRelease.reset();
+      const bool accept = action == Panel::Result::Confirmed;
+      const auto &text = mm3dNameEntry.Text;
+      if (!hostServicesStorage->FinishKeyboard(process.Memory(),
+              accept ? std::u16string(text.begin(), text.end()) : std::u16string{}))
+        throw std::runtime_error("MM3D failed to deliver keyboard reply");
+      Oot3dNativeGame::WriteGameLog(accept ? "MM3D name entry confirmed" : "MM3D name entry cancelled");
+      mm3dNameEntry = {};
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    renderStream.Submit([&] { realtimePacer.ResetDeadline(); });
+    lastPresentationTime = std::chrono::steady_clock::now();
+    lastCompletedFrameTime = lastPresentationTime;
+    return true;
+  }
+#endif
   if (SplitScreenMenuPauses()) {
     // Split screen's settings menu is shared: both games pause (instance
     // 2's thread too, UpdateSplitScreenMenu) and the menu shows over the
@@ -1384,6 +1604,14 @@ bool NativeA32WindowSession::RunFrame() {
     }
     if (presentHostFrame) {
       Oot3dNativeGame::HangWatch::Mark(Oot3dNativeGame::HangWatch::Stage::PresentVisual);
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+      mm3dVisibleSlots = 0;
+      if (mmPage == Oot3dNativeGame::Mm3dControls::Main && mmLayout.Enabled && !mmLayout.ShowBoth() &&
+          !hostGuiVisible && !keyboardLimit && !Fast::Oot3d::DebugMenuOpen() && !preparationScreen.CoversFrame()) {
+        for (unsigned i = 0; i < 4; ++i)
+          if (mm3dControls.Binds.Id[i] != Oot3dNativeGame::Mm3dItems::Empty) mm3dVisibleSlots |= 1U << i;
+      }
+#endif
       PresentVisualFrame(presentationElapsedSeconds, visualInterpolationAlpha);
     }
     guestRefreshesRun += advanceGuest ? 1U : 0U;
@@ -1666,6 +1894,20 @@ bool NativeA32WindowSession::RunFrame() {
     DrawSariaSongsPrompts();
     DrawSariaDeathPrompts();
     DrawPlayerTwoSariaPrompts();
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+    if (mmLayout.Menu() && !hostGuiVisible)
+      DrawMm3dInventory(mmLayout.InventoryPage);
+    else if (mmLayout.ShowBoth() && !hostGuiVisible && !Fast::Oot3d::DebugMenuOpen() &&
+             (mmPage == Oot3dNativeGame::Mm3dControls::Ocarina || mmPage == Oot3dNativeGame::Mm3dControls::Main)) {
+      const auto *view = ImGui::GetMainViewport();
+      const float scale = view->Size.x / 1280.f;
+      DrawMm3dPadHint(ImVec2(view->Pos.x + 22 * scale, view->Pos.y + view->Size.y - 60 * scale),
+                      scale, mmPage == Oot3dNativeGame::Mm3dControls::Ocarina);
+    }
+    else if (mmPage == Oot3dNativeGame::Mm3dControls::Main && mmLayout.Enabled &&
+             !mmLayout.ShowBoth() && !hostGuiVisible && !keyboardLimit && !Fast::Oot3d::DebugMenuOpen())
+      DrawMm3dItems(mm3dControls.Binds, nativeControlPollingState.Mm3dItemButtons);
+#endif
   }
   // The first frames render under the preparation screen.
   preparationScreen.Draw(preparationStatus);
@@ -3063,6 +3305,19 @@ bool NativeA32WindowSession::SampleGuestRefreshInput(
       nativeCandidateDispatch.TopScreenUiProfile,
       nativeCandidateDispatch.StartButtonLatch,
       nativeCandidateDispatch.TopScreenStartRouting);
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+  if (mm3dControls.Enabled && !inputTimeline.Enabled()) {
+    const auto &layout = nativeControlPollingState.Mm3dLayout;
+    const auto page = mm3dControls.CurrentPage(process.Memory());
+    const auto before = mm3dControls.Binds.Form;
+    mm3dControls.UpdateItems(process.Memory(), page);
+    const auto form = mm3dControls.Binds.Form;
+    if (before != form && form != Oot3dNativeGame::Mm3dItems::Empty)
+      Oot3dNativeGame::WriteGameLog("MM3D form=" + std::to_string(form) +
+                                   " host_frames=" + std::to_string(runFrameCount));
+    mm3dControls.Sample(inputFrame, page, layout.Enabled && !layout.ShowBoth());
+  }
+#endif
   if (nativeCandidateDispatch.TopScreenUiProfile &&
       Oot3dNativeGame::ApplyTopScreenVersionChoiceReveal(
           inputFrame, uiLifecycleBridge.NativeVersionChoiceAwaitingReveal(),
@@ -4700,9 +4955,13 @@ void NativeA32WindowSession::PresentVisualFrame(
     }
 
     const bool presentNativeBottomFrontend =
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+        mm3dVisibleSlots || nativeControlPollingState.Mm3dLayout.ShowBoth() || nativeControlPollingState.Mm3dLayout.Menu();
+#else
         Oot3dNativeGame::ShouldPresentNativeBottomFrontend(
             launch.UiProfile,
             uiLifecycleBridge.NativeFrontendPresentationActive());
+#endif
     const auto bottomFramebuffer = hostServices.BottomFramebuffer();
     if (presentNativeBottomFrontend &&
         bottomFramebuffer.has_value()) {
@@ -4718,15 +4977,34 @@ void NativeA32WindowSession::PresentVisualFrame(
       }
       picaStats.NativeFrontendBottomTransferHitCount +=
           selectedBottom != displayTransfersByOutput.end() ? 1U : 0U;
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+      if (picaStats.NativeFrontendPresentationActiveCount % 300 == 0) {
+        Oot3dNativeGame::WriteGameLog("MM3D lower LCD checks=" +
+            std::to_string(picaStats.NativeFrontendPresentationActiveCount) +
+            " transfer hits=" + std::to_string(picaStats.NativeFrontendBottomTransferHitCount));
+      }
+#endif
       if (selectedBottom != displayTransfersByOutput.end()) {
         renderStream.Submit(
-            [&, bottomSelection = selectedBottom->second] {
+            [&, bottomSelection = selectedBottom->second
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+             , slots = mm3dVisibleSlots
+#endif
+            ] {
               if (rendererFrameSkipped ||
                   !picaPresentationScheduler.HasSnapshot(
                       bottomSelection,
                       presentationRenderTargetNamespace)) {
                 return;
               }
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+              auto region = mm3dLowerRegion;
+              if (slots) {
+                // In single-screen mode the lower region begins at the right window edge.
+                region = {0, 0, region.X, region.Height, false, decltype(region)::Fill::Stretch, slots};
+              }
+              api.SetPicaScanoutRegion(presentationRenderTargetNamespace, region);
+#endif
               if (!picaPresentationScheduler.PresentExisting(
                       api, bottomSelection,
                       presentationRenderTargetNamespace, &renderError)) {
@@ -4735,6 +5013,15 @@ void NativeA32WindowSession::PresentVisualFrame(
                     "failed: " + renderError);
               }
               ++picaStats.NativeBottomFrontendPresentationCount;
+#if defined(__SWITCH__) && defined(OOT3D_MM3D_BUILD)
+              if (slots) {
+                region.ItemSlots = 0;
+                api.SetPicaScanoutRegion(presentationRenderTargetNamespace, region);
+              }
+              const auto count = picaStats.NativeBottomFrontendPresentationCount;
+              if (count == 1 || count % 300 == 0)
+                Oot3dNativeGame::WriteGameLog("MM3D lower LCD presented=" + std::to_string(count));
+#endif
             });
       }
     }

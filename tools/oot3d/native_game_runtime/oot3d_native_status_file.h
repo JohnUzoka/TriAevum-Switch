@@ -24,6 +24,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
@@ -195,6 +196,82 @@ inline constexpr const char* kSwitchBootStatusPath = "sdmc:/switch/mm3d/boot-sta
 inline StatusFileWriter& SwitchBootStatusFile() {
     static StatusFileWriter writer(kSwitchBootStatusPath);
     return writer;
+}
+
+inline constexpr const char* kSwitchBootStageLogPath =
+    "sdmc:/switch/mm3d/logs/startup_stages.txt";
+
+struct SwitchBootStageLogState {
+    std::mutex Mutex;
+    std::string Current;
+    std::uint32_t Sequence = 0U;
+    bool Started = false;
+    bool Healthy = true;
+};
+
+inline SwitchBootStageLogState& SwitchBootStageLog() {
+    static SwitchBootStageLogState state;
+    return state;
+}
+
+inline bool BeginSwitchBootStageLog() {
+    auto& state = SwitchBootStageLog();
+    const std::lock_guard lock(state.Mutex);
+    std::error_code error;
+    std::filesystem::create_directories(
+        std::filesystem::path(kSwitchBootStageLogPath).parent_path(), error);
+    std::ofstream output(kSwitchBootStageLogPath,
+                         std::ios::binary | std::ios::trunc);
+    state.Current = "startup_entered";
+    state.Sequence = 1U;
+    state.Started = true;
+    state.Healthy = !error && static_cast<bool>(output);
+    if (state.Healthy) {
+        output << "0001 startup_entered\n";
+        output.flush();
+        state.Healthy = !output.fail();
+    }
+    return state.Healthy;
+}
+
+inline bool RecordSwitchBootStage(const char* stage) {
+    auto& state = SwitchBootStageLog();
+    const std::lock_guard lock(state.Mutex);
+    if (stage == nullptr || *stage == '\0') return false;
+    if (state.Started && state.Current == stage) return state.Healthy;
+    if (!state.Started) {
+        std::error_code error;
+        std::filesystem::create_directories(
+            std::filesystem::path(kSwitchBootStageLogPath).parent_path(), error);
+        state.Healthy = !error;
+        state.Started = true;
+    }
+    state.Current = stage;
+    ++state.Sequence;
+    std::ofstream output(kSwitchBootStageLogPath,
+                         std::ios::binary | std::ios::app);
+    if (!output) {
+        state.Healthy = false;
+        return false;
+    }
+    output << (state.Sequence < 10U ? "000" : state.Sequence < 100U ? "00" :
+               state.Sequence < 1000U ? "0" : "")
+           << state.Sequence << ' ' << state.Current << '\n';
+    output.flush();
+    state.Healthy = !output.fail();
+    return state.Healthy;
+}
+
+inline std::string CurrentSwitchBootStage() {
+    auto& state = SwitchBootStageLog();
+    const std::lock_guard lock(state.Mutex);
+    return state.Current;
+}
+
+inline bool SwitchBootStageLogHealthy() {
+    auto& state = SwitchBootStageLog();
+    const std::lock_guard lock(state.Mutex);
+    return state.Healthy;
 }
 
 // config/async_status_writes: boot-status.txt's heartbeat (every 600 host

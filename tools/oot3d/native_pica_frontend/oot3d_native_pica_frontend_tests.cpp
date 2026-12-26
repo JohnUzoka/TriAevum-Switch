@@ -1325,6 +1325,32 @@ int main(int argc, char** argv) {
                     Oot3dNativeGame::Oot3dPicaInterruptId::P3d,
             "PICA IRQ request did not produce the native P3D interrupt");
 
+    // A grouped write sets up two channels and jumps through channel 0.
+    // The subroutine jumps back through channel 1. Only the return list
+    // requests completion, so the guest must receive exactly one P3D IRQ.
+    for (bool fast : {false, true}) {
+        auto gpu = std::make_unique<Oot3dNativeGame::Oot3dNativePicaFrontend>();
+        gpu->SetDiagnosticHistoryEnabled(!fast);
+        gpu->SetListWalkFast(fast);
+        Oot3dNativeGame::Oot3dPicaCommandChain chain;
+        const auto submit = [&](std::span<const uint32_t> words) {
+            auto packet = irqSubmit;
+            packet.Parameters[1] = static_cast<uint32_t>(words.size_bytes());
+            return gpu->SubmitGspCommand(packet, words, &error, nullptr, nullptr, nullptr, &chain);
+        };
+        constexpr std::array<uint32_t, 8> jump{
+            1, 0x804F0238, 1, 0x04000200, 0x04000400, 1, 0x12345678, 0x000F0010};
+        constexpr std::array<uint32_t, 2> returnToCaller{1, 0x000F023D};
+        Require(submit(jump) && chain.Jump && chain.PhysicalAddress == 0x20001000 &&
+                    chain.SizeBytes == 8 && gpu->TakePendingInterrupts().empty(),
+                "PICA channel 0 did not leave the current list");
+        Require(submit(returnToCaller) && chain.Jump && chain.PhysicalAddress == 0x20002000 &&
+                    chain.SizeBytes == 8 && gpu->TakePendingInterrupts().empty(),
+                "PICA channel 1 lost the return buffer");
+        Require(submit(irqCommandList) && !chain.Jump && gpu->TakePendingInterrupts() == interrupts,
+                "PICA command chain did not finish with one interrupt");
+    }
+
     MemoryFillSink runtimeSink;
     auto runtimeFrontendStorage =
         std::make_unique<Oot3dNativeGame::Oot3dNativePicaFrontend>(
