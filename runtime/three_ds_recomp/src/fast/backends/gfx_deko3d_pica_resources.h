@@ -35,7 +35,7 @@ namespace Fast::Deko3d {
 struct PicaResourceStats {
     uint64_t TexturesCreated = 0;
     uint64_t TexturesEvicted = 0;
-    uint64_t TexturesEvictedForBudget = 0; // of those: least recently used over the budget (not idle 30 s)
+    uint64_t TexturesEvictedForBudget = 0; // of those: for the budget, least recently used first (not for being idle 30 s)
     uint64_t TextureBytes = 0;     // live
     uint64_t TextureUploadBytes = 0;
     uint64_t TexturesPredecoded = 0; // mips from the plan worker

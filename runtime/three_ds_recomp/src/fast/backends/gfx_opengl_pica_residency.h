@@ -51,11 +51,13 @@ struct Policy {
 }
 
 // Keys of `entries` (a map whose values have Bytes and LastUsedFrame) to
-// release at `frame`, given their total `totalBytes`.
-template <typename Map>
+// release at `frame`, given their total `totalBytes`. Entries `keepIdle`
+// accepts go only for the budget, however long they were idle.
+template <typename Map, typename KeepIdle>
 void CollectEvictions(const Map& entries, uint64_t frame, uint64_t totalBytes,
                       const Policy& policy,
-                      std::vector<typename Map::key_type>& out) {
+                      std::vector<typename Map::key_type>& out,
+                      const KeepIdle& keepIdle) {
     out.clear();
     const auto idle = [&](uint64_t lastUsed) {
         return frame > lastUsed ? frame - lastUsed : 0U;
@@ -64,7 +66,7 @@ void CollectEvictions(const Map& entries, uint64_t frame, uint64_t totalBytes,
     uint64_t remaining = totalBytes;
     for (const auto& entry : entries) {
         const uint64_t idleFrames = idle(entry.second.LastUsedFrame);
-        if (idleFrames > policy.MaxIdleFrames) {
+        if (idleFrames > policy.MaxIdleFrames && !keepIdle(entry.second)) {
             out.push_back(entry.first);
             remaining -= std::min(remaining, entry.second.Bytes);
         } else if (idleFrames >= policy.MinIdleFrames) {
@@ -81,6 +83,13 @@ void CollectEvictions(const Map& entries, uint64_t frame, uint64_t totalBytes,
         out.push_back(entry->first);
         remaining -= std::min(remaining, entry->second.Bytes);
     }
+}
+
+template <typename Map>
+void CollectEvictions(const Map& entries, uint64_t frame, uint64_t totalBytes,
+                      const Policy& policy,
+                      std::vector<typename Map::key_type>& out) {
+    CollectEvictions(entries, frame, totalBytes, policy, out, [](const auto&) { return false; });
 }
 
 // Offsets of a stream ring of `Capacity` bytes. A draw first reserves the

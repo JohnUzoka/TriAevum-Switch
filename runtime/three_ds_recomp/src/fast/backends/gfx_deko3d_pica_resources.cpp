@@ -845,14 +845,21 @@ void PicaResources::Evict() {
         }
         mReleaseStalePack = stale;
     }
-    PicaGlResidency::CollectEvictions(mTextures, mFrame, mTextureBytes, policy, mTextureEvictions);
+    // A texture pack image out of view stays until the budget needs its room:
+    // decoded from the SD again, its surface shows the native texture first.
+    // Not substitutions (no Content: one per revision), nor native textures
+    // (their count, not their bytes, would fill the image descriptors).
+    const auto keepIdle = [](const Texture& texture) {
+        return texture.Replacement && texture.Content.MipLevels != 0U;
+    };
+    PicaGlResidency::CollectEvictions(mTextures, mFrame, mTextureBytes, policy, mTextureEvictions, keepIdle);
     for (const auto& key : mTextureEvictions) {
         const auto found = mTextures.find(key);
         if (found == mTextures.end()) {
             continue;
         }
-        if (idle(found->second) <= policy.MaxIdleFrames) {
-            ++mStats.TexturesEvictedForBudget; // not idle for MaxIdleFrames: the budget took it
+        if (idle(found->second) <= policy.MaxIdleFrames || keepIdle(found->second)) {
+            ++mStats.TexturesEvictedForBudget; // not for being idle: the budget took it
         }
         Forget(found->second);
         mTextures.erase(found);
