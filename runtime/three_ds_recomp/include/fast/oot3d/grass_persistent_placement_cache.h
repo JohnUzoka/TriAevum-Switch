@@ -34,6 +34,9 @@ struct GrassPlacementDiskMatch {
     uint64_t GeometryId = 0;
     std::array<float, 16> ModelToWorld{}; // row-major; translation in 3, 7, 11
     bool Reuse = false;
+    // Loaded before its first draw (PreloadScene): whatever transform it was
+    // made with; the request that takes it from memory checks it.
+    bool AnyTransform = false;
 };
 inline constexpr float kGrassPlacementReuseRotation = 1.0e-4F;
 inline constexpr float kGrassPlacementReuseTranslation = 0.5F;

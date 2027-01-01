@@ -199,6 +199,74 @@ void GrassAsyncPlacementResult::WaitUntilReady() {
     Completion = {};
 }
 
+uint64_t GrassGroundProfile(const GrassGenerationSettings& generation, uint32_t budget, float clusterSize,
+                            float heightScale) noexcept {
+    uint64_t hash = kFnvOffset;
+    HashValue(hash, GrassPlacementRuleVersion(GrassPlacementRule{}, generation));
+    HashValue(hash, budget);
+    HashValue(hash, std::bit_cast<uint32_t>(clusterSize));
+    HashValue(hash, std::bit_cast<uint32_t>(heightScale));
+    return hash;
+}
+
+namespace {
+// A placement of the same ground made for another request becomes
+// `request`'s; false when its anchors do not fit the request's vertices.
+bool AdoptPlacement(GrassWorldPlacement& placement, const GrassAsyncPlacementRequest& request) {
+    const size_t vertices = request.Vertices->size();
+    if (std::any_of(placement.Anchors.begin(), placement.Anchors.end(), [&](const auto& anchor) {
+            const auto& ref = anchor.SurfaceReference;
+            return (ref[0] & 65535U) >= vertices || (ref[0] >> 16) >= vertices || (ref[1] & 65535U) >= vertices;
+        }))
+        return false;
+    placement.Identity = request.WorldIdentity;
+    placement.ContentVersion = request.PlacementKey.ContentVersion ^ TransformVersion(request, request.ShadowGrid);
+    if (!placement.ContentVersion)
+        placement.ContentVersion = 1;
+    placement.LastUsedFrame = request.FrameId;
+    return true;
+}
+
+// The grounds each scene drew, for PreloadScene: one line per ground, `<scene>
+// <profile> <content> <settings>` in hex (the last two name its file).
+struct SceneGround {
+    uint32_t Scene = 0U;
+    uint64_t Profile = 0U;
+    GrassPlacementDiskKey Key;
+    bool operator==(const SceneGround&) const = default;
+};
+constexpr const char* kSceneGroundsName = "scene_grounds";
+constexpr size_t kSceneGroundsLimit = 4096U;
+
+std::vector<SceneGround> ReadSceneGrounds(const std::filesystem::path& directory) {
+    std::vector<SceneGround> grounds;
+    std::FILE* file = std::fopen((directory / kSceneGroundsName).string().c_str(), "r");
+    if (file == nullptr)
+        return grounds;
+    char line[96];
+    while (grounds.size() < kSceneGroundsLimit && std::fgets(line, sizeof(line), file) != nullptr) {
+        unsigned scene = 0U;
+        unsigned long long profile = 0U, content = 0U, settings = 0U;
+        if (std::sscanf(line, "%x %llx %llx %llx", &scene, &profile, &content, &settings) == 4)
+            grounds.push_back({scene, profile, {content, settings}});
+    }
+    std::fclose(file);
+    return grounds;
+}
+
+void AppendSceneGround(const std::filesystem::path& directory, const SceneGround& ground) {
+    std::error_code ignored;
+    std::filesystem::create_directories(directory, ignored);
+    std::FILE* file = std::fopen((directory / kSceneGroundsName).string().c_str(), "a");
+    if (file == nullptr)
+        return;
+    std::fprintf(file, "%02x %016llx %016llx %016llx\n", ground.Scene,
+                 static_cast<unsigned long long>(ground.Profile), static_cast<unsigned long long>(ground.Key.Content),
+                 static_cast<unsigned long long>(ground.Key.Settings));
+    std::fclose(file);
+}
+} // namespace
+
 struct GrassAsyncPlacementBuilder::Impl {
     enum class EntryState : uint8_t {
         Pending,
@@ -232,6 +300,7 @@ struct GrassAsyncPlacementBuilder::Impl {
         GrassAsyncPlacementRequest Request;
         std::filesystem::path Directory;
         bool DiskReuse = false; // config/grass_placement_reuse (GrassPlacementDiskMatch)
+        std::optional<uint32_t> Scene; // where it was requested (PreloadScene)
         std::shared_ptr<std::promise<GrassPlacementCompletion>> Completion;
         // A store job: no build, no completion.
         std::shared_ptr<const GrassWorldPlacement> Store;
@@ -265,15 +334,68 @@ struct GrassAsyncPlacementBuilder::Impl {
     // config/grass_placement_reuse: the same ground made or loaded before
     // under another address and still in memory (a room entered again), by the
     // rules of a stored one (GrassPlacementDiskMatch). Nullptr: none.
-    Entry* FindResident(const GrassPlacementDiskKey& ground, const GrassPlacementDiskMatch& match) {
-        for (auto& [key, entry] : Entries) {
+    std::pair<const BuildKey, Entry>* FindResident(const GrassPlacementDiskKey& ground,
+                                                   const GrassPlacementDiskMatch& match) {
+        for (auto& item : Entries) {
+            const auto& entry = item.second;
             if (entry.State != EntryState::Ready || !entry.Placement || entry.Ground != ground)
                 continue;
             const auto offset = GrassPlacementTransformDifference(entry.MadeWith, match.ModelToWorld);
             if (offset.Rotation <= kGrassPlacementReuseRotation && offset.Translation <= kGrassPlacementReuseTranslation)
-                return &entry;
+                return &item;
         }
         return nullptr;
+    }
+
+    // A ready ground in memory: this one, or any.
+    bool HasGround(const std::optional<GrassPlacementDiskKey>& ground = {}) const {
+        return std::any_of(Entries.begin(), Entries.end(), [&](const auto& item) {
+            return item.second.State == EntryState::Ready && item.second.Ground && (!ground || item.second.Ground == ground);
+        });
+    }
+
+    bool Quiet() const { return Jobs.empty() && RunningJobs == 0U && !Preload; }
+
+    // One ground of the scene's list, from the SD card to memory; called with
+    // `lock` held and no requested placement waiting.
+    void PreloadNext(std::unique_lock<std::mutex>& lock) {
+        std::optional<GrassPlacementDiskKey> ground;
+        while (!ground && Preload->Bytes <= ByteCapacity / 2U && Preload->Next < SceneGrounds.size()) {
+            const auto& listed = SceneGrounds[Preload->Next++];
+            if (listed.Scene == Scene && listed.Profile == Preload->Profile && !HasGround(listed.Key))
+                ground = listed.Key;
+        }
+        if (ground) {
+            const uint64_t serial = PreloadSerial, frame = Preload->Frame;
+            const GrassPersistentPlacementCache disk(Directory, DiskByteLimit, DiskEntryLimit);
+            ++RunningJobs;
+            lock.unlock();
+            GrassPlacementDiskMatch match;
+            match.Reuse = match.AnyTransform = true;
+            const auto placement = disk.Load(*ground, match);
+            lock.lock();
+            --RunningJobs;
+            if (placement && placement->ModelToWorld && PreloadSerial == serial && !HasGround(ground)) {
+                Entry entry;
+                entry.State = EntryState::Ready;
+                entry.Generation = Generation;
+                entry.LastUsedFrame = frame;
+                entry.Placement = placement;
+                entry.Ground = ground;
+                entry.MadeWith = *placement->ModelToWorld;
+                if (Preload)
+                    Preload->Bytes += EntryBytes(entry);
+                const BuildKey key{{ground->Content, ground->Settings, 0U, 0U}, 0U, 0U}; // no request has world 0
+                Entries.insert_or_assign(key, std::move(entry));
+                ++Statistics.Preloads;
+                EvictIfNeeded(key, frame);
+                RefreshCounts();
+            }
+        } else {
+            Preload.reset(); // every ground is loaded, or another worker's
+        }
+        if (Quiet())
+            Idle.notify_all();
     }
 
     void WorkerMain() {
@@ -281,9 +403,30 @@ struct GrassAsyncPlacementBuilder::Impl {
             Job job;
             {
                 std::unique_lock lock(Mutex);
-                WorkReady.wait(lock, [this] { return Stopping || !Jobs.empty(); });
+                WorkReady.wait(lock, [this] {
+                    return Stopping || !Jobs.empty() || (Preload && !(SceneGroundsReading && !SceneGroundsRead));
+                });
                 if (Stopping && Jobs.empty()) {
                     return;
+                }
+                // Before the scene's first job: one already listed is not listed again.
+                if (Scene && !SceneGroundsReading) {
+                    SceneGroundsReading = true;
+                    const auto directory = Directory;
+                    lock.unlock();
+                    const auto listed = ReadSceneGrounds(directory);
+                    lock.lock();
+                    for (const auto& ground : listed)
+                        if (std::find(SceneGrounds.begin(), SceneGrounds.end(), ground) == SceneGrounds.end())
+                            SceneGrounds.push_back(ground);
+                    SceneGroundsRead = true;
+                    if (!Preload && Quiet())
+                        Idle.notify_all();
+                    continue;
+                }
+                if (Jobs.empty()) {
+                    PreloadNext(lock);
+                    continue;
                 }
                 job = std::move(Jobs.front());
                 Jobs.pop_front();
@@ -298,7 +441,7 @@ struct GrassAsyncPlacementBuilder::Impl {
                 std::scoped_lock lock(Mutex);
                 --RunningJobs;
                 Statistics.DiskWrites += written;
-                if (Jobs.empty() && RunningJobs == 0U)
+                if (Quiet())
                     Idle.notify_all();
                 continue;
             }
@@ -318,9 +461,9 @@ struct GrassAsyncPlacementBuilder::Impl {
                     std::shared_ptr<const GrassWorldPlacement> resident;
                     if (job.DiskReuse) {
                         std::scoped_lock lock(Mutex);
-                        if (const auto* entry = FindResident(diskKey, diskMatch)) {
-                            resident = entry->Placement;
-                            unsaved = entry->PendingDiskKey.has_value();
+                        if (const auto* found = FindResident(diskKey, diskMatch)) {
+                            resident = found->second.Placement;
+                            unsaved = found->second.PendingDiskKey.has_value();
                         }
                     }
                     memoryHit = resident != nullptr;
@@ -328,23 +471,12 @@ struct GrassAsyncPlacementBuilder::Impl {
                                       ? std::make_shared<GrassWorldPlacement>(*resident)
                                       : GrassPersistentPlacementCache(job.Directory, DiskByteLimit, DiskEntryLimit)
                                             .Load(diskKey, diskMatch, &disk);
-                    if (cached && std::any_of(cached->Anchors.begin(), cached->Anchors.end(), [&](const auto& anchor) {
-                            const auto& ref = anchor.SurfaceReference;
-                            return (ref[0] & 65535U) >= job.Request.Vertices->size() ||
-                                   (ref[0] >> 16) >= job.Request.Vertices->size() ||
-                                   (ref[1] & 65535U) >= job.Request.Vertices->size();
-                        })) {
+                    if (cached && !AdoptPlacement(*cached, job.Request)) {
                         cached.reset();
                         memoryHit = false;
                         disk.Outcome = GrassPlacementDiskOutcome::Damaged;
                     }
                     if (cached) {
-                        cached->Identity = job.Request.WorldIdentity;
-                        cached->ContentVersion = job.Request.PlacementKey.ContentVersion ^
-                                                 TransformVersion(job.Request, job.Request.ShadowGrid);
-                        if (!cached->ContentVersion)
-                            cached->ContentVersion = 1;
-                        cached->LastUsedFrame = job.Request.FrameId;
                         placement = std::move(cached);
                         diskHit = !memoryHit;
                     }
@@ -355,6 +487,7 @@ struct GrassAsyncPlacementBuilder::Impl {
             const double elapsed =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 
+            std::optional<SceneGround> drawn; // new in its scene's list
             {
                 std::scoped_lock lock(Mutex);
                 --RunningJobs;
@@ -367,6 +500,16 @@ struct GrassAsyncPlacementBuilder::Impl {
                     if (diskEnabled && placement) {
                         found->second.Ground = diskKey;
                         found->second.MadeWith = placement->ModelToWorld.value_or(job.Request.ModelToWorld);
+                        if (job.Scene && SceneGrounds.size() < kSceneGroundsLimit) {
+                            drawn = SceneGround{*job.Scene,
+                                                GrassGroundProfile(job.Request.Generation, job.Request.Budget,
+                                                                   job.Request.ClusterSize, job.Request.HeightScale),
+                                                diskKey};
+                            if (std::find(SceneGrounds.begin(), SceneGrounds.end(), *drawn) != SceneGrounds.end())
+                                drawn.reset();
+                            else
+                                SceneGrounds.push_back(*drawn);
+                        }
                     }
                     if (diskEnabled && !diskHit && placement && (!memoryHit || unsaved)) {
                         found->second.PendingDiskKey = diskKey;
@@ -401,11 +544,13 @@ struct GrassAsyncPlacementBuilder::Impl {
                     EvictIfNeeded(job.Key, found->second.LastUsedFrame);
                     RefreshCounts();
                 }
-                if (Jobs.empty() && RunningJobs == 0U) {
+                if (Quiet()) {
                     Idle.notify_all();
                 }
             }
             Settled.notify_all(); // WaitForPending
+            if (drawn)
+                AppendSceneGround(job.Directory, *drawn);
         }
     }
 
@@ -426,22 +571,23 @@ struct GrassAsyncPlacementBuilder::Impl {
         }
     }
 
+    static size_t EntryBytes(const Entry& entry) {
+        if (!entry.Placement) return 0;
+        const auto& p=*entry.Placement;
+        return p.Anchors.capacity()*sizeof(GrassWorldAnchor)+p.CullingAnchors.capacity()*sizeof(GrassWorldCullingAnchor)+
+            p.Clusters.capacity()*sizeof(GrassWorldCluster)+p.VisibilityNodes.capacity()*sizeof(GrassClusterVisibilityNode)+
+            p.VisibilityClusterOrder.capacity()*sizeof(uint32_t)+
+            p.ShadowPoints.capacity()*sizeof(GrassShadowGridPoint)+
+            p.ShadowReferences.capacity()*sizeof(GrassShadowGridReference)+
+            p.ShadowSurfaces.capacity()*sizeof(GrassShadowSurface)+
+            (p.Midrange.Members.capacity()+p.Midrange.GroupForRoot.capacity()+p.Midrange.GroupOrder.capacity())*sizeof(uint32_t)+
+            p.Midrange.Groups.capacity()*sizeof(GrassMidrangeCluster)+
+            p.Midrange.Nodes.capacity()*sizeof(GrassMidrangeClusters::Node);
+    }
+
     void EvictIfNeeded(const BuildKey& protectedKey, uint64_t protectedFrame) {
-        const auto bytes = [](const auto& entry) -> size_t {
-            if (!entry.Placement) return 0;
-            const auto& p=*entry.Placement;
-            return p.Anchors.capacity()*sizeof(GrassWorldAnchor)+p.CullingAnchors.capacity()*sizeof(GrassWorldCullingAnchor)+
-                p.Clusters.capacity()*sizeof(GrassWorldCluster)+p.VisibilityNodes.capacity()*sizeof(GrassClusterVisibilityNode)+
-                p.VisibilityClusterOrder.capacity()*sizeof(uint32_t)+
-                p.ShadowPoints.capacity()*sizeof(GrassShadowGridPoint)+
-                p.ShadowReferences.capacity()*sizeof(GrassShadowGridReference)+
-                p.ShadowSurfaces.capacity()*sizeof(GrassShadowSurface)+
-                (p.Midrange.Members.capacity()+p.Midrange.GroupForRoot.capacity()+p.Midrange.GroupOrder.capacity())*sizeof(uint32_t)+
-                p.Midrange.Groups.capacity()*sizeof(GrassMidrangeCluster)+
-                p.Midrange.Nodes.capacity()*sizeof(GrassMidrangeClusters::Node);
-        };
         size_t resident=0;
-        for (const auto& [key,entry] : Entries) resident+=bytes(entry);
+        for (const auto& [key,entry] : Entries) resident+=EntryBytes(entry);
         while (Entries.size() > Capacity || resident > ByteCapacity) {
             auto oldest = Entries.end();
             for (auto entry = Entries.begin(); entry != Entries.end(); ++entry) {
@@ -460,7 +606,7 @@ struct GrassAsyncPlacementBuilder::Impl {
             if (oldest == Entries.end()) {
                 break;
             }
-            resident-=bytes(oldest->second);
+            resident-=EntryBytes(oldest->second);
             Entries.erase(oldest);
         }
         Statistics.ResidentBytes=resident;
@@ -500,6 +646,18 @@ struct GrassAsyncPlacementBuilder::Impl {
     std::condition_variable Settled; // a placement job finished
     bool DiskReuse = false;
     std::deque<Job> Jobs;
+    // PreloadScene: the scene played, the grounds of every scene (read once,
+    // by one worker), and what is left of the scene's list. The serial tells
+    // a ground being read that its scene or settings are gone.
+    struct PreloadRequest {
+        uint64_t Profile = 0U, Frame = 0U;
+        size_t Next = 0U, Bytes = 0U;
+    };
+    std::optional<uint32_t> Scene;
+    std::vector<SceneGround> SceneGrounds;
+    bool SceneGroundsReading = false, SceneGroundsRead = false;
+    std::optional<PreloadRequest> Preload;
+    uint64_t PreloadSerial = 0U;
     std::vector<std::thread> Workers;
     std::unordered_map<BuildKey, Entry, BuildKeyHash> Entries;
     GrassAsyncPlacementStats Statistics;
@@ -574,6 +732,31 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
             }
         }
 
+        // The same ground still in memory, or there ahead of time
+        // (PreloadScene): ready for this very frame, no worker in between.
+        if (mImpl->DiskReuse && !mImpl->Directory.empty() && !request.PlacementView.Enabled && mImpl->HasGround()) {
+            const auto ground = GrassPlacementPersistentKey(request);
+            if (auto* resident = mImpl->FindResident(ground, GrassPlacementDiskMatchFor(request, true))) {
+                auto placement = std::make_shared<GrassWorldPlacement>(*resident->second.Placement);
+                if (AdoptPlacement(*placement, request)) {
+                    Impl::Entry adopted = resident->second;
+                    adopted.Placement = std::move(placement);
+                    resident->second.PendingDiskKey.reset(); // written once, by the new entry
+                    if (resident->first.WorldIdentity == 0U || resident->second.LastUsedFrame + 2U < request.FrameId)
+                        mImpl->Entries.erase(BuildKey(resident->first)); // preloaded, or no longer drawn: replaced
+                    auto& entry = mImpl->Entries.emplace(key, std::move(adopted)).first->second;
+                    entry.LastUsedFrame = request.FrameId;
+                    ++mImpl->Statistics.MemoryReuses;
+                    mImpl->EvictIfNeeded(key, request.FrameId);
+                    mImpl->RefreshCounts();
+                    auto result = ready(entry);
+                    if (storeQueued)
+                        mImpl->WorkReady.notify_one();
+                    return result;
+                }
+            }
+        }
+
         ++mImpl->Statistics.Misses;
         static const bool diagnose = std::getenv("OOT3D_GRASS_DIAGNOSTICS") != nullptr;
         if (diagnose)
@@ -601,6 +784,7 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
         job.Request = std::move(request);
         job.Directory = mImpl->Directory;
         job.DiskReuse = mImpl->DiskReuse;
+        job.Scene = mImpl->Scene;
         job.Completion = std::move(promise);
         mImpl->Jobs.push_back(std::move(job));
         mImpl->RefreshCounts();
@@ -656,6 +840,8 @@ void GrassAsyncPlacementBuilder::Clear() {
     }
     mImpl->Jobs.clear();
     mImpl->Entries.clear();
+    mImpl->Preload.reset();
+    ++mImpl->PreloadSerial;
     mImpl->Statistics = {};
     mImpl->Settled.notify_all();
     mImpl->RefreshCounts();
@@ -665,15 +851,31 @@ void GrassAsyncPlacementBuilder::DropPending() {
     std::scoped_lock lock(mImpl->Mutex);
     std::erase_if(mImpl->Jobs, [](const Impl::Job& job) { return job.Store == nullptr; });
     std::erase_if(mImpl->Entries, [](const auto& entry) { return entry.second.State == Impl::EntryState::Pending; });
+    mImpl->Preload.reset();
+    ++mImpl->PreloadSerial;
     mImpl->Settled.notify_all();
-    if (mImpl->Jobs.empty() && mImpl->RunningJobs == 0U)
+    if (mImpl->Quiet())
         mImpl->Idle.notify_all();
     mImpl->RefreshCounts();
 }
 
+void GrassAsyncPlacementBuilder::PreloadScene(std::optional<uint32_t> scene, uint64_t profile, uint64_t frameId) {
+    {
+        std::scoped_lock lock(mImpl->Mutex);
+        const bool listed = scene && mImpl->DiskReuse && !mImpl->Directory.empty();
+        mImpl->Scene = listed ? scene : std::nullopt;
+        mImpl->Preload.reset();
+        ++mImpl->PreloadSerial;
+        if (!listed)
+            return;
+        mImpl->Preload = Impl::PreloadRequest{profile, frameId};
+    }
+    mImpl->WorkReady.notify_one();
+}
+
 void GrassAsyncPlacementBuilder::WaitForIdle() {
     std::unique_lock lock(mImpl->Mutex);
-    mImpl->Idle.wait(lock, [this] { return mImpl->Jobs.empty() && mImpl->RunningJobs == 0U; });
+    mImpl->Idle.wait(lock, [this] { return mImpl->Quiet(); });
 }
 
 bool GrassAsyncPlacementBuilder::WaitForPending(std::chrono::microseconds timeout) {

@@ -398,6 +398,12 @@ struct GrassState {
     Oot3d::GrassSceneHold Hold{0U};
     uint64_t SceneNoResult = 0;
     uint64_t HoldMicros = 0, HoldFrames = 0, HoldTimeouts = 0;
+    // The scene or the grounds' settings changed: its grounds of earlier
+    // visits load ahead (UpdatePlacements).
+    bool PreloadScene = true;
+    // CatchUpCull in the log window.
+    uint64_t CatchUps = 0;
+    double CatchUpMs = 0.0, CatchUpMaxMs = 0.0;
     // Draw points that drew (translucent, overlay, transfer), those after an
     // overlay drawn into the target before its sources, and sources drawn
     // after the grass (grass_draw_point.h).
@@ -866,6 +872,7 @@ void CheckGrassArea(GrassState& state) {
     // What the previous scene still had queued would keep the worker from
     // this one's grounds.
     if (state.Placements != nullptr) state.Placements->DropPending();
+    state.PreloadScene = true;
     // config/grass_hold: a new window and budget for the scene's first grass.
     state.Hold.BeginScene();
     state.SceneNoResult = 0;
@@ -883,6 +890,11 @@ void UpdatePlacements(GrassState& state, uint64_t frame) {
     if (state.Mode == Oot3d::GrassSwitchMode::Off) return;
     if (state.PreparedFrame == frame) return;
     state.PreparedFrame = frame;
+    if (state.PreloadScene) {
+        state.PreloadScene = false;
+        state.Placements->PreloadScene(
+            state.Area == 0xffffffffU ? std::nullopt : std::optional<uint32_t>(state.Area >> 8U), state.Settings, frame);
+    }
     state.Frame.Clear();
     state.FrameUniforms = DK_GPU_ADDR_INVALID;
     state.Posted = false;
@@ -996,6 +1008,37 @@ void PostCull(GrassState& state, uint64_t frame) {
     state.Worker->Post(std::move(job));
 }
 
+// A ground of this frame the newest cull does not know (a room just entered,
+// its placement in memory) is culled before the grass is drawn, within
+// kCatchUpCull: left to the next frames it showed bare.
+constexpr std::chrono::microseconds kCatchUpCull{8000};
+void CatchUpCull(GrassState& state, uint64_t frame) {
+    const auto unknown = [&] {
+        const auto& known = state.Current.Identities;
+        return std::any_of(state.Frame.begin(), state.Frame.end(), [&](const auto& item) {
+            return std::find(known.begin(), known.end(), item.second.Identity) == known.end();
+        });
+    };
+    if (state.Worker == nullptr || !unknown()) return;
+    const auto begin = std::chrono::steady_clock::now();
+    const auto wait = [&] {
+        const auto spent =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - begin);
+        const bool idle = state.Worker->WaitIdle(std::max(kCatchUpCull - spent, std::chrono::microseconds(0)));
+        TakeCull(state);
+        return idle;
+    };
+    if (wait() && unknown()) {
+        PostCull(state, frame);
+        (void)wait();
+    }
+    const double ms = MillisecondsSince(begin);
+    ++state.CatchUps;
+    state.CatchUpMs += ms;
+    state.CatchUpMaxMs = std::max(state.CatchUpMaxMs, ms);
+    Deko3dNoteRenderHold(static_cast<uint64_t>(ms * 1000.0)); // not the frame's work (config/pacer_entry_recover)
+}
+
 } // namespace
 
 void GrassEndFrame(uint64_t frame) {
@@ -1059,6 +1102,7 @@ void GrassEndFrame(uint64_t frame) {
         if (state->Placements != nullptr) {
             state->Placements->SetRetainedBytes(KeptGroundBytes(*state));
             state->Placements->DropPending();
+            state->PreloadScene = true;
         }
         LogStyle(*state);
         LogProfile(*state);
@@ -1066,7 +1110,10 @@ void GrassEndFrame(uint64_t frame) {
         ApplyProfile(*state, state->Fps60, state->Distance);
         if (state->Placements != nullptr) {
             state->Placements->SetRetainedBytes(KeptGroundBytes(*state));
-            if (densityChanged) state->Placements->DropPending();
+            if (densityChanged) {
+                state->Placements->DropPending();
+                state->PreloadScene = true;
+            }
         }
         LogProfile(*state);
     }
@@ -1104,9 +1151,10 @@ void GrassEndFrame(uint64_t frame) {
     // (nearest offsets this session), another address (exact matching), damaged.
     Log("grass: frame %llu %s %s | rules_seen %u meshes %u placements %u queued %u tufts %llu (max %llu) "
         "retained %.1f MiB | sources %.3f ms/frame (max %.2f, %llu published) placements %.3f ms/frame (max %.2f) | "
-        "built %llu in %.0f ms (longest %.0f ms this session), kept in memory %llu, loaded %llu in %.0f ms (reused "
-        "%llu of another transform, up to %g / %g; %llu of another address), written %llu | not loaded: no file %llu, "
-        "other transform %llu (nearest %g / %g), other address %llu, damaged %llu",
+        "built %llu in %.0f ms (longest %.0f ms this session), kept in memory %llu, preloaded %llu, loaded %llu in "
+        "%.0f ms (reused %llu of another transform, up to %g / %g; %llu of another address), written %llu | not "
+        "loaded: no file %llu, other transform %llu (nearest %g / %g), other address %llu, damaged %llu | culled at "
+        "the draw point %llu in %.1f ms (max %.1f)",
         static_cast<unsigned long long>(frame), state->Mode == Oot3d::GrassSwitchMode::Draw ? "draw" : "placements",
         state->Fps60 ? "fps60" : "fps30", stats.Rules, stats.Meshes, stats.Ready, stats.Queued,
         static_cast<unsigned long long>(stats.Anchors), static_cast<unsigned long long>(state->AnchorsMax),
@@ -1114,6 +1162,7 @@ void GrassEndFrame(uint64_t frame) {
         state->ObserveMaxMs, static_cast<unsigned long long>(state->Published), state->UpdateMs / frames,
         state->UpdateMaxMs, static_cast<unsigned long long>(builds), buildMs, builder.BuildMaxMilliseconds,
         static_cast<unsigned long long>(builder.MemoryReuses - base.MemoryReuses),
+        static_cast<unsigned long long>(builder.Preloads - base.Preloads),
         static_cast<unsigned long long>(loads), loadMs,
         static_cast<unsigned long long>(builder.DiskReusedTransform - base.DiskReusedTransform),
         static_cast<double>(builder.DiskReusedRotation), static_cast<double>(builder.DiskReusedTranslation),
@@ -1124,8 +1173,11 @@ void GrassEndFrame(uint64_t frame) {
         static_cast<double>(builder.DiskOtherTransformRotation),
         static_cast<double>(builder.DiskOtherTransformTranslation),
         static_cast<unsigned long long>(builder.DiskOtherGeometry - base.DiskOtherGeometry),
-        static_cast<unsigned long long>(builder.DiskRejects - base.DiskRejects));
+        static_cast<unsigned long long>(builder.DiskRejects - base.DiskRejects),
+        static_cast<unsigned long long>(state->CatchUps), state->CatchUpMs, state->CatchUpMaxMs);
     state->BuilderBase = builder;
+    state->CatchUps = 0;
+    state->CatchUpMs = state->CatchUpMaxMs = 0.0;
     if (state->Mode == Oot3d::GrassSwitchMode::Draw) {
         const double jobs = std::max<double>(1.0, static_cast<double>(state->CullJobs));
         const double gpu = std::max<double>(1.0, static_cast<double>(state->GpuSamples));
@@ -1473,6 +1525,7 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
     CollectGpuTime(*state, mDevice.Slot());
 
     TakeCull(*state);
+    CatchUpCull(*state, frame);
 
     DkCmdBuf cmd = mDevice.Cmd();
     uint32_t draws = 0U;
