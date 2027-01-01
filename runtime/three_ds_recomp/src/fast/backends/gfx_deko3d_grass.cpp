@@ -540,6 +540,13 @@ void ApplyProfile(GrassState& state, bool fps60, Oot3d::GrassSwitchDistance dist
     Oot3d::ApplyGrassSwitchProfile(state.Profile, state.Settings);
 }
 
+// The grounds kept in memory: the profile's (what one view draws) and as much
+// again, at least 32 MiB, for the room just left: walking back into it takes
+// them from memory instead of the SD card (bare ground for ~0.25 s, 01/01).
+size_t KeptGroundBytes(const GrassState& state) {
+    return std::max<size_t>(state.Profile.RetainedBytes * 2U, 32U << 20U);
+}
+
 // config/grass_style in deko3d.txt: what the next placements and draws are.
 void LogStyle(const GrassState& state) {
     const auto style = Oot3d::GrassSwitchStyleWord(state.Style);
@@ -651,7 +658,7 @@ bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson,
     if (retiredFar)
         Deko3d::Log("grass: config/grass_distance says \"far\", an option removed after test.15: drawn as Whole area "
                     "(the file stays until Grass distance is changed in L3+R3 > Video)");
-    state->Placements = std::make_unique<Oot3d::PicaGrassPlacements>(state->Profile.RetainedBytes);
+    state->Placements = std::make_unique<Oot3d::PicaGrassPlacements>(KeptGroundBytes(*state));
     // A ground placed in an earlier visit or session loads from the SD card
     // instead of being built again (the PC's cache; one write per new ground,
     // 2 s after its build, on the builder worker).
@@ -678,7 +685,7 @@ bool BuildGrassState(Oot3d::GrassSwitchMode mode, std::string_view graphicsJson,
                 mode == Oot3d::GrassSwitchMode::Draw ? "draw" : "placements", state->Settings.Rules.size(),
                 static_cast<double>(state->Profile.TuftsPerSquareMeter), state->Profile.BladesPerTuft,
                 state->Profile.MaxAnchorsPerPlacement,
-                static_cast<double>(state->Profile.RetainedBytes) / (1024.0 * 1024.0));
+                static_cast<double>(KeptGroundBytes(*state)) / (1024.0 * 1024.0));
     LogProfile(*state);
     LogLod(*state);
     LogFill(*state);
@@ -1050,7 +1057,7 @@ void GrassEndFrame(uint64_t frame) {
         state->Style = *style;
         ApplyProfile(*state, state->Fps60, state->Distance);
         if (state->Placements != nullptr) {
-            state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+            state->Placements->SetRetainedBytes(KeptGroundBytes(*state));
             state->Placements->DropPending();
         }
         LogStyle(*state);
@@ -1058,7 +1065,7 @@ void GrassEndFrame(uint64_t frame) {
     } else if (blendChanged || densityChanged) {
         ApplyProfile(*state, state->Fps60, state->Distance);
         if (state->Placements != nullptr) {
-            state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+            state->Placements->SetRetainedBytes(KeptGroundBytes(*state));
             if (densityChanged) state->Placements->DropPending();
         }
         LogProfile(*state);
@@ -1097,15 +1104,16 @@ void GrassEndFrame(uint64_t frame) {
     // (nearest offsets this session), another address (exact matching), damaged.
     Log("grass: frame %llu %s %s | rules_seen %u meshes %u placements %u queued %u tufts %llu (max %llu) "
         "retained %.1f MiB | sources %.3f ms/frame (max %.2f, %llu published) placements %.3f ms/frame (max %.2f) | "
-        "built %llu in %.0f ms (longest %.0f ms this session), loaded %llu in %.0f ms (reused %llu of another "
-        "transform, up to %g / %g; %llu of another address), written %llu | not loaded: no file %llu, other "
-        "transform %llu (nearest %g / %g), other address %llu, damaged %llu",
+        "built %llu in %.0f ms (longest %.0f ms this session), kept in memory %llu, loaded %llu in %.0f ms (reused "
+        "%llu of another transform, up to %g / %g; %llu of another address), written %llu | not loaded: no file %llu, "
+        "other transform %llu (nearest %g / %g), other address %llu, damaged %llu",
         static_cast<unsigned long long>(frame), state->Mode == Oot3d::GrassSwitchMode::Draw ? "draw" : "placements",
         state->Fps60 ? "fps60" : "fps30", stats.Rules, stats.Meshes, stats.Ready, stats.Queued,
         static_cast<unsigned long long>(stats.Anchors), static_cast<unsigned long long>(state->AnchorsMax),
         static_cast<double>(stats.ResidentBytes) / (1024.0 * 1024.0), state->ObserveMs / frames,
         state->ObserveMaxMs, static_cast<unsigned long long>(state->Published), state->UpdateMs / frames,
         state->UpdateMaxMs, static_cast<unsigned long long>(builds), buildMs, builder.BuildMaxMilliseconds,
+        static_cast<unsigned long long>(builder.MemoryReuses - base.MemoryReuses),
         static_cast<unsigned long long>(loads), loadMs,
         static_cast<unsigned long long>(builder.DiskReusedTransform - base.DiskReusedTransform),
         static_cast<double>(builder.DiskReusedRotation), static_cast<double>(builder.DiskReusedTranslation),

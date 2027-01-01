@@ -220,6 +220,10 @@ struct GrassAsyncPlacementBuilder::Impl {
         GrassPlacementDiskMatch PendingDiskMatch;
         std::filesystem::path PendingDiskDirectory;
         std::chrono::steady_clock::time_point ReadyTime;
+        // The ground it is, wherever the game loaded it, and the transform it
+        // was made with (FindResident).
+        std::optional<GrassPlacementDiskKey> Ground;
+        std::array<float, 16> MadeWith{};
     };
 
     struct Job {
@@ -258,6 +262,20 @@ struct GrassAsyncPlacementBuilder::Impl {
         }
     }
 
+    // config/grass_placement_reuse: the same ground made or loaded before
+    // under another address and still in memory (a room entered again), by the
+    // rules of a stored one (GrassPlacementDiskMatch). Nullptr: none.
+    Entry* FindResident(const GrassPlacementDiskKey& ground, const GrassPlacementDiskMatch& match) {
+        for (auto& [key, entry] : Entries) {
+            if (entry.State != EntryState::Ready || !entry.Placement || entry.Ground != ground)
+                continue;
+            const auto offset = GrassPlacementTransformDifference(entry.MadeWith, match.ModelToWorld);
+            if (offset.Rotation <= kGrassPlacementReuseRotation && offset.Translation <= kGrassPlacementReuseTranslation)
+                return &entry;
+        }
+        return nullptr;
+    }
+
     void WorkerMain() {
         for (;;) {
             Job job;
@@ -287,7 +305,7 @@ struct GrassAsyncPlacementBuilder::Impl {
 
             std::shared_ptr<const GrassWorldPlacement> placement;
             bool failed = false;
-            bool diskHit = false;
+            bool diskHit = false, memoryHit = false, unsaved = false;
             const bool diskEnabled = !job.Directory.empty() && !job.Request.PlacementView.Enabled;
             GrassPlacementDiskKey diskKey;
             GrassPlacementDiskMatch diskMatch;
@@ -297,8 +315,19 @@ struct GrassAsyncPlacementBuilder::Impl {
                 if (diskEnabled) {
                     diskKey = GrassPlacementPersistentKey(job.Request);
                     diskMatch = GrassPlacementDiskMatchFor(job.Request, job.DiskReuse);
-                    auto cached = GrassPersistentPlacementCache(job.Directory, DiskByteLimit, DiskEntryLimit)
-                                      .Load(diskKey, diskMatch, &disk);
+                    std::shared_ptr<const GrassWorldPlacement> resident;
+                    if (job.DiskReuse) {
+                        std::scoped_lock lock(Mutex);
+                        if (const auto* entry = FindResident(diskKey, diskMatch)) {
+                            resident = entry->Placement;
+                            unsaved = entry->PendingDiskKey.has_value();
+                        }
+                    }
+                    memoryHit = resident != nullptr;
+                    auto cached = memoryHit
+                                      ? std::make_shared<GrassWorldPlacement>(*resident)
+                                      : GrassPersistentPlacementCache(job.Directory, DiskByteLimit, DiskEntryLimit)
+                                            .Load(diskKey, diskMatch, &disk);
                     if (cached && std::any_of(cached->Anchors.begin(), cached->Anchors.end(), [&](const auto& anchor) {
                             const auto& ref = anchor.SurfaceReference;
                             return (ref[0] & 65535U) >= job.Request.Vertices->size() ||
@@ -306,6 +335,7 @@ struct GrassAsyncPlacementBuilder::Impl {
                                    (ref[1] & 65535U) >= job.Request.Vertices->size();
                         })) {
                         cached.reset();
+                        memoryHit = false;
                         disk.Outcome = GrassPlacementDiskOutcome::Damaged;
                     }
                     if (cached) {
@@ -316,7 +346,7 @@ struct GrassAsyncPlacementBuilder::Impl {
                             cached->ContentVersion = 1;
                         cached->LastUsedFrame = job.Request.FrameId;
                         placement = std::move(cached);
-                        diskHit = true;
+                        diskHit = !memoryHit;
                     }
                 }
                 if (!placement)
@@ -334,17 +364,23 @@ struct GrassAsyncPlacementBuilder::Impl {
                 if (job.Generation == Generation && found != Entries.end() &&
                     found->second.Generation == job.Generation && found->second.State == EntryState::Pending) {
                     found->second.State = failed ? EntryState::Failed : EntryState::Ready;
-                    if (diskEnabled && !diskHit && placement) {
+                    if (diskEnabled && placement) {
+                        found->second.Ground = diskKey;
+                        found->second.MadeWith = placement->ModelToWorld.value_or(job.Request.ModelToWorld);
+                    }
+                    if (diskEnabled && !diskHit && placement && (!memoryHit || unsaved)) {
                         found->second.PendingDiskKey = diskKey;
                         found->second.PendingDiskMatch = diskMatch;
+                        found->second.PendingDiskMatch.ModelToWorld = found->second.MadeWith;
                         found->second.PendingDiskDirectory = job.Directory;
                         found->second.ReadyTime = std::chrono::steady_clock::now();
                     }
                     found->second.Placement = std::move(placement);
                     found->second.BuildMilliseconds = elapsed;
-                    Statistics.Builds += !diskHit;
+                    Statistics.MemoryReuses += memoryHit;
+                    Statistics.Builds += !diskHit && !memoryHit;
                     Statistics.DiskHits += diskHit;
-                    if (diskEnabled && !diskHit)
+                    if (diskEnabled && !diskHit && !memoryHit)
                         CountDiskMiss(disk);
                     if (diskHit && (disk.Offset.Rotation != 0.0F || disk.Offset.Translation != 0.0F)) {
                         ++Statistics.DiskReusedTransform;
@@ -353,10 +389,10 @@ struct GrassAsyncPlacementBuilder::Impl {
                             std::max(Statistics.DiskReusedTranslation, disk.Offset.Translation);
                     }
                     Statistics.DiskReusedGeometry += diskHit && disk.OtherGeometry;
-                    Statistics.BuildMilliseconds += elapsed;
+                    Statistics.BuildMilliseconds += memoryHit ? 0.0 : elapsed;
                     if (diskHit) {
                         Statistics.DiskLoadMilliseconds += elapsed;
-                    } else if (!failed) {
+                    } else if (!failed && !memoryHit) {
                         Statistics.BuildMaxMilliseconds = std::max(Statistics.BuildMaxMilliseconds, elapsed);
                     }
                     if (failed) {

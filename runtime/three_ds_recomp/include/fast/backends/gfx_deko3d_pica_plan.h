@@ -141,6 +141,15 @@ struct PicaTextureKeyHash {
             texture.MaxMipLevel};
 }
 
+// A texture pack image's key: the native texture's, without its address. The
+// game loads a room again at other addresses each time it is entered; the
+// image on the GPU is the same.
+[[nodiscard]] constexpr PicaTextureKey PicaPackImageKey(PicaTextureKey native) noexcept {
+    native.ContentHash ^= 0x5245504C41434531ULL; // "REPLACE1"
+    native.PhysicalAddress = 0U;
+    return native;
+}
+
 enum class PicaTextureUse : uint8_t {
     Color,       // RGBA8 image from the decoded mips
     Shadow2D,    // integer Shadow2D image: not in the first version (fallback)

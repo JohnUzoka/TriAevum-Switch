@@ -29,8 +29,6 @@ constexpr const char* kBudgetPath = "sdmc:/switch/oot3dre/config/gl_texture_budg
 constexpr const char* kConfigDirectory = "sdmc:/switch/oot3dre/config";
 // Pack images are big (4x a native one at the 2x cap); more than this per frame waits for the next frames.
 constexpr uint64_t kReplacementBytesPerFrame = 16ULL << 20;
-// The replacement lives under the native key with this mixed into the content hash.
-constexpr uint64_t kReplacementKeySalt = 0x5245504C41434531ULL; // "REPLACE1"
 constexpr uint64_t kSubstitutionKeySalt = 0x5355425354495431ULL; // "SUBSTIT1"
 
 // Bytes of the base level in the native PICA encoding (the pack hashes only these).
@@ -576,11 +574,17 @@ void PicaResources::UploadReadyReplacements() {
             continue;
         }
         Texture& native = found->second;
+        const PicaTextureKey replacementKey = PicaPackImageKey(key);
+        if (mTextures.contains(replacementKey)) {
+            // Uploaded meanwhile for the same texture at another address: the
+            // next draw finds it.
+            Retire(native);
+            mTextures.erase(found);
+            continue;
+        }
         const auto polled = pack.PollOrQueue(native.PackHash, native.PackView.Width, native.PackView.Height,
                                              native.PackMenu, native.PackMenu, native.PackListed);
         if (polled.State == ::Oot3d::Renderer::AzaharTextureResolveState::Ready && polled.Replacement != nullptr) {
-            PicaTextureKey replacementKey = key;
-            replacementKey.ContentHash ^= kReplacementKeySalt;
             const Renderer3ds::PicaTextureView view = native.PackView; // `native` may move on insert
             const bool menu = native.PackMenu;
             const Oot3d::PicaPredecodeKey content = native.Content;
@@ -899,8 +903,7 @@ DkResHandle PicaResources::TextureHandle(const Renderer3ds::PicaTextureView& vie
     const uint64_t glyphSalt =
         Oot3d::MessagePartsAtlasKeySalt(view.NativeFormat, view.Width, view.Height, shoulderGlyphs);
     const PicaTextureKey key = MakePicaTextureKey(view, contentHash ^ glyphSalt);
-    PicaTextureKey replacementKey = key;
-    replacementKey.ContentHash ^= kReplacementKeySalt;
+    const PicaTextureKey replacementKey = PicaPackImageKey(key);
     // Under the split screen join's cap, whether this draw may make its texture (asked once).
     bool mayMake = false;
     // A published substitution (texture_substitution.h: SariaUI's HD numbers)
