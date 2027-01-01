@@ -251,6 +251,65 @@ TEST(Oot3dGrassPlacement, BudgetCoversTheWholeSurfaceInsteadOfAnIndexPrefix) {
     EXPECT_TRUE(GrassSurfaceExtractor::Extract(surface, request.Rule, generation, *request.Mask, 30).empty());
 }
 
+// Two rooms hold the same ground in meshes of their own: walking from one to
+// the other must not move its tufts (WorldAnchored).
+TEST(Oot3dGrassPlacement, GroundOfTwoRoomsIsPlantedTheSame) {
+    using namespace Fast::Oot3d;
+    const auto request = BaseRequest();
+    auto generation = request.Generation;
+    generation.InstancesPerSquareMeter = 25;
+    generation.MinimumSpacing = 6;
+    generation.WorldAnchored = true;
+    // A plane rising along x, a square of it from (x, z) in a model space of its own.
+    const auto extract = [&](float x, float z, float size, float rise, uint64_t geometry, bool otherDiagonal) {
+        const auto corner = [&](float dx, float dz) {
+            return GrassSourceVertex{{dx, (x + dx) * rise, dz}};
+        };
+        const std::vector<GrassSourceVertex> vertices{corner(0, 0), corner(size, 0), corner(size, size), corner(0, size)};
+        const std::vector<uint32_t> indices = otherDiagonal ? std::vector<uint32_t>{1, 3, 0, 3, 1, 2}
+                                                            : std::vector<uint32_t>{0, 2, 1, 0, 3, 2};
+        GrassSourceSurface surface;
+        surface.GeometryId = geometry;
+        surface.ContentVersion = geometry;
+        surface.TransformBakedIntoVertices = false;
+        surface.ModelToWorld = {1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, z, 0, 0, 0, 1};
+        surface.Vertices = vertices;
+        surface.Indices = indices;
+        auto anchors = GrassSurfaceExtractor::Extract(surface, request.Rule, generation, *request.Mask, 96000);
+        for (auto& anchor : anchors) {
+            anchor.LocalPosition[0] += x;
+            anchor.LocalPosition[2] += z;
+        }
+        return anchors;
+    };
+    const auto shared = [](const std::vector<GrassAnchor>& anchors) {
+        std::unordered_map<uint32_t, GrassAnchor> inside;
+        for (const auto& anchor : anchors)
+            if (anchor.LocalPosition[0] > 550 && anchor.LocalPosition[0] < 1450 && anchor.LocalPosition[2] > 350 &&
+                anchor.LocalPosition[2] < 1450)
+                inside.emplace(anchor.StableId, anchor);
+        return inside;
+    };
+    for (const float rise : {0.0F, 0.75F}) {
+        const auto here = extract(-500, -500, 2000, rise, 11, false);
+        const auto there = extract(500, 300, 3000, rise, 12, true);
+        const auto before = shared(here), after = shared(there);
+        EXPECT_GT(before.size(), 1800U);
+        EXPECT_EQ(before.size(), after.size());
+        for (const auto& [id, anchor] : before) {
+            const auto same = after.find(id);
+            ASSERT_NE(same, after.end());
+            for (size_t axis = 0; axis < 3; ++axis)
+                EXPECT_NEAR(same->second.LocalPosition[axis], anchor.LocalPosition[axis], 0.01F);
+            EXPECT_EQ(same->second.WidthAxis, anchor.WidthAxis);
+            EXPECT_EQ(same->second.BladeHeight, anchor.BladeHeight);
+        }
+        // As dense as asked for on its surface, the spacing aside.
+        const double surface = 2000.0 * 2000.0 * std::sqrt(1.0 + rise * rise);
+        EXPECT_NEAR(static_cast<double>(here.size()) / (surface * 1.0e-4 * 25.0), 0.94, 0.06);
+    }
+}
+
 TEST(Oot3dGrassAsyncPlacementBuilder, ByteBudgetEvictsOldestReadyEntry) {
     using namespace Fast::Oot3d;
     const auto request=BaseRequest();
@@ -974,7 +1033,20 @@ TEST_F(GrassDiskFixture, ASceneVisitedBeforeHasItsGroundReadyAtTheFirstDraw) {
     again.SetDiskReuse(true);
     again.PreloadScene(0x55U, profile, 1U);
     again.ResolveOrQueue(next).WaitUntilReady();
+    (void)again.ResolveOrQueue(next); // used: on the scene's list already
     again.WaitForIdle();
+    EXPECT_EQ(std::filesystem::file_size(list), size);
+
+    // A ground asked for before the game named its scene is listed too.
+    std::filesystem::remove(list);
+    GrassAsyncPlacementBuilder early(64U, 1U);
+    early.SetCacheDirectory(Directory);
+    early.SetDiskReuse(true);
+    early.ResolveOrQueue(next).WaitUntilReady();
+    early.PreloadScene(0x55U, profile, 2U);
+    (void)early.ResolveOrQueue(next);
+    early.WaitForIdle();
+    ASSERT_TRUE(std::filesystem::exists(list));
     EXPECT_EQ(std::filesystem::file_size(list), size);
 }
 // config/grass_hold waits on this at a scene's start.

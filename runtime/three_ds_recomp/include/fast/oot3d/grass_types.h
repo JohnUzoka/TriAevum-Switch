@@ -87,6 +87,10 @@ struct GrassGenerationSettings {
     float BladeHeightMax = 42.0F;
     float BladeWidthMin = 1.8F;
     float BladeWidthMax = 4.5F;
+    // The tufts belong to the spot in the world, not to the mesh: ground that
+    // two rooms both hold is planted the same in each (the Switch).
+    // Camera-independent placements only.
+    bool WorldAnchored = false;
 };
 
 struct GrassInteractor {

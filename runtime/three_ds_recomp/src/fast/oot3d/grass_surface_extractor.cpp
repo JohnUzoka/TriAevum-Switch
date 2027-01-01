@@ -428,6 +428,7 @@ uint64_t GrassPlacementRuleVersion(
     mixFloat(generation.BladeHeightMax);
     mixFloat(generation.BladeWidthMin);
     mixFloat(generation.BladeWidthMax);
+    if (generation.WorldAnchored) mix(1U); // off: the version it always was
     return hash;
 }
 
@@ -442,6 +443,7 @@ static std::vector<GrassAnchor> ExtractAnchors(
         return anchors;
     const uint32_t limit = budget;
     const auto& view = surface.PlacementView;
+    const bool worldAnchored = generation.WorldAnchored && !view.Enabled;
     // A camera-independent placement whose budget bites samples up to
     // kGrassCandidateHeadroom times the budget, then thins the survivors of
     // the mask and the spacing to `limit` by rank (ThinGrassAnchorsToLimit):
@@ -511,8 +513,8 @@ static std::vector<GrassAnchor> ExtractAnchors(
         viewQuotas = AllocateGrassBudget(demands, candidateLimit);
     }
     uint64_t candidatePrefix = 0U;
-    const auto quotaAt = [totalCandidates, candidateLimit](uint64_t prefix) -> uint64_t {
-        return totalCandidates <= candidateLimit ? prefix : static_cast<uint64_t>(
+    const auto quotaAt = [totalCandidates, candidateLimit, worldAnchored](uint64_t prefix) -> uint64_t {
+        return worldAnchored || totalCandidates <= candidateLimit ? prefix : static_cast<uint64_t>(
             static_cast<double>(prefix) * candidateLimit / static_cast<double>(totalCandidates));
     };
     std::vector<uint32_t> selectedCounts(candidateCounts.size());
@@ -524,6 +526,12 @@ static std::vector<GrassAnchor> ExtractAnchors(
         candidatePrefix += candidates;
         totalSelected += selectedCounts[triangle];
     }
+    // World-anchored: a square grid over the world's x/z, one tuft per cell
+    // at the density asked for. A budget that bites drops cells by their own
+    // hash, so a smaller share keeps some of the same tufts.
+    const double worldCell = 100.0 / std::sqrt(static_cast<double>(generation.InstancesPerSquareMeter));
+    const double worldKept = totalCandidates <= candidateLimit
+                                 ? 1.0 : static_cast<double>(candidateLimit) / static_cast<double>(totalCandidates);
 
     // Every candidate depends only on its (triangle, candidate) pair; only the
     // minimum spacing depends on the order of the blades already kept. The
@@ -566,40 +574,7 @@ static std::vector<GrassAnchor> ExtractAnchors(
                                                                                 TransformPoint(surface, c.Position) },
                                                                               *surface.Overlays)
                                                    : std::vector<const GrassOverlayTriangle*>{};
-            for (uint32_t selected = 0; selected < selectedCandidates; ++selected) {
-                // A progressive prefix is independent of the view/budget. Increasing
-                // a patch's quota adds blades without moving its existing samples.
-                const uint32_t candidate = selected;
-                uint32_t random = HashCoordinates(static_cast<int32_t>(triangle / 3U), static_cast<int32_t>(candidate),
-                    generation.Seed ^ static_cast<uint32_t>(surface.GeometryId));
-                if (random == 0U) random = 1U;
-                float randomU = UnitRandom(random);
-                float randomV = UnitRandom(random);
-                if (randomU + randomV > 1.0F) {
-                    randomU = 1.0F - randomU;
-                    randomV = 1.0F - randomV;
-                }
-                float sequenceU = static_cast<float>(std::fmod((static_cast<double>(candidate) + 0.5) * 0.7548776662466927, 1.0));
-                float sequenceV =
-                    std::fmod(
-                        static_cast<float>(candidate) *
-                                0.61803398875F +
-                            HashUnit(
-                                static_cast<int32_t>(triangle / 3U),
-                                static_cast<int32_t>(candidate),
-                                generation.Seed),
-                        1.0F);
-                if (sequenceU + sequenceV > 1.0F) {
-                    sequenceU = 1.0F - sequenceU;
-                    sequenceV = 1.0F - sequenceV;
-                }
-                const float randomness =
-                    std::clamp(
-                        generation.IndividualRandomness, 0.0F, 1.0F);
-                const float u =
-                    std::lerp(sequenceU, randomU, randomness);
-                const float v =
-                    std::lerp(sequenceV, randomV, randomness);
+            const auto plant = [&](float u, float v, uint32_t random) {
                 const float w = 1.0F - u - v;
                 const std::array<float, 2> uv{
                     a.Uv[0] * w + b.Uv[0] * u + c.Uv[0] * v,
@@ -629,7 +604,7 @@ static std::vector<GrassAnchor> ExtractAnchors(
                 if (!overlays.empty())
                     sample *= GrassOverlaySurvival(pending.World, overlays);
                 const float acceptanceSample = UnitRandom(random);
-                if (!(acceptanceSample < sample)) continue;
+                if (!(acceptanceSample < sample)) return;
                 anchor.Uv = uv;
                 anchor.BladeHeight =
                     generation.BladeHeightMin +
@@ -653,6 +628,72 @@ static std::vector<GrassAnchor> ExtractAnchors(
                     anchor.StableId = 1U;
                 }
                 output.push_back(pending);
+            };
+            const float randomness = std::clamp(generation.IndividualRandomness, 0.0F, 1.0F);
+            if (worldAnchored) {
+                const auto wa = TransformPoint(surface, a.Position);
+                const auto wb = TransformPoint(surface, b.Position);
+                const auto wc = TransformPoint(surface, c.Position);
+                const double bx = double{wb[0]} - wa[0], bz = double{wb[2]} - wa[2];
+                const double cx = double{wc[0]} - wa[0], cz = double{wc[2]} - wa[2];
+                const double horizontal = bx * cz - cx * bz;
+                if (!(std::abs(horizontal) > 1.0e-6)) continue;
+                // Sloped ground has more surface per cell: more tufts in it,
+                // each layer with a seed of its own.
+                constexpr double kMaximumLayers = 8.0;
+                const double share = std::min(
+                    static_cast<double>(Length(Cross(Subtract(wb, wa), Subtract(wc, wa)))) / std::abs(horizontal),
+                    kMaximumLayers);
+                const auto cellAt = [worldCell](float value) {
+                    return static_cast<int32_t>(std::floor(static_cast<double>(value) / worldCell));
+                };
+                const int32_t lastX = cellAt(std::max({wa[0], wb[0], wc[0]}));
+                const int32_t lastZ = cellAt(std::max({wa[2], wb[2], wc[2]}));
+                for (int32_t z = cellAt(std::min({wa[2], wb[2], wc[2]})); z <= lastZ; ++z) {
+                    for (int32_t x = cellAt(std::min({wa[0], wb[0], wc[0]})); x <= lastX; ++x) {
+                        for (uint32_t layer = 0U; layer < share; ++layer) {
+                            uint32_t random = HashCoordinates(x, z, generation.Seed ^ (layer * 0xc2b2ae35U));
+                            if (random == 0U) random = 1U;
+                            const double px = (x + std::lerp(0.5F, UnitRandom(random), randomness)) * worldCell - wa[0];
+                            const double pz = (z + std::lerp(0.5F, UnitRandom(random), randomness)) * worldCell - wa[2];
+                            if (!(UnitRandom(random) < worldKept * std::min(share - layer, 1.0))) continue;
+                            const double u = (px * cz - cx * pz) / horizontal;
+                            const double v = (bx * pz - px * bz) / horizontal;
+                            if (u < 0.0 || v < 0.0 || u + v > 1.0) continue;
+                            plant(static_cast<float>(u), static_cast<float>(v), random);
+                        }
+                    }
+                }
+                continue;
+            }
+            for (uint32_t selected = 0; selected < selectedCandidates; ++selected) {
+                // A progressive prefix is independent of the view/budget. Increasing
+                // a patch's quota adds blades without moving its existing samples.
+                const uint32_t candidate = selected;
+                uint32_t random = HashCoordinates(static_cast<int32_t>(triangle / 3U), static_cast<int32_t>(candidate),
+                    generation.Seed ^ static_cast<uint32_t>(surface.GeometryId));
+                if (random == 0U) random = 1U;
+                float randomU = UnitRandom(random);
+                float randomV = UnitRandom(random);
+                if (randomU + randomV > 1.0F) {
+                    randomU = 1.0F - randomU;
+                    randomV = 1.0F - randomV;
+                }
+                float sequenceU = static_cast<float>(std::fmod((static_cast<double>(candidate) + 0.5) * 0.7548776662466927, 1.0));
+                float sequenceV =
+                    std::fmod(
+                        static_cast<float>(candidate) *
+                                0.61803398875F +
+                            HashUnit(
+                                static_cast<int32_t>(triangle / 3U),
+                                static_cast<int32_t>(candidate),
+                                generation.Seed),
+                        1.0F);
+                if (sequenceU + sequenceV > 1.0F) {
+                    sequenceU = 1.0F - sequenceU;
+                    sequenceV = 1.0F - sequenceV;
+                }
+                plant(std::lerp(sequenceU, randomU, randomness), std::lerp(sequenceV, randomV, randomness), random);
             }
         }
     });
@@ -666,6 +707,13 @@ static std::vector<GrassAnchor> ExtractAnchors(
             std::vector<PendingAnchor>().swap(part);
         }
     }
+    // The spacing keeps the first of two close tufts: by their own ids, not
+    // by the order of the mesh's triangles.
+    if (worldAnchored)
+        SortInParallel(pending, [](const PendingAnchor& left, const PendingAnchor& right) {
+            if (left.Anchor.StableId != right.Anchor.StableId) return left.Anchor.StableId < right.Anchor.StableId;
+            return left.World < right.World;
+        }, workers);
     const auto kept = ResolveMinimumSpacing(pending, generation.MinimumSpacing, workers);
     anchors.reserve(std::min<size_t>(candidateLimit, pending.size()));
     for (size_t index = 0; index < pending.size(); ++index)

@@ -292,6 +292,7 @@ struct GrassAsyncPlacementBuilder::Impl {
         // was made with (FindResident).
         std::optional<GrassPlacementDiskKey> Ground;
         std::array<float, 16> MadeWith{};
+        std::optional<uint32_t> Scene; // the last scene that listed it (ListGround)
     };
 
     struct Job {
@@ -300,7 +301,7 @@ struct GrassAsyncPlacementBuilder::Impl {
         GrassAsyncPlacementRequest Request;
         std::filesystem::path Directory;
         bool DiskReuse = false; // config/grass_placement_reuse (GrassPlacementDiskMatch)
-        std::optional<uint32_t> Scene; // where it was requested (PreloadScene)
+        std::optional<SceneGround> Listed; // a ground for its scene's list: no build, no completion
         std::shared_ptr<std::promise<GrassPlacementCompletion>> Completion;
         // A store job: no build, no completion.
         std::shared_ptr<const GrassWorldPlacement> Store;
@@ -352,6 +353,23 @@ struct GrassAsyncPlacementBuilder::Impl {
         return std::any_of(Entries.begin(), Entries.end(), [&](const auto& item) {
             return item.second.State == EntryState::Ready && item.second.Ground && (!ground || item.second.Ground == ground);
         });
+    }
+
+    // A ground drawn in a scene joins its list (PreloadScene), when it is
+    // used and not when it is made: one asked for before the game named the
+    // scene is listed too. True when a job was queued.
+    bool ListGround(Entry& entry, const GrassAsyncPlacementRequest& request) {
+        if (!Scene || !entry.Ground || entry.Scene == Scene)
+            return false;
+        entry.Scene = Scene;
+        Job job;
+        job.Directory = Directory;
+        job.Listed = SceneGround{*Scene,
+                                 GrassGroundProfile(request.Generation, request.Budget, request.ClusterSize,
+                                                    request.HeightScale),
+                                 *entry.Ground};
+        Jobs.push_back(std::move(job));
+        return true;
     }
 
     bool Quiet() const { return Jobs.empty() && RunningJobs == 0U && !Preload; }
@@ -432,6 +450,23 @@ struct GrassAsyncPlacementBuilder::Impl {
                 Jobs.pop_front();
                 ++RunningJobs;
             }
+            if (job.Listed) {
+                bool added = false;
+                {
+                    std::scoped_lock lock(Mutex);
+                    added = SceneGrounds.size() < kSceneGroundsLimit &&
+                            std::find(SceneGrounds.begin(), SceneGrounds.end(), *job.Listed) == SceneGrounds.end();
+                    if (added)
+                        SceneGrounds.push_back(*job.Listed);
+                }
+                if (added)
+                    AppendSceneGround(job.Directory, *job.Listed);
+                std::scoped_lock lock(Mutex);
+                --RunningJobs;
+                if (Quiet())
+                    Idle.notify_all();
+                continue;
+            }
             if (job.Store) {
                 bool written = false;
                 try {
@@ -487,7 +522,6 @@ struct GrassAsyncPlacementBuilder::Impl {
             const double elapsed =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
 
-            std::optional<SceneGround> drawn; // new in its scene's list
             {
                 std::scoped_lock lock(Mutex);
                 --RunningJobs;
@@ -500,16 +534,6 @@ struct GrassAsyncPlacementBuilder::Impl {
                     if (diskEnabled && placement) {
                         found->second.Ground = diskKey;
                         found->second.MadeWith = placement->ModelToWorld.value_or(job.Request.ModelToWorld);
-                        if (job.Scene && SceneGrounds.size() < kSceneGroundsLimit) {
-                            drawn = SceneGround{*job.Scene,
-                                                GrassGroundProfile(job.Request.Generation, job.Request.Budget,
-                                                                   job.Request.ClusterSize, job.Request.HeightScale),
-                                                diskKey};
-                            if (std::find(SceneGrounds.begin(), SceneGrounds.end(), *drawn) != SceneGrounds.end())
-                                drawn.reset();
-                            else
-                                SceneGrounds.push_back(*drawn);
-                        }
                     }
                     if (diskEnabled && !diskHit && placement && (!memoryHit || unsaved)) {
                         found->second.PendingDiskKey = diskKey;
@@ -549,8 +573,6 @@ struct GrassAsyncPlacementBuilder::Impl {
                 }
             }
             Settled.notify_all(); // WaitForPending
-            if (drawn)
-                AppendSceneGround(job.Directory, *drawn);
         }
     }
 
@@ -684,11 +706,12 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
     };
 
     std::shared_future<GrassPlacementCompletion> completion;
-    bool storeQueued = false;
+    bool workQueued = false;
     const auto ready = [&](Impl::Entry& entry) {
         entry.LastUsedFrame = request.FrameId;
         ++mImpl->Statistics.Hits;
-        storeQueued = mImpl->QueueSettledStore(entry);
+        workQueued = mImpl->QueueSettledStore(entry);
+        workQueued = mImpl->ListGround(entry, request) || workQueued;
         return GrassAsyncPlacementResult{
             GrassAsyncPlacementState::Ready,
             entry.Placement,
@@ -705,7 +728,7 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
             if (const auto found = mImpl->Entries.find(shadowed);
                 found != mImpl->Entries.end() && found->second.State == Impl::EntryState::Ready) {
                 auto result = ready(found->second);
-                if (storeQueued)
+                if (workQueued)
                     mImpl->WorkReady.notify_one();
                 return result;
             }
@@ -715,7 +738,7 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
             switch (found->second.State) {
                 case Impl::EntryState::Ready: {
                     auto result = ready(found->second);
-                    if (storeQueued)
+                    if (workQueued)
                         mImpl->WorkReady.notify_one();
                     return result;
                 }
@@ -750,7 +773,7 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
                     mImpl->EvictIfNeeded(key, request.FrameId);
                     mImpl->RefreshCounts();
                     auto result = ready(entry);
-                    if (storeQueued)
+                    if (workQueued)
                         mImpl->WorkReady.notify_one();
                     return result;
                 }
@@ -784,7 +807,6 @@ GrassAsyncPlacementResult GrassAsyncPlacementBuilder::ResolveOrQueue(GrassAsyncP
         job.Request = std::move(request);
         job.Directory = mImpl->Directory;
         job.DiskReuse = mImpl->DiskReuse;
-        job.Scene = mImpl->Scene;
         job.Completion = std::move(promise);
         mImpl->Jobs.push_back(std::move(job));
         mImpl->RefreshCounts();
@@ -849,7 +871,7 @@ void GrassAsyncPlacementBuilder::Clear() {
 
 void GrassAsyncPlacementBuilder::DropPending() {
     std::scoped_lock lock(mImpl->Mutex);
-    std::erase_if(mImpl->Jobs, [](const Impl::Job& job) { return job.Store == nullptr; });
+    std::erase_if(mImpl->Jobs, [](const Impl::Job& job) { return job.Store == nullptr && !job.Listed; });
     std::erase_if(mImpl->Entries, [](const auto& entry) { return entry.second.State == Impl::EntryState::Pending; });
     mImpl->Preload.reset();
     ++mImpl->PreloadSerial;

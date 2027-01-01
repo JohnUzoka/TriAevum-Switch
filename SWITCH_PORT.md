@@ -1440,6 +1440,21 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   - The list starts empty: the first visit with this build still reads each ground when drawn.
     Log: `preloaded N`, `culled at the draw point N in .. ms`.
   - Test: ASceneVisitedBeforeHasItsGroundReadyAtTheFirstDraw. Console check not done.
+- **Grass changed its layout at a room crossing (0.4.1-test.3, 01/01).** The user's clip: at 9.9 s the
+  ground is bare for 6 frames (`without a shared placement 6, gaps 1`), then back with other tufts. Two
+  rooms each hold the ground around their border in a mesh of their own, and a tuft was seeded by its
+  mesh and triangle. In the two stored files (13138 and 22423 tufts), 2020 tufts of the first have
+  ground of the second within 40 units; 5 stand in the same spot.
+  - `GrassGenerationSettings::WorldAnchored` (set by the Switch profile; off on the PC): one tuft per
+    cell of a grid over the world's x/z, more on slopes, seeded by the cell. The minimum spacing keeps
+    the tuft with the lower id, not the one of the earlier triangle.
+  - Part of the rule version: every stored ground is made once more with this build.
+  - The bare frames: the second room's grounds were read at that crossing (`loaded 3 in 226 ms`), its
+    first with the list. The first room's ground was missing from the list: a ground was listed for
+    the scene known when it was asked for [INFERENCE: asked for before the game named the scene]. It is
+    now listed when it is used (`ListGround`).
+  - Tests: GroundOfTwoRoomsIsPlantedTheSame, ASceneVisitedBeforeHasItsGroundReadyAtTheFirstDraw.
+    Console check not done.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
