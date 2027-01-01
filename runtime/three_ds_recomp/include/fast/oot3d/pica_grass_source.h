@@ -77,6 +77,8 @@ class PicaGrassPlacements {
     [[nodiscard]] GrassAsyncPlacementStats BuilderStats() const { return mBuilder.Stats(); }
     // config/grass_hold: until the placements queued so far are made, at most `timeout`.
     [[nodiscard]] bool WaitForPending(std::chrono::microseconds timeout) { return mBuilder.WaitForPending(timeout); }
+    // The placements queued so far are of an earlier setting or scene.
+    void DropPending() { mBuilder.DropPending(); }
 
   private:
     GrassAsyncPlacementBuilder mBuilder;
