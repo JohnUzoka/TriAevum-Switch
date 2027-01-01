@@ -481,6 +481,7 @@ void ApplyGrassSwitchProfile(const GrassSwitchProfile& profile, InteractiveGrass
     auto& generation = settings.Generation;
     generation.InstancesPerSquareMeter = profile.TuftsPerSquareMeter;
     generation.MinimumSpacing = profile.MinimumSpacing;
+    generation.WorldAnchored = true;
     generation.BladeHeightMin = profile.TuftHeightMin * profile.HeightFactor;
     generation.BladeHeightMax = std::max(profile.TuftHeightMin, profile.TuftHeightMax) * profile.HeightFactor;
     generation.BladeWidthMin = profile.BladeWidthMin;
