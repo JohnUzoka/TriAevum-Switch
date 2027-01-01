@@ -89,13 +89,12 @@ void TestDetect() {
   auto b = NewGame();
   peer.Detect(b, kView);
 
-  // Never shared: health, rupees, ammo, keys, equips, heart pieces.
+  // Never shared: health, the magic left, rupees, ammo, equips.
   a.Save(0x44) = 0x30;
+  a.Save(0x47) = 0x20;
   a.Save(0x48) = 99;
   a.Save(0xA6) = 20;
-  a.Save(0xD4) = 2;
   a.Save(0x80) = 0x3B;
-  a.Save(0xBF) = 0x10;
   Require(!Relay(sync, a, peer), "per-player fields are not sent");
 
   // Grow-only: a medallion; its loss is not sent.
@@ -117,13 +116,12 @@ void TestDetect() {
   a.Save(SceneField(16, 0)) = 0x01;
   Require(!Relay(sync, a, peer), "ignored bits are not sent");
 
-  // Items gained and upgraded in place; bottles and trade items are not.
+  // Items gained and upgraded in place.
   a.Save(kItemsOffset + 9U) = 0x0A;
-  a.Save(kItemsOffset + 18U) = 0x14;
   Require(Relay(sync, a, peer), "the Hookshot is sent");
   a.Save(kItemsOffset + 9U) = 0x0B;
   Require(Relay(sync, a, peer), "the Longshot is sent");
-  Require(peer.Queued() == 5U, "medallion, flag set and clear, hookshot, longshot and nothing for the bottle");
+  Require(peer.Queued() == 5U, "medallion, flag set and clear, hookshot, longshot");
 }
 
 void TestLiveSceneFlags() {
@@ -606,6 +604,8 @@ void TestActorRefresh() {
   memory.AddActor(kRupee, 8U, kEnItem00, 0x0000U); // no flag
   memory.AddActor(kKey, 8U, kEnItem00, 0x0E11U);   // small key, collectible 14
   memory.Write16(kKey + kEnItem00CollectibleFlag, 14U);
+  constexpr std::uint32_t kBossHeart = 0x0810C000U;
+  memory.AddActor(kBossHeart, 8U, kItemBHeart, 0U);
   for (std::uint32_t offset = 0; offset < 0x200U; offset += 4U) memory.Write32(kSpawned + offset, 0U);
   // Doors: locked with switch 5 (a wooden door and a dungeon shutter), one
   // with switch 5 already open, one locked with switch 6.
@@ -650,6 +650,11 @@ void TestActorRefresh() {
   Require(memory.Read32(kHeart + kActorUpdate, &update) && update == 0U, "the heart piece taken elsewhere goes");
   Require(memory.Read32(kRupee + kActorUpdate, &update) && update != 0U, "flag 0 is no flag: the rupee stays");
   Require(memory.Read32(kKey + kActorUpdate, &update) && update != 0U, "a key of another flag stays");
+
+  Require(memory.Read32(kBossHeart + kActorUpdate, &update) && update != 0U, "a boss's heart stays until its flag");
+  const std::vector<LiveFlagSet> bossHeart{{LiveFlagField::Collectible, 0x1FU}};
+  RefreshLiveActors(memory, kPlay, bossHeart, [](const SpawnRequest &) { return 0U; });
+  Require(memory.Read32(kBossHeart + kActorUpdate, &update) && update == 0U, "taken by the other player: gone here");
 
   // A failed spawn leaves the closed chest (a reload still shows it open).
   constexpr std::uint32_t kChestC = 0x08107000U;
@@ -726,7 +731,7 @@ void TestDecode() {
   ProgressSync sync;
   Require(!sync.QueueRemote(std::array<std::uint8_t, 3>{'L', 'P', 1}), "short");
   Require(!sync.QueueRemote(std::array<std::uint8_t, 6>{'L', 'P', 2, 0, 0, 0}), "wrong version");
-  Require(!sync.QueueRemote(std::array<std::uint8_t, 11>{'L', 'P', 1, 0, 1, 0, 9, 0, 0, 0, 0}), "unknown type");
+  Require(!sync.QueueRemote(std::array<std::uint8_t, 11>{'L', 'P', 1, 0, 1, 0, 99, 0, 0, 0, 0}), "unknown type");
   Require(!sync.QueueRemote(std::array<std::uint8_t, 10>{'L', 'P', 1, 0, 1, 0, 1, 0, 0, 0}), "truncated event");
   Require(sync.Queued() == 0U, "nothing queued from bad messages");
   const auto message = EncodeEvents(std::array{Event{EventType::BitSet, 0x1234U, 5U, 0U}});
@@ -766,6 +771,209 @@ void TestRewardAtSceneChange() {
   Require(sa.Detect(a, kBossRoom).empty(), "a scene change sends no losses");
 }
 
+// Two linked players in the same scene, as the session runs them each frame.
+struct Pair {
+  SceneView View{true, kPlay, 5U}; // the Water Temple
+  FakeMemory A = NewGame(), B = NewGame();
+  ProgressSync SyncA, SyncB;
+  bool MagicA = false, MagicB = false;
+  Pair() {
+    for (FakeMemory *memory : {&A, &B}) {
+      memory->Save(kHealthCapacityOffset) = 0x30; // three hearts
+      for (std::uint32_t dungeon = 0; dungeon < kSmallKeyDungeons; ++dungeon)
+        memory->Save(kSmallKeysOffset + dungeon) = 0xFFU;
+    }
+  }
+  static void Give(FakeMemory &memory, const std::vector<ItemGive> &gives) { // Item_Give
+    for (const ItemGive &give : gives) memory.Save(kItemsOffset + give.Slot) = give.Item;
+  }
+  void Frame(bool idle = true) {
+    const auto fromA = SyncA.Detect(A, View), fromB = SyncB.Detect(B, View);
+    if (!fromA.empty()) Require(SyncB.QueueRemote(fromA, 0U), "B decodes A's events");
+    if (!fromB.empty()) Require(SyncA.QueueRemote(fromB, 1U), "A decodes B's events");
+    Give(A, SyncA.Apply(A, View, idle));
+    Give(B, SyncB.Apply(B, View, idle));
+    MagicA |= SyncA.TakeMagicFill();
+    MagicB |= SyncB.TakeMagicFill();
+  }
+  void Join() {
+    SyncA.Detect(A, View);
+    SyncB.Detect(B, View);
+    Require(SyncB.QueueRemote(*SyncA.Snapshot(), 0U) && SyncA.QueueRemote(*SyncB.Snapshot(), 1U), "snapshots");
+    Give(A, SyncA.Apply(A, View, true));
+    Give(B, SyncB.Apply(B, View, true));
+  }
+  // Nothing bounces back and forth once both hold it.
+  void Settled() {
+    Require(SyncA.Detect(A, View).empty() && SyncB.Detect(B, View).empty() && SyncA.Queued() == 0U &&
+                SyncB.Queued() == 0U,
+            "no echo");
+  }
+};
+
+void TestHeartsAddUp() {
+  Pair game;
+  game.Frame();
+  game.A.Save(kHeartPiecesOffset) = 0x10;
+  game.B.Save(kHeartPiecesOffset) = 0x10; // another piece, in the same frame
+  game.Frame(false);
+  Require(game.B.Save(kHeartPiecesOffset) == 0x10, "a piece waits for an idle frame");
+  game.Frame();
+  Require(game.A.Save(kHeartPiecesOffset) == 0x20 && game.B.Save(kHeartPiecesOffset) == 0x20, "both pieces count for both");
+  game.A.Save(0x44) = game.B.Save(0x44) = 0x08;
+  game.A.Save(kHeartPiecesOffset) = 0x30;
+  game.Frame();
+  game.A.Save(kHeartPiecesOffset) = 0x40; // the fourth, before its message closes
+  game.Frame();
+  Require(game.B.Save(kHeartPiecesOffset) == 0x00 && game.B.Save(kHealthCapacityOffset) == 0x40, "a whole heart for B");
+  game.A.Save(kHeartPiecesOffset) = 0x00;
+  game.A.Save(kHealthCapacityOffset) = 0x40;
+  game.Frame();
+  Require(game.B.Save(kHealthCapacityOffset) == 0x40, "the game's own conversion is no second heart");
+  game.A.Save(kHealthCapacityOffset) = 0x50; // a container
+  game.Frame();
+  Require(game.B.Save(kHealthCapacityOffset) == 0x50 && game.B.Save(0x44) == 0x08, "B's container, its health its own");
+  game.Settled();
+  game.A.Save(kHealthCapacityOffset) = 0x40;
+  game.A.Save(kHealthCapacityOffset + 1U) = 0x01; // twenty hearts
+  game.Frame();
+  game.A.Save(kHeartPiecesOffset) = 0x10;
+  game.Frame();
+  Require(game.B.Save(kHealthCapacityOffset + 1U) == 0x01 && game.B.Save(kHealthCapacityOffset) == 0x40 &&
+              game.B.Save(kHeartPiecesOffset) == 0x00,
+          "never more than twenty");
+}
+
+void TestSmallKeys() {
+  constexpr std::uint32_t kWater = kSmallKeysOffset + 5U;
+  const std::uint32_t door = kPlay + kLiveSceneFlagOffsets[1];
+  Pair game;
+  game.Frame();
+  game.A.Save(kWater) = 1;
+  game.B.Save(kWater) = 1; // another chest, in the same frame
+  game.Frame(false);
+  Require(game.A.Save(kWater) == 2 && game.B.Save(kWater) == 2, "both keys are both players', at once");
+  // A opens a door: its flag and its key go for both.
+  game.A.Save(kWater) = 1;
+  game.A.Bytes[door] = 0x01;
+  game.Frame(false);
+  Require(game.B.Save(kWater) == 1 && game.B.Bytes[door] == 0x01, "the door is open and the key spent for B too");
+  // Both at the same door in the same frame: one key.
+  game.A.Save(kWater) = game.B.Save(kWater) = 3;
+  game.SyncA.Reset();
+  game.SyncB.Reset();
+  game.Frame();
+  game.A.Save(kWater) = game.B.Save(kWater) = 2;
+  game.A.Bytes[door] = game.B.Bytes[door] = 0x03;
+  game.Frame();
+  Require(game.A.Save(kWater) == 2 && game.B.Save(kWater) == 2, "one door takes one key");
+  // Two doors in the same frame: two.
+  game.A.Save(kWater) = game.B.Save(kWater) = 1;
+  game.A.Bytes[door] = 0x07;
+  game.B.Bytes[door] = 0x0B;
+  game.Frame();
+  Require(game.A.Save(kWater) == 0 && game.B.Save(kWater) == 0 && game.A.Bytes[door] == 0x0F, "two doors take two");
+  game.Settled();
+  game.A.Save(kSmallKeysOffset + 16U) = 1;
+  game.Frame();
+  Require(game.B.Save(kSmallKeysOffset + 16U) == 0xFF, "the Treasure Chest Shop's stay the player's");
+}
+
+void TestSmallKeysOnJoin() {
+  constexpr std::uint32_t kWater = kSmallKeysOffset + 5U;
+  const std::uint32_t chest = kPlay + kLiveSceneFlagOffsets[0], door = kPlay + kLiveSceneFlagOffsets[1];
+  // B plays on A's last save: A has opened a door since.
+  Pair game;
+  game.A.Bytes[chest] = game.B.Bytes[chest] = 0x01;
+  game.A.Bytes[door] = 0x01;
+  game.A.Save(kWater) = 0;
+  game.B.Save(kWater) = 1;
+  game.Join();
+  Require(game.A.Save(kWater) == 0 && game.B.Save(kWater) == 0, "the spent key does not come back");
+  // Two files of their own: neither is an earlier state of the other.
+  Pair other;
+  other.A.Bytes[chest] = 0x01;
+  other.B.Bytes[door] = 0x02;
+  other.A.Save(kWater) = 1;
+  other.Join();
+  Require(other.A.Save(kWater) == 1 && other.B.Save(kWater) == 1, "never fewer keys than either had");
+}
+
+void TestBottlesAndRutosLetter() {
+  constexpr std::uint32_t kBottles = kItemsOffset + kFirstBottleSlot;
+  Pair game;
+  game.Frame();
+  game.A.Save(kBottles) = kEmptyBottle;
+  game.B.Save(kBottles) = kRutosLetter; // found in the same frame
+  game.Frame();
+  Require(game.A.Save(kBottles + 1U) == kRutosLetter && game.B.Save(kBottles + 1U) == kEmptyBottle, "two bottles each");
+  game.A.Save(kBottles) = 0x1C; // a fish
+  game.Frame();
+  Require(game.B.Save(kBottles + 1U) == kEmptyBottle, "what is in it is the player's own");
+  // B shows the letter; King Zora moves.
+  game.A.Save(kButtonItemsOffset + 1U) = kRutosLetter;
+  game.B.Save(kBottles) = kEmptyBottle;
+  game.B.Save(kKingZoraMovedOffset) = 1U << kKingZoraMovedBit;
+  game.Frame();
+  Require(game.A.Save(kBottles + 1U) == kEmptyBottle && game.A.Save(kButtonItemsOffset + 1U) == kEmptyBottle,
+          "A's letter is an empty bottle too, in its slot and on its button");
+  game.Settled();
+  // A third player joins with the letter still to come from an old save.
+  Pair late;
+  late.A.Save(kBottles) = kRutosLetter;
+  late.B.Save(kKingZoraMovedOffset) = 1U << kKingZoraMovedBit;
+  late.Join();
+  Require(late.A.Save(kBottles) == kEmptyBottle && late.B.Save(kBottles) == kEmptyBottle, "no letter without a king to read it");
+  late.Settled();
+}
+
+void TestTradesAndMagic() {
+  Pair game;
+  game.Frame();
+  const std::uint32_t adult = kItemsOffset + kAdultTradeSlot, child = kItemsOffset + kChildTradeSlot;
+  game.A.Save(adult) = 0x30; // the Odd Mushroom
+  game.B.Save(child) = 0x21; // the Weird Egg
+  game.Frame();
+  Require(game.B.Save(adult) == 0x30 && game.A.Save(child) == 0x21, "trade items go to both");
+  game.B.Save(adult) = 0x31;
+  game.A.Save(child) = 0x23;
+  game.Frame();
+  Require(game.A.Save(adult) == 0x31 && game.B.Save(child) == 0x23, "and move on for both");
+  game.A.Save(adult) = 0x2F; // spoiled
+  game.A.Save(child) = 0x24; // the Keaton Mask, lent
+  game.Frame();
+  Require(game.B.Save(adult) == 0x31 && game.B.Save(child) == 0x23, "neither a loss nor a mask");
+  Pair masks;
+  masks.A.Save(child) = 0x2C; // sold out
+  masks.Join();
+  Require(masks.B.Save(child) == 0x23, "a mask's owner had the letter: B gets that");
+
+  game.A.Save(kMagicAcquiredOffset) = 1U;
+  game.Frame();
+  Require(game.B.Save(kMagicAcquiredOffset) == 1U && game.B.Save(kDoubleMagicOffset) == 0U && game.MagicB && !game.MagicA,
+          "magic for B, its meter filled once");
+  game.MagicB = false;
+  game.B.Save(kMagicLevelOffset) = 1U;
+  game.A.Save(kDoubleMagicOffset) = 1U;
+  game.Frame();
+  Require(game.B.Save(kDoubleMagicOffset) == 1U && game.B.Save(kMagicLevelOffset) == 0U && game.MagicB, "the longer meter");
+  game.Settled();
+}
+
+// A player still at the title: what the others gain meanwhile counts once.
+void TestGainsAroundASnapshot() {
+  Pair game;
+  game.SyncA.Detect(game.A, game.View);
+  game.A.Save(kHeartPiecesOffset) = 0x10;
+  Require(game.SyncB.QueueRemote(game.SyncA.Detect(game.A, game.View), 0U), "before the snapshot");
+  Require(game.SyncB.QueueRemote(*game.SyncA.Snapshot(), 0U), "the snapshot");
+  game.A.Save(kHeartPiecesOffset) = 0x20;
+  Require(game.SyncB.QueueRemote(game.SyncA.Detect(game.A, game.View), 0U), "after it");
+  game.SyncB.Detect(game.B, game.View);
+  game.SyncB.Apply(game.B, game.View, true);
+  Require(game.B.Save(kHeartPiecesOffset) == 0x20, "two pieces, not three");
+}
+
 } // namespace
 
 int main() {
@@ -782,6 +990,12 @@ int main() {
   TestDecode();
   TestReset();
   TestRewardAtSceneChange();
+  TestHeartsAddUp();
+  TestSmallKeys();
+  TestSmallKeysOnJoin();
+  TestBottlesAndRutosLetter();
+  TestTradesAndMagic();
+  TestGainsAroundASnapshot();
   std::puts("oot3d_lan_progress_tests: ok");
   return 0;
 }

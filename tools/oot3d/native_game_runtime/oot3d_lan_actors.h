@@ -14,7 +14,8 @@
 //   padlock go and the door opens like any other.
 // - an item on the floor (En_Item00 0x0015, collectibleFlag u16 at +0x1A8)
 //   with that collectible flag is killed: a heart piece or small key someone
-//   else picked up is not there to take a second time.
+//   else picked up is not there to take a second time. A boss's heart
+//   container (Item_B_Heart 0x005F) goes with flag 0x1F, as its init does.
 // Actors are found in the 12 lists of the ActorContext (play +0x208C: the
 // first actor of category n at +0x10 + 8n, next at +0x130). Killing is
 // Actor_Kill's three writes (draw, update, targetable flag).
@@ -52,6 +53,8 @@ inline constexpr std::uint16_t kEnBox = 0x000AU;
 inline constexpr std::uint16_t kEnBoxFlagMask = 0x1FU;
 inline constexpr std::uint16_t kEnItem00 = 0x0015U;
 inline constexpr std::uint32_t kEnItem00CollectibleFlag = 0x1A8U;
+inline constexpr std::uint16_t kItemBHeart = 0x005FU;
+inline constexpr std::uint32_t kItemBHeartCollectibleFlag = 0x1FU;
 inline constexpr std::uint16_t kEnDoor = 0x0009U;
 inline constexpr std::uint32_t kEnDoorLockTimer = 0x3E8U;
 inline constexpr std::uint16_t kDoorShutter = 0x002EU;
@@ -130,6 +133,8 @@ RefreshCounts RefreshLiveActors(Memory &memory, std::uint32_t play, std::span<co
         // Flag 0 is "none" (Flags_GetCollectible ignores it).
         if (id == kEnItem00 && memory.Read16(actor + kEnItem00CollectibleFlag, &collectible) && collectible != 0U &&
             collectible < 32U && wanted(LanProgress::LiveFlagField::Collectible, collectible))
+          items.push_back(actor);
+        if (id == kItemBHeart && wanted(LanProgress::LiveFlagField::Collectible, kItemBHeartCollectibleFlag))
           items.push_back(actor);
       }
       if (update != 0U && (id == kEnDoor || id == kDoorShutter) &&

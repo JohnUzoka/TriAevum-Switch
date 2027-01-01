@@ -20,14 +20,23 @@
 //   scene 16), eventChkInf (not Lake Hylia's water, [6] bit 9, nor the tower
 //   collapse, [12] bit 7), itemGetInf, infTable (not swordless, [29] bit 0);
 // - item slots 0-17 gained (0xFF -> item) or upgraded in place (Fairy Ocarina
-//   -> Ocarina of Time, Hookshot -> Longshot); bottles, trade items, boots stay
-//   per player (boots follow the equipment bits);
-// - upgrades: the higher level of each field (quiver ... nuts).
-// Never shared by this bit ledger: health, magic, ammo, keys, equips and buttons, age,
-// position, time, heart pieces (questItems bits 24-31), Farore's Wind.
+//   -> Ocarina of Time, Hookshot -> Longshot); boots follow the equipment bits;
+// - trade items (slots 22, 23) only forwards: the adult's along its whole
+//   sequence, the child's up to Zelda's Letter (the masks are lent by a shop
+//   whose flags are shared, so each player borrows their own);
+// - upgrades: the higher level of each field (quiver ... nuts), and magic;
+// - what is counted is sent as what was gained, so both players' finds add up:
+//   heart containers and pieces (in quarters), small keys (and the ones spent:
+//   the door is open for everyone), bottles (the content stays per player,
+//   but for Ruto's Letter, which becomes an empty bottle once King Zora
+//   moved). A join takes the higher count; small keys follow the player
+//   whose dungeon is further along (SnapshotCounts).
+// Never shared by this ledger: health, the magic left, ammo, equips and
+// buttons, age, position, time, double defence, Farore's Wind.
 // Currency uses the host-authoritative transaction ledger in oot3d_lan_wallet.h,
 // not save snapshots; native queued rupee animation is never a progress event.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -63,6 +72,23 @@ inline constexpr std::uint16_t kGsFlagsSize = 22U;
 // save field order chest, switch, clear, collectible.
 inline constexpr std::array<std::uint32_t, 4> kLiveSceneFlagOffsets{0x2238U, 0x2228U, 0x223CU, 0x2244U};
 
+inline constexpr std::uint16_t kHealthCapacityOffset = 0x42U; // u16, 0x10 a heart
+inline constexpr std::uint16_t kHeartPiecesOffset = 0xBFU;    // bits 4-7: 0..3
+inline constexpr std::uint16_t kMagicLevelOffset = 0x46U;
+inline constexpr std::uint16_t kMagicAcquiredOffset = 0x4EU;
+inline constexpr std::uint16_t kDoubleMagicOffset = 0x50U;
+inline constexpr std::uint32_t kMagicFill = 0x00353998U; // fills the meter to its capacity, as the fairies do
+inline constexpr std::uint16_t kButtonItemsOffset = 0x81U; // the four item buttons
+inline constexpr std::uint16_t kMaximumHeartQuarters = 80U;
+inline constexpr std::uint16_t kSmallKeysOffset = 0xD4U; // s8 a dungeon, -1: never had one
+inline constexpr std::uint8_t kSmallKeyDungeons = 19U;   // by scene; not 16, the Treasure Chest Shop
+inline constexpr std::uint8_t kFirstBottleSlot = 18U, kBottleSlots = 4U;
+inline constexpr std::uint8_t kAdultTradeSlot = 22U, kChildTradeSlot = 23U;
+inline constexpr std::uint8_t kEmptyBottle = 0x14U, kMilkBottle = 0x1AU, kRutosLetter = 0x1BU;
+// King Zora took Ruto's Letter and moved (eventChkInf[3] bit 3, 0x003B9018).
+inline constexpr std::uint16_t kKingZoraMovedOffset = 0xEF2U;
+inline constexpr std::uint8_t kKingZoraMovedBit = 3U;
+
 // Mido's qualifying conversation completes eventChkInf[0] bit 4. This is
 // durable global progress, not a live scene switch or equipment selection.
 inline constexpr std::uint16_t kMidoGateCompletionOffset = 0xEECU;
@@ -71,13 +97,21 @@ inline constexpr std::uint16_t kKokiriForestScene = 0x55U;
 
 using Save = std::array<std::uint8_t, kSaveSize>;
 
-enum class EventType : std::uint8_t { BitSet = 1, BitClear = 2, Upgrade = 3, ItemSlot = 4 };
+enum class EventType : std::uint8_t {
+  BitSet = 1, BitClear = 2, Upgrade = 3, ItemSlot = 4,
+  HeartGain = 5, HeartLevel = 6, KeyGain = 7, KeySpend = 8, KeyLevel = 9, BottleGain = 10, BottleLevel = 11, Magic = 12
+};
 
 // The player a remote event or give came from, when the caller named none.
 inline constexpr std::uint8_t kNoSender = 0xFFU;
 
 // BitSet/BitClear: save byte Offset, bit A. Upgrade: field A, level B.
-// ItemSlot: slot A, item B. From: the sender (not encoded).
+// ItemSlot: slot A, item B. HeartGain/HeartLevel: quarters Offset, gained / in
+// all. KeyGain: dungeon A, count B. KeySpend: dungeon A, and the switch flag of
+// the door it opened (save byte Offset, bit B; Offset 0: none). KeyLevel:
+// dungeon A, count B, Offset 1: exactly, 0: at least. BottleGain: item B.
+// BottleLevel: item B unless A bottles are owned. Magic: level B (1, 2).
+// From: the sender (not encoded).
 struct Event {
   EventType Type = EventType::BitSet;
   std::uint16_t Offset = 0U;
@@ -127,8 +161,17 @@ inline constexpr std::array<std::array<std::uint8_t, 2>, 8> kUpgradeFields{{
     {0, 3}, {3, 3}, {6, 3}, {9, 3}, {12, 2}, {14, 3}, {17, 3}, {20, 3}}};
 std::uint8_t UpgradeLevel(std::uint32_t upgrades, std::size_t field) noexcept;
 
+// The item a slot's `item` is shared as (a child's mask: Zelda's Letter, which
+// came before it).
+std::uint8_t SharedItem(std::uint8_t slot, std::uint8_t item) noexcept;
 // Whether a slot holding `local` should take `remote`.
 bool ItemBetter(std::uint8_t slot, std::uint8_t local, std::uint8_t remote) noexcept;
+inline constexpr bool SharedItemSlot(std::uint8_t slot) noexcept {
+  return slot < kSharedItemSlots || slot == kAdultTradeSlot || slot == kChildTradeSlot;
+}
+inline constexpr bool SmallKeyDungeon(std::uint8_t dungeon) noexcept {
+  return dungeon < kSmallKeyDungeons && dungeon != 16U;
+}
 
 // Encoded messages: 'L' 'P' version kind, then kind 0: u16 count + 5 bytes
 // per event; kind 1: the sender's save view (kSaveSize bytes).
@@ -197,6 +240,8 @@ public:
   }
   bool MidoGateRefreshPending() const noexcept { return mMidoGateRefreshPending; }
   void CompleteMidoGateRefresh() noexcept { mMidoGateRefreshPending = false; }
+  // Magic was given since the last call: the caller fills the meter (kMagicFill).
+  bool TakeMagicFill() noexcept { return std::exchange(mMagicFillDue, false); }
 
   // Testing seam: the diff of a view built by the caller.
   std::vector<std::uint8_t> DetectFrom(const Save &current, const SceneView &view);
@@ -221,6 +266,47 @@ private:
   // The live byte of a save byte of the current scene's saved flags.
   static std::optional<std::uint32_t> LiveAddress(const SceneView &view, std::uint16_t offset) noexcept;
   static bool IsSceneFlag(std::uint16_t offset) noexcept;
+
+  std::uint8_t BottlesOwned() const noexcept {
+    std::uint8_t owned = 0U;
+    for (std::uint8_t slot = 0; slot < kBottleSlots; ++slot)
+      owned += mBaseline[kItemsOffset + kFirstBottleSlot + slot] != 0xFFU ? 1U : 0U;
+    return owned;
+  }
+  template <typename Memory> bool AddHearts(Memory &memory, std::uint16_t quarters) {
+    std::uint8_t low = 0U, high = 0U, pieces = 0U;
+    if (!memory.Read8(kSaveContext + kHealthCapacityOffset, &low) ||
+        !memory.Read8(kSaveContext + kHealthCapacityOffset + 1U, &high) ||
+        !memory.Read8(kSaveContext + kHeartPiecesOffset, &pieces))
+      return false;
+    const std::uint32_t total = (low | (high << 8U)) / 4U + (pieces >> 4U);
+    if (total >= kMaximumHeartQuarters) return true;
+    const std::uint32_t next = std::min<std::uint32_t>(total + quarters, kMaximumHeartQuarters);
+    const auto capacity = static_cast<std::uint16_t>(next / 4U * 16U);
+    const std::array<std::pair<std::uint16_t, std::uint8_t>, 3> writes{{
+        {kHealthCapacityOffset, static_cast<std::uint8_t>(capacity)},
+        {static_cast<std::uint16_t>(kHealthCapacityOffset + 1U), static_cast<std::uint8_t>(capacity >> 8U)},
+        {kHeartPiecesOffset, static_cast<std::uint8_t>((pieces & 0x0FU) | ((next % 4U) << 4U))}}};
+    for (const auto &[offset, value] : writes) {
+      memory.Write8(kSaveContext + offset, value);
+      mBaseline[offset] = value;
+    }
+    return true;
+  }
+  // Ruto's Letter is delivered: an empty bottle, in its slot and on its button
+  // (Inventory_ReplaceItem, 0x00316CEC).
+  template <typename Memory> void EmptyLetterBottle(Memory &memory) {
+    const auto replace = [&](std::uint16_t first) {
+      for (std::uint16_t offset = first; offset < first + 4U; ++offset) {
+        std::uint8_t item = 0U;
+        if (!memory.Read8(kSaveContext + offset, &item) || item != kRutosLetter) continue;
+        memory.Write8(kSaveContext + offset, kEmptyBottle);
+        mBaseline[offset] = kEmptyBottle;
+      }
+    };
+    replace(kItemsOffset + kFirstBottleSlot);
+    replace(kButtonItemsOffset);
+  }
 
   template <typename Memory>
   bool ApplyOne(Memory &memory, const SceneView &view, bool idle, const Event &event, std::vector<ItemGive> &gives) {
@@ -268,6 +354,7 @@ private:
         if (set && field / 4U == 3U) mLiveSets.push_back({LiveFlagField::Collectible, flag});
       }
       mBaseline[event.Offset] = after;
+      if (set && event.Offset == kKingZoraMovedOffset && event.A == kKingZoraMovedBit) EmptyLetterBottle(memory);
       if (set && event.Offset >= kGsFlagsOffset && event.Offset < kGsFlagsOffset + kGsFlagsSize) {
         std::uint8_t low = 0U, high = 0U;
         if (memory.Read8(kSaveContext + kGsTokensOffset, &low) && memory.Read8(kSaveContext + kGsTokensOffset + 1U, &high)) {
@@ -296,13 +383,75 @@ private:
       return true;
     }
     case EventType::ItemSlot: {
-      if (event.A >= kSharedItemSlots) return true;
+      if (!SharedItemSlot(event.A)) return true;
       if (!idle) return false;
       std::uint8_t local = 0xFFU;
       if (!memory.Read8(kSaveContext + kItemsOffset + event.A, &local)) return false;
       if (!ItemBetter(event.A, local, event.B)) return true;
       gives.push_back({event.A, event.B, event.From});
       mBaseline[kItemsOffset + event.A] = event.B;
+      return true;
+    }
+    case EventType::HeartGain:
+    case EventType::HeartLevel: {
+      if (!idle) return false; // not under the game's own heart piece message
+      if (event.Type == EventType::HeartGain) return AddHearts(memory, event.Offset);
+      const std::uint32_t total = (mBaseline[kHealthCapacityOffset] | (mBaseline[kHealthCapacityOffset + 1U] << 8U)) / 4U +
+                                  (mBaseline[kHeartPiecesOffset] >> 4U);
+      return event.Offset <= total || AddHearts(memory, static_cast<std::uint16_t>(event.Offset - total));
+    }
+    case EventType::KeyGain:
+    case EventType::KeySpend:
+    case EventType::KeyLevel: {
+      // In any gameplay frame, like the flag of the door it opens.
+      if (!SmallKeyDungeon(event.A)) return true;
+      const std::uint16_t offset = static_cast<std::uint16_t>(kSmallKeysOffset + event.A);
+      std::uint8_t value = 0U;
+      if (!memory.Read8(kSaveContext + offset, &value)) return false;
+      const int keys = std::max<int>(static_cast<std::int8_t>(value), 0);
+      int next = keys;
+      if (event.Type == EventType::KeyGain) next = keys + event.B;
+      if (event.Type == EventType::KeySpend) next = std::max(keys - 1, 0);
+      if (event.Type == EventType::KeyLevel) next = event.Offset == 1U ? event.B : std::max<int>(keys, event.B);
+      next = std::min(next, 99);
+      if (next == keys) return true;
+      memory.Write8(kSaveContext + offset, static_cast<std::uint8_t>(next));
+      mBaseline[offset] = static_cast<std::uint8_t>(next);
+      return true;
+    }
+    case EventType::BottleGain:
+    case EventType::BottleLevel: {
+      if (event.B != kEmptyBottle && event.B != kMilkBottle && event.B != kRutosLetter) return true;
+      if (!idle) return false;
+      const std::uint8_t owned = BottlesOwned();
+      if (owned >= kBottleSlots || (event.Type == EventType::BottleLevel && owned >= event.A)) return true;
+      const std::uint16_t bottles = kItemsOffset + kFirstBottleSlot;
+      std::uint8_t item = event.B, slot = 0U;
+      if (item == kRutosLetter && (((mBaseline[kKingZoraMovedOffset] >> kKingZoraMovedBit) & 1U) != 0U ||
+                                   std::count(mBaseline.begin() + bottles, mBaseline.begin() + bottles + kBottleSlots,
+                                              kRutosLetter) != 0))
+        item = kEmptyBottle; // it has done its work, or one is here
+      while (mBaseline[bottles + slot] != 0xFFU) ++slot; // Item_Give takes the first free one too
+      gives.push_back({static_cast<std::uint8_t>(kFirstBottleSlot + slot), item, event.From});
+      mBaseline[bottles + slot] = item;
+      return true;
+    }
+    case EventType::Magic: {
+      if (event.B == 0U || event.B > 2U) return true;
+      if (!idle) return false;
+      const auto write = [&](std::uint16_t offset, std::uint8_t value) {
+        memory.Write8(kSaveContext + offset, value);
+        mBaseline[offset] = value;
+      };
+      const bool more = mBaseline[kMagicAcquiredOffset] == 0U ||
+                        (event.B == 2U && mBaseline[kDoubleMagicOffset] == 0U);
+      if (!more) return true;
+      write(kMagicAcquiredOffset, 1U);
+      if (event.B == 2U) { // as the Great Fairy, 0x00202010
+        write(kDoubleMagicOffset, 1U);
+        write(kMagicLevelOffset, 0U);
+      }
+      mMagicFillDue = true;
       return true;
     }
     }
@@ -321,6 +470,7 @@ private:
   std::uint32_t mPuzzleSwitchMask = 0U;
   std::optional<std::uint8_t> mMidoGateCompletionApplied;
   bool mMidoGateRefreshPending = false;
+  bool mMagicFillDue = false;
 };
 
 } // namespace Oot3dNativeGame::LanProgress

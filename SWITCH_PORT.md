@@ -1386,6 +1386,37 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   block alone is fragmentation. Test: `oot3d_native_guest_fault_report_tests` (TestLinearHeap).
 - **Not solved (#77):** the Deku Tree push block (room 5 has one ObjOshihiki, a supported type; the
   12/07 `ambiguous=1` lines were logged with a player in room 3, which has none in its file).
+- **Hearts, keys, bottles, trade items and magic are shared (#77; the user, 01/01).** The world is one
+  (chests, doors, events), so what only the finder kept was lost to the other: Ruto's Letter, a heart
+  piece, a small key. `oot3d_lan_progress.h`; session protocol 5 (older builds are refused).
+  - *Counted things go as gains*, not as totals, so finds of both players in one frame add up: heart
+    containers and pieces (+0x42, +0xBF, in quarters; at most 20 hearts, health untouched), small keys
+    (+0xD4 a dungeon; not 16, the Treasure Chest Shop), bottles (slots 18-21).
+  - *A spent key* carries the switch flag of its door: the three native spends (`0x003F1BCC`,
+    `0x003F3FE0`, `0x003F4AB8`) set it in the same frame. A receiver whose flag is already set paid at
+    the same door itself and keeps its key.
+  - *Joins* take the higher count. For small keys, a save whose flags of the dungeon are all in the
+    other's is an earlier state of it and follows it (player 2's copy of the last save); two files of
+    their own take the higher, which can be a key short of the sum.
+  - *Bottles* arrive empty, except milk and Ruto's Letter. King Zora's flag (+0xEF2 bit 3) turns every
+    player's letter into an empty bottle.
+  - *Trade items* only move forwards: the adult's sequence, the child's up to Zelda's Letter. Masks stay
+    each player's: the shop lends them and its flags are shared. A receiver's item has no timer.
+  - *Magic* and its longer meter (+0x4E, +0x50), filled by the game's own `0x00353998`.
+  - A boss's heart container (`Item_B_Heart` `0x5F`, collectible flag 0x1F) goes from the other player's
+    room once taken, like the floor items.
+  - Tests: `oot3d_lan_progress_tests` (TestHeartsAddUp, TestSmallKeys, TestSmallKeysOnJoin,
+    TestBottlesAndRutosLetter, TestTradesAndMagic, TestGainsAroundASnapshot, TestActorRefresh).
+  - Console (0.4.1-test.5, 01/01, sys-autopilot, `p2file=own pad=1`): player 1 on a file with 8.5 hearts,
+    magic, a bottle, both trade items and a Water Temple key; player 2 on a copy with 10 hearts, none of
+    those and two Fire Temple keys. After the join both had 10 hearts, and player 2 the magic meter, one
+    empty bottle and the trade items. Player 2 opened a locked Fire Temple door (2 keys to 1) and left; a
+    second join with no Fire Temple key got 1, player 1's count, so the key was spent there too. Health
+    stayed each player's own. No fault in the game log.
+  - Duplicate icons in the first run came from the test file: its items were cleared but not its item
+    menu order (+0x138A and +0x13A2, 24 slots each). With those cleared too, each item shows once.
+  - Not run on the console: a pickup during play, Ruto's Letter, a boss's heart container, the longer
+    magic meter, both players at one door in the same frame (host tests only).
 - **Toolchain image.** The Docker images were gone again. `workshop-OOT/retuned/Containerfile` now
   pins devkitA64 r30 / GCC 16.1.0: the current base has GCC 16.2, whose profile stamp (`B62*`)
   differs from `profile032`'s (`B61*`), so a release built with it would ignore the profile.
@@ -3926,9 +3957,10 @@ pc=0x002C5074 detail=4`, a read of address 4 in `RendererModelResource_Construct
   token each, world map, rooms/floors) and toggling bits (chest, switch, clear, collectible per
   scene; eventChkInf, itemGetInf, infTable, with the randomizer's ignore list); item slots 0-17
   (gained, or Fairy Ocarina -> Ocarina of Time, Hookshot -> Longshot) through `Item_Give`
-  (0x00376A78), which also fills the item menu; upgrades by the higher level. Never shared:
-  health, magic, ammo, keys, equips and buttons, heart pieces, Farore's Wind, bottles,
-  trade items. Scene flags apply in any gameplay frame (save and live copies); the rest only with
+  (0x00376A78), which also fills the item menu; upgrades by the higher level; since 0.4.1 hearts,
+  small keys, bottles, trade items and magic ("Hearts, keys, bottles" above). Never shared:
+  health, the magic left, ammo, equips and buttons, double defence, Farore's Wind, a bottle's
+  content. Scene flags and small keys apply in any gameplay frame (save and live copies); the rest only with
   the pause closed and `Gameplay_InCsMode` 0. A join (or a file load, or a savestate) sends a
   snapshot; each receiver merges the union.
 - **One shared rupee wallet** (`oot3d_lan_wallet.h`, `oot3d_native_wallet.h`): the host seeds it
