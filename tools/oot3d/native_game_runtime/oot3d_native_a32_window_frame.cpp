@@ -1823,6 +1823,14 @@ bool NativeA32WindowSession::RunFrame() {
       const auto area = perfAreaWindow.Dominant();
       const std::string areaText = Oot3dNativeGame::FormatNativeArea(area.Area);
       perf << ' ' << areaText << " scene_changes=" << area.SceneChanges;
+      // The guest's linear heap (oot3d_native_linear_heap.h); at each scene
+      // change also in the game log, the file players attach.
+      if (processStorage) {
+        const std::string linearHeap =
+            Oot3dNativeGame::FormatLinearHeapFree(Oot3dNativeGame::ReadLinearHeapFree(processStorage->Memory()));
+        perf << ' ' << linearHeap;
+        if (area.SceneChanges != 0U) Oot3dNativeGame::WriteGameLog("linear heap: " + areaText + ' ' + linearHeap);
+      }
       perfAreaWindow.Reset();
       // Clocks of this window (sys-clk IPC, read only; -1 when unknown): one
       // IPC per window, after `now`, so it is not billed to this window.

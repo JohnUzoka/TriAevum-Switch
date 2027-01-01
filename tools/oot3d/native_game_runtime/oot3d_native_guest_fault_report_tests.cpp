@@ -243,6 +243,26 @@ void TestReport() {
   Require(Contains(other, "  area: scene=- room=-\n"), "outside gameplay");
 }
 
+void TestLinearHeap() {
+  using namespace Oot3dNativeGame;
+  constexpr uint32_t kFirst = kHeap + 0x8000U, kSecond = kHeap + 0x9000U;
+  FakeMemory memory = MakeProcessMemory();
+  Require(ReadLinearHeapFree(memory)->Blocks == 0U, "an empty free list is a full heap");
+  memory.Write32(kLinearHeapFreeListHead, kFirst);
+  memory.Write32(kFirst, kLinearHeapFreeSignature);
+  memory.Write32(kFirst + 4U, 1024U);
+  memory.Write32(kFirst + 0xCU, kSecond);
+  memory.Write32(kSecond, 0x00100000U | kLinearHeapFreeSignature); // alignment bits beside the signature
+  memory.Write32(kSecond + 4U, 2048U);
+  Require(Contains(FormatGuestFaultReport(memory, MakeFacts()),
+                   "  linear_free_kb=3 linear_largest_kb=2 linear_free_blocks=2\n"),
+          "free space in the report");
+  memory.Write32(kSecond + 0xCU, kFirst);
+  Require(!ReadLinearHeapFree(memory), "a looped list ends");
+  memory.Write32(kSecond, 0U);
+  Require(!ReadLinearHeapFree(memory), "a damaged block is not followed");
+}
+
 void TestPerfTrail() {
   using Oot3dNativeGame::PerfLineValue;
   const std::string dkperf = "dkperf host_frames=4950 frames=150 gpu_ms=89.3528 busy_ms=89.3405 "
@@ -274,6 +294,7 @@ int main() {
   TestCallInstructions();
   TestStackScan();
   TestReport();
+  TestLinearHeap();
   TestPerfTrail();
   std::puts("guest fault report: PASS");
   return 0;

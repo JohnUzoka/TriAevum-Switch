@@ -2,6 +2,7 @@
 
 // EUR native profiles, accepted instruction sites and finite native death recipes.
 // Only immutable native evidence and local invocation receipts live here.
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -171,6 +172,11 @@ inline constexpr std::array<DamageHook, 26> kAcceptedHooks{{
 }};
 inline constexpr std::uint32_t kBiriDeathEntry = 0x31DC84;
 
+// BossGoma_Floor*: Attack, Damaged, LandStruckDown, AttackPosture, Land,
+// PrepareAttack, Stunned, Idle, Main.
+inline constexpr std::array<std::uint32_t, 9> kGohmaFloorActions{
+    0x106934,0x120F38,0x1545F0,0x1797CC,0x1981D4,0x19C780,0x3E11EC,0x3E4894,0x3EA048};
+
 inline Plan PrepareDeath(const Memory& memory, const Binding& b, std::uint16_t damage = 0) {
   Plan p;
   if (!Bound(memory, b)) return p;
@@ -183,11 +189,20 @@ inline Plan PrepareDeath(const Memory& memory, const Binding& b, std::uint16_t d
     p.HealthAddress = a + 0x764; p.HealthWidth = 2;
     p.Native.Entry = 0x29E828; p.Native.Actor = a; p.Native.Play = play;
     break;
-  case Family::Gohma:
+  case Family::Gohma: {
+    // Her own hit code only damages her stunned on the floor, and her death
+    // leaves the heart and the blue warp at her height: copied to her on the
+    // ceiling or a wall, both stayed out of reach. Wait for a floor action.
+    std::uint32_t action = 0;
+    if (!memory.Get(a+0x22C,4,action)) { p.Result = Status::UnavailableMemory; break; }
+    if (std::find(kGohmaFloorActions.begin(),kGohmaFloorActions.end(),action)==kGohmaFloorActions.end()) {
+      p.Result = Status::PendingNativePhase; break;
+    }
     p.Native = Branch(0x262258,b,0x26227C,0x2625DC,0x262660,0x2624B8,0x50);
     p.Native.Reg(7,a+0x1000); p.Native.Reg(9,1); p.Native.Reg(10,0);
     p.Native.Float(16,0); p.Native.Float(17,0xC0000000); p.Native.Float(18,0x3F800000);
     break;
+  }
   case Family::Volvagia: {
     if (b.SpawnId != 162) { p.Result = Status::NotHealthOwner; break; }
     std::uint32_t owner = 0;
