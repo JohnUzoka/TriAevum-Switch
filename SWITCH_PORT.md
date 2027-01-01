@@ -1394,12 +1394,17 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   for 0.2-1 s makes no sound to play. `config/second_core` moves the sound thread to another core
   but its frames still come from the same refresh clock; closing the gap also needs DSP frames
   paced by real time during a long refresh [INFERENCE, from the code; not tried].
-- **HD textures after the originals (not changed).** The saved 0.3.x console logs
+- **HD textures after the originals: fewer repeats.** The saved 0.3.x console logs
   (`oot3d-work/warp-check`): an image takes about 20 ms to decode, Hyrule Field's 136 took 3.0 s
-  against a hold of at most 1 s. 1531 of 2729 pack images (56%) were decoded a second time; 6791 of
-  7243 evictions were textures idle for 1800 frames (`PicaGlResidency::Policy::MaxIdleFrames`),
-  not the 96 MiB budget. Keeping idle pack images until the budget needs the room would remove
-  most repeats; a first visit still decodes.
+  against a hold of at most 1 s. 1531 of 2729 pack images (56%) were uploaded a second time, their
+  surface showing the native texture meanwhile; 6791 of 7243 evictions were textures idle for 1800
+  frames (`PicaGlResidency::Policy::MaxIdleFrames`), not the 96 MiB budget. `PicaResources::Evict`
+  now keeps idle pack images until the budget needs their room, least recently used first. Native
+  textures and substitutions keep the 30 s rule (their count would fill the 4096 image
+  descriptors). Memory: `live=` in deko3d.txt `resources` now settles near the budget instead of
+  13-60 MiB. A first visit still decodes, and so does what the budget took;
+  `config/gl_texture_budget_mb` raises it. Test: `gfx_opengl_pica_residency_tests`
+  (KeepIdleEntriesGoOnlyForTheBudget). Console check: `pack images=N (again M` should fall against N.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 

@@ -94,6 +94,23 @@ TEST(PicaGlResidency, EvictsLeastRecentlyUsedFirst) {
     EXPECT_EQ(evicted, (std::vector<uint64_t>{0U, 1U, 2U}));
 }
 
+// The deko3d backend's texture pack images: a long idle one stays while there
+// is room, and is the first to go when there is not.
+TEST(PicaGlResidency, KeepIdleEntriesGoOnlyForTheBudget) {
+    std::map<uint64_t, FakeTexture> textures{
+        {1U, {10U * kMb, 10U}}, {2U, {10U * kMb, 20U}}, {3U, {10U * kMb, 5000U}}};
+    const auto keepIdle = [](const FakeTexture& texture) { return texture.LastUsedFrame != 20U; };
+    Policy policy;
+    policy.BudgetBytes = 25U * kMb;
+    std::vector<uint64_t> evicted;
+    CollectEvictions(textures, 5002U, 30U * kMb, policy, evicted, keepIdle);
+    EXPECT_EQ(evicted, std::vector<uint64_t>{2U}); // idle, not kept; then the rest fits
+    textures.erase(2U);
+    policy.BudgetBytes = 15U * kMb;
+    CollectEvictions(textures, 5002U, 20U * kMb, policy, evicted, keepIdle);
+    EXPECT_EQ(evicted, std::vector<uint64_t>{1U});
+}
+
 // Thousands of frames of play: a scene's static textures, animated ones that
 // change content every frame (water, fire, guest-written images), a scene
 // change every ~40 s. Without eviction the cache grew by the animated
