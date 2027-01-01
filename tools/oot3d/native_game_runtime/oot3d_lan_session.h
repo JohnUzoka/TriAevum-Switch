@@ -46,7 +46,7 @@
 
 namespace Oot3dNativeGame::Lan {
 
-inline constexpr std::uint8_t kProtocolVersion = 4; // copied accepted enemy hits; no enemy authority protocol
+inline constexpr std::uint8_t kProtocolVersion = 5; // hearts, small keys, bottles, trade items and magic shared
 inline constexpr std::uint16_t kDiscoveryPort = 47130;
 inline constexpr std::uint16_t kDefaultGamePort = 47131;
 inline constexpr int kMaxPlayers = 4;

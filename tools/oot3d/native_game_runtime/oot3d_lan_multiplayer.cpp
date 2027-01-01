@@ -621,6 +621,11 @@ void LanMultiplayer::SyncProgress(NativeA32Process &process) {
     } else
       WriteGameLog("multiplayer: giving item " + std::to_string(give.Item) + " failed: " + error);
   }
+  if (mProgress.TakeMagicFill()) {
+    std::string error;
+    if (!process.InvokeFunction(LanProgress::kMagicFill, {}, kTopScreenDirectCallReturn, &error))
+      WriteGameLog("multiplayer: filling the magic meter failed: " + error);
+  }
   if (const auto from = mProgress.TakeMidoGateCompletionApplied()) {
     WriteGameLog("multiplayer: remote Mido completion applied: save+0xEEC bit4, from=" +
                  std::to_string(*from) + ", scene=" + std::to_string(view.Scene) +
