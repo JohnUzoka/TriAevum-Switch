@@ -70,6 +70,10 @@ struct GrassAsyncPlacementResult {
 
 // Includes geometry, placement settings and transforms, but not camera/budget.
 [[nodiscard]] uint64_t GrassPlacementSourceVersion(const GrassAsyncPlacementRequest& request) noexcept;
+// The settings every ground of a scene shares (density, style, budget):
+// PreloadScene loads only the grounds made with them.
+[[nodiscard]] uint64_t GrassGroundProfile(const GrassGenerationSettings& generation, uint32_t budget,
+                                          float clusterSize, float heightScale) noexcept;
 
 struct GrassAsyncPlacementStats {
     size_t ResidentBytes = 0U;
@@ -92,6 +96,7 @@ struct GrassAsyncPlacementStats {
     float DiskReusedRotation = 0.0F, DiskReusedTranslation = 0.0F;
     // With reuse: a ground still in memory under another address, not read again.
     uint64_t MemoryReuses = 0;
+    uint64_t Preloads = 0; // grounds loaded ahead of their first draw (PreloadScene)
     size_t Entries = 0U;
     size_t Pending = 0U;
     double BuildMilliseconds = 0.0;     // every placement made, built or loaded
@@ -130,6 +135,11 @@ class GrassAsyncPlacementBuilder final {
     // replaced them); one requested again is queued again. Ready placements
     // and disk writes stay.
     void DropPending();
+    // With disk reuse: the grounds requested from now on are listed for
+    // `scene` (beside the placements on disk), and those of earlier visits
+    // made with `profile` load into memory while nothing requested waits, at
+    // most half the byte capacity. Nullopt: no scene, nothing listed.
+    void PreloadScene(std::optional<uint32_t> scene, uint64_t profile, uint64_t frameId);
     void WaitForIdle();
     // Until no requested placement is still being built or loaded (writes
     // left aside), at most `timeout`; true when none is.

@@ -293,7 +293,8 @@ std::shared_ptr<GrassWorldPlacement> GrassPersistentPlacementCache::Load(GrassPl
         // before reading the payload (a miss costs one header read).
         outcome.Offset = GrassPlacementTransformDifference(h.ModelToWorld, match.ModelToWorld);
         outcome.OtherGeometry = h.GeometryId != match.GeometryId;
-        const bool sameTransform = match.Reuse ? outcome.Offset.Rotation <= kGrassPlacementReuseRotation &&
+        const bool sameTransform = match.AnyTransform ? true
+                                   : match.Reuse ? outcome.Offset.Rotation <= kGrassPlacementReuseRotation &&
                                                      outcome.Offset.Translation <= kGrassPlacementReuseTranslation
                                                : h.ModelToWorld == match.ModelToWorld;
         if (!sameTransform) {

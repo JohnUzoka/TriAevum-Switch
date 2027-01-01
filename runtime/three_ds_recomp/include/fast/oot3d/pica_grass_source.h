@@ -79,6 +79,14 @@ class PicaGrassPlacements {
     [[nodiscard]] bool WaitForPending(std::chrono::microseconds timeout) { return mBuilder.WaitForPending(timeout); }
     // The placements queued so far are of an earlier setting or scene.
     void DropPending() { mBuilder.DropPending(); }
+    // The scene played: its grounds of earlier visits load ahead of their
+    // first draw (GrassAsyncPlacementBuilder::PreloadScene).
+    void PreloadScene(std::optional<uint32_t> scene, const InteractiveGrassSettings& settings, uint64_t frameId) {
+        mBuilder.PreloadScene(scene,
+                              GrassGroundProfile(settings.Generation, settings.MaxInstancesPerRoom,
+                                                 settings.CullingClusterSize, settings.Appearance.HeightScale),
+                              frameId);
+    }
 
   private:
     GrassAsyncPlacementBuilder mBuilder;

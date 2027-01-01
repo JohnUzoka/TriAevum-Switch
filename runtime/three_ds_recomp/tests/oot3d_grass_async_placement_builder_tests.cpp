@@ -919,6 +919,64 @@ TEST_F(GrassDiskFixture, ARoomEnteredAgainTakesItsGroundFromMemory) {
     EXPECT_EQ(builder.Stats().MemoryReuses, 1U);
     EXPECT_EQ(builder.Stats().Builds, 2U);
 }
+// A scene visited in an earlier session: its ground is in memory before its
+// room is drawn, so the first request is ready at once.
+TEST_F(GrassDiskFixture, ASceneVisitedBeforeHasItsGroundReadyAtTheFirstDraw) {
+    using namespace Fast::Oot3d;
+    const auto r = BaseRequest();
+    const uint64_t profile = GrassGroundProfile(r.Generation, r.Budget, r.ClusterSize, r.HeightScale);
+    {
+        GrassAsyncPlacementBuilder visit(64U, 1U); // one worker, as the Switch
+        visit.SetCacheDirectory(Directory);
+        visit.SetDiskReuse(true);
+        visit.SetDiskSettleDelay({});
+        visit.PreloadScene(0x55U, profile, r.FrameId);
+        visit.ResolveOrQueue(r).WaitUntilReady();
+        visit.WaitForIdle();
+        (void)visit.ResolveOrQueue(r); // settled: written
+        visit.WaitForIdle();
+        ASSERT_EQ(visit.Stats().DiskWrites, 1U);
+    }
+    auto next = r; // loaded elsewhere, seen by another first camera
+    next.PlacementKey.GeometryId = 1234U;
+    next.WorldIdentity = 99U;
+    next.ModelToWorld[3] += 0.02F;
+    const auto preloads = [&](uint32_t scene, uint64_t settings) {
+        GrassAsyncPlacementBuilder builder;
+        builder.SetCacheDirectory(Directory);
+        builder.SetDiskReuse(true);
+        builder.PreloadScene(scene, settings, 1U);
+        builder.WaitForIdle();
+        return builder.Stats().Preloads;
+    };
+    EXPECT_EQ(preloads(0x56U, profile), 0U);      // another scene
+    EXPECT_EQ(preloads(0x55U, profile + 1U), 0U); // another density or style
+
+    GrassAsyncPlacementBuilder builder;
+    builder.SetCacheDirectory(Directory);
+    builder.SetDiskReuse(true);
+    builder.PreloadScene(0x55U, profile, 1U);
+    builder.WaitForIdle();
+    EXPECT_EQ(builder.Stats().Preloads, 1U);
+    const auto ready = builder.ResolveOrQueue(next);
+    EXPECT_EQ(ready.State, GrassAsyncPlacementState::Ready);
+    ASSERT_TRUE(ready.Placement);
+    EXPECT_EQ(ready.Placement->Identity, 99U);
+    EXPECT_FALSE(ready.Placement->Anchors.empty());
+    EXPECT_EQ(builder.Stats().Builds, 0U);
+    EXPECT_EQ(builder.Stats().Entries, 1U); // taken over, not kept twice
+
+    // The same scene again, drawn before its list loads: listed once.
+    const auto list = Directory / "scene_grounds";
+    const auto size = std::filesystem::file_size(list);
+    GrassAsyncPlacementBuilder again(64U, 1U);
+    again.SetCacheDirectory(Directory);
+    again.SetDiskReuse(true);
+    again.PreloadScene(0x55U, profile, 1U);
+    again.ResolveOrQueue(next).WaitUntilReady();
+    again.WaitForIdle();
+    EXPECT_EQ(std::filesystem::file_size(list), size);
+}
 // config/grass_hold waits on this at a scene's start.
 TEST_F(GrassDiskFixture, WaitForPendingEndsWhenTheRequestedPlacementsAreMade) {
     using namespace Fast::Oot3d;

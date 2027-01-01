@@ -1428,6 +1428,18 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
     and first cull. Log: `kept in memory N`.
   - Tests: `oot3d_deko3d_backend_tests` (TestSamplerAndTextureKeys),
     ARoomEnteredAgainTakesItsGroundFromMemory. A first visit still decodes and builds.
+- **Grass still popped in at the first crossing (0.4.1-test.2, 01/01).** The user's second clip: the
+  textures held (0 pop-ins, 77 before), the ground ahead was bare for a moment. Its grounds were on the
+  SD card but read only once their room was drawn (`loaded 4 in 244 ms`).
+  - `shadercache/grass_placements_v1/scene_grounds` lists the grounds each scene drew, with the
+    settings they were made with. Entering a scene, or changing density or style, loads that list into
+    memory while nothing requested waits (`PreloadScene`), at most half of `KeptGroundBytes`.
+  - A ground in memory is taken by the request itself, in the same frame, not by the worker.
+  - `CatchUpCull`: a ground the newest cull does not know is culled at the draw point, waiting at most
+    8 ms. Past that it shows a frame later, as before.
+  - The list starts empty: the first visit with this build still reads each ground when drawn.
+    Log: `preloaded N`, `culled at the draw point N in .. ms`.
+  - Test: ASceneVisitedBeforeHasItsGroundReadyAtTheFirstDraw. Console check not done.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
