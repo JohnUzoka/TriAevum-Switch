@@ -625,6 +625,16 @@ void GrassAsyncPlacementBuilder::Clear() {
     mImpl->RefreshCounts();
 }
 
+void GrassAsyncPlacementBuilder::DropPending() {
+    std::scoped_lock lock(mImpl->Mutex);
+    std::erase_if(mImpl->Jobs, [](const Impl::Job& job) { return job.Store == nullptr; });
+    std::erase_if(mImpl->Entries, [](const auto& entry) { return entry.second.State == Impl::EntryState::Pending; });
+    mImpl->Settled.notify_all();
+    if (mImpl->Jobs.empty() && mImpl->RunningJobs == 0U)
+        mImpl->Idle.notify_all();
+    mImpl->RefreshCounts();
+}
+
 void GrassAsyncPlacementBuilder::WaitForIdle() {
     std::unique_lock lock(mImpl->Mutex);
     mImpl->Idle.wait(lock, [this] { return mImpl->Jobs.empty() && mImpl->RunningJobs == 0U; });

@@ -124,6 +124,10 @@ class GrassAsyncPlacementBuilder final {
     // How long a built placement must stay in use before it is persisted.
     void SetDiskSettleDelay(std::chrono::steady_clock::duration delay);
     void Clear();
+    // Forgets the placements queued or being made (a setting or scene change
+    // replaced them); one requested again is queued again. Ready placements
+    // and disk writes stay.
+    void DropPending();
     void WaitForIdle();
     // Until no requested placement is still being built or loaded (writes
     // left aside), at most `timeout`; true when none is.

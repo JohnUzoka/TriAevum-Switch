@@ -856,6 +856,9 @@ void CheckGrassArea(GrassState& state) {
     state.RealFrame.Clear();
     state.InBetween.Clear();
     state.SourceFrame = ~0ULL;
+    // What the previous scene still had queued would keep the worker from
+    // this one's grounds.
+    if (state.Placements != nullptr) state.Placements->DropPending();
     // config/grass_hold: a new window and budget for the scene's first grass.
     state.Hold.BeginScene();
     state.SceneNoResult = 0;
@@ -1034,6 +1037,9 @@ void GrassEndFrame(uint64_t frame) {
     // config/grass_blend and config/grass_density (the same menu, live) go
     // through the same path: density changes the placement Generation (new
     // keys, grounds regrow), blend only the appearance (no re-placement).
+    // Each step of the density slider is a change: what the last one queued
+    // is dropped, or the worker makes every step's grounds in turn (12/24:
+    // 69 builds, the field bare for 17 s).
     const auto blend = Oot3d::PublishedGrassSwitchBlend();
     const auto density = Oot3d::PublishedGrassSwitchDensity();
     const bool blendChanged = blend && *blend != state->Blend;
@@ -1045,6 +1051,7 @@ void GrassEndFrame(uint64_t frame) {
         ApplyProfile(*state, state->Fps60, state->Distance);
         if (state->Placements != nullptr) {
             state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+            state->Placements->DropPending();
         }
         LogStyle(*state);
         LogProfile(*state);
@@ -1052,6 +1059,7 @@ void GrassEndFrame(uint64_t frame) {
         ApplyProfile(*state, state->Fps60, state->Distance);
         if (state->Placements != nullptr) {
             state->Placements->SetRetainedBytes(state->Profile.RetainedBytes);
+            if (densityChanged) state->Placements->DropPending();
         }
         LogProfile(*state);
     }

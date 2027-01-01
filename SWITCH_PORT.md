@@ -1405,6 +1405,15 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   13-60 MiB. A first visit still decodes, and so does what the budget took;
   `config/gl_texture_budget_mb` raises it. Test: `gfx_opengl_pica_residency_tests`
   (KeepIdleEntriesGoOnlyForTheBudget). Console check: `pack images=N (again M` should fall against N.
+- **Grass gone while the density slider moves, and late in the next area.** The user (0.4.0): the
+  grass pops in and out. Their log (12/24, `deko3d.txt`, frames 12600-13620): each step of the
+  slider re-keys every ground, and the one builder worker made every step's grounds in turn: 69
+  builds, about 20 s of work, Hyrule Field bare for 17 s. Leaving the field did not stop it: the
+  next area spent its whole 1500 ms `grass_hold` and still drew 8 points bare. A density or style
+  change and a scene change now drop what is queued (`GrassAsyncPlacementBuilder::DropPending`);
+  the one build under way ends and is discarded. The grass is still gone from a change until its
+  own build is done (up to ~1 s a ground in Hyrule Field). Every other arrival of that log drew 1-2
+  points bare. Test: DropPendingLeavesOnlyWhatIsRequestedAgain.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 

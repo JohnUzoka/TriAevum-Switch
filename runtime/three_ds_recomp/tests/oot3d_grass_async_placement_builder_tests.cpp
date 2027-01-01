@@ -192,6 +192,30 @@ TEST(Oot3dGrassAsyncPlacementBuilder, CancelledCompletionDoesNotLeaveAnUnresolve
     EXPECT_EQ(ticket.Placement,nullptr);
 }
 
+// Every step of the density slider re-keys every ground: the steps passed by
+// are dropped, not made one after the other.
+TEST(Oot3dGrassAsyncPlacementBuilder, DropPendingLeavesOnlyWhatIsRequestedAgain) {
+    using namespace Fast::Oot3d;
+    GrassAsyncPlacementBuilder builder(256U, 1U);
+    auto request = BaseRequest();
+    request.Budget = 20000U;
+    std::vector<GrassAsyncPlacementResult> passed;
+    for (uint32_t step = 0U; step < 100U; ++step) {
+        request.Generation.InstancesPerSquareMeter = 20000.0F + static_cast<float>(step);
+        passed.push_back(builder.ResolveOrQueue(request));
+    }
+    builder.DropPending();
+    EXPECT_EQ(builder.Stats().Pending, 0U);
+    EXPECT_TRUE(builder.WaitForPending(std::chrono::microseconds(0)));
+    const auto before = builder.Stats().Builds;
+    EXPECT_LT(before, 100U);
+    EXPECT_TRUE(builder.ResolveOrQueue(request).Queued); // the last step, again
+    builder.WaitForIdle();
+    EXPECT_EQ(builder.ResolveOrQueue(request).State, GrassAsyncPlacementState::Ready);
+    EXPECT_EQ(builder.Stats().Builds, before + 1U);
+    for (auto& ticket : passed) ticket.WaitUntilReady(); // none waits for ever
+}
+
 TEST(Oot3dGrassPlacement, BudgetCoversTheWholeSurfaceInsteadOfAnIndexPrefix) {
     using namespace Fast::Oot3d;
     const std::vector<GrassSourceVertex> vertices{
