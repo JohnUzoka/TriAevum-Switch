@@ -17,6 +17,7 @@
 // tests in oot3d_native_guest_fault_report_tests.cpp.
 
 #include "oot3d_native_area.h"
+#include "oot3d_native_linear_heap.h"
 #include "recomp/a32_runtime.h"
 
 #include <algorithm>
@@ -300,6 +301,7 @@ template <typename Memory>
   if (area.Scene < 0) out += "  area: scene=- room=-\n";
   else if (area.Room < 0) Append(out, "  area: scene=0x%02X room=-\n", static_cast<unsigned>(area.Scene));
   else Append(out, "  area: scene=0x%02X room=%d\n", static_cast<unsigned>(area.Scene), static_cast<int>(area.Room));
+  out += "  " + FormatLinearHeapFree(ReadLinearHeapFree(memory)) + '\n';
 
   for (const auto &thread : facts.OtherThreads) {
     Append(out, "  other thread=%u", thread.Id);

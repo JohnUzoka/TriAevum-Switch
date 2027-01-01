@@ -187,6 +187,11 @@ struct World {
       Require(Hook(0x396110,state) == 0x3964B0,"body command retains finite native epilogue");
       state.r[13] = call.EntryStack; state.r[14] = call.ReturnPc;
       Require(Hook(0x3964D0,state) == call.ReturnPc,"body command returns through restored native LR");
+    } else if (call.Entry == 0x262258) {
+      state.r[4] = call.R[0]; state.r[0] = call.R[1]; state.r[13] -= 0x50;
+      Require(Hook(0x26227C,state) == 0x2625DC,"Gohma enters her native death block");
+      NativeDeath(call.R[0]);
+      Require(Hook(0x262660,state) == 0x2624B8,"Gohma leaves through her native epilogue");
     } else {
       Require(false,"fixture refuses an unimplemented native entry"); return false;
     }
@@ -306,6 +311,20 @@ void PrivateHealthAndNativeTimerDeferral() {
   canceled.Room(1); canceled.Room(0); canceled.Put(A + 0x724,0,2); canceled.Apply();
   Require(canceled.At(A + 0x708) == 0,"deferred native continuation has no room reentry catch-up");
 }
+// Issue #77: her death leaves the heart and the blue warp at her height.
+void GohmaDiesOnTheFloor() {
+  World sender, receiver; sender.Spawn(40,0,0,A,3); receiver.Spawn(40,0,0,B,3);
+  sender.Sync.Connected(true); receiver.Sync.Connected(true);
+  receiver.Put(B + 0x22C,0x11AB80); // BossGoma_CeilingIdle
+  sender.Select(A); State state; state.r[4] = A; state.r[8] = 3;
+  sender.Hook(0x26256C,state); sender.Put(A + 0xB7,0,1);
+  Deliver(sender,receiver);
+  Require(receiver.DeathSetups == 0 && receiver.Sync.Find(B)->DeathPending,"a copied lethal waits while she is on the ceiling");
+  receiver.Put(B + 0x22C,0x1249B0); receiver.Apply(); // BossGoma_FallJump
+  Require(receiver.DeathSetups == 0,"and while she falls");
+  receiver.Put(B + 0x22C,0x3EA048); receiver.Apply(); // BossGoma_FloorMain
+  Require(receiver.DeathSetups == 1 && !receiver.Sync.Find(B)->DeathPending,"she dies once on the floor");
+}
 void OneHitAndEncodedNativeHealth() {
   World one; one.Spawn(47,0,0,A); one.Sync.Connected(true);
   Hit defeat{one.Sync.Find(A)->Key,0x163214,1,HitKind::Defeat};
@@ -414,7 +433,7 @@ void MemoryResetDoesNotGuessLoadedActorIdentity() {
 int main() {
   CopiedOnceWithoutEchoOrStuns(); RoomAdmissionAndNoCatchUp(); InitialRoomSpawnsCopyAcceptedHits(); OriginalRowsAndNativeHomeMutation();
   SimultaneousAndMultipleAcceptedHits(); NativeDeathsAndIndependentRewards(); UnshareableAndReusedActors();
-  PrivateHealthAndNativeTimerDeferral(); OneHitAndEncodedNativeHealth(); ReplayGeneratedDamageDoesNotEcho();
+  PrivateHealthAndNativeTimerDeferral(); GohmaDiesOnTheFloor(); OneHitAndEncodedNativeHealth(); ReplayGeneratedDamageDoesNotEcho();
   BoundedQueuesAndMalformedWire(); BoundedActorRegistry();
   NativeChildIdentityAndPlayerOwnedProjectiles(); PrivateSelectedCauseAndBarinadeCommands();
   MemoryResetDoesNotGuessLoadedActorIdentity();

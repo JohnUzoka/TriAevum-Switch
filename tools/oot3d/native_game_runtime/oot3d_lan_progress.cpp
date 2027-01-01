@@ -155,7 +155,18 @@ bool ProgressSync::QueueRemote(std::span<const std::uint8_t> message, std::uint8
 std::vector<std::uint8_t> ProgressSync::DetectFrom(const Save &current, const SceneView &view) {
   if (!mHasBaseline || !(view == mView)) {
     // A file load, scene change or reset: the save and live copies move as a
-    // whole; take them as they are.
+    // whole; take them as they are. Gains since the last look still go out on
+    // a scene change: a boss's medallion or stone is given in the frame that
+    // starts the warp, which the caller skips. The new scene's own flags are
+    // left out (their live copies were just loaded).
+    std::vector<Event> gained;
+    if (mHasBaseline) {
+      UnionEvents(mBaseline, current, gained);
+      const std::uint32_t flags = kSceneFlagsOffset + static_cast<std::uint32_t>(kSceneFlagsStride) * view.Scene;
+      std::erase_if(gained, [&](const Event &event) {
+        return view.Scene < kSceneCount && event.Offset >= flags && event.Offset < flags + kSceneFlagsStride;
+      });
+    }
     const bool firstOfGameplay = !mHasBaseline;
     if (!(view == mView)) {
       mMidoGateRefreshPending = false;
@@ -174,7 +185,7 @@ std::vector<std::uint8_t> ProgressSync::DetectFrom(const Save &current, const Sc
     mPendingSnapshots.clear();
     mLiveSets.clear();
     mQueue.insert(mQueue.end(), merged.begin(), merged.end());
-    return {};
+    return gained.empty() ? std::vector<std::uint8_t>{} : EncodeEvents(gained);
   }
   std::vector<Event> events;
   for (std::uint16_t offset = 0; offset < kSaveSize; ++offset) {

@@ -746,6 +746,26 @@ void TestReset() {
   Require(sync.Detect(a, SceneView{}).empty() && !sync.Snapshot(), "out of gameplay: no baseline");
 }
 
+// A boss's reward is given in the frame that starts the warp out, which the
+// multiplayer step skips: the next look is already in the new scene.
+void TestRewardAtSceneChange() {
+  constexpr SceneView kBossRoom{true, kPlay, 0x11U}, kForest{true, kPlay, 0x55U};
+  auto a = NewGame(), b = NewGame();
+  ProgressSync sa, sb;
+  sa.Detect(a, kBossRoom);
+  sb.Detect(b, kBossRoom);
+  a.Save(0xBE) |= 0x04; // Kokiri's Emerald
+  a.Bytes[kPlay + kLiveSceneFlagOffsets[1]] = 0x08; // the forest's own flags, just loaded
+  const auto message = sa.Detect(a, kForest);
+  Require(!message.empty() && sb.QueueRemote(message), "the reward goes out with the scene change");
+  Require(sb.Queued() == 1U, "the new scene's loaded flags do not");
+  sb.Apply(b, kBossRoom, true);
+  Require((b.Save(0xBE) & 0x04U) != 0U, "the other player gets the stone");
+  Require(sa.Detect(a, kForest).empty(), "once");
+  a.Save(0xBE) = 0U;
+  Require(sa.Detect(a, kBossRoom).empty(), "a scene change sends no losses");
+}
+
 } // namespace
 
 int main() {
@@ -761,6 +781,7 @@ int main() {
   TestJoinUnion();
   TestDecode();
   TestReset();
+  TestRewardAtSceneChange();
   std::puts("oot3d_lan_progress_tests: ok");
   return 0;
 }

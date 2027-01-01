@@ -138,8 +138,9 @@ std::vector<std::uint8_t> EncodeSnapshot(const Save &save);
 class ProgressSync final {
 public:
   // This frame's local changes, encoded (empty when none). The first frame
-  // of gameplay after a Reset, a scene change or a file load only takes the
-  // baseline; SnapshotDue() then says a snapshot should go out.
+  // of gameplay after a Reset or a file load only takes the baseline;
+  // SnapshotDue() then says a snapshot should go out. A scene change takes
+  // the baseline too, and returns what was gained since the last look.
   template <typename Memory> std::vector<std::uint8_t> Detect(Memory &memory, const SceneView &view) {
     Save current{};
     if (!view.Gameplay || !ReadView(memory, view, current)) {

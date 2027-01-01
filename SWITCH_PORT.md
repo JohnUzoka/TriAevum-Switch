@@ -1363,6 +1363,44 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   21.9 FPS inside the Sheikah Stone room, matching hitches.txt's dt 45.6 ms exactly - the
   counter is live and the room really runs that slow).
 
+## Split-screen rewards, Gohma on the ceiling, linear heap log (issues #76, #77; 2027-01-01)
+
+- **A boss's reward did not reach the other player (#77).** The game gives the stone or medallion in
+  the frame that starts the warp (`Item_Give` at `0x003F582C`, then the transition at `0x003F5840`).
+  `LanMultiplayer::SyncProgress` returns early while a transition is pending, and the next
+  `ProgressSync::Detect`, in the new scene, took the save as its baseline: the gain was never sent.
+  A scene change now sends what was gained since the last look (`UnionEvents`: no losses; the new
+  scene's own flags left out). A reset, a file load and a savestate still only take the baseline.
+  Test: `oot3d_lan_progress_tests` (TestRewardAtSceneChange).
+- **Gohma's heart and blue warp on the ceiling (#77).** `BossGoma_UpdateHit` only damages her in
+  `BossGoma_FloorStunned` (`0x003E11EC`), but a copied lethal hit ran her death in any action, and
+  `BossGoma_Defeated` spawns the warp (`0x5D`) and the heart (`0x5F`) at her height. `PrepareDeath`
+  now answers `PendingNativePhase` outside her nine floor actions: the death waits and is retried
+  each refresh. No new hook. Test: `oot3d_copied_enemy_hits_tests` (GohmaDiesOnTheFloor).
+- **Crash at `0x00371750` (#76): cause not established, now measured.** The three faults in the
+  report are uploads to a vertex buffer whose memory is null: the SDK's `glBufferData`
+  (`0x002C150C`) returns without an error when its allocation (`0x0044D798`) fails.
+  `oot3d_native_linear_heap.h` reads that heap's free list (head `0x005B4FA0`):
+  `linear_free_kb= linear_largest_kb= linear_free_blocks=` in each perf.txt window, in the fault
+  report, and in the game log at each scene change. A falling total is a leak; a falling largest
+  block alone is fragmentation. Test: `oot3d_native_guest_fault_report_tests` (TestLinearHeap).
+- **Not solved (#77):** the Deku Tree push block (room 5 has one ObjOshihiki, a supported type; the
+  12/07 `ambiguous=1` lines were logged with a player in room 3, which has none in its file).
+- **Toolchain image.** The Docker images were gone again. `workshop-OOT/retuned/Containerfile` now
+  pins devkitA64 r30 / GCC 16.1.0: the current base has GCC 16.2, whose profile stamp (`B62*`)
+  differs from `profile032`'s (`B61*`), so a release built with it would ignore the profile.
+- **Area-load audio gap (not changed).** Host audio already has its own thread. DSP frames are
+  handed out once per guest refresh (`TakePendingDspAudioFrames`), so a refresh that loads a scene
+  for 0.2-1 s makes no sound to play. `config/second_core` moves the sound thread to another core
+  but its frames still come from the same refresh clock; closing the gap also needs DSP frames
+  paced by real time during a long refresh [INFERENCE, from the code; not tried].
+- **HD textures after the originals (not changed).** The saved 0.3.x console logs
+  (`oot3d-work/warp-check`): an image takes about 20 ms to decode, Hyrule Field's 136 took 3.0 s
+  against a hold of at most 1 s. 1531 of 2729 pack images (56%) were decoded a second time; 6791 of
+  7243 evictions were textures idle for 1800 frames (`PicaGlResidency::Policy::MaxIdleFrames`),
+  not the 96 MiB budget. Keeping idle pack images until the budget needs the room would remove
+  most repeats; a first visit still decodes.
+
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
 - User report: L3+R3 gave a black screen with the game paused, and audio
