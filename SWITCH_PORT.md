@@ -1407,7 +1407,16 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
     room once taken, like the floor items.
   - Tests: `oot3d_lan_progress_tests` (TestHeartsAddUp, TestSmallKeys, TestSmallKeysOnJoin,
     TestBottlesAndRutosLetter, TestTradesAndMagic, TestGainsAroundASnapshot, TestActorRefresh).
-    Console check not done.
+  - Console (0.4.1-test.5, 01/01, sys-autopilot, `p2file=own pad=1`): player 1 on a file with 8.5 hearts,
+    magic, a bottle, both trade items and a Water Temple key; player 2 on a copy with 10 hearts, none of
+    those and two Fire Temple keys. After the join both had 10 hearts, and player 2 the magic meter, one
+    empty bottle and the trade items. Player 2 opened a locked Fire Temple door (2 keys to 1) and left; a
+    second join with no Fire Temple key got 1, player 1's count, so the key was spent there too. Health
+    stayed each player's own. No fault in the game log.
+  - Duplicate icons in the first run came from the test file: its items were cleared but not its item
+    menu order (+0x138A and +0x13A2, 24 slots each). With those cleared too, each item shows once.
+  - Not run on the console: a pickup during play, Ruto's Letter, a boss's heart container, the longer
+    magic meter, both players at one door in the same frame (host tests only).
 - **Toolchain image.** The Docker images were gone again. `workshop-OOT/retuned/Containerfile` now
   pins devkitA64 r30 / GCC 16.1.0: the current base has GCC 16.2, whose profile stamp (`B62*`)
   differs from `profile032`'s (`B61*`), so a release built with it would ignore the profile.
