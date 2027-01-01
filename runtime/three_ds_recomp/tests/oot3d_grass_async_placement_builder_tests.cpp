@@ -880,6 +880,45 @@ TEST_F(GrassDiskFixture, BuilderReusesAGroundOfAnotherFirstCameraAndCountsWhyNot
         EXPECT_EQ(result.Placement->Identity, next.WorldIdentity);
     }
 }
+// A room entered again is loaded at other guest addresses: its ground comes
+// from memory, not from the SD card, and still reaches the card once.
+TEST_F(GrassDiskFixture, ARoomEnteredAgainTakesItsGroundFromMemory) {
+    using namespace Fast::Oot3d;
+    GrassAsyncPlacementBuilder builder;
+    builder.SetCacheDirectory(Directory);
+    builder.SetDiskReuse(true);
+    builder.SetDiskSettleDelay({});
+    const auto r = BaseRequest();
+    auto first = builder.ResolveOrQueue(r);
+    first.WaitUntilReady();
+    builder.WaitForIdle();
+    auto again = r;
+    again.PlacementKey.GeometryId = 1234U;
+    again.WorldIdentity = 99U;
+    auto second = builder.ResolveOrQueue(again);
+    second.WaitUntilReady();
+    builder.WaitForIdle();
+    EXPECT_EQ(builder.Stats().MemoryReuses, 1U);
+    EXPECT_EQ(builder.Stats().Builds, 1U);
+    EXPECT_EQ(builder.Stats().DiskHits, 0U);
+    ASSERT_TRUE(first.Placement && second.Placement);
+    EXPECT_EQ(second.Placement->Identity, 99U);
+    ASSERT_FALSE(first.Placement->Anchors.empty());
+    ASSERT_EQ(second.Placement->Anchors.size(), first.Placement->Anchors.size());
+    EXPECT_EQ(std::memcmp(second.Placement->Anchors.data(), first.Placement->Anchors.data(),
+                          first.Placement->Anchors.size() * sizeof(GrassWorldAnchor)), 0);
+    (void)builder.ResolveOrQueue(again); // settled: written
+    builder.WaitForIdle();
+    EXPECT_EQ(builder.Stats().DiskWrites, 1U);
+    auto moved = again; // the same mesh elsewhere is another ground
+    moved.PlacementKey.GeometryId = 4321U;
+    moved.ModelToWorld[3] += 5.0F;
+    auto third = builder.ResolveOrQueue(moved);
+    third.WaitUntilReady();
+    builder.WaitForIdle();
+    EXPECT_EQ(builder.Stats().MemoryReuses, 1U);
+    EXPECT_EQ(builder.Stats().Builds, 2U);
+}
 // config/grass_hold waits on this at a scene's start.
 TEST_F(GrassDiskFixture, WaitForPendingEndsWhenTheRequestedPlacementsAreMade) {
     using namespace Fast::Oot3d;

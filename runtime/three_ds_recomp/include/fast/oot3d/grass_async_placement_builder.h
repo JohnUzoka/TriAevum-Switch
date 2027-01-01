@@ -90,6 +90,8 @@ struct GrassAsyncPlacementStats {
     // transform (the largest offset) / under another geometry identity.
     uint64_t DiskReusedTransform = 0, DiskReusedGeometry = 0;
     float DiskReusedRotation = 0.0F, DiskReusedTranslation = 0.0F;
+    // With reuse: a ground still in memory under another address, not read again.
+    uint64_t MemoryReuses = 0;
     size_t Entries = 0U;
     size_t Pending = 0U;
     double BuildMilliseconds = 0.0;     // every placement made, built or loaded

@@ -377,6 +377,16 @@ void TestSamplerAndTextureKeys() {
   Require(MakePicaTextureKey(biased, 0x1234) == textureKey &&
               textureHash(MakePicaTextureKey(biased, 0x1234)) == textureHash(textureKey),
           "one texture for every LOD bias of the same image");
+  // A room entered again is loaded at other addresses: another native
+  // texture, the same pack image.
+  auto reloaded = view;
+  reloaded.PhysicalAddress += 0x1000;
+  Require(!(MakePicaTextureKey(reloaded, 0x1234) == textureKey) &&
+              PicaPackImageKey(MakePicaTextureKey(reloaded, 0x1234)) == PicaPackImageKey(textureKey),
+          "a pack image is found again at another address");
+  Require(!(PicaPackImageKey(textureKey) == textureKey) &&
+              !(PicaPackImageKey(MakePicaTextureKey(other, 0x1234)) == PicaPackImageKey(textureKey)),
+          "its key is not the native's, and keeps the sampler state");
   Require(ClassifyPicaTexture(view) == PicaTextureUse::Color, "type 0 = color");
   view.NativeType = 2;
   Require(ClassifyPicaTexture(view) == PicaTextureUse::Shadow2D, "type 2 in slot 0 = Shadow2D");

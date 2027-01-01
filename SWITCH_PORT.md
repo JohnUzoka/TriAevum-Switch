@@ -1414,6 +1414,20 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   the one build under way ends and is discarded. The grass is still gone from a change until its
   own build is done (up to ~1 s a ground in Hyrule Field). Every other arrival of that log drew 1-2
   points bare. Test: DropPendingLeavesOnlyWhatIsRequestedAgain.
+- **Textures and grass pop in when walking between two rooms: both were keyed by address (01/01).**
+  The user on 0.4.1-test.1 (the two changes above): still pops. Clips and log
+  (`oot3d-work/grass-pull/run2`), Kokiri Forest, back and forth between rooms 0 and 1: the game loads
+  the room again at other guest addresses at each crossing. 77 pack images popped in with `again 0`
+  (`PicaTextureKey` holds the address, so the image on the GPU was missed and its file decoded again,
+  and copies of one image filled the 96 MiB budget), and every ground was read from the SD card again
+  (`loaded 4 in 556 ms, 4 of another address`): ~0.25 s of bare ground.
+  - A pack image's key has no address (`PicaPackImageKey`). Native textures keep theirs.
+  - With `grass_placement_reuse`, the builder takes the same ground (the stored file's key and
+    transform rules) from memory before the SD card (`FindResident`), and `KeptGroundBytes` keeps
+    twice the profile's grounds, at least 32 MiB. The grass can still miss the few frames of its copy
+    and first cull. Log: `kept in memory N`.
+  - Tests: `oot3d_deko3d_backend_tests` (TestSamplerAndTextureKeys),
+    ARoomEnteredAgainTakesItsGroundFromMemory. A first visit still decodes and builds.
 
 ## The settings menu, solo, no longer pauses the game (0.3.5, 2026-12-21)
 
