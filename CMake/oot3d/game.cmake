@@ -761,6 +761,7 @@ add_executable(oot3d_grass_switch_tests EXCLUDE_FROM_ALL
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_instance_stream.cpp
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_persistent_placement_cache.cpp
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_placement_cache.cpp
+    ${_oot3d_grass_runtime}/src/fast/oot3d/grass_scene_bridge.cpp
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_shadow_refinement.cpp
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_world_placement_cache.cpp
     ${_oot3d_grass_runtime}/src/fast/oot3d/grass_overlay_mask.cpp

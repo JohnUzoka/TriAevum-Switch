@@ -92,6 +92,7 @@ void GrassSceneBridge::Publish(GrassSceneMesh mesh) {
         found->second.MaterialWrapS = mesh.MaterialWrapS;
         found->second.MaterialWrapT = mesh.MaterialWrapT;
         found->second.Shading = mesh.Shading;
+        found->second.Ground = mesh.Ground; // moves with the time of day and the camera
         found->second.DrawOrder = mesh.DrawOrder;
         found->second.SequenceId = mesh.SequenceId;
         found->second.Overlay = mesh.Overlay;

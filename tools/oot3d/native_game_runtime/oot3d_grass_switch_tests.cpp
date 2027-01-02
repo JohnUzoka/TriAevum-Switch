@@ -5,6 +5,7 @@
 #include "fast/oot3d/grass_draw_point.h"
 #include "fast/oot3d/grass_persistent_placement_cache.h"
 #include "fast/oot3d/grass_instance_stream.h"
+#include "fast/oot3d/grass_scene_bridge.h"
 #include "fast/oot3d/grass_scene_hold.h"
 #include "fast/oot3d/grass_stream_handoff.h"
 #include "fast/oot3d/grass_surface_extractor.h"
@@ -3160,6 +3161,32 @@ TEST(Oot3dGrassStyle, SwitchingLiveLeavesWhatAStartWould) {
         EXPECT_EQ(switched.Generation.BladeWidthMax, start.Generation.BladeWidthMax);
         EXPECT_EQ(switched.Appearance.TextureColorInfluence, start.Appearance.TextureColorInfluence);
     }
+}
+
+// A static ground drawn again keeps its anchor but takes that frame's light:
+// the grass kept the light of the ground's first frame through dusk (0.4.1-test.6).
+TEST(Oot3dGrassGroundLight, AGroundThatStaysTakesEachFramesLight) {
+    auto& bridge = GrassSceneBridge::Instance();
+    bridge.Clear();
+    GrassSceneMesh mesh;
+    mesh.InstanceId = mesh.GeometryId = mesh.AnchorVersion = mesh.ContentVersion = 1U;
+    mesh.TextureHash = mesh.ObservedTextureHash = 5U;
+    mesh.ObservedTextureResolved = mesh.PreserveWorldAnchor = true;
+    mesh.Vertices = std::make_shared<const std::vector<GrassSourceVertex>>(3U);
+    mesh.Indices = std::make_shared<const std::vector<uint32_t>>(std::vector<uint32_t>{0U, 1U, 2U});
+    GrassTextureSelector ground;
+    ground.Rgba8Hash = 5U;
+    for (const float light : {1.0F, 0.6F, 0.2F}) { // day, dusk, night
+        ++mesh.FrameId;
+        mesh.Ground.Base = {light, light, light, 1.0F};
+        mesh.Ground.Color[0] = {light, 0.0F, 0.0F, 1.0F};
+        bridge.Publish(mesh);
+        const auto drawn = bridge.Match(ground).ScopedMeshes;
+        ASSERT_EQ(drawn.size(), 1U);
+        EXPECT_EQ(drawn[0].Ground.Base[0], light);
+        EXPECT_EQ(drawn[0].Ground.Color[0][0], light);
+    }
+    bridge.Clear();
 }
 
 } // namespace

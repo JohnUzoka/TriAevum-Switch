@@ -1432,6 +1432,11 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   - *Vertex colour:* multiplied into each tuft's stored colour when its ground is planted (alpha: its
     brightness, for the style's own green below 100% blend). Saved grounds get new names, so each area
     plants its grass once more.
+  - Console (0.4.1-test.6, 01/01): matched its ground by day (the user), but stayed daytime green through
+    dusk. `GrassSceneBridge::Publish` keeps a static ground's entry and refreshes named members only;
+    `Ground` was not among them, so the light of its first frame stayed. Fixed; test:
+    `oot3d_grass_switch_tests` (AGroundThatStaysTakesEachFramesLight). GPU time of the grass in Hyrule
+    Field 1.6-1.8 ms a frame (last three log windows).
   - Log, once per area: `grass: ground light base .., n lights .., scale 2, vertex colours yes`.
   - Tests: `oot3d_deko3d_inbetween_lighting_tests` (TestGrassTakesTheGroundsLight),
     `test_grass_lod.py` (GrassGroundColour). The compiled-shader hash list in that file is gone: it
