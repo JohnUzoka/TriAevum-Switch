@@ -844,8 +844,8 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   in some way... I want to be able to play around with the values"):
   L3+R3 > Video > Grass grew two sliders over any style.
   `config/grass_blend` (0..100: the percent of the ground's colour each
-  blade takes; absent = the style's own 55 on Fine Small/Medium, 85 on
-  Tall and Default) and `config/grass_density` (25..200 percent of the
+  blade takes; absent = 100 in every style since 0.4.1, before that 55 on
+  Fine Small/Medium and 85 on the others) and `config/grass_density` (25..200 percent of the
   style's own tufts per m2; absent = 100; moving a dial back to its
   default removes the file). `SelectGrassSwitchProfile` takes both as
   optionals: blend sets `TextureColorInfluence` outright (0 = the preset's
@@ -1437,6 +1437,9 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
     `Ground` was not among them, so the light of its first frame stayed. Fixed; test:
     `oot3d_grass_switch_tests` (AGroundThatStaysTakesEachFramesLight). GPU time of the grass in Hyrule
     Field 1.6-1.8 ms a frame (last three log windows).
+  - *Grass blend* without a file is 100 in every style (the user, 01/01; `kGrassSwitchBlendDefault`). A
+    saved `config/grass_blend` stays.
+  - 0.4.1-test.7 on the console: good through dusk and for release (the user); no fault in the log.
   - Log, once per area: `grass: ground light base .., n lights .., scale 2, vertex colours yes`.
   - Tests: `oot3d_deko3d_inbetween_lighting_tests` (TestGrassTakesTheGroundsLight),
     `test_grass_lod.py` (GrassGroundColour). The compiled-shader hash list in that file is gone: it

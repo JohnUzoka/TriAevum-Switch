@@ -2884,7 +2884,7 @@ TEST(Oot3dGrassStyle, DefaultIsThisPortsGrassUnchanged) {
             EXPECT_EQ(profile.BladeWidthMin, 2.0F);
             EXPECT_EQ(profile.BladeWidthMax, 3.5F);
             EXPECT_EQ(profile.HeightFactor, 1.0F);
-            EXPECT_EQ(profile.TextureColorInfluence, 0.85F);
+            EXPECT_EQ(profile.TextureColorInfluence, 1.0F);
             EXPECT_EQ(profile.SingleBladeDistance, 400.0F);
             EXPECT_EQ(profile.MaxVisibleInstances, implicit.MaxVisibleInstances);
             EXPECT_EQ(profile.MaxVisibleInstances, distance == GrassSwitchDistance::Area ? kGrassWholeAreaInstances
@@ -2899,10 +2899,10 @@ TEST(Oot3dGrassStyle, DefaultIsThisPortsGrassUnchanged) {
     ApplyGrassSwitchProfile(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near), settings);
     EXPECT_EQ(settings.Generation.BladeHeightMin, 14.0F);
     EXPECT_EQ(settings.Generation.BladeHeightMax, 30.0F);
-    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.85F);
+    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 1.0F);
 }
 
-// Keep the upstream Fine blade/density; colour now partially follows terrain.
+// Keep the upstream Fine blade/density; the colour is the ground's.
 TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     const auto profile = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineSmall);
     EXPECT_FLOAT_EQ(profile.TuftHeightMin, 7.68F);
@@ -2910,7 +2910,7 @@ TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     EXPECT_FLOAT_EQ(profile.BladeWidthMin, 1.8F);
     EXPECT_FLOAT_EQ(profile.BladeWidthMax, 1.94F);
     EXPECT_EQ(profile.HeightFactor, 0.5F);
-    EXPECT_FLOAT_EQ(profile.TextureColorInfluence, 0.55F);
+    EXPECT_FLOAT_EQ(profile.TextureColorInfluence, 1.0F);
     EXPECT_EQ(profile.SingleBladeDistance, 730.0F);
     EXPECT_EQ(profile.TuftsPerSquareMeter, 100.0F);
     EXPECT_FLOAT_EQ(profile.MinimumSpacing, 6.0F / std::sqrt(2.5F));
@@ -2935,7 +2935,7 @@ TEST(Oot3dGrassStyle, FineKeepsUpstreamShapeAndBlendsGroundColour) {
     EXPECT_FLOAT_EQ(settings.Generation.BladeWidthMin, 1.8F);
     EXPECT_FLOAT_EQ(settings.Generation.BladeWidthMax, 1.94F);
     EXPECT_EQ(settings.Generation.InstancesPerSquareMeter, 100.0F);
-    EXPECT_FLOAT_EQ(settings.Appearance.TextureColorInfluence, 0.55F);
+    EXPECT_FLOAT_EQ(settings.Appearance.TextureColorInfluence, 1.0F);
     // Curved blades: 3 segments near (15 vertices), 2 on the tufts (9).
     EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FineSmall), 15U);
     for (const auto kind : {GrassStreamKind::Tufts, GrassStreamKind::Tufts3, GrassStreamKind::Tufts1})
@@ -2989,16 +2989,13 @@ TEST(Oot3dGrassStyle, FineTallIsTheFineBladeAtTheTallBand) {
     EXPECT_EQ(tall.MaxVisibleInstances, fine.MaxVisibleInstances);
     EXPECT_EQ(tall.RetainedBytes, fine.RetainedBytes);
     EXPECT_EQ(tall.SingleBladeDistance, fine.SingleBladeDistance);
-    // Default's own ground blend: in the areas where Default matched the
-    // terrain best, the tall band follows it (the short blades keep 0.55).
-    EXPECT_EQ(tall.TextureColorInfluence, def.TextureColorInfluence);
-    EXPECT_FLOAT_EQ(tall.TextureColorInfluence, 0.85F);
+    EXPECT_FLOAT_EQ(tall.TextureColorInfluence, 1.0F);
     EXPECT_EQ(GrassLodVerticesPerBlade(GrassStreamKind::Blades, GrassSwitchStyle::FineTall), 15U);
     InteractiveGrassSettings settings;
     ApplyGrassSwitchProfile(tall, settings);
     EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMin, 14.0F);
     EXPECT_FLOAT_EQ(settings.Generation.BladeHeightMax, 30.0F);
-    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 0.85F);
+    EXPECT_EQ(settings.Appearance.TextureColorInfluence, 1.0F);
 }
 
 // The Straight bands: this port's blade (one triangle, Default's density,
@@ -3020,8 +3017,8 @@ TEST(Oot3dGrassStyle, StraightBandsAreThePortBladeAtTheOtherHeights) {
         EXPECT_FLOAT_EQ(small.MinimumSpacing, def.MinimumSpacing);
         EXPECT_EQ(small.MaxVisibleInstances, def.MaxVisibleInstances);
         EXPECT_FLOAT_EQ(small.BladeWidthMin, def.BladeWidthMin);
-        EXPECT_FLOAT_EQ(small.TextureColorInfluence, 0.85F);
-        EXPECT_FLOAT_EQ(medium.TextureColorInfluence, 0.85F);
+        EXPECT_FLOAT_EQ(small.TextureColorInfluence, 1.0F);
+        EXPECT_FLOAT_EQ(medium.TextureColorInfluence, 1.0F);
     }
     EXPECT_FLOAT_EQ(small.HeightFactor, 0.5F);   // 3.84-6.26 tall, as Fine Small
     EXPECT_FLOAT_EQ(medium.HeightFactor, 1.0F);  // 7.68-12.51, as Fine Medium
@@ -3041,9 +3038,6 @@ TEST(Oot3dGrassStyle, BlendAndDensityDialsOverrideTheStyle) {
     EXPECT_FALSE(ParseGrassSwitchPercent("101", 0, 100).has_value()); // out of range
     EXPECT_FALSE(ParseGrassSwitchPercent("off", 0, 100).has_value()); // not a number
     EXPECT_EQ(ParseGrassSwitchPercent("150", 25, 200), 150);
-    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineSmall), 55);
-    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::FineTall), 85);
-    EXPECT_EQ(GrassSwitchStyleBlendPercent(GrassSwitchStyle::Default), 85);
     const auto def = SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium);
     // Blend replaces the influence outright; density leaves it alone.
     EXPECT_EQ(SelectGrassSwitchProfile(true, GrassSwitchDistance::Near, GrassSwitchStyle::FineMedium, 0,
