@@ -1484,7 +1484,9 @@ GUARDS = [
     Guard("grass popped (0/600 frames drawn at 60 fps): the draw point came before the ground's sources, at a sky draw",
           "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass.cpp",
           r'const bool sources = state->SourceFrame == frame && state->SourceNamespace == key\.Namespace &&\s+'
-          r'state->SourceColorAddress == key\.ColorAddress;\s+'
+          r'state->SourceColorAddress == key\.ColorAddress &&\s+'
+          r'\(point != Oot3d::GrassDrawPoint::Effect \|\|\s+'
+          r'state->SourceCount\.Complete\(frame, state->Samples\.IsSynthetic\(frame\)\)\);\s+'
           r'const auto reach = mGrassPoints\.Reach\(point, &target, frame, sources\);\s+if \(!reach\.Draw\) return;',
           test="oot3d_grass_switch_tests (Oot3dGrassHandoff, Oot3dGrassDrawPoint)"),
     # --- 08/11: the grass covered the Lost Woods title card and the minimap (test.16, logs23) ---
@@ -1494,7 +1496,7 @@ GUARDS = [
           r'layer == Renderer3ds::PicaCompositionLayer::Ui;.*?'
           r'if \(GrassOverlayDraw\(domain, layer\)\) return GrassDrawPoint::Overlay;',
           test="oot3d_grass_switch_tests (Oot3dGrassDrawPoint)"),
-    Guard("[decision] grass draw points: once per target and frame, after its opaque world and sources; sky and atmosphere are no point",
+    Guard("[decision] grass draw points: once per target and frame, after its opaque world and sources; sky and atmosphere are no point but for effects",
           "runtime/three_ds_recomp/include/fast/oot3d/grass_draw_point.h",
           r'if \(mScene == here && mDrawn != here && sources\) \{\s+mDrawn = here;\s+reach\.Draw = true;\s+'
           r'reach\.AfterOverlay = mOverlay == here;\s+\}\s+'

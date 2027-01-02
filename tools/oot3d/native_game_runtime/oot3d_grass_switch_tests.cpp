@@ -2323,6 +2323,7 @@ struct GrassFrameDraw {
     bool Cover = false;    // a full-target world cover (the reset; after the
                            // grounds, the Items screen's second write)
     int Target = 0;        // 0: the top screen (TopScreen HUD included); 1: the bottom screen
+    bool Effect = false;   // blended, depth-tested, writes no depth (fireflies)
 };
 
 constexpr GrassFrameDraw kSky{PicaCompositionDomain::Scene, PicaCompositionLayer::Atmosphere};
@@ -2330,6 +2331,8 @@ constexpr GrassFrameDraw kGround{PicaCompositionDomain::Scene, PicaCompositionLa
 constexpr GrassFrameDraw kActor{PicaCompositionDomain::Scene, PicaCompositionLayer::OpaqueWorld};
 constexpr GrassFrameDraw kTranslucent{PicaCompositionDomain::Scene, PicaCompositionLayer::TransparentWorld};
 constexpr GrassFrameDraw kFog{PicaCompositionDomain::Scene, PicaCompositionLayer::Atmosphere};
+constexpr GrassFrameDraw kFireflies{PicaCompositionDomain::Scene, PicaCompositionLayer::Atmosphere, false, false, false,
+                                    0, true};
 // A full-target world cover (the backend classifies it by its projected
 // geometry, NotePicaLetterboxBar): the frame's depth reset is one, and the
 // Items screen's backdrop holds a second one after its grounds.
@@ -2350,7 +2353,8 @@ struct GrassFrameOutcome {
 // target (RememberGrassScene). `overlayPoints` false is 0.1.2-test.16:
 // before a translucent world draw or at the transfer only.
 GrassFrameOutcome RunGrassFrame(GrassDrawPointGate<int>& gate, GrassDrawPointCounts& counts, uint64_t frame,
-                                std::span<const GrassFrameDraw> draws, bool overlayPoints = true) {
+                                std::span<const GrassFrameDraw> draws, bool overlayPoints = true,
+                                GrassSourceCount* grounds = nullptr, bool inBetween = false) {
     GrassFrameOutcome outcome;
     std::optional<int> sourceTarget;
     std::optional<int> worldTarget;
@@ -2358,6 +2362,7 @@ GrassFrameOutcome RunGrassFrame(GrassDrawPointGate<int>& gate, GrassDrawPointCou
     for (size_t index = 0; index < draws.size(); ++index) {
         const auto& draw = draws[index];
         if (draw.Source) sourceTarget = draw.Target;
+        if (draw.Source && grounds != nullptr) grounds->Drawn(frame, inBetween);
         std::optional<GrassDrawPoint> point =
             draw.Transfer ? std::optional{GrassDrawPoint::Transfer} : GrassDrawPointOf(draw.Domain, draw.Layer);
         // The cover point comes first of the three for its own draw: the
@@ -2366,6 +2371,9 @@ GrassFrameOutcome RunGrassFrame(GrassDrawPointGate<int>& gate, GrassDrawPointCou
         // world draw is no point of its own).
         if (!point && draw.Cover) point = GrassDrawPoint::Cover;
         if (point == GrassDrawPoint::Overlay && !overlayPoints) point.reset();
+        if (!point && grounds != nullptr && grounds->Complete(frame, inBetween) &&
+            GrassEffectDraw(draw.Domain, draw.Layer, draw.Effect, draw.Effect, !draw.Effect))
+            point = GrassDrawPoint::Effect;
         if (point) {
             const auto reach = gate.Reach(*point, draw.Target, frame, sourceTarget == draw.Target);
             if (reach.Draw) {
@@ -2461,6 +2469,51 @@ TEST(Oot3dGrassDrawPoint, AFullTargetCoverAfterTheGroundsTakesTheGrass) {
     const std::array paused{kCover, kSky, kActor, kCover, kHud, kTransfer};
     GrassDrawPointGate<int> pauseGate;
     EXPECT_FALSE(RunGrassFrame(pauseGate, normalCounts, 2U, paused).Point.has_value());
+}
+
+// 0.4.1, Kokiri Forest (the user's screenshot): the fireflies under the blades.
+// The frame has no translucent world draw, so the grass went before the HUD,
+// after the fireflies, which leave no depth for it to be tested against.
+TEST(Oot3dGrassDrawPoint, FirefliesStayOverTheGrassBehindThem) {
+    using D = PicaCompositionDomain;
+    using L = PicaCompositionLayer;
+    EXPECT_TRUE(GrassEffectDraw(D::Scene, L::Atmosphere, true, true, false));
+    EXPECT_TRUE(GrassEffectDraw(D::Scene, L::Unknown, true, true, false));
+    EXPECT_FALSE(GrassEffectDraw(D::Scene, L::Atmosphere, true, false, false)); // a sky or a fog cover
+    EXPECT_FALSE(GrassEffectDraw(D::Scene, L::Atmosphere, true, true, true));
+    EXPECT_FALSE(GrassEffectDraw(D::Scene, L::OpaqueWorld, true, true, false));
+    EXPECT_FALSE(GrassEffectDraw(D::Ui, L::Unknown, true, true, false));
+
+    const std::array kokiri{kSky, kGround, kGround, kActor, kFireflies, kFireflies, kHud, kTransfer};
+    const std::array oneGround{kSky, kGround, kActor, kFireflies, kHud, kTransfer};
+    const std::array between{kSky, kGround, kFireflies, kGround, kActor, kFireflies, kHud, kTransfer};
+    GrassDrawPointGate<int> gate;
+    GrassDrawPointCounts counts;
+    GrassSourceCount grounds;
+    uint64_t frame = 0U;
+    const auto run = [&](auto& draws, bool inBetween = false) {
+        return RunGrassFrame(gate, counts, ++frame, draws, true, &grounds, inBetween);
+    };
+    // The first frame does not know its number of grounds yet: as before.
+    EXPECT_TRUE(run(kokiri).Point == GrassDrawPoint::Overlay);
+    for (int i = 0; i < 3; ++i) {
+        const auto outcome = run(kokiri);
+        EXPECT_TRUE(outcome.Point == GrassDrawPoint::Effect);
+        EXPECT_EQ(outcome.Before, 4U); // the first firefly, after both grounds
+    }
+    // An effect between two grounds is no point: the second would be bare.
+    EXPECT_EQ(run(between).Before, 5U);
+    // A ground left the view: one frame as before, then the effect again.
+    EXPECT_TRUE(run(oneGround).Point == GrassDrawPoint::Overlay);
+    EXPECT_EQ(run(oneGround).Before, 3U);
+    // 60 FPS: an in-between frame with fewer grounds than the real ones does
+    // not put the fireflies under the grass in every other frame.
+    (void)run(kokiri);
+    (void)run(oneGround, true);
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_TRUE(run(kokiri).Point == GrassDrawPoint::Effect);
+        EXPECT_TRUE(run(oneGround, true).Point == GrassDrawPoint::Effect);
+    }
 }
 
 // A frame with a translucent world draw before its HUD draws where test.16 did.

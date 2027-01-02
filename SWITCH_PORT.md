@@ -1417,6 +1417,14 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
     menu order (+0x138A and +0x13A2, 24 slots each). With those cleared too, each item shows once.
   - Not run on the console: a pickup during play, Ruto's Letter, a boss's heart container, the longer
     magic meter, both players at one door in the same frame (host tests only).
+- **Fireflies under the grass in Kokiri Forest (the user, 0.4.1).** `deko3d.txt`: every frame there drew
+  its grass `before an overlay`, none `before translucent`. The fireflies had been drawn by then. They are
+  blended and write no depth, so blades behind them painted over them. `GrassDrawPoint::Effect`: a scene
+  draw the frontend tags atmosphere or leaves unknown, blended, depth-tested and without depth writes, is a
+  draw point too. Not before every ground of the frame is drawn (`GrassSourceCount`: as many as the last
+  frame of its kind): a ground drawn after the grass is bare. Log: `before an effect N` at the end of the
+  `band clipped` line. Test: `oot3d_grass_switch_tests` (FirefliesStayOverTheGrassBehindThem). [INFERENCE:
+  that the fireflies' layer is atmosphere (Object_Kankyo's scope); the logs do not name their draws.]
 - **Released: 0.4.1, build 79 (2027-01-01, stable).** From `c705d978` with `profile032`
   (`AOT_GENERATOR=a33592eb24`, as 0.4.0): nro `c5d61507bc01`, zip `139bb693c075`. Builds 77 and
   78 were the user's test.6 and test.7. The release files were not run on the console; test.7 (the same
