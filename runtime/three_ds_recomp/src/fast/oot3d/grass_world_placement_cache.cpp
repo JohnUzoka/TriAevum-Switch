@@ -26,6 +26,28 @@ template <typename Value> void HashValue(uint64_t& hash, const Value& value) noe
     }
 }
 
+// The ground's texture colour times its vertex colour at the root (the
+// triangle and byte weights of PackGrassSurfaceReference); alpha: the vertex
+// colour's brightness.
+uint32_t ShadeSurfaceColor(uint32_t texture, std::span<const std::array<float, 3>> colors,
+                           const std::array<uint32_t, 2>& reference) noexcept {
+    const size_t a = reference[0] & 65535U, b = reference[0] >> 16U, c = reference[1] & 65535U;
+    if (a >= colors.size() || b >= colors.size() || c >= colors.size()) return texture;
+    const float u = static_cast<float>((reference[1] >> 16U) & 255U) / 255.0F;
+    const float v = static_cast<float>(reference[1] >> 24U) / 255.0F;
+    constexpr std::array<float, 3> kLuma{ 0.299F, 0.587F, 0.114F };
+    float brightness = 0.0F;
+    uint32_t shaded = 0U;
+    for (size_t channel = 0U; channel < 3U; ++channel) {
+        const float color =
+            colors[a][channel] * (1.0F - u - v) + colors[b][channel] * u + colors[c][channel] * v;
+        brightness += color * kLuma[channel];
+        const auto texel = static_cast<float>((texture >> (channel * 8U)) & 255U);
+        shaded |= static_cast<uint32_t>(std::clamp(texel * color + 0.5F, 0.0F, 255.0F)) << (channel * 8U);
+    }
+    return shaded | (static_cast<uint32_t>(std::clamp(brightness * 255.0F + 0.5F, 0.0F, 255.0F)) << 24U);
+}
+
 uint64_t TransformVersion(const GrassWorldPlacementRequest& request) noexcept {
     uint64_t hash = kFnvOffset;
     HashValue(hash, request.ColorSource.ContentVersion());
@@ -337,6 +359,9 @@ GrassWorldPlacement BuildPlacement(const GrassWorldPlacementRequest& request, ui
                 destination.SurfaceColor = request.ColorSource.SamplePacked(
                     source.Uv[0], source.Uv[1], request.ColorWrapS, request.ColorWrapT);
             }
+            if (!request.SourceColors.empty())
+                destination.SurfaceColor =
+                    ShadeSurfaceColor(destination.SurfaceColor, request.SourceColors, source.SurfaceReference);
             result.CullingAnchors[index] = {
                 { destination.BaseHeight[0], destination.BaseHeight[1], destination.BaseHeight[2] },
                 GrassStableVisibilityValue(source.StableId),

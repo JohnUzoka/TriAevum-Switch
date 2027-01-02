@@ -1689,10 +1689,9 @@ GUARDS = [
           r'if \(const auto style = Oot3d::PublishedGrassSwitchStyle\(\); style && \*style != state->Style\) \{\s+'
           r'state->Style = \*style;\s+ApplyProfile\(\*state, state->Fps60, state->Distance\);',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.SwitchingLiveLeavesWhatAStartWould)"),
-    Guard("[decision] grass_style: the shape x height family keeps its bands; Short halves the PC height, Tall takes Default's blend",
+    Guard("[decision] grass_style: the shape x height family keeps its bands; Short halves the PC height",
           "runtime/three_ds_recomp/src/fast/oot3d/grass_switch_profile.cpp",
-          r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;\s+'
-          r'profile\.TextureColorInfluence = height == GrassSwitchHeight::Tall \? 0\.85F : 0\.55F;',
+          r'profile\.HeightFactor = height == GrassSwitchHeight::Short \? 0\.5F : 1\.0F;',
           test="oot3d_grass_switch_tests (Oot3dGrassStyle.FineMediumIsFineAtThePcBladeHeight, FineTallIsTheFineBladeAtTheTallBand, StraightBandsAreThePortBladeAtTheOtherHeights)"),
     Guard("[decision] grass: \"Measure only\" shows only in dev builds (build 0, the 0.1.0-dev identity); a stable combo is Off/On",
           "tools/oot3d/native_game_runtime/oot3d_video_settings_panel.cpp",

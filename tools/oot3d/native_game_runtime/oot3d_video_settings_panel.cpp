@@ -442,14 +442,14 @@ private:
     // config/grass_blend and config/grass_density (user request after the
     // style family, SWITCH_PORT.md "Grass styles"): the dials over any
     // style, applied at once through the same live path (density re-keys
-    // the placements, blend only recolours). Absent: the style's own
-    // number; moving the dial back to it removes the file.
-    const int styleBlend = Fast::Oot3d::GrassSwitchStyleBlendPercent(mGrassStyle);
-    int blend = mGrassBlend >= 0 ? mGrassBlend : styleBlend;
+    // the placements, blend only recolours). Absent: 100;
+    // moving a dial back to it removes the file.
+    constexpr int kBlendDefault = Fast::Oot3d::kGrassSwitchBlendDefault;
+    int blend = mGrassBlend >= 0 ? mGrassBlend : kBlendDefault;
     if (ImGui::SliderInt(Tr("Grass blend"), &blend, 0, 100, "%d%%")) {
       mGrassBlend = blend;
-      Write("grass_blend", [config = mConfig, blend, styleBlend] {
-        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_blend", blend, blend == styleBlend);
+      Write("grass_blend", [config = mConfig, blend] {
+        return Fast::Oot3d::SaveGrassSwitchPercent(config, "grass_blend", blend, blend == kBlendDefault);
       });
       Fast::Oot3d::PublishGrassSwitchBlend(blend);
     }
@@ -559,7 +559,7 @@ private:
   Fast::Oot3d::GrassSwitchStyle mGrassStyle = Fast::Oot3d::GrassSwitchStyle::Default;
   int mGrassShapeIndex = 0;  // the shape picker (0 straight, 1 curved)
   int mGrassHeightIndex = 2; // the height picker (0 short, 1 medium, 2 tall)
-  int mGrassBlend = -1;   // config/grass_blend percent, -1: the style's own
+  int mGrassBlend = -1;   // config/grass_blend percent, -1: the default
   int mGrassDensity = -1; // config/grass_density percent, -1: 100
   std::string mLightingIssue;
   PerformanceChoice mPerf;

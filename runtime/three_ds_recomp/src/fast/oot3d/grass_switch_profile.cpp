@@ -257,12 +257,6 @@ bool SaveGrassSwitchPercent(const std::filesystem::path& configDirectory, const 
     return static_cast<bool>(file);
 }
 
-int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept {
-    // The family's defaults: Gustavo's 0.55 on the short blades, Default's
-    // own 0.85 on Tall and Default (0.55 -> 55, 0.85 -> 85).
-    return style == GrassSwitchStyle::FineSmall || style == GrassSwitchStyle::FineMedium ? 55 : 85;
-}
-
 void PublishGrassSwitchMode(GrassSwitchMode mode) noexcept {
     gPublishedMode.store(static_cast<int>(mode), std::memory_order_relaxed);
 }
@@ -411,10 +405,7 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
     // visible cap and RetainedBytes with the same ratio). The three height
     // bands: Short = the port's tuft at the PC's HeightFactor 0.5 (3.84-
     // 6.26 tall), Medium = the PC's own (7.68-12.51), Tall = this port's
-    // Default band (tuft 14-30). The curved blades blend the ground's
-    // colour so no dark carpet forms: 0.55 (Gustavo's) on the short and
-    // medium, Default's own 0.85 on the tall band, where the user's area-
-    // by-area comparison had Default's blend matching best.
+    // Default band (tuft 14-30).
     const GrassSwitchShape shape = GrassSwitchStyleShape(style);
     const GrassSwitchHeight height = GrassSwitchStyleHeight(style);
     if (shape == GrassSwitchShape::Curved) {
@@ -423,7 +414,6 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.BladeWidthMin = 1.8F;
         profile.BladeWidthMax = 1.94F;
         profile.HeightFactor = height == GrassSwitchHeight::Short ? 0.5F : 1.0F;
-        profile.TextureColorInfluence = height == GrassSwitchHeight::Tall ? 0.85F : 0.55F;
         profile.SingleBladeDistance = 730.0F;
         const float ratio = kGrassFineDensity / profile.TuftsPerSquareMeter;
         profile.TuftsPerSquareMeter = kGrassFineDensity;
@@ -435,7 +425,7 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
             std::round(static_cast<double>(profile.RetainedBytes) * static_cast<double>(ratio)));
     } else if (height != GrassSwitchHeight::Tall) {
         // Straight at a shorter band: this port's blade (one triangle,
-        // Default's density, widths and 0.85 blend) at the same effective
+        // Default's density and widths) at the same effective
         // blade heights as the curved bands: the tuft takes the PC's
         // 7.68-12.51, the HeightFactor 0.5 for Short gives 3.84-6.26 like
         // Fine Short, 1.0 for Medium like Fine Medium.
@@ -444,8 +434,7 @@ GrassSwitchProfile SelectGrassSwitchProfile(bool fps60, GrassSwitchDistance dist
         profile.HeightFactor = height == GrassSwitchHeight::Short ? 0.5F : 1.0F;
     }
     // config/grass_blend, config/grass_density (L3+R3 > Video): the dials on
-    // top of the style. Blend sets the influence outright (the style's word
-    // only picks its default); density scales this style's own tufts per m2
+    // top of the style. Blend sets the influence outright; density scales this style's own tufts per m2
     // the way the Fine block scales Default's: spacing by 1/sqrt, the
     // visible cap and retained memory by the same ratio, capped at the
     // stream's slots (above it the even thinning, never a short index).

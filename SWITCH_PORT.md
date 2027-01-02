@@ -844,8 +844,8 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
   in some way... I want to be able to play around with the values"):
   L3+R3 > Video > Grass grew two sliders over any style.
   `config/grass_blend` (0..100: the percent of the ground's colour each
-  blade takes; absent = the style's own 55 on Fine Small/Medium, 85 on
-  Tall and Default) and `config/grass_density` (25..200 percent of the
+  blade takes; absent = 100 in every style since 0.4.1, before that 55 on
+  Fine Small/Medium and 85 on the others) and `config/grass_density` (25..200 percent of the
   style's own tufts per m2; absent = 100; moving a dial back to its
   default removes the file). `SelectGrassSwitchProfile` takes both as
   optionals: blend sets `TextureColorInfluence` outright (0 = the preset's
@@ -1417,6 +1417,33 @@ flashes and face/ice texture artifacts (#28), the old full-app hard hang, and sh
     menu order (+0x138A and +0x13A2, 24 slots each). With those cleared too, each item shows once.
   - Not run on the console: a pickup during play, Ruto's Letter, a boss's heart container, the longer
     magic meter, both players at one door in the same frame (host tests only).
+- **Grass takes the ground's light (the user, 01/01: darker than its ground in Kokiri Forest, close to
+  it in Hyrule Field).** The ground is drawn as texture x vertex colour x light x 2. The grass took the
+  texture, no vertex colour, no x 2, and `|N.L|` of the game's vertex lights, not the per-pixel
+  lighting's. Measured in the scene files: the vertex colours of the main grass ground average 0.36 in
+  Kokiri Forest (`s04_yuka_01r`, 0 to 0.99) and 0.45 in Hyrule Field (`s00_yuka_01`), x 2 = 0.73 and
+  0.90. Kokiri Forest also has its own lighting profile (`scene-0055`), Hyrule Field the default one.
+  - *Light:* `BuildGrassGroundLighting` (`gfx_deko3d_lighting_draw.cpp`) turns the ground draw's own
+    block (`BuildPerPixelSurface`, or the vertex lights with Lighting native) into a constant plus at most
+    11 lights times a clamped N.L, in world space. Baked outdoor ground fits too: its reference does not
+    depend on the normal. `grass_ground_light.glsl` sums it once per tuft at its base, with the ground's
+    normal and its rim light; the blades use the tuft's colours (the PC grass reads its ground the same
+    way). A blade's own facing no longer shades it.
+  - *Vertex colour:* multiplied into each tuft's stored colour when its ground is planted (alpha: its
+    brightness, for the style's own green below 100% blend). Saved grounds get new names, so each area
+    plants its grass once more.
+  - Console (0.4.1-test.6, 01/01): matched its ground by day (the user), but stayed daytime green through
+    dusk. `GrassSceneBridge::Publish` keeps a static ground's entry and refreshes named members only;
+    `Ground` was not among them, so the light of its first frame stayed. Fixed; test:
+    `oot3d_grass_switch_tests` (AGroundThatStaysTakesEachFramesLight). GPU time of the grass in Hyrule
+    Field 1.6-1.8 ms a frame (last three log windows).
+  - *Grass blend* without a file is 100 in every style (the user, 01/01; `kGrassSwitchBlendDefault`). A
+    saved `config/grass_blend` stays.
+  - 0.4.1-test.7 on the console: good through dusk and for release (the user); no fault in the log.
+  - Log, once per area: `grass: ground light base .., n lights .., scale 2, vertex colours yes`.
+  - Tests: `oot3d_deko3d_inbetween_lighting_tests` (TestGrassTakesTheGroundsLight),
+    `test_grass_lod.py` (GrassGroundColour). The compiled-shader hash list in that file is gone: it
+    pinned the old programs.
 - **Toolchain image.** The Docker images were gone again. `workshop-OOT/retuned/Containerfile` now
   pins devkitA64 r30 / GCC 16.1.0: the current base has GCC 16.2, whose profile stamp (`B62*`)
   differs from `profile032`'s (`B61*`), so a release built with it would ignore the profile.
@@ -8391,7 +8418,7 @@ the game thread does not change). L3+R3 > Video > "Grass" writes the file; it ap
   only a slot no frame in flight reads. They use the viewport, scissor
   (dynamic resolution, widescreen) and depth compare of that target's opaque world draws.
   The camera is each source draw's own model-to-clip, so interpolated frames match. Fog comes
-  from the draw's PICA fog LUT and light from its decoded PICA vertex lights, per vertex.
+  from the draw's PICA fog LUT, per vertex; light from the ground's own ("Grass takes the ground's light").
   Depth follows the source draw's PICA mapping: without w-buffering it is linear in z/w, so the vertex
   program puts it into clip z and the rasterizer produces it (early depth testing stays on). Only
   w-buffered draws use the fragment variant that writes `gl_FragDepth`. (0.1.2-test.2 used that
@@ -8616,7 +8643,7 @@ it and every cull is drawn the way it was culled, so it switches live (one sessi
   exhaustively). The tuft's colour is `mix(root, tip, y)` (test.9's colour is linear in the height
   y, checked by running its lines); fog stays per vertex.
   - *Near draw* (`GRASS_LOD_NEAR`): single blades within 400 units and their turn into tufts to
-    600, as `grass_vsh.glsl` (per-blade facing and light per vertex), with the cull margin (the
+    600, as `grass_vsh.glsl` (per-blade facing), with the cull margin (the
     current camera's distance decides the turn). Near Link the grass looks as in test.9.
   - *Far draws:* 5, 3 or 1 blades per tuft. Between levels the blades that stay move to and widen
     into their slot of the next layout and the others narrow to nothing where they stand; the card

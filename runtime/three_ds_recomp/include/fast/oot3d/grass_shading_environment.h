@@ -41,6 +41,22 @@ struct GrassShadingEnvironment {
     uint8_t ActiveLightCount = 0;
 };
 
+// The light of a ground as its own draw is lit, in world space and without
+// its vertex colour: what its grass takes (grass_ground_light.glsl, where
+// each member is named). Every term of the ground's equations is a constant
+// plus lights times a clamped N.L, baked outdoor ground included.
+inline constexpr size_t kGrassGroundLightCount = 11; // 3 native, 2 environment, 2 scene, 4 points
+struct GrassGroundLighting {
+    std::array<float, 4> Base{ 1.0F, 1.0F, 1.0F, 0.0F };          // rgb, light count
+    std::array<std::array<float, 4>, kGrassGroundLightCount> Vector{}; // direction or position, radius
+    std::array<std::array<float, 4>, kGrassGroundLightCount> Color{};  // rgb, largest N.L
+    std::array<float, 4> Rim{};                                   // intensity, sharpness, source, coverage
+    std::array<float, 4> RimColor{ 0.0F, 0.0F, 0.0F, 1.0F };      // rgb, the material's colour scale
+    std::array<float, 4> RimDirection{};
+    std::array<float, 4> ViewAxis{};
+};
+static_assert(sizeof(GrassGroundLighting) == 27U * 16U);
+
 struct GrassLightingResult {
     std::array<float, 3> Rgb{ 1.0F, 1.0F, 1.0F };
     std::array<float, 3> AmbientResponse{ 1.0F, 1.0F, 1.0F };

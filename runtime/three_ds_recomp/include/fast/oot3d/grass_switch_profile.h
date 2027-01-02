@@ -132,9 +132,8 @@ enum class GrassSwitchHeight : uint8_t { Short, Medium, Tall };
 [[nodiscard]] bool SaveGrassSwitchStyle(const std::filesystem::path& configDirectory, GrassSwitchStyle style);
 
 // config/grass_blend and config/grass_density: the menu's dials over the
-// style's profile, one percent per file. Absent: the style's own number
-// (blend 55 on the short Fine blades, 85 on Tall and Default; density 100
-// everywhere). Blend percent is the absolute ground influence (0 = the
+// style's profile, one percent per file. Absent: 100 for both, in every
+// style. Blend percent is the absolute ground influence (0 = the
 // preset's own greens, 100 = fully the ground's colour); density percent
 // scales the tufts per m2 (spacing, visible-instance caps and retained
 // memory follow the same ratio, the caps thin evenly above 100).
@@ -144,8 +143,9 @@ enum class GrassSwitchHeight : uint8_t { Short, Medium, Tall };
                                                         const char* name, int low, int high);
 [[nodiscard]] bool SaveGrassSwitchPercent(const std::filesystem::path& configDirectory, const char* name,
                                           int value, bool removeDefault);
-// The style's own blend percent (what the dial shows when the file is absent).
-[[nodiscard]] int GrassSwitchStyleBlendPercent(GrassSwitchStyle style) noexcept;
+// The blend without a file: the ground's colour (the user, 01/01, once the
+// grass took the ground's light too).
+inline constexpr int kGrassSwitchBlendDefault = 100;
 // The menu's grass on/off (config/grass) while the game runs (nullopt
 // before any): the renderer turns the grass in its next frame, so the
 // option no longer needs a restart. Any thread.
@@ -206,7 +206,7 @@ struct GrassSwitchProfile {
     float HeightFactor = 1.0F;
     // How much of the blade colour comes from the ground texture under the
     // tuft; the rest retains the preset's root and tip colours.
-    float TextureColorInfluence = 0.85F;
+    float TextureColorInfluence = static_cast<float>(kGrassSwitchBlendDefault) / 100.0F;
     float ClusterSize = 300.0F;
     // A cap per placement request; a cap that bites thins evenly
     // (ThinGrassAnchorsToLimit), it never cuts the index buffer short.

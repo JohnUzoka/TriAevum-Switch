@@ -194,6 +194,8 @@ GrassPlacementDiskKey GrassPlacementPersistentKey(const GrassAsyncPlacementReque
         content.Vector(*r.Vertices);
     if (r.Indices)
         content.Vector(*r.Indices);
+    if (r.Colors)
+        content.Vector(*r.Colors);
     if (r.Mask) {
         content.Add(r.Mask->Width);
         content.Add(r.Mask->Height);

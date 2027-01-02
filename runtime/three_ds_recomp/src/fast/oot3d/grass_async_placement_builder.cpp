@@ -156,6 +156,7 @@ std::shared_ptr<const GrassWorldPlacement> Build(const GrassAsyncPlacementReques
     world.Clusters = local.Clusters;
     world.ShadowGrid = request.ShadowGrid;
     world.SourceVertices = surface.Vertices;
+    if (request.Colors) world.SourceColors = *request.Colors;
     world.ModelToWorld = request.ModelToWorld;
     world.TransformBakedIntoVertices = request.TransformBakedIntoVertices;
     world.NormalOffset = request.NormalOffset;

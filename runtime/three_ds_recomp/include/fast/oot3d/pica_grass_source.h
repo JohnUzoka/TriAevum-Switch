@@ -16,6 +16,7 @@
 #include "fast/renderer3ds/pica_render_backend.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 #include <unordered_map>
@@ -31,10 +32,12 @@ struct PicaGrassSourceState {
 };
 
 // The draw must be an opaque world draw of the scene (the caller checks the
-// composition layer). Returns true when a mesh was published.
+// composition layer). Returns true when a mesh was published. `groundLight`
+// gives the draw's own light; it is called for published sources only.
 bool PublishPicaGrassSource(const Renderer3ds::PicaDrawView& draw, uint64_t frameId,
                             const InteractiveGrassSettings& settings, PicaGrassSourceState& state,
-                            uint64_t sequenceId, uint64_t drawOrder);
+                            uint64_t sequenceId, uint64_t drawOrder,
+                            const std::function<GrassGroundLighting()>& groundLight);
 
 // The placements of this frame's sources (the request side of
 // InteractiveGrassPass::Prepare without lighting, shadows or overlays): one

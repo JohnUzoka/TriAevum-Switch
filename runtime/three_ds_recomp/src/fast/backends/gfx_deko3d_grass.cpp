@@ -93,18 +93,16 @@ constexpr uint32_t kTuftBuffers = 2U;
 // No vertex attributes (the blade programs read their tufts from a buffer).
 constexpr DkVtxAttribState kNoAttribute{};
 
-// std140 GrassPlacement of grass_vsh.glsl / grass_fsh.glsl.
+// std140 GrassPlacement of grass_ground_light.glsl / grass_fsh.glsl.
 struct GrassPlacementUniforms {
     std::array<float, 16> PositionToClip{};
     std::array<float, 4> Depth{};    // scale, offset, w-buffer, explicit depth
     std::array<float, 4> FogColor{}; // rgb, mode
     std::array<std::array<float, 4>, 64> FogLut{};
-    std::array<std::array<float, 4>, 3> LightDirection{};
-    std::array<std::array<float, 4>, 3> LightDiffuse{};
-    std::array<std::array<float, 4>, 3> LightAmbient{};
-    std::array<float, 4> Eye{}; // xyz, active light count
+    std::array<float, 4> Eye{}; // xyz
+    Oot3d::GrassGroundLighting Ground;
 };
-static_assert(sizeof(GrassPlacementUniforms) == 1280U);
+static_assert(sizeof(GrassPlacementUniforms) == 1568U);
 
 // std140 GrassFrame of grass_vsh.glsl.
 struct GrassFrameUniforms {
@@ -401,6 +399,7 @@ struct GrassState {
     // The scene or the grounds' settings changed: its grounds of earlier
     // visits load ahead (UpdatePlacements).
     bool PreloadScene = true;
+    uint32_t GroundLightArea = 0xffffffffU; // LogGroundLight's last area
     // CatchUpCull in the log window.
     uint64_t CatchUps = 0;
     double CatchUpMs = 0.0, CatchUpMaxMs = 0.0;
@@ -491,16 +490,9 @@ FramePlacement BuildFramePlacement(const Oot3d::PicaGrassDrawable& drawable, con
             u.FogLut[entry / 2U][(entry % 2U) * 2U + 1U] = fog.Lut[entry][1];
         }
     }
-    const auto& shading = mesh.Shading;
-    for (size_t index = 0; index < shading.ActiveLightCount && index < 3U; ++index) {
-        const auto& light = shading.Lights[index];
-        u.LightDirection[index] = {light.DirectionWorldTowardSource[0], light.DirectionWorldTowardSource[1],
-                                   light.DirectionWorldTowardSource[2], light.Valid ? 1.0F : 0.0F};
-        u.LightDiffuse[index] = {light.Diffuse[0], light.Diffuse[1], light.Diffuse[2], 0.0F};
-        u.LightAmbient[index] = {light.Ambient[0], light.Ambient[1], light.Ambient[2], 0.0F};
-    }
+    u.Ground = mesh.Ground;
     const auto eye = Oot3d::GrassCameraFromProjection(push.PositionToClip).value_or(std::array<float, 3>{});
-    u.Eye = {eye[0], eye[1], eye[2], static_cast<float>(std::min<size_t>(shading.ActiveLightCount, 3U))};
+    u.Eye = {eye[0], eye[1], eye[2], 0.0F};
     return result;
 }
 
@@ -567,6 +559,19 @@ void LogStyle(const GrassState& state) {
                 Oot3d::GrassLodVerticesPerBlade(Oot3d::GrassStreamKind::Blades, state.Style),
                 Oot3d::GrassLodVerticesPerBlade(Oot3d::GrassStreamKind::Tufts, state.Style),
                 static_cast<double>(state.Stream.SingleBladeDistance));
+}
+
+// The light the grass of an area's first ground takes, once per area.
+void LogGroundLight(const Oot3d::PicaGrassDrawable& drawable) {
+    const auto& light = drawable.Mesh.Ground;
+    Deko3d::Log("grass: ground light base %.2f/%.2f/%.2f, %.0f lights (first %.2f/%.2f/%.2f up %.2f to %.2f), rim %.2f, "
+                "scale %.0f, vertex colours %s",
+                static_cast<double>(light.Base[0]), static_cast<double>(light.Base[1]),
+                static_cast<double>(light.Base[2]), static_cast<double>(light.Base[3]),
+                static_cast<double>(light.Color[0][0]), static_cast<double>(light.Color[0][1]),
+                static_cast<double>(light.Color[0][2]), static_cast<double>(light.Vector[0][1]),
+                static_cast<double>(light.Color[0][3]), static_cast<double>(light.Rim[0]),
+                static_cast<double>(light.RimColor[3]), drawable.Mesh.Colors ? "yes" : "no");
 }
 
 // config/grass_lod in deko3d.txt: what the next culls do.
@@ -754,7 +759,8 @@ bool GrassWorkPending() {
     return state->Placements->Stats().Queued != 0U && state->Placements->BuilderStats().Pending != 0U;
 }
 
-bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
+bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame,
+                      const std::function<Oot3d::GrassGroundLighting()>& groundLight) {
     GrassState* state = gGrass.load(std::memory_order_acquire);
     if (state == nullptr || state->Mode == Oot3d::GrassSwitchMode::Off ||
         draw.CompositionDomain != decltype(draw.CompositionDomain)::Scene ||
@@ -793,7 +799,7 @@ bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame) {
     } else {
         try {
             if (Oot3d::PublishPicaGrassSource(draw, frame, state->Settings, *state->Sources, frame,
-                                              state->DrawOrder++)) {
+                                              state->DrawOrder++, groundLight)) {
                 ++state->Published;
                 sourceDrawn();
                 if (const auto clip = Oot3d::GrassRigidModelToClip(draw.VertexUniformBytes, draw.FramebufferFlipped))
@@ -914,6 +920,10 @@ void UpdatePlacements(GrassState& state, uint64_t frame) {
                 for (const auto& drawable : drawables)
                     state.Frame.Add(drawable.Placement->Identity, drawable.Mesh.RenderTargetNamespace,
                                     drawable.Mesh.FramebufferColorPhysicalAddress, BuildFramePlacement(drawable, state));
+                if (!drawables.empty() && state.GroundLightArea != state.Area) {
+                    state.GroundLightArea = state.Area;
+                    LogGroundLight(drawables.front());
+                }
             }
         }
     } catch (const std::exception& exception) {

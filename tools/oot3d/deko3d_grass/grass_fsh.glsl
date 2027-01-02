@@ -10,12 +10,6 @@
 layout(std140, binding = 0) uniform GrassPlacement {
     mat4 grass_position_to_clip;
     vec4 grass_depth;              // scale, offset, w-buffer, explicit depth
-    vec4 grass_fog_color;          // rgb, mode (0 off, 1 regular, 2 flipped)
-    vec4 grass_fog_lut[64];
-    vec4 grass_light_direction[3];
-    vec4 grass_light_diffuse[3];
-    vec4 grass_light_ambient[3];
-    vec4 grass_eye;
 };
 #endif
 

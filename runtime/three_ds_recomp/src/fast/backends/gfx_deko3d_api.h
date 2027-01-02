@@ -618,8 +618,10 @@ class GfxRenderingAPIDeko3d final : public GfxRenderingAPI, public Renderer3ds::
 namespace Deko3d {
 // gfx_deko3d_grass.cpp: a scene draw of the frame (opaque world draws become
 // grass sources) and the end of the frame (placements, the next cull).
-// GrassObserveDraw returns whether the draw published a grass source.
-bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame);
+// GrassObserveDraw returns whether the draw published a grass source;
+// `groundLight` is called for those (the ground's own light, for its grass).
+bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame,
+                      const std::function<Oot3d::GrassGroundLighting()>& groundLight);
 void GrassEndFrame(uint64_t frame);
 // Frame start (EnsureFrame, after the texture hold): config/grass_hold's
 // wait for a scene's first grass (grass_scene_hold.h).
