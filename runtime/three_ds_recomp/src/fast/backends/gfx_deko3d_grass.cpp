@@ -321,6 +321,7 @@ struct GrassState {
     uint64_t SourceFrame = ~0ULL;
     uint64_t SourceNamespace = 0;
     uint32_t SourceColorAddress = 0;
+    Oot3d::GrassSourceCount SourceCount;
     // The target grass was last drawn into (its camera feeds the cull).
     uint64_t DrawnNamespace = 0;
     uint32_t DrawnColorAddress = 0;
@@ -782,6 +783,7 @@ bool GrassObserveDraw(const GfxNativePicaDrawView& draw, uint64_t frame,
             state->PointColorAddress == draw.FramebufferColorPhysicalAddress) {
             ++state->Points.SourcesAfter;
         }
+        state->SourceCount.Drawn(frame, state->Samples.IsSynthetic(frame));
         state->SourceFrame = frame;
         state->SourceNamespace = draw.RenderTargetNamespace;
         state->SourceColorAddress = draw.FramebufferColorPhysicalAddress;
@@ -1261,13 +1263,14 @@ void GrassEndFrame(uint64_t frame) {
         // a blended one is a dim over it); and how many frames drew their
         // grass at a cover, before such a dim.
         Log("grass: frame %llu band clipped %llu/%llu draws | bar pairs %llu | covers %llu opaque (%llu after the "
-            "grounds), %llu blended (%llu after) | at a cover %llu",
+            "grounds), %llu blended (%llu after) | at a cover %llu | before an effect %llu",
             static_cast<unsigned long long>(frame), static_cast<unsigned long long>(state->BandClipped),
             static_cast<unsigned long long>(state->BandFrames), static_cast<unsigned long long>(state->BarPairs),
             static_cast<unsigned long long>(state->CoverOpaque), static_cast<unsigned long long>(state->CoverOpaqueAfter),
             static_cast<unsigned long long>(state->CoverBlended),
             static_cast<unsigned long long>(state->CoverBlendedAfter),
-            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Cover)));
+            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Cover)),
+            static_cast<unsigned long long>(state->Points.At(Oot3d::GrassDrawPoint::Effect)));
     }
     state->Frames = 0;
     state->Published = 0;
@@ -1478,11 +1481,13 @@ void GfxRenderingAPIDeko3d::DrawGrass(const Deko3d::PicaTargetKey& key, Deko3d::
     // drawn to (its viewport, scissor and depth test: dynamic resolution and
     // widescreen included), at the first draw point after this target's grass
     // sources were drawn this frame (the placements of this frame are matched
-    // there): before a translucent world draw, an overlay (HUD, minimap, title
-    // card: drawn without depth, grass after them covers them) or the display
-    // transfer (grass_draw_point.h).
+    // there): before a translucent world draw, an effect (fireflies), an overlay
+    // (HUD, minimap, title card: drawn without depth, grass after them covers
+    // them) or the display transfer (grass_draw_point.h).
     const bool sources = state->SourceFrame == frame && state->SourceNamespace == key.Namespace &&
-                         state->SourceColorAddress == key.ColorAddress;
+                         state->SourceColorAddress == key.ColorAddress &&
+                         (point != Oot3d::GrassDrawPoint::Effect ||
+                          state->SourceCount.Complete(frame, state->Samples.IsSynthetic(frame)));
     const auto reach = mGrassPoints.Reach(point, &target, frame, sources);
     if (!reach.Draw) return;
     state->Points.Count(point, reach);

@@ -12,11 +12,14 @@
 //   TopScreen minimap, the area title card, messages). They are drawn over the
 //   finished scene without depth, so grass drawn after one covers it
 //   (0.1.2-test.16: the Lost Woods title card and minimap under the blades);
+// - Effect: before an effect of the scene (GrassEffectDraw: fireflies, dust,
+//   rain), once every ground of the frame is drawn. It tests the world's depth
+//   but leaves none, so grass drawn after one covers it, in front or behind;
 // - Transfer: before the display transfer copies the target out.
 // A point reached before the target's opaque world or before its sources of
-// the frame draws nothing, and the next point is tried. Sky and atmosphere
-// draws are no point: in 0.1.2-test.2 they came before the ground, and the
-// frame's placements were matched while still empty.
+// the frame draws nothing, and the next point is tried. Other sky and
+// atmosphere draws are no point: in 0.1.2-test.2 they came before the ground,
+// and the frame's placements were matched while still empty.
 
 #include "fast/renderer3ds/pica_composition.h"
 
@@ -41,8 +44,8 @@ namespace Fast::Oot3d {
 // way). Drawing after the dim left the blades a second, un-dimmed layer
 // (user: "right place but not the right color"): bright saturated blades
 // over a dark world.
-enum class GrassDrawPoint : uint8_t { Translucent, Overlay, Cover, Transfer };
-inline constexpr size_t kGrassDrawPointKinds = 4U;
+enum class GrassDrawPoint : uint8_t { Translucent, Overlay, Cover, Transfer, Effect };
+inline constexpr size_t kGrassDrawPointKinds = 5U;
 
 // What the backend's small-draw pass (gfx_deko3d_grass.cpp,
 // NotePicaLetterboxBar) recognised a small (16 vertices or fewer) draw as,
@@ -67,6 +70,18 @@ enum class GrassCoverKind : uint8_t { None, Bar, Cover };
            layer == Renderer3ds::PicaCompositionLayer::Ui;
 }
 
+// An effect in the scene: blended over the world it is depth-tested against,
+// writing no depth. The frontend tags these atmosphere (Object_Kankyo, the
+// effect batches) or leaves them unknown; a sky or a fog cover is not tested.
+[[nodiscard]] constexpr bool GrassEffectDraw(Renderer3ds::PicaCompositionDomain domain,
+                                             Renderer3ds::PicaCompositionLayer layer, bool blended, bool depthTested,
+                                             bool depthWritten) noexcept {
+    return domain == Renderer3ds::PicaCompositionDomain::Scene &&
+           (layer == Renderer3ds::PicaCompositionLayer::Atmosphere ||
+            layer == Renderer3ds::PicaCompositionLayer::Unknown) &&
+           blended && depthTested && !depthWritten;
+}
+
 // The draw point a PICA draw is (reached before it is drawn), if any.
 [[nodiscard]] constexpr std::optional<GrassDrawPoint> GrassDrawPointOf(Renderer3ds::PicaCompositionDomain domain,
                                                                        Renderer3ds::PicaCompositionLayer layer) noexcept {
@@ -77,6 +92,32 @@ enum class GrassCoverKind : uint8_t { None, Bar, Cover };
     if (GrassOverlayDraw(domain, layer)) return GrassDrawPoint::Overlay;
     return std::nullopt;
 }
+
+// Whether a frame's grounds are all drawn: as many as the last frame of its
+// kind had (an fps60 in-between frame can have fewer than a real one). An
+// effect can come between two grounds, and a ground drawn after the grass is
+// bare in that frame; with fewer grounds the effect is no point and the next
+// point is tried, as before.
+class GrassSourceCount {
+  public:
+    void Drawn(uint64_t frame, bool inBetween) noexcept {
+        auto& kind = mKinds[inBetween ? 1U : 0U];
+        if (kind.Frame != frame) kind = {frame, 0U, kind.Count};
+        ++kind.Count;
+    }
+    [[nodiscard]] bool Complete(uint64_t frame, bool inBetween) const noexcept {
+        const auto& kind = mKinds[inBetween ? 1U : 0U];
+        return kind.Frame == frame && kind.Previous != 0U && kind.Count >= kind.Previous;
+    }
+
+  private:
+    struct Kind {
+        uint64_t Frame = ~0ULL;
+        uint32_t Count = 0U;
+        uint32_t Previous = 0U;
+    };
+    std::array<Kind, 2> mKinds{};
+};
 
 struct GrassDrawPointReach {
     bool Draw = false;         // draw the grass now

@@ -560,13 +560,16 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         // config/grass = draw: before the first translucent world draw or the
         // first overlay (HUD, minimap, title card) into the target whose
         // opaque world and grass sources were drawn this frame (once per
-        // frame; grass_draw_point.h). Sky and unknown layers can come between
-        // opaque draws. A full-target world COVER that follows this frame's
+        // frame; grass_draw_point.h), or an effect once all of them were. Sky
+        // and unknown layers can come between opaque draws. A full-target world COVER that follows this frame's
         // grounds is a third point, and goes first of the three where it
         // exists: RecordPicaDraw below classifies the small quads and asks
         // the same gate (a cover before the grounds takes nothing).
         if (const auto point = Oot3d::GrassDrawPointOf(draw.CompositionDomain, draw.Composition.Layer)) {
             DrawGrass(key, *target, *point);
+        } else if (Oot3d::GrassEffectDraw(draw.CompositionDomain, draw.Composition.Layer, draw.Blend.Enabled,
+                                          draw.DepthTestEnabled, draw.DepthWriteEnabled)) {
+            DrawGrass(key, *target, Oot3d::GrassDrawPoint::Effect);
         }
     }
     laps.Lap(&GfxNativePicaDrawTimes::OverlayNs, "overlay");
