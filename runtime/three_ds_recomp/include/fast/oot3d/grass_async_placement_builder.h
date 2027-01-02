@@ -35,6 +35,8 @@ struct GrassAsyncPlacementRequest {
     bool TransformBakedIntoVertices = true;
     std::shared_ptr<const std::vector<GrassSourceVertex>> Vertices;
     std::shared_ptr<const std::vector<uint32_t>> Indices;
+    // The source's vertex colours: multiplied into the roots' ground colour.
+    std::shared_ptr<const std::vector<std::array<float, 3>>> Colors;
     std::shared_ptr<const GrassScalarMask> Mask;
     GrassTextureColorSource ColorSource;
     // Native renderer already owns the source RGBA; channel/color conversion is

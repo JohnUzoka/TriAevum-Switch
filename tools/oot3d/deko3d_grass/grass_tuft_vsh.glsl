@@ -61,18 +61,17 @@ void main() {
     float bendLength = length(bend);
     if (bendLength > grass_shape.z && bendLength > 0.0) bend *= grass_shape.z / bendLength;
 
-    // The tuft's camera-facing card and its light (the tuft normal of grass_vsh.glsl).
+    // The tuft's camera-facing card and its light (the ground's under it).
     vec3 toEye = grass_eye.xyz - base;
     vec2 flatToEye = length(toEye.xz) > 1.0e-3 ? normalize(toEye.xz) : vec2(0.0, 1.0);
     vec2 sideHalf = vec2(-flatToEye.y, flatToEye.x) * cardHalf;
-    vec3 normal = normalize(vec3(flatToEye.x, 0.0, flatToEye.y) * 0.5 + vec3(0.0, 1.0, 0.0));
-    vec3 light = grass_light(normalize(normal + grass_decode_normal(grass_normal)));
+    vec3 light = grass_shape.w < 0.5 ? vec3(1.0) : grass_ground_light(base, grass_decode_normal(grass_normal));
 
     // grass_vsh.glsl's colour is linear in the height y (0 root, 1 tip):
     // root and tip, lit, and the vertices interpolate them.
     vec4 ground = unpackUnorm4x8(grass_color);
-    vec3 root = mix(grass_root_color.rgb, ground.rgb * grass_brightness.x, grass_root_color.w) * light;
-    vec3 tip = mix(grass_tip_color.rgb, ground.rgb * grass_brightness.y, grass_root_color.w) * light;
+    vec3 root = grass_ground_tint(grass_root_color.rgb, ground, grass_brightness.x, grass_root_color.w, light);
+    vec3 tip = grass_ground_tint(grass_tip_color.rgb, ground, grass_brightness.y, grass_root_color.w, light);
 
     GrassTuft tuft;
     tuft.base_height = vec4(base, height);

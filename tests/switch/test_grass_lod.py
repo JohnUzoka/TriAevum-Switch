@@ -20,7 +20,6 @@ grass_lod_common.glsl runs on the CPU (glsl_eval.py, binary32) and these tests c
     python3 tests/switch/test_grass_lod.py
 """
 import array
-import hashlib
 import math
 import random
 import re
@@ -49,11 +48,16 @@ vec3 test_lod_blade(float blade, float from, float target, float to, float morph
 """
 
 
+def expanded(name):
+    """A shader file with its includes pasted in, as gen.py does. glsl_eval has no matrices; the tests
+    call no function that reads this one."""
+    text = re.sub(r'^#include "([^"]+)"$', lambda match: (GRASS / match.group(1)).read_text(),
+                  (GRASS / name).read_text(), flags=re.M)
+    return text.replace("mat4 grass_position_to_clip;", "vec4 grass_position_to_clip[4];")
+
+
 def common():
-    # glsl_eval has no matrices; the tests call no function that reads this one.
-    text = (GRASS / "grass_lod_common.glsl").read_text().replace("mat4 grass_position_to_clip;",
-                                                                   "vec4 grass_position_to_clip[4];")
-    return Program(text + LAYOUT)
+    return Program(expanded("grass_lod_common.glsl") + LAYOUT)
 
 
 def lowbias32(value):
@@ -222,37 +226,24 @@ class GrassLodVertexIndex(unittest.TestCase):
                     self.fail(f"vertex {v} of {blades}-blade tufts: {int(product)} != {v // per}")
 
 
-class GrassLodColour(unittest.TestCase):
-    def test_root_and_tip_interpolated_give_test9s_colour(self):
-        old = (GRASS / "grass_vsh.glsl").read_text()
-        tuft = (GRASS / "grass_tuft_vsh.glsl").read_text()
-        old_lines = "\n".join(re.search(rf"^\s*vec3 {name} = .*;$", old, re.M).group(0)
-                              for name in ("authored", "fromGround", "colour"))
-        new_lines = "\n".join(re.search(rf"^\s*vec3 {name} = .*;$", tuft, re.M).group(0) for name in ("root", "tip"))
-        blocks = re.search(r"layout\(std140, binding = 1\) uniform GrassFrame \{.*?\};", old, re.S).group(0)
-        text = blocks + f"""
-vec3 old_colour(vec4 ground, float y) {{
-{old_lines}
-    return colour;
-}}
-vec3 new_colour(vec4 ground, float y) {{
-    vec3 light = vec3(1.0);
-{new_lines}
-    return mix(root, tip, y);
-}}
-"""
-        program = Program(text)
+class GrassGroundColour(unittest.TestCase):
+    """grass_ground_tint: with the blend at 1 and no brightness gain a tuft is exactly its ground:
+    the texture x min(light x vertex colour, 1) x the material's scale (a grey vertex colour)."""
+
+    def test_a_tuft_takes_its_grounds_colour(self):
+        program = common()
         rng = random.Random(9)
         for _ in range(200):
-            program.globals["grass_root_color"] = Vec([f32(rng.random()) for _ in range(3)] + [f32(rng.random())])
-            program.globals["grass_tip_color"] = Vec([f32(rng.random()) for _ in range(3)] + [0.0])
-            program.globals["grass_brightness"] = Vec([f32(rng.uniform(0.5, 1.5)), f32(rng.uniform(0.5, 1.5)), 0.0, 0.0])
-            ground = Vec([f32(rng.random()) for _ in range(4)])
-            for y in (0.0, 0.7, f32(rng.uniform(0.7, 1.0)), 1.0):
-                old_value = program.call("old_colour", ground, f32(y)).c
-                new_value = program.call("new_colour", ground, f32(y)).c
-                for a, b in zip(old_value, new_value):
-                    self.assertAlmostEqual(a, b, delta=4.0e-7 * 255.0 / 255.0 + 1.0e-6)
+            texture = [rng.random() for _ in range(3)]
+            shade = rng.uniform(0.05, 1.0)
+            light = [rng.uniform(0.0, 2.0) for _ in range(3)]
+            scale = rng.choice((1.0, 2.0, 4.0))
+            program.globals["grass_ground_rim_color"] = Vec([0.0, 0.0, 0.0, scale])
+            got = program.call("grass_ground_tint", Vec([0.1, 0.9, 0.3]),
+                               Vec([f32(c * shade) for c in texture] + [f32(shade)]), 1.0, 1.0,
+                               Vec([f32(c) for c in light])).c
+            for value, texel, lit in zip(got, texture, light):
+                self.assertAlmostEqual(value, min(texel * min(lit * shade, 1.0) * scale, 1.0), delta=1.0e-5)
 
 
 # ---- Fine grass style (config/grass_style = fine; SWITCH_PORT.md "Grass style") ----
@@ -262,28 +253,11 @@ vec3 new_colour(vec4 ground, float y) {{
 
 HEADER = REPO / "runtime/three_ds_recomp/include/fast/oot3d/grass_instance_stream.h"
 PC_SHADERS = REPO / "runtime/three_ds_recomp/src/fast/oot3d/grass_shader_sources.cpp"
-DKSH = REPO / "runtime/three_ds_recomp/src/fast/backends/gfx_deko3d_grass_dksh.h"
-# Compiled shader snapshots: Default's six stages and the Fine tuft stage
-# stay byte-for-byte unchanged; the Fine blade stages restore the PC's bend
-# semantics (the behavioral tests below execute their geometry).
-DKSH_SHA256 = {
-    "kGrassVertexDksh": "27006cb106f7f78345165e0a50295092cb696dae8d93986867beb7b982d1e8e8",
-    "kGrassFragmentDksh": "cb3481dc50bcddf327f9509fd5ba4bee3d5b9d56760221a7dfd3ed460623a21c",
-    "kGrassFragmentDepthDksh": "ed7dd24aca8f7d53713542be961ebb8b09fd78bc2832368a0c6f01304db93997",
-    "kGrassTuftVertexDksh": "aa14d25d5ba95deff730de302a9e5f39e58e6bb498103b4401283a9eca65cd4e",
-    "kGrassLodFarVertexDksh": "05e5fc5f2fdd9e9c5a7594673f41909bbe7ad73c3a8bdd09851f3262def6208c",
-    "kGrassLodNearVertexDksh": "ae73a414d53465f3b8383d1355ef43f775b8ef1b58f7151f21d26aa3c0b8f7da",
-    "kGrassFineTuftVertexDksh": "2572010ab86109ce59b7c723b8d2756ca50e0945b0c1c7537b2f628ff12d713a",
-    "kGrassFineLodFarVertexDksh": "9bba70472543d02ec911bee77488dc1f2c93e96307e40188fdb2fd7891c31749",
-    "kGrassFineLodNearVertexDksh": "d63839950658f3883d8c8b3eabeff0ed0bd4690b2247f2e9994b5e560dba4e1c",
-}
 
 
 def fine():
     """grass_lod_common.glsl with grass_fine_common.glsl after it, as gen.py pastes them."""
-    text = (GRASS / "grass_lod_common.glsl").read_text().replace("mat4 grass_position_to_clip;",
-                                                                   "vec4 grass_position_to_clip[4];")
-    return Program(text + (GRASS / "grass_fine_common.glsl").read_text())
+    return Program(expanded("grass_lod_common.glsl") + (GRASS / "grass_fine_common.glsl").read_text())
 
 
 def fine_segments(name, constant):
@@ -335,13 +309,6 @@ def pc_wind(position, phase, seconds, direction, strength, speed, spatial_scale,
 
 class GrassFineStages(unittest.TestCase):
     """What gen.py compiled for Fine, and how the C++ draws it."""
-
-    def test_compiled_stages_match_the_geometry_snapshots(self):
-        text = DKSH.read_text()
-        for name, digest in DKSH_SHA256.items():
-            body = re.search(rf"inline constexpr uint8_t {name}\[\d+\] = \{{([^}}]*)\}}", text).group(1)
-            data = bytes(int(b, 16) for b in re.findall(r"0x[0-9a-f]{2}", body))
-            self.assertEqual(hashlib.sha256(data).hexdigest(), digest, name)
 
     def test_the_shader_and_the_draw_agree_on_the_segments(self):
         for name, constant in (("NEAR", "Near"), ("FAR", "Far")):

@@ -252,7 +252,7 @@ bool Resolve(const Renderer3ds::PicaDrawView& draw, uint64_t frameId, const Inte
     }
     cacheable = true;
 
-    const GrassGeometryRequest request{
+    GrassGeometryRequest request{
         draw.GeometryIdentity,
         draw.GeometryContentVersion,
         draw.GeometryIdentityAvailable,
@@ -268,6 +268,19 @@ bool Resolve(const Renderer3ds::PicaDrawView& draw, uint64_t frameId, const Inte
         draw.Topology,
         coordinates,
     };
+    // The ground's vertex colour: its baked shading, which the title's vertex
+    // program multiplies the light by (PicaVertexSurfaceLayout's tint).
+    if (const auto* surface = draw.TemporalVertexProgram.Hooks.SurfaceProgram();
+        surface != nullptr && ((booleanMask >> surface->TintBooleanUniform) & 1U) != 0U) {
+        const auto* color = FindAttribute(draw, surface->TintInputRegister);
+        const auto* binding = color != nullptr ? FindBinding(draw, color->Binding) : nullptr;
+        const size_t scale = uniformOffset(surface->TintScale.Uniform) + surface->TintScale.Component * sizeof(float);
+        if (binding != nullptr && color->ComponentCount >= 3U && draw.VertexUniformBytes.size() >= scale + sizeof(float)) {
+            request.Color = {binding->Bytes, binding->PerInstance ? 0U : binding->ByteStride, color->Format,
+                             color->ComponentCount, color->ByteOffset};
+            std::memcpy(&request.ColorScale, draw.VertexUniformBytes.data() + scale, sizeof(float));
+        }
+    }
     const auto geometry = state.Geometry.Resolve(request);
     if (geometry.Geometry == nullptr) {
         return false;
@@ -289,6 +302,7 @@ bool Resolve(const Renderer3ds::PicaDrawView& draw, uint64_t frameId, const Inte
     }
     mesh.CoordinateVersion = PicaGrassTextureCoordinateTransformVersion(coordinates);
     mesh.Alphas = geometry.Geometry->Alphas;
+    mesh.Colors = geometry.Geometry->Colors;
     mesh.GeometryId = geometry.Geometry->GeometryId;
     mesh.AnchorVersion = geometry.Geometry->AnchorVersion;
     mesh.ContentVersion = geometry.Geometry->ContentVersion;
@@ -393,6 +407,7 @@ const std::vector<PicaGrassDrawable>& PicaGrassPlacements::Update(uint64_t frame
             request.TransformBakedIntoVertices = mesh.TransformBakedIntoVertices;
             request.Vertices = mesh.Vertices;
             request.Indices = mesh.Indices;
+            request.Colors = mesh.Colors;
             request.LazyMaskTexture = rule.Target.Rgba8Hash;
             request.LazyColorTexture = mesh.ObservedTextureHash;
             request.Rule = rule;
@@ -426,7 +441,8 @@ const std::vector<PicaGrassDrawable>& PicaGrassPlacements::Update(uint64_t frame
 
 bool PublishPicaGrassSource(const Renderer3ds::PicaDrawView& draw, uint64_t frameId,
                             const InteractiveGrassSettings& settings, PicaGrassSourceState& state,
-                            uint64_t sequenceId, uint64_t drawOrder) {
+                            uint64_t sequenceId, uint64_t drawOrder,
+                            const std::function<GrassGroundLighting()>& groundLight) {
     if (state.Frame != frameId) {
         state.Frame = frameId;
         state.Occurrences.clear();
@@ -458,6 +474,7 @@ bool PublishPicaGrassSource(const Renderer3ds::PicaDrawView& draw, uint64_t fram
             mesh.SubmissionId = draw.SubmissionId;
             mesh.SequenceId = sequenceId;
             mesh.DrawOrder = drawOrder;
+            mesh.Ground = groundLight();
             GrassSceneBridge::Instance().Publish(std::move(mesh));
             return true;
         }
@@ -469,6 +486,7 @@ bool PublishPicaGrassSource(const Renderer3ds::PicaDrawView& draw, uint64_t fram
         state.Memo.Store(*key, resolved ? std::optional(mesh) : std::nullopt, frameId);
     }
     if (resolved) {
+        mesh.Ground = groundLight();
         GrassSceneBridge::Instance().Publish(std::move(mesh));
     }
     return resolved;

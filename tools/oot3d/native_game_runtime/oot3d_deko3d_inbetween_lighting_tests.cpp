@@ -50,9 +50,11 @@ class Deko3dLightingBackend final : public Oot3d::Renderer::PicaRenderBackend {
     struct Decision {
         Fast::Deko3d::PerPixelRefusal Refusal = Fast::Deko3d::PerPixelRefusal::None;
         R::PicaSurfaceLightingUniforms Block{};
+        std::optional<Fast::Oot3d::GrassGroundLighting> Ground; // for the draw's grass
     };
 
     R::PicaEnvironmentLighting Environment;
+    bool PerPixel = true;
     std::optional<R::PicaSurfaceLightingView> View;
     std::vector<Decision> Decisions;
 
@@ -62,6 +64,7 @@ class Deko3dLightingBackend final : public Oot3d::Renderer::PicaRenderBackend {
     bool SubmitPicaDraw(const Oot3d::Renderer::PicaDrawView& draw, std::string*) override {
         Decision decision;
         decision.Refusal = Fast::Deko3d::BuildPerPixelSurface(draw, Environment, View, decision.Block);
+        decision.Ground = Fast::Deko3d::BuildGrassGroundLighting(draw, Environment, PerPixel, View);
         Decisions.push_back(decision);
         return true;
     }
@@ -582,9 +585,93 @@ void TestLightingTransients() {
             "an atmosphere draw with a surface program is not a lost world model");
 }
 
+using V3 = std::array<float, 3>;
+
+// A ground's light for its grass (BuildGrassGroundLighting) at a base and
+// normal, as grass_ground_light.glsl sums it, without the rim.
+V3 GroundLight(const Fast::Oot3d::GrassGroundLighting& light, const V3& position, const V3& normal) {
+    V3 total{light.Base[0], light.Base[1], light.Base[2]};
+    for (size_t i = 0; i < static_cast<size_t>(light.Base[3]); ++i) {
+        V3 direction{light.Vector[i][0], light.Vector[i][1], light.Vector[i][2]};
+        float strength = 1.0F;
+        if (const float radius = light.Vector[i][3]; radius > 0.0F) {
+            float squared = 0.0F;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                direction[axis] -= position[axis];
+                squared += direction[axis] * direction[axis];
+            }
+            for (float& component : direction) component /= std::sqrt(squared);
+            strength = std::max(0.0F, 1.0F - squared / (radius * radius));
+        }
+        float facing = 0.0F;
+        for (size_t axis = 0; axis < 3; ++axis) facing += normal[axis] * direction[axis];
+        for (size_t channel = 0; channel < 3; ++channel)
+            total[channel] += light.Color[i][channel] * std::clamp(facing, 0.0F, light.Color[i][3]) * strength;
+    }
+    return total;
+}
+
+void RequireColor(const V3& value, const V3& want, const std::string& what) {
+    for (size_t channel = 0; channel < 3; ++channel)
+        Require(std::abs(value[channel] - want[channel]) < 1.0e-4F,
+                what + ": " + std::to_string(value[channel]) + ", want " + std::to_string(want[channel]));
+}
+
+// Grass takes its ground's light, whatever the camera: the game's vertex
+// light with "Lighting" native, the per-pixel block's otherwise.
+void TestGrassTakesTheGroundsLight() {
+    const auto program = CmbProgram();
+    auto sun = std::make_shared<R::PicaSceneDirectionalLights>();
+    sun->Count = 1;
+    sun->Lights[0] = {kSunIdentity, {0.6F, 0.8F, 0}, {0.9F, 0.75F, 0.55F}, true};
+    const V3 up{0, 1, 0}, away{1000, 0, 0};
+    for (const float yaw : {0.0F, 0.9F}) {
+        Deko3dLightingBackend backend;
+        const auto light = [&](bool perPixel, auto edit) {
+            auto plan = LitDraw({yaw, 30.0F * yaw, {0, 60, 0}}, program, sun);
+            edit(plan);
+            backend.PerPixel = perPixel;
+            backend.Decisions.clear();
+            std::string error;
+            Require(SubmitOot3dPicaVulkanDrawPlan(backend, plan, &error), error);
+            Require(backend.Decisions.back().Ground.has_value(), "a ground draw has a light for its grass");
+            return *backend.Decisions.back().Ground;
+        };
+        // Lit ground: material ambient 0.6 and diffuse 0.8. The title's
+        // uniform is the way the light travels.
+        const auto native = light(false, [](auto& plan) {
+            for (size_t axis = 0; axis < 3; ++axis) plan.VertexShader.Uniforms.Floats[80][axis] *= -1.0F;
+        });
+        RequireColor(GroundLight(native, away, up), {0.18F + 0.576F, 0.18F + 0.48F, 0.21F + 0.352F},
+                     "native light, sun at N.L 0.8");
+        RequireColor(GroundLight(native, away, {-1, 0, 0}), {0.18F, 0.18F, 0.21F},
+                     "native light, facing away: ambient only, no |N.L|");
+        RequireColor(GroundLight(light(false, [](auto& plan) { plan.VertexShader.Uniforms.BooleanMask = 0; }), away, up),
+                     {1, 1, 1}, "unlit ground: its vertex colour alone");
+
+        // Baked ground (the title's outdoor rooms: no diffuse in the
+        // material) keeps its native colour where it is flat, under any
+        // scene profile; a slope away from the sun is darker.
+        for (const float ambient : {0.3F, 0.6F}) {
+            backend.Environment = SceneEnvironment();
+            backend.Environment.NativeDirectStrength = 0.0F;
+            backend.Environment.NativeAmbientStrength = ambient;
+            backend.Environment.AmbientIntensity = ambient;
+            const auto ground = light(true, [](auto& plan) { plan.VertexShader.Uniforms.Floats[8] = {0, 0, 0, 1}; });
+            RequireColor(GroundLight(ground, away, up), {0.18F, 0.18F, 0.21F}, "flat baked ground");
+            Require(GroundLight(ground, away, {-0.6F, 0.8F, 0})[0] < 0.17F, "a baked slope away from the sun");
+            // Navi, 60 above the base, reach 120: added on top (x 0.75 x ambient 0.6).
+            RequireColor(GroundLight(ground, {0, 0, 0}, up), {0.18F + 0.27F, 0.18F + 0.36F, 0.21F + 0.45F},
+                         "a point light on the ground under it");
+            Require(ground.Rim[0] == 0.5F, "the ground's rim light");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
+    TestGrassTakesTheGroundsLight();
     TestInBetweenLightsLikeRealFrames(0.5F, "alpha 1/2");
     TestInBetweenLightsLikeRealFrames(0.25F, "alpha 1/4");
     TestFrameKindLog();

@@ -512,7 +512,11 @@ bool GfxRenderingAPIDeko3d::SubmitPicaDraw(const GfxNativePicaDrawView& draw, st
         ResolvePicaTextureCopy();
     }
     EnsureFrame();
-    const bool grassSource = Deko3d::GrassObserveDraw(draw, mDevice.Frame()); // config/grass
+    const bool grassSource = Deko3d::GrassObserveDraw(draw, mDevice.Frame(), [&] { // config/grass
+        return Deko3d::BuildGrassGroundLighting(draw, mLightingEnvironment,
+                                                mLightingMode == Deko3d::LightingMode::PerPixel, mLightingView)
+            .value_or(Oot3d::GrassGroundLighting{});
+    });
     ObservePlayerShadowDraw(draw);                                            // config/simple_shadow
     laps.Lap(&GfxNativePicaDrawTimes::FrameNs, "frame");
 

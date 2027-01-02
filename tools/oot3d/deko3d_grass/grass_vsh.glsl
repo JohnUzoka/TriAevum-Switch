@@ -11,7 +11,8 @@
 //   facing and lean, one segment. From grass_distance.z to grass_distance.w
 //   every vertex moves from its blade to its tuft place (no tuft changes at
 //   once as the camera moves); the stream's two kinds only split the draws.
-// Light (the source draw's PICA vertex lights) and fog (its PICA fog LUT)
+// Light (the ground's own under the tuft, grass_ground_light.glsl) and fog
+// (the source draw's PICA fog LUT)
 // are evaluated here, per vertex; the fragment program only writes the colour.
 //
 // Instance stream: GrassStreamInstance (grass_instance_stream.h), 32 bytes.
@@ -21,17 +22,7 @@ layout(location = 2) in uint grass_normal;          // octahedral snorm16 x2
 layout(location = 3) in uint grass_color;           // RGBA8 ground colour
 layout(location = 4) in uint grass_width_phase_fade;
 
-// Per placement (the source draw): GrassPlacementUniforms in gfx_deko3d_grass.cpp.
-layout(std140, binding = 0) uniform GrassPlacement {
-    mat4 grass_position_to_clip;   // world -> PICA clip of the source draw
-    vec4 grass_depth;              // scale, offset, w-buffer, explicit depth
-    vec4 grass_fog_color;          // rgb, mode (0 off, 1 regular, 2 flipped)
-    vec4 grass_fog_lut[64];        // 128 (value, delta) pairs
-    vec4 grass_light_direction[3]; // world, toward the source; w = valid
-    vec4 grass_light_diffuse[3];
-    vec4 grass_light_ambient[3];
-    vec4 grass_eye;                // xyz eye; w = active light count
-};
+#include "grass_ground_light.glsl"
 
 // Per frame and kind: GrassFrameUniforms in gfx_deko3d_grass.cpp.
 layout(std140, binding = 1) uniform GrassFrame {
@@ -79,20 +70,6 @@ float grass_fog(float picaDepth) {
     return clamp(value.x + value.y * (index - entryIndex), 0.0, 1.0);
 }
 
-// EvaluateGrassLighting (grass_shading_environment.cpp): ambient plus diffuse
-// with |N.L| (the blades are two-sided), clamped.
-vec3 grass_light(vec3 normal) {
-    int count = int(grass_eye.w);
-    if (count == 0 || grass_shape.w < 0.5) return vec3(1.0);
-    vec3 total = vec3(0.0);
-    for (int i = 0; i < 3; ++i) {
-        if (i >= count || grass_light_direction[i].w < 0.5) continue;
-        float diffuse = abs(clamp(dot(normal, grass_light_direction[i].xyz), -1.0, 1.0));
-        total += grass_light_ambient[i].rgb + grass_light_diffuse[i].rgb * diffuse;
-    }
-    return clamp(total, 0.0, 1.0);
-}
-
 void main() {
     vec3 base = grass_position_height.xyz;
     float fade = float(grass_width_phase_fade >> 24u) / 255.0;
@@ -131,7 +108,6 @@ void main() {
     vec3 toEye = grass_eye.xyz - base;
     vec2 flatToEye = length(toEye.xz) > 1.0e-3 ? normalize(toEye.xz) : vec2(0.0, 1.0);
     vec3 position = base;
-    vec3 normal = vec3(0.0, 1.0, 0.0);
     float y = 0.0; // 0 at the root, up to 1 at the tallest tip (the colour ramp)
     float seed = fract(phase * 0.1591549 + base.x * 0.0137 + base.z * 0.0071);
     // Base left, base right, tip of blade `blade`.
@@ -156,7 +132,6 @@ void main() {
         position = base + side * ((x * 2.0 - 1.0) * cardHalf) + vec3(0.0, height * y, 0.0);
         position.xz += bend * (height * y * y);
         position.y -= dot(bend, bend) * height * 0.3 * y * y;
-        normal = normalize(vec3(flatToEye.x, 0.0, flatToEye.y) * 0.5 + vec3(0.0, 1.0, 0.0));
     }
     if (tuftShare < 1.0) {
         // One segment per blade, each with its own facing and lean. A blade
@@ -179,19 +154,16 @@ void main() {
         } else {
             bladePosition = root + vec3(facing.x, 0.0, facing.y) * (corner == 0u ? -1.32 * halfWidth : 1.32 * halfWidth);
         }
-        vec3 bladeNormal = normalize(vec3(-facing.y, 0.6, facing.x));
         float bladeY = corner == 2u ? 1.0 : 0.0;
         position = mix(bladePosition, position, tuftShare);
-        normal = normalize(mix(bladeNormal, normal, tuftShare));
         y = mix(bladeY, y, tuftShare);
     }
 
     vec4 ground = unpackUnorm4x8(grass_color);
-    vec3 authored = mix(grass_root_color.rgb, grass_tip_color.rgb, y);
-    vec3 fromGround = ground.rgb * mix(grass_brightness.x, grass_brightness.y, y);
-    vec3 colour = mix(authored, fromGround, grass_root_color.w);
-    vec3 groundNormal = grass_decode_normal(grass_normal);
-    colour *= grass_light(normalize(normal + groundNormal));
+    vec3 light = grass_shape.w < 0.5 ? vec3(1.0) : grass_ground_light(base, grass_decode_normal(grass_normal));
+    vec3 root = grass_ground_tint(grass_root_color.rgb, ground, grass_brightness.x, grass_root_color.w, light);
+    vec3 tip = grass_ground_tint(grass_tip_color.rgb, ground, grass_brightness.y, grass_root_color.w, light);
+    vec3 colour = mix(root, tip, y);
 
     vec4 clip = grass_position_to_clip * vec4(position, 1.0);
     // Fog per vertex (the factor was interpolated per vertex before too).

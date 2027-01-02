@@ -51,6 +51,7 @@ struct GrassSceneMesh {
     // instance is observed, including gaps between presentation frames.
     bool PreserveWorldAnchor = false;
     GrassShadingEnvironment Shading;
+    GrassGroundLighting Ground; // deko3d: this frame's light of the ground
     std::shared_ptr<const std::vector<GrassSourceVertex>> Vertices;
     std::shared_ptr<const std::vector<uint32_t>> Indices;
     uint64_t DrawOrder = 0;
@@ -61,6 +62,8 @@ struct GrassSceneMesh {
     // Non-null only for room overlays; these are never indexed as grass sources.
     std::shared_ptr<const GrassOverlayAlpha> Overlay;
     std::shared_ptr<const std::vector<float>> Alphas;
+    // deko3d: the ground's vertex colours (its baked shading), when it has any.
+    std::shared_ptr<const std::vector<std::array<float, 3>>> Colors;
     uint64_t CoordinateVersion = 0;
     // Native draw memo already resolved the immutable catalog identity.
     bool ObservedTextureResolved = false;

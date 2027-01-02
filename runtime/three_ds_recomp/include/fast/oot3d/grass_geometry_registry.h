@@ -36,6 +36,9 @@ struct GrassGeometryRequest {
     // Optional native primary-alpha input, only requested by overlay capture.
     GrassGeometryAttributeStream Alpha;
     float AlphaScale = 1.0F;
+    // Optional native vertex colour (rgb), only requested by deko3d.
+    GrassGeometryAttributeStream Color;
+    float ColorScale = 1.0F;
 };
 
 struct GrassPreparedGeometry {
@@ -46,6 +49,7 @@ struct GrassPreparedGeometry {
     std::shared_ptr<const std::vector<GrassSourceVertex>> Vertices;
     std::shared_ptr<const std::vector<uint32_t>> Indices;
     std::shared_ptr<const std::vector<float>> Alphas;
+    std::shared_ptr<const std::vector<std::array<float, 3>>> Colors;
 };
 
 struct GrassGeometryRegistryStats {

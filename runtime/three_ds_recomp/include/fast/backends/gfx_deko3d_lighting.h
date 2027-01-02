@@ -29,6 +29,7 @@
 #include "fast/backends/gfx_deko3d_programs.h"
 #include "fast/backends/gfx_deko3d_shader_pack.h"
 #include "fast/oot3d/graphics_settings.h"
+#include "fast/oot3d/grass_shading_environment.h"
 #include "fast/renderer3ds/pica_shader_hooks.h"
 #include "fast/renderer3ds/pica_surface_lighting.h"
 
@@ -412,6 +413,13 @@ class LightingTransientWatch {
                                                    const Renderer3ds::PicaEnvironmentLighting& environment,
                                                    std::optional<Renderer3ds::PicaSurfaceLightingView>& view,
                                                    Renderer3ds::PicaSurfaceLightingUniforms& block);
+
+// The light a ground's own draw gets, for its grass: the per-pixel block's
+// with `perPixel` (where the draw is admitted), else the title's vertex
+// lights. nullopt without the title's surface program or a camera.
+[[nodiscard]] std::optional<Oot3d::GrassGroundLighting> BuildGrassGroundLighting(
+    const Renderer3ds::PicaDrawView& draw, const Renderer3ds::PicaEnvironmentLighting& environment, bool perPixel,
+    std::optional<Renderer3ds::PicaSurfaceLightingView>& view);
 
 // Per-pixel shading only for draws that write depth: a depth-less draw
 // (translucency, effects) is shaded again under what covers it. The blend

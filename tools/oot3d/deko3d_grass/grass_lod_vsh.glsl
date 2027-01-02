@@ -10,9 +10,8 @@
 //   (the cull worker leaves single blades and their turn into tufts to the
 //   near draw). The tuft's lit root and tip colours, fog per vertex.
 // - GRASS_LOD_NEAR: 5 blades, single blades within grass_distance.z turning
-//   into the tuft from there to grass_distance.w as grass_vsh.glsl does,
-//   their per-blade light per vertex (the instance read for its width
-//   axis, ground normal and colour).
+//   into the tuft from there to grass_distance.w as grass_vsh.glsl does (the
+//   instance read for its width axis), in the tuft's colours.
 // The fragment programs are grass_fsh.glsl's.
 
 #include "grass_lod_common.glsl"
@@ -82,20 +81,10 @@ void main() {
         } else {
             bladePosition = root + vec3(facing.x, 0.0, facing.y) * (corner == 0u ? -1.32 * halfWidth : 1.32 * halfWidth);
         }
-        vec3 bladeNormal = normalize(vec3(-facing.y, 0.6, facing.x));
         float bladeY = corner == 2u ? 1.0 : 0.0;
-        // The tuft's normal: its card faces the camera (sideHalf is the
-        // camera direction turned a quarter, times the card's half width).
-        vec2 flatToEye = dot(sideHalf, sideHalf) > 0.0 ? normalize(vec2(sideHalf.y, -sideHalf.x)) : vec2(0.0, 1.0);
-        vec3 tuftNormal = normalize(vec3(flatToEye.x, 0.0, flatToEye.y) * 0.5 + vec3(0.0, 1.0, 0.0));
         position = mix(bladePosition, position, tuftShare);
-        vec3 normal = normalize(mix(bladeNormal, tuftNormal, tuftShare));
         y = mix(bladeY, y, tuftShare);
-        vec4 ground = unpackUnorm4x8(instance.z);
-        vec3 authored = mix(grass_root_color.rgb, grass_tip_color.rgb, y);
-        vec3 fromGround = ground.rgb * mix(grass_brightness.x, grass_brightness.y, y);
-        colour = mix(authored, fromGround, grass_root_color.w) *
-                 grass_light(normalize(normal + grass_decode_normal(instance.y)));
+        colour = mix(tuft.root_seed.rgb, tuft.tip_level.rgb, y);
     }
 #endif
     grass_emit(position, colour, grass_shade);

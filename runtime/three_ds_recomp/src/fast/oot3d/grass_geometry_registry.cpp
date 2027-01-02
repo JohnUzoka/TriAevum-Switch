@@ -84,6 +84,11 @@ bool ReadAttribute(const GrassGeometryAttributeStream& stream, uint32_t vertexIn
     return true;
 }
 
+bool ReadConstantAttribute(GrassGeometryAttributeStream stream, std::span<float> output) noexcept {
+    stream.ByteStride = 1U; // vertex 0 only
+    return ReadAttribute(stream, 0U, output);
+}
+
 uint64_t StructuralSignature(const GrassGeometryRequest& request) noexcept {
     uint64_t hash = kFnvOffset;
     const auto hashStream = [&hash](const GrassGeometryAttributeStream& stream) {
@@ -99,6 +104,10 @@ uint64_t StructuralSignature(const GrassGeometryRequest& request) noexcept {
         hashStream(request.Alpha);
     if (!request.Alpha.Bytes.empty() || request.AlphaScale != 1.0F)
         HashValue(hash, request.AlphaScale);
+    if (!request.Color.Bytes.empty()) {
+        hashStream(request.Color);
+        HashValue(hash, request.ColorScale);
+    }
     HashValue(hash, request.IndexBytes.size());
     HashValue(hash, request.Indexed);
     HashValue(hash, request.IndicesAre16Bit);
@@ -128,6 +137,8 @@ uint64_t DynamicGeometryId(const GrassGeometryRequest& request, uint64_t structu
     HashBytes(hash, request.IndexBytes);
     if (!request.Alpha.Bytes.empty())
         HashBytes(hash, request.Alpha.Bytes);
+    if (!request.Color.Bytes.empty())
+        HashBytes(hash, request.Color.Bytes);
     return hash == 0U ? 1U : hash;
 }
 
@@ -151,6 +162,9 @@ bool BuildPreparedGeometry(const GrassGeometryRequest& request, uint64_t structu
     std::shared_ptr<std::vector<float>> alphas;
     if (!request.Alpha.Bytes.empty() || request.AlphaScale != 1.0F)
         alphas = std::make_shared<std::vector<float>>(availableVertices);
+    std::shared_ptr<std::vector<std::array<float, 3>>> colors;
+    if (!request.Color.Bytes.empty())
+        colors = std::make_shared<std::vector<std::array<float, 3>>>(availableVertices);
     for (uint32_t vertex = 0; vertex < availableVertices; ++vertex) {
         std::array<float, 2> rawUv{};
         if (!ReadAttribute(request.Position, vertex, (*vertices)[vertex].Position) ||
@@ -166,6 +180,18 @@ bool BuildPreparedGeometry(const GrassGeometryRequest& request, uint64_t structu
             if (!std::isfinite(alpha))
                 return false;
             (*alphas)[vertex] = std::min(std::abs(alpha), 1.0F); // native vertex output conversion
+        }
+        if (colors) {
+            auto& color = (*colors)[vertex];
+            // A stride of 0 is one colour for the whole mesh.
+            if (request.Color.ByteStride != 0U ? !ReadAttribute(request.Color, vertex, color)
+                                               : !ReadConstantAttribute(request.Color, color))
+                return false;
+            for (float& channel : color) {
+                channel = std::min(std::abs(channel * request.ColorScale), 1.0F);
+                if (!std::isfinite(channel))
+                    return false;
+            }
         }
     }
 
@@ -219,6 +245,7 @@ bool BuildPreparedGeometry(const GrassGeometryRequest& request, uint64_t structu
     prepared.Vertices = std::move(vertices);
     prepared.Indices = std::move(indices);
     prepared.Alphas = std::move(alphas);
+    prepared.Colors = std::move(colors);
     return true;
 }
 

@@ -110,6 +110,9 @@ struct GrassWorldPlacementRequest {
     // Optional spatial instances of the texture-colour grid. Never part of RGB.
     bool ShadowGrid = false;
     std::span<const GrassSourceVertex> SourceVertices;
+    // The source's vertex colours (rgb 0..1). With them SurfaceColor is the
+    // texture times that colour, and its alpha the colour's brightness.
+    std::span<const std::array<float, 3>> SourceColors;
     std::array<float, 16> ModelToWorld{};
     bool TransformBakedIntoVertices = true;
     float NormalOffset = 0.0F;

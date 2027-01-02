@@ -3,17 +3,7 @@
 // program says #include "grass_lod_common.glsl" (uam has no #include).
 // grass_vsh.glsl (config/grass_lod = 0, test.9's grass) does not use it.
 
-// Per placement: GrassPlacementUniforms in gfx_deko3d_grass.cpp (as grass_vsh.glsl).
-layout(std140, binding = 0) uniform GrassPlacement {
-    mat4 grass_position_to_clip;   // world -> PICA clip of the source draw
-    vec4 grass_depth;              // scale, offset, w-buffer, explicit depth
-    vec4 grass_fog_color;          // rgb, mode (0 off, 1 regular, 2 flipped)
-    vec4 grass_fog_lut[64];        // 128 (value, delta) pairs
-    vec4 grass_light_direction[3]; // world, toward the source; w = valid
-    vec4 grass_light_diffuse[3];
-    vec4 grass_light_ambient[3];
-    vec4 grass_eye;                // xyz eye; w = active light count
-};
+#include "grass_ground_light.glsl"
 
 // Per frame: GrassFrameUniforms in gfx_deko3d_grass.cpp (as grass_vsh.glsl).
 layout(std140, binding = 1) uniform GrassFrame {
@@ -133,19 +123,6 @@ float grass_fog(float picaDepth) {
     vec4 pair = grass_fog_lut[entry >> 1];
     vec2 value = (entry & 1) == 0 ? pair.xy : pair.zw;
     return clamp(value.x + value.y * (index - entryIndex), 0.0, 1.0);
-}
-
-// EvaluateGrassLighting (as grass_vsh.glsl): ambient plus diffuse with |N.L|, clamped.
-vec3 grass_light(vec3 normal) {
-    int count = int(grass_eye.w);
-    if (count == 0 || grass_shape.w < 0.5) return vec3(1.0);
-    vec3 total = vec3(0.0);
-    for (int i = 0; i < 3; ++i) {
-        if (i >= count || grass_light_direction[i].w < 0.5) continue;
-        float diffuse = abs(clamp(dot(normal, grass_light_direction[i].xyz), -1.0, 1.0));
-        total += grass_light_ambient[i].rgb + grass_light_diffuse[i].rgb * diffuse;
-    }
-    return clamp(total, 0.0, 1.0);
 }
 
 // Clip position and colour out, as grass_vsh.glsl ends: fog per vertex, the

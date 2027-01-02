@@ -10,7 +10,10 @@
 #include "fast/renderer3ds/pica_composition.h"
 #include "fast/renderer3ds/pica_render_backend.h"
 #include "fast/renderer3ds/pica_surface_appearance.h"
+#include "fast/renderer3ds/pica_surface_passthrough_scale.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -283,6 +286,159 @@ PerPixelRefusal BuildPerPixelSurface(const Renderer3ds::PicaDrawView& draw,
         Renderer3ds::AssignPicaSurfaceRim(block, environment.Rim);
     }
     return PerPixelRefusal::None;
+}
+
+std::optional<Oot3d::GrassGroundLighting> BuildGrassGroundLighting(
+    const Renderer3ds::PicaDrawView& draw, const Renderer3ds::PicaEnvironmentLighting& environment, bool perPixel,
+    std::optional<Renderer3ds::PicaSurfaceLightingView>& view) {
+    using V3 = std::array<float, 3>;
+    const auto& hooks = draw.TemporalVertexProgram.Hooks;
+    if (hooks.SurfaceProgram() == nullptr || !draw.LightBinding.WorldToView ||
+        draw.VertexUniformBytes.size() < Oot3d::kPicaPackedVertexFloatOffset)
+        return std::nullopt;
+    if (!view || view->WorldToView != *draw.LightBinding.WorldToView)
+        view = Renderer3ds::BuildPicaSurfaceLightingView(*draw.LightBinding.WorldToView);
+    if (!view) return std::nullopt;
+    uint32_t booleans = 0U;
+    std::memcpy(&booleans, draw.VertexUniformBytes.data() + Oot3d::kPicaPackedVertexBooleanMaskOffset,
+                sizeof(booleans));
+    const auto floats = draw.VertexUniformBytes.subspan(Oot3d::kPicaPackedVertexFloatOffset);
+    Renderer3ds::PicaSurfaceLightingUniforms block;
+    if (!perPixel || BuildPerPixelSurface(draw, environment, view, block) != PerPixelRefusal::None) {
+        const auto native = Renderer3ds::BuildPicaSurfaceLightingUniforms(hooks, booleans, floats, {}, {}, &*view);
+        if (!native) return std::nullopt;
+        block = *native;
+    }
+
+    Oot3d::GrassGroundLighting light;
+    const auto& rows = view->ViewToWorldLinear;
+    const auto toWorld = [&](const std::array<float, 4>& v) {
+        V3 world{};
+        for (size_t row = 0; row < 3U; ++row)
+            for (size_t axis = 0; axis < 3U; ++axis) world[row] += rows[row][axis] * v[axis];
+        return world;
+    };
+    const auto unit = [](V3 v) {
+        const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (length > 1.0e-10F)
+            for (float& component : v) component /= length;
+        return v;
+    };
+    const auto dot = [](const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    size_t count = 0U;
+    const auto add = [&](const V3& vector, float radius, const V3& color, float limit) {
+        if (count == light.Vector.size() || (color[0] == 0.0F && color[1] == 0.0F && color[2] == 0.0F)) return;
+        light.Vector[count] = {vector[0], vector[1], vector[2], radius};
+        light.Color[count] = {color[0], color[1], color[2], limit};
+        ++count;
+    };
+    const auto scaled = [](const std::array<float, 4>& color, const V3& by) {
+        return V3{color[0] * by[0], color[1] * by[1], color[2] * by[2]};
+    };
+    const auto uniformly = [](float value) { return V3{value, value, value}; };
+    // A view-space light position in the world.
+    const auto worldPosition = [&](const std::array<float, 4>& position) {
+        return toWorld({position[0] - view->Rows[0][3], position[1] - view->Rows[1][3],
+                        position[2] - view->Rows[2][3], 0.0F});
+    };
+
+    // pica_surface_primary (gfx_deko3d_lighting.cpp), term by term.
+    const bool lit = block.Control[0] != 0U;
+    const bool environmentOn = block.EnvironmentParameters[3] != 0.0F;
+    const bool baked = block.BakedReferenceUp[3] != 0.0F;
+    V3 base{};
+    if (baked) {
+        // native colour x response / reference; the reference is the same for
+        // every normal. The native colour of baked ground is its ambient.
+        V3 native = uniformly(1.0F);
+        if (lit) {
+            const auto title = Renderer3ds::ReadPicaNativeSurfaceLighting(hooks, booleans, floats);
+            if (!title) return std::nullopt;
+            native = scaled(title->ResolvedAmbient, uniformly(1.0F));
+        }
+        const V3 up = unit(toWorld(block.BakedReferenceUp));
+        for (size_t channel = 0; channel < 3U; ++channel)
+            base[channel] = lit ? block.ResolvedAmbient[channel]
+                                : block.EnvironmentParameters[1] + block.EnvironmentAmbient[channel];
+        V3 reference = base;
+        struct Directional {
+            V3 Direction, Color;
+            float Limit;
+        };
+        std::array<Directional, 4> sources{};
+        size_t sourceCount = 0U;
+        const auto source = [&](const std::array<float, 4>& direction, const V3& color, const V3& referenceColor) {
+            const V3 world = unit(toWorld(direction));
+            const float limit = std::max(dot(up, world), 0.0F);
+            for (size_t channel = 0; channel < 3U; ++channel) reference[channel] += referenceColor[channel] * limit;
+            sources[sourceCount++] = {world, color, limit};
+        };
+        if (environmentOn) {
+            const auto key = scaled(block.EnvironmentColors[0], uniformly(block.EnvironmentDirections[0][3]));
+            source(block.EnvironmentDirections[0], key, scaled(block.BakedReferenceKey, uniformly(1.0F)));
+            const auto fill = scaled(block.EnvironmentColors[1], uniformly(block.EnvironmentDirections[1][3]));
+            source(block.EnvironmentDirections[1], fill, fill);
+        }
+        for (uint32_t slot = 0; slot < std::min(block.Control[2], 2U); ++slot) {
+            const auto color = scaled(block.SceneDirectionalColors[slot], uniformly(1.0F));
+            source(block.SceneDirections[slot], color, color);
+        }
+        V3 gain{};
+        for (size_t channel = 0; channel < 3U; ++channel) {
+            gain[channel] = native[channel] / std::max(reference[channel], 1.0e-6F);
+            base[channel] *= gain[channel];
+        }
+        for (size_t index = 0; index < sourceCount; ++index) {
+            const auto& s = sources[index];
+            add(s.Direction, 0.0F, {s.Color[0] * gain[0], s.Color[1] * gain[1], s.Color[2] * gain[2]}, s.Limit);
+        }
+    } else {
+        const bool replaced = lit || (environmentOn && (block.Control[3] & 1U) == 0U);
+        if (!replaced) base = uniformly(1.0F);
+        if (lit || environmentOn) {
+            for (size_t channel = 0; channel < 3U; ++channel) base[channel] += block.ResolvedAmbient[channel];
+            const float nativeGain = environmentOn ? block.EnvironmentParameters[0] : 1.0F;
+            if (lit && nativeGain != 0.0F) {
+                for (const auto& native : block.Lights) {
+                    if (native.DirectionEnabled[3] == 0.0F) continue;
+                    const V3 color = scaled(native.Diffuse, scaled(block.MaterialDiffuse, uniformly(nativeGain)));
+                    const float radius = native.PositionRadius[3];
+                    // The title's directions are used as they are (not normalized).
+                    add(radius > 0.0F ? worldPosition(native.PositionRadius) : toWorld(native.DirectionEnabled), radius,
+                        color, 1.0e6F);
+                }
+            }
+            if (environmentOn) {
+                for (size_t slot = 0; slot < 2U; ++slot)
+                    add(unit(toWorld(block.EnvironmentDirections[slot])), 0.0F,
+                        scaled(block.EnvironmentColors[slot],
+                               uniformly(std::max(block.EnvironmentDirections[slot][3], 0.0F))),
+                        1.0F);
+            }
+        }
+        for (uint32_t slot = 0; slot < std::min(block.Control[2], 2U); ++slot)
+            add(unit(toWorld(block.SceneDirections[slot])), 0.0F,
+                scaled(block.SceneDirectionalColors[slot], uniformly(1.0F)), 1.0F);
+    }
+    for (uint32_t slot = 0; slot < std::min(block.Control[1], kMaximumSurfacePointLights); ++slot) {
+        const auto& point = block.ScenePoints[slot];
+        if (point.PositionRadius[3] > 0.0F)
+            add(worldPosition(point.PositionRadius), point.PositionRadius[3], scaled(point.Color, uniformly(1.0F)),
+                1.0F);
+    }
+    light.Base = {base[0], base[1], base[2], static_cast<float>(count)};
+    // The independent rim has no place in the unlit sum (pica_surface_primary).
+    if (block.Rim[2] == 2.0F || baked || lit || environmentOn) light.Rim = block.Rim;
+    const auto response = draw.FragmentFeatures.SurfaceColorResponse;
+    light.RimColor = {block.RimColor[0], block.RimColor[1], block.RimColor[2],
+                      response.Available
+                          ? static_cast<float>(Renderer3ds::PicaSurfacePassthroughScale(response.PackedScales))
+                          : 1.0F};
+    const V3 direction = toWorld({block.RimDirection[0], block.RimDirection[1], 0.0F, 0.0F});
+    const V3 axis = unit(toWorld({0.0F, 0.0F, 1.0F, 0.0F}));
+    light.RimDirection = {direction[0], direction[1], direction[2], 0.0F};
+    light.ViewAxis = {axis[0], axis[1], axis[2], 0.0F};
+    return light;
 }
 
 } // namespace Fast::Deko3d
